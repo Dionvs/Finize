@@ -8,46 +8,57 @@ web
 
 ## Users
 
-Finize is voor mensen die hun eigen financiën bijhouden en eventueel samen een huishouden beheren. Dion en Dara gebruiken ieder een persoonlijk account en vormen samen een huishouden. Een account blijft eigenaar van de eigen financiële gegevens, ook wanneer het huishouden later wordt verlaten.
+Finize is voor gebruikers met een eigen financiële administratie en eventueel een huishouden. Dion en Dara gebruiken ieder een persoonlijk account en vormen samen een bestaand huishouden. Een account blijft eigenaar van de eigen financiële gegevens, ook wanneer het huishouden later wordt verlaten.
 
 ## Product Purpose
 
-Finize helpt het huishouden gezamenlijke en persoonlijke financiën, transacties, maandadministratie en spaardoelen bij te houden. Succes betekent dat dezelfde vertrouwde bedragen en verdelingen op ieder apparaat beschikbaar zijn, zonder dat de persoonlijke tab van de ander vanzelf zichtbaar is.
+Finize helpt het huishouden gezamenlijke en persoonlijke financiën, transacties, maandadministratie en spaardoelen bij te houden. Het biedt inzicht in inkomsten, uitgaven, verplichtingen, budgetten, banksaldi en de ruimte om veilig te sparen. Succes betekent dat dezelfde betrouwbare bedragen en verdelingen op ieder apparaat beschikbaar zijn, zonder dat de persoonlijke tab van de ander vanzelf zichtbaar is.
 
 ## Positioning
 
-Een persoonlijk account heeft een eigen financiële administratie. Een huishouden heeft een afzonderlijke gezamenlijke administratie voor maximaal twee leden. De historische standaardverdeling van Dion en Dara blijft behouden.
+Finize ondersteunt een zelfstandige persoonlijke administratie en een aparte gezamenlijke administratie voor maximaal twee leden. De bestaande financiële verdelingen vormen het uitgangspunt. De app ondersteunt financieel overzicht en planning zonder dat persoonlijke gegevens automatisch met het andere huishoudlid worden gedeeld.
 
 ## Operating Context
 
-Finize is een Nederlandstalige statische PWA voor telefoon, tablet en desktop. Gegevens worden lokaal en via Firebase opgeslagen. Gebruikers loggen in met Google of een geverifieerd e-mailadres en wachtwoord. Een nieuw account begint met een lege persoonlijke administratie. De bestaande accountkoppelingen van Dion en Dara blijven bruikbaar met hun oorspronkelijke administratie.
+Finize is een Nederlandstalige statische PWA voor telefoon, tablet en desktop. Gegevens worden lokaal opgeslagen en kunnen via Firebase worden gesynchroniseerd. Gebruikers loggen in met Google of een geverifieerd e-mailadres en wachtwoord. Nieuwe accounts starten met een lege administratie. De bestaande koppeling van Dion en Dara behoudt hun oorspronkelijke rollen.
 
 ## Capabilities and Constraints
 
-- Dashboard en Gezamenlijk blijven inhoudelijk en visueel gelijk aan de huidige app, inclusief namen en inkomensinformatie.
-- Alle bestaande financiële formules, scenario's, percentages, afrondingen, transacties, imports, reserves, voorschotten, maandafsluitingen en spaardoelberekeningen blijven de bron van waarheid.
-- De ingelogde gebruiker heeft één vaste persoonlijke tab. De tab van de ander is standaard verborgen en kan volledig, alleen-lezen worden gedeeld; afzonderlijke KPI-kaarten kunnen verborgen blijven.
-- De hoofdnavigatie bestaat uit Dashboard, de eigen persoonlijke tab, Spaardoelen en Instellingen. Gezamenlijk verschijnt zodra het account bij een huishouden hoort.
-- Instellingen bevat Account, Huishouden, Delen, Cloud en Data & back-up.
-- Een huishouden heeft plek voor maximaal twee leden. Een uitnodiging werkt via een eenmalige link of het e-mailadres van een bestaand account. Naast de standaardberekening zijn vrije percentages per ingangsmaand beschikbaar.
-- De account-e-mailadressen zijn beveiligde uitrolwaarden en worden niet in openbare webbroncode opgenomen.
+- **Dashboard:** overzicht van de financiële situatie, saldoverloop, komende betalingen en Veilig te sparen. Prognoseperioden zijn instelbaar; de rekeningcontext kan gezamenlijk of persoonlijk zijn. Favoriete spaardoelen zijn zichtbaar op het dashboard.
+- **Gezamenlijk:** gezamenlijke inkomsten, vaste lasten, budgetten, transacties, onderlinge verdelingen en spaardoelen, inclusief de bestaande namen en inkomensinformatie.
+- **Persoonlijk:** de eigen financiële administratie. Het persoonlijke boek is privé. Een huishoudlid kan een alleen-lezen maandoverzicht delen en afzonderlijke KPI-kaarten verborgen houden.
+- **Inkomsten:** inkomensuitsplitsing met inzage in onderliggende brontransacties, binnen de bestaande toegangsrechten.
+- **Spaardoelen:** beheer van doelen, subdoelen, favoriete doelen, voortgang, inleg en bestaande verdelingen en berekeningen.
+- **Transacties:** handmatige invoer, CSV-import, bankimport, categorisatie en beoordeling van transacties. CSV-importbeheer ondersteunt duplicaatcontrole en het terugtrekken, herstellen en verwijderen van importbatches.
+- **Synchronisatie:** lokale en cloudgegevens worden bij conflicten beschermd tegen overschrijven.
+- **Offlinegebruik:** de geïnstalleerde PWA kan zonder internetverbinding opnieuw worden geopend.
+- **Maandadministratie:** geselecteerde maand, historische gegevens, geplande inkomsten, vaste lasten en budgetten. Wijzigingen aan budgetten en vaste lasten gelden vanaf de geselecteerde maand; eerdere maanden behouden hun historische waarden. Maanden blijven corrigeerbaar. Financiële correcties en historische maandinstellingen blijven bewaard.
+- **Financiële planning:** buffer, reserveringen, voorschotten, geplande betalingen en ruimte om veilig te sparen. Budget vóór inkomen is een maandgebonden instelling voor Veilig te sparen.
+- **Instellingen:** Account, Huishouden, Delen, Cloud en Data & back-up. De gezamenlijke tab en deelinstellingen hangen af van de huishoudkoppeling. De visuele plaatsing valt onder `DESIGN.md`.
+- Een huishouden heeft maximaal twee leden. Uitnodigen kan via een beveiligde link of het e-mailadres van een bestaand account. Een huishouden kan de standaardverdeling of twee vrije percentages gebruiken vanaf een gekozen maand.
+- Account-e-mailadressen zijn beveiligde uitrolwaarden en worden niet in openbare webbroncode opgenomen.
 
 ## Brand Commitments
 
-Behoud de naam Finize, de bestaande rustige visuele identiteit, Nederlandse spreektaal, huidige kaarten, iconen, navigatiepatronen en mobiele werking.
+Finize behoudt zijn naam, officiële merkidentiteit, Nederlandse spreektaal en rustige, overzichtelijke karakter. De actuele visuele identiteit, componenten, iconen, navigatiepresentatie en interacties zijn vastgelegd in `DESIGN.md`. Historische ontwerpdocumenten zijn geen zelfstandige actuele visuele standaard.
 
 ## Evidence on Hand
 
-De actieve app, financiële fixtures, regressietests en huidige productiegegevens vormen het bewijs voor de bestaande werking. Er zijn geen externe claims of testimonials die de interface mag verzinnen.
+De actieve app, financiële fixtures en regressietests onderbouwen de bestaande werking. Productiegegevens vormen de werkelijke gebruikersadministratie, niet een vrij te gebruiken testdataset. Onbekende financiële gegevens worden niet als bevestigde bedragen gepresenteerd. Er zijn geen externe claims of testimonials die de interface mag verzinnen.
 
 ## Product Principles
 
-- Rekenuitkomsten blijven exact gelijk tenzij de gebruiker expliciet een latere rekenupdate vraagt.
+- Financiële uitkomsten zijn betrouwbaar en consistent tussen apparaten en schermformaten. Bestaande formules, scenario's, percentages, afrondingen, transacties, imports, reserves, voorschotten en spaardoelberekeningen behouden hun financiële betekenis, tenzij een expliciete functionele wijziging wordt goedgekeurd.
 - Persoonlijke data blijft van het account; gezamenlijke data blijft van het huishouden.
-- Privacy wordt technisch afgedwongen en niet alleen visueel verborgen.
-- Grote wijzigingen worden in kleine, afzonderlijk geteste fasen met herstelpunten uitgevoerd.
-- De bestaande bediening blijft herkenbaar op mobiel, tablet en desktop.
+- Privacy wordt technisch afgedwongen en niet uitsluitend visueel verborgen.
+- Historische gegevens behouden hun betekenis; een wijziging in de huidige planning herschrijft niet ongemerkt eerdere maanden.
+- Dezelfde kernfunctionaliteit blijft beschikbaar op mobiel, tablet en desktop, onafhankelijk van de gekozen visuele indeling.
+- De app onderscheidt werkelijke gegevens, geplande gegevens en prognoses.
 
 ## Accessibility & Inclusion
 
-Behoud toetsenbordbediening, zichtbare focus, semantische labels, voldoende contrast, begrijpelijke foutmeldingen en invoervelden van minimaal 16 px op iPhone om onbedoeld zoomen te voorkomen.
+Finize blijft bruikbaar met toetsenbord, aanraakbediening en ondersteunende technologie. Financiële informatie, foutmeldingen en bediening blijven begrijpelijk en toegankelijk. De concrete visuele en interactiestandaarden staan in `DESIGN.md`.
+
+## Document Scope
+
+Dit document beschrijft het productdoel, de functionele scope en productprincipes. `DESIGN.md` beschrijft het uiterlijk en de interacties. `AGENTS.md` is bestemd voor de werkwijze, implementatieafspraken en verplichte controles; de technische architectuur en testprocedures staan in `README.md` en de relevante documentatie onder `docs/`.
