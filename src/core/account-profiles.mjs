@@ -31,8 +31,8 @@ export function accountHasReferences(state, profile, imports=[]) {
   }
   return Object.entries(state).some(([key,value]) => !['accountProfiles','meta','__finizePeriodContext'].includes(key) && referenced(value)) || referenced(imports);
 }
-function validateProfile(profile, previous, profiles) {
-  validateLiquiditySettings(profile, profiles);
+function validateProfile(profile, previous, profiles, book) {
+  validateLiquiditySettings(profile, profiles, book);
   if (typeof profile.id !== 'string' || !profile.id || !String(profile.name || '').trim() || String(profile.name).length>100) throw fail('invalid-account-name','Vul een herkenbare rekeningnaam van maximaal 100 tekens in.');
   if(String(profile.bank || '').length>100)throw fail('invalid-account-bank','Gebruik maximaal 100 tekens voor de banknaam.');
   if (!ACCOUNT_OWNERS.includes(profile.accountOwner)) throw fail('invalid-account-owner','Kies Gezamenlijk, Dion of Dara als eigenaar.');
@@ -52,7 +52,7 @@ export function assertAccountProfileMutation(before, after, {imports=[]}={}) {
   for (const profile of next) {
     const old = previous.get(profile.id);
     if (same(old,profile)) continue;
-    validateProfile(profile,old,next);
+    validateProfile(profile,old,next,after.meta?.book);
     if (old && (old.identifier !== profile.identifier || old.accountOwner !== profile.accountOwner || old.iban !== profile.iban)) {
       if (before.__finizePartialHistory && !before.__finizePeriodContext?.explicitFullHistory)
         throw fail('account-history-incomplete','Laad eerst de volledige historie voordat je IBAN of eigenaar wijzigt.');

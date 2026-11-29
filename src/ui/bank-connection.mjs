@@ -79,6 +79,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
     return sync && Number.isFinite(at.getTime()) ? ' Laatst opgehaald: ' + new Intl.DateTimeFormat('nl-NL', { dateStyle: 'short', timeStyle: 'short' }).format(at) + (sync.complete ? '.' : ' · onvolledig.') : '';
   }
   function render(profile, { compact = false } = {}) {
+    if(root.FinizeAuth?.assignment?.kind==='account' && !root.FinizeAuth.assignment.bankAccess)return '';
     if (compact) {
       if (!enabled || profile.status === 'archived' || !root.state?.bankSyncStatus?.[profile.id]) return '';
       return '<span class="p3-bank-update" data-bank-connection="' + escape(profile.id) + '" data-bank-compact>' +
@@ -100,7 +101,9 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
   async function ingest(snapshot, householdId, expectedProfileId = snapshot.accountProfileId, { confirmRestart = null } = {}) {
     if (snapshot.accountProfileId !== expectedProfileId) throw Object.assign(new Error('wrong-provider-account'), {code:'wrong-provider-account'});
     const runtime = root.FinizeUpdate4Runtime;
-    if (root.CloudAdapter.importScope() !== householdId || snapshot.householdId !== householdId) throw new Error('Het huishouden is gewijzigd.');
+    const assignment=root.FinizeAuth?.assignment;
+    const providerHousehold=assignment?.bankAccess ? assignment.householdId : householdId;
+    if (root.CloudAdapter.importScope() !== householdId || snapshot.householdId !== providerHousehold) throw new Error('Het huishouden is gewijzigd.');
     const id = providerBatchId(snapshot.accountProfileId, snapshot.account.identificationHash);
     const resolve = async () => {
       let previous = await runtime.resolveProviderImportBase(root, id), restartFrom = null;
@@ -127,7 +130,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
     }
     const imports = await inPhase('import-read', () => runtime.ImportStore.listImports());
     if(root.CloudAdapter.importScope()!==householdId)throw Object.assign(new Error('scope-changed'),{code:'scope-changed'});
-    const batch = await inPhase('staging', () => stageProviderSnapshot(snapshot, root.state, base.previous, imports, runtime.classifyOriginal, base.restartFrom));
+    const batch = await inPhase('staging', () => stageProviderSnapshot({...snapshot,householdId}, root.state, base.previous, imports, runtime.classifyOriginal, base.restartFrom));
     await inPhase('storage', () => runtime.persistImportDraft(root, batch));
     return batch;
   }

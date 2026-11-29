@@ -87,7 +87,7 @@ function signInMarkup(){
         <div>
           <p class="auth-kicker">Jullie financiën, vertrouwd bij elkaar</p>
           <h1 id="authTitle">${creating ? 'Maak je persoonlijke account' : 'Welkom terug'}</h1>
-          <p>Log in voor je eigen overzicht en hetzelfde gezamenlijke huishouden dat je al kent.</p>
+          <p>Log in om je financiële administratie te openen.</p>
         </div>
         <ul class="auth-assurances" aria-label="Wat je kunt verwachten">
           <li><span aria-hidden="true">✓</span> Dezelfde bedragen en verdelingen</li>
@@ -98,7 +98,7 @@ function signInMarkup(){
       <div class="auth-panel">
         <div class="auth-panel-head">
           <h2>${creating ? 'Account aanmaken' : 'Inloggen'}</h2>
-          <p>${creating ? 'Gebruik het e-mailadres dat aan Finize is gekoppeld.' : 'Ga verder met Google of je e-mailadres.'}</p>
+          <p>${creating ? 'Gebruik je eigen e-mailadres.' : 'Ga verder met Google of je e-mailadres.'}</p>
         </div>
         <button type="button" class="auth-google" data-auth-google>
           <span class="auth-google-mark" aria-hidden="true">G</span>
@@ -148,8 +148,8 @@ function unassignedMarkup(){
     <section class="auth-state-card" aria-labelledby="authTitle">
       <div class="auth-state-icon" aria-hidden="true">⌛</div>
       <p class="auth-kicker">Account bevestigd</p>
-      <h1 id="authTitle">Je Finize-koppeling wordt voorbereid</h1>
-      <p><strong>${escapeHtml(currentUser?.email)}</strong> is veilig ingelogd, maar nog niet aan Dion of Dara gekoppeld. Probeer opnieuw nadat de huishoudkoppeling is gepubliceerd.</p>
+      <h1 id="authTitle">Je administratie kon niet worden geopend</h1>
+      <p><strong>${escapeHtml(currentUser?.email)}</strong> is ingelogd. Controleer je verbinding en probeer het opnieuw.</p>
       <div class="auth-feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
       <div class="auth-state-actions">
         <button type="button" class="primary" data-auth-check>Opnieuw controleren</button>
@@ -212,6 +212,8 @@ function render(){
   if (!root) return;
   const access = authAccessState(currentUser, currentAssignment);
   globalThis.dispatchEvent(new CustomEvent('finize:auth-session',{detail:{status:access,user:currentUser,assignment:currentAssignment}}));
+  const previous=globalThis.__finizeBootstrap?.authSession;
+  if(previous?.status==='ready' && (previous.user.uid!==currentUser?.uid || access!=='ready' || previous.assignment.householdId!==currentAssignment?.householdId))return;
   if (access === 'ready'){
     root.hidden = true;
     document.body.classList.remove('auth-pending');
@@ -247,7 +249,24 @@ async function createFirebaseDriver(){
   const app = appModule.getApps().length ? appModule.getApps()[0] : appModule.initializeApp(DEFAULT_FIREBASE_CONFIG);
   const auth = authModule.getAuth(app);
   const database = firestoreModule.getFirestore(app);
+  let stopMembers=null;
 
+  async function household(action,values={}) {
+    const user=auth.currentUser;
+    if (!user?.emailVerified) throw new Error('Bevestig eerst je e-mailadres.');
+    const result=await fetch('https://europe-west1-'+DEFAULT_FIREBASE_CONFIG.projectId+'.cloudfunctions.net/finizeHousehold',{
+      method:'POST',headers:{Authorization:'Bearer '+await user.getIdToken(),'Content-Type':'application/json'},
+      body:JSON.stringify({action,...values})
+    });
+    const data=await result.json();
+    if (!result.ok) throw new Error(data.error || 'De huishoudactie is niet gelukt.');
+    return data;
+  }
+
+  function accountView(profile,uid){
+    const view=JSON.parse(sessionStorage.getItem('finize-view:'+uid)||'null');
+    return {...profile,kind:'account',role:profile.role || 'dion',book:profile.householdId && view?.book==='household'?'household':'personal'};
+  }
   async function ensureMemberProfile(user, assignment){
     const seed = memberProfileSeed(user, assignment);
     if (!seed) return null;
@@ -267,7 +286,14 @@ async function createFirebaseDriver(){
   }
 
   return {
+    household,
+    async invitations(){
+      const uid=auth.currentUser.uid;
+      const snapshot=await firestoreModule.getDocs(firestoreModule.collection(database,'accounts',uid,'invitations'));
+      return snapshot.docs.map(doc=>doc.data()).filter(row=>row.expires>Date.now());
+    },
     initialize(onUser){ return authModule.onAuthStateChanged(auth, async user=>{
+      if(currentUser?.uid!==user?.uid){stopMembers?.();currentMemberProfile=null;currentHouseholdMembers=[];currentAssignment=null;}
       currentUser = user;
       try{
         currentAssignment = user?.emailVerified ? normalizeAssignment(await this.loadAssignment(user)) : null;
@@ -289,7 +315,7 @@ async function createFirebaseDriver(){
     sendVerification(user){
       const continueUrl = new URL(location.href);
       continueUrl.search = '';
-      continueUrl.hash = '';
+      continueUrl.hash = /^#uitnodiging=[\w-]{43}$/.test(location.hash) ? location.hash : '';
       return authModule.sendEmailVerification(user,{url:continueUrl.toString(),handleCodeInApp:false});
     },
     async reloadUser(user){
@@ -297,12 +323,52 @@ async function createFirebaseDriver(){
       if (auth.currentUser) await authModule.getIdToken(auth.currentUser,true);
       return auth.currentUser;
     },
-    signOut(){ return authModule.signOut(auth); },
+    signOut(){
+      stopMembers?.();stopMembers=null;currentMemberProfile=null;currentHouseholdMembers=[];
+      if(auth.currentUser)localStorage.removeItem('finize-verified-account:'+auth.currentUser.uid);
+      return authModule.signOut(auth);
+    },
     async loadAssignment(user){
       const documentId = accountLinkDocumentId(user?.email);
       if (!user?.emailVerified || !documentId) return null;
-      const snapshot = await firestoreModule.getDoc(firestoreModule.doc(database,'accountLinks',documentId));
-      if (!snapshot.exists()) return null;
+      const key='finize-verified-account:'+user.uid;
+      const cached=JSON.parse(localStorage.getItem(key)||'null');
+      stopMembers?.();stopMembers=null;
+      let saved,snapshot;
+      try{
+        saved=await firestoreModule.getDoc(firestoreModule.doc(database,'accounts',user.uid));
+        if(!saved.exists())snapshot=await firestoreModule.getDoc(firestoreModule.doc(database,'accountLinks',documentId));
+      }catch(error){
+        if(!cached || !['unavailable','auth/network-request-failed'].includes(error.code))throw error;
+        currentHouseholdMembers=cached.members || [];
+        currentMemberProfile=currentHouseholdMembers.find(m=>m.uid===user.uid) || cached.profile;
+        return accountView(cached.profile,user.uid);
+      }
+      if (saved.exists() || !snapshot.exists()) {
+        const profile=saved.exists() ? saved.data() : await household('profile');
+        currentHouseholdMembers=[];
+        if(profile.householdId){
+          try{currentHouseholdMembers=await loadHouseholdMembers(profile);}
+          catch(error){
+            if(error.code!=='unavailable' || cached?.profile?.householdId!==profile.householdId)throw error;
+            currentHouseholdMembers=cached.members || [];
+          }
+        }
+        localStorage.setItem(key,JSON.stringify({profile,members:currentHouseholdMembers}));
+        currentMemberProfile=currentHouseholdMembers.find(member=>member.uid===user.uid) || profile;
+        if(profile.householdId){
+          stopMembers=firestoreModule.onSnapshot(firestoreModule.collection(database,'households',profile.householdId,'members'),snapshot=>{
+            if(auth.currentUser?.uid!==user.uid || snapshot.metadata.fromCache && snapshot.empty)return;
+            const members=snapshot.docs.map(doc=>doc.data());
+            if(JSON.stringify(members)===JSON.stringify(currentHouseholdMembers))return;
+            currentHouseholdMembers=members;
+            localStorage.setItem(key,JSON.stringify({profile,members}));
+            currentMemberProfile=members.find(member=>member.uid===user.uid) || profile;
+            globalThis.dispatchEvent(new Event('finize:members-changed'));
+          },()=>{currentHouseholdMembers=[];globalThis.dispatchEvent(new Event('finize:members-changed'));});
+        }
+        return accountView(profile,user.uid);
+      }
       const assignment = normalizeAssignment(snapshot.data());
       if (!assignment) return null;
       currentMemberProfile = await ensureMemberProfile(user,assignment);
@@ -366,6 +432,8 @@ globalThis.FinizeAuth = {
   get assignment(){ return currentAssignment; },
   get profile(){ return currentMemberProfile; },
   get householdMembers(){ return currentHouseholdMembers.slice(); },
+  household:(action,values)=>driver.household(action,values),
+  invitations:()=>driver.invitations(),
   updateSharingPreferences:preferences=>driver?.updateSharingPreferences(preferences),
   signOut:()=>driver?.signOut()
 };

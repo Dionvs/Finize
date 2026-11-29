@@ -11,7 +11,8 @@ const CRITICAL_SHELL = [
 const OPTIONAL_SHELL = [
   "./dashboard-house.png",
   "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./icons/icon-512.png",
+  ...["app", "auth", "firestore"].map(module => "https://www.gstatic.com/firebasejs/11.10.0/firebase-" + module + ".js")
 ];
 
 self.addEventListener("install", event => {

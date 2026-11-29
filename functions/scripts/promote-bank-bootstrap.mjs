@@ -32,7 +32,7 @@ if(args.includes('--help')) {
   const app=initializeApp({projectId:config.projectId,credential}),db=getFirestore(app),auth=getAuth(app);
   const result=await promoteJointBootstrap({config,store:createBankMetadataStore({db,Timestamp,FieldPath}),apply:args.includes('--apply'),
     verifyIdentity:async(uid,email)=>{const user=await auth.getUser(uid);return !user.disabled&&user.emailVerified&&user.email?.toLowerCase()===email.toLowerCase();},
-    readAssignment:async email=>(await db.doc('accountLinks/'+email).get()).data(),readProfile:(household,id)=>readBankProfile(db,household,id)});
+    readAssignment:async email=>(await db.doc('accountLinks/'+email).get()).data(),readProfile:(household,id,book)=>readBankProfile(db,household,id,book)});
   console.log(JSON.stringify(result));
 }catch(error){
   const code=error.code||error.message;

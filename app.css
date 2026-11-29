@@ -5208,6 +5208,10 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
 @media(max-width:600px){.bank-account-fields{grid-template-columns:minmax(0,1fr)}.bank-account-row{align-items:start;flex-direction:column;gap:12px}.bank-account-row-balance{text-align:left}.bank-accounts-heading{align-items:start;flex-direction:column}.bank-account-actions{justify-content:start}.bank-account-actions button{flex:1 1 auto}}
 .u6-settings-card{display:grid;gap:14px;margin:0;min-width:0}
 .u6-settings-card p{margin:0;line-height:1.55}
+[data-house-panel],[data-house-percent]{display:grid;gap:12px;min-width:0}
+[data-house-panel] [hidden]{display:none}
+[data-house-panel] button{justify-self:start}
+[data-house-status]:empty{display:none}
 .u6-settings-card .card-head{margin:0}
 .u6-settings-card>.ghost,.u6-settings-card>.primary{justify-self:start}
 .u6-settings-list{display:grid;gap:0;margin:0}

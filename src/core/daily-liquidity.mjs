@@ -120,9 +120,10 @@ function transferPlans(state) {
 function allowancePlans(state,month,forecast,projections) {
   const result=[];
   for (const person of ['dion','dara']) {
-    const profiles=(state.accountProfiles || []).filter(p=>p.status!=='archived'&&p.accountType==='payment'&&p.accountOwner===person&&p.liquidity?.allowanceDays?.[person]);
+    const shared=state.meta?.book==='household';
+    const profiles=(state.accountProfiles || []).filter(p=>p.status!=='archived'&&p.accountType==='payment'&&p.accountOwner===(shared?'gezamenlijk':person)&&p.liquidity?.allowanceDays?.[person]);
     if (!profiles.length) continue;
-    const target=profiles.length===1?profiles[0]:null, joint=physicalAccount(state,null,'gezamenlijk');
+    const target=profiles.length===1?profiles[0]:null, joint=shared?target?.id:physicalAccount(state,null,'gezamenlijk');
     const amount=cents(forecast.owners[person].allowance);
     const date=target?monthlyPaymentDate(month,target.liquidity.allowanceDays[person]):null;
     const transferRows=(state.internalTransfers || []).filter(r=>r.month===month&&[ 'zakgeld-'+person,'zakgeld-'+person+'-terug'].includes(r.type)&&!['vervallen','cancelled'].includes(r.status));
@@ -136,7 +137,8 @@ function allowancePlans(state,month,forecast,projections) {
           Math.sign(Number(tx.bankOriginal.amount))===Math.sign(amountCents);
       }).map(p=>sourceRecordKey(p.transaction));
       const ambiguous=!replacedBy.length&&projections.some(p=>p.transaction.bankOriginal&&p.transaction.accountProfileId===accountProfileId&&p.transactionType==='maandelijkse-bijdrage'&&p.financialFor===person&&p.calendarMonth===month&&Math.sign(Number(p.transaction.bankOriginal.amount))===Math.sign(amountCents));
-      if(amountCents)result.push(event({id:`allowance:${person}:${month}:${side}`,transferId:`allowance:${person}:${month}`,accountProfileId:joint&&target?accountProfileId:null,
+      if(shared && side==='in' || state.meta?.book==='personal' && side==='out')continue;
+      if(amountCents)result.push(event({id:`allowance:${person}:${month}:${side}`,transferId:`allowance:${person}:${month}`,accountProfileId:target && (joint || state.meta?.book==='personal')?accountProfileId:null,
         date:ambiguous?null:date,amountCents,type:'allowance',person,month,dateQuality:!ambiguous&&date?'explicitly-planned':'unknown',replacedBy,warnings:ambiguous?['ambiguous-allowance-occurrence']:[]}));
     }
   }

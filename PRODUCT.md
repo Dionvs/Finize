@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Finize is voor Dion en Dara. Zij gebruiken ieder een persoonlijk account en vormen samen één huishouden. Een account blijft eigenaar van de eigen financiële gegevens, ook wanneer het huishouden later wordt verlaten.
+Finize is voor mensen die hun eigen financiën bijhouden en eventueel samen een huishouden beheren. Dion en Dara gebruiken ieder een persoonlijk account en vormen samen een huishouden. Een account blijft eigenaar van de eigen financiële gegevens, ook wanneer het huishouden later wordt verlaten.
 
 ## Product Purpose
 
@@ -16,20 +16,20 @@ Finize helpt het huishouden gezamenlijke en persoonlijke financiën, transacties
 
 ## Positioning
 
-Finize combineert één gezamenlijke huishoudadministratie met twee technisch afzonderlijke persoonlijke accounts, terwijl de bestaande Dion/Dara-verdelingen en rekenuitkomsten ongewijzigd blijven.
+Een persoonlijk account heeft een eigen financiële administratie. Een huishouden heeft een afzonderlijke gezamenlijke administratie voor maximaal twee leden. De historische standaardverdeling van Dion en Dara blijft behouden.
 
 ## Operating Context
 
-Finize is een Nederlandstalige statische PWA voor telefoon, tablet en desktop. Gegevens worden lokaal en via Firebase opgeslagen. Dion en Dara loggen in met Google of een geverifieerd e-mailadres en wachtwoord; de twee vooraf ingestelde adressen koppelen hen direct aan hun bestaande rol en huishouden.
+Finize is een Nederlandstalige statische PWA voor telefoon, tablet en desktop. Gegevens worden lokaal en via Firebase opgeslagen. Gebruikers loggen in met Google of een geverifieerd e-mailadres en wachtwoord. Een nieuw account begint met een lege persoonlijke administratie. De bestaande accountkoppelingen van Dion en Dara blijven bruikbaar met hun oorspronkelijke administratie.
 
 ## Capabilities and Constraints
 
 - Dashboard en Gezamenlijk blijven inhoudelijk en visueel gelijk aan de huidige app, inclusief namen en inkomensinformatie.
 - Alle bestaande financiële formules, scenario's, percentages, afrondingen, transacties, imports, reserves, voorschotten, maandafsluitingen en spaardoelberekeningen blijven de bron van waarheid.
 - De ingelogde gebruiker heeft één vaste persoonlijke tab. De tab van de ander is standaard verborgen en kan volledig, alleen-lezen worden gedeeld; afzonderlijke KPI-kaarten kunnen verborgen blijven.
-- De hoofdnavigatie bestaat uit Dashboard, Gezamenlijk, de eigen persoonlijke tab, Spaardoelen en Instellingen.
+- De hoofdnavigatie bestaat uit Dashboard, de eigen persoonlijke tab, Spaardoelen en Instellingen. Gezamenlijk verschijnt zodra het account bij een huishouden hoort.
 - Instellingen bevat Account, Huishouden, Delen, Cloud en Data & back-up.
-- Update 6 ondersteunt één huishouden met precies twee financiële leden. Meer leden en nieuwe verdelingsmodellen horen bij een latere update.
+- Een huishouden heeft plek voor maximaal twee leden. Een uitnodiging werkt via een eenmalige link of het e-mailadres van een bestaand account. Naast de standaardberekening zijn vrije percentages per ingangsmaand beschikbaar.
 - De account-e-mailadressen zijn beveiligde uitrolwaarden en worden niet in openbare webbroncode opgenomen.
 
 ## Brand Commitments

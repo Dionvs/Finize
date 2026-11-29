@@ -1,7 +1,7 @@
 import { isBankSource, sourceRecordKey, bankSourceForTransaction, bankSourceActive } from './bank-sources.mjs';
 import { processingFamily, processingCents, splitDifference } from './processing-lines.mjs';
 import { ACCOUNT_CONTEXTS, getTransactionAccountContext, getTransactionFinancialDestination, getTransactionSource, getTransactionProcessingStatus, getTransactionDate, getTransactionClassification, isTransactionFinanciallyActive } from './transaction-model.mjs';
-import { resolvePlannedIncomeForMonth, resolveFixedExpensesForMonth, resolveVariableBudgetsForMonth } from './planning-timeline.mjs';
+import { allowanceDivision, resolveRecurringAmount, resolvePlannedIncomeForMonth, resolveFixedExpensesForMonth, resolveVariableBudgetsForMonth } from './planning-timeline.mjs';
 import { plannedOccurrences } from './recurring-occurrences.mjs';
 import { resolveBudgetAssignment, budgetAssignmentMatches } from './budget-assignment.mjs';
 import { profileCount } from '../storage/performance.mjs';
@@ -364,14 +364,53 @@ export function categoryProcessingDetails(state,month,owner=null,{budgetOnly=fal
   }
   return details;
 }
-export function financialForecastForMonth(state,month,{compatibilityIncome={},plannedIncome=null,fixedOccurrences=null}={}){
+export function bankText(value){
+  return String(value || '').toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
+}
+function transactionMatchesLegacyRefund(tx,refund){
+  const amountMatches=Math.abs(Math.abs(Number(tx?.amount)||0)-Math.abs(Number(refund?.bedrag)||0))<.005;
+  const refundText=bankText(refund?.omschrijving||'');
+  const transactionText=bankText(tx?.description||tx?.title||tx?.name||'');
+  return amountMatches&&!!refundText&&transactionText.includes(refundText);
+}
+export function unmatchedMonthlyRefundTotal(state,owner,month,transactions){
+  return money((state.monthlyTeruggaven?.[month]?.[owner]||[]).reduce((sum,refund)=>{
+    return transactions.some(tx=>getTransactionFinancialDestination(tx)===owner&&transactionMatchesLegacyRefund(tx,refund))?sum:sum+(Number(refund.bedrag)||0);
+  },0));
+}
+export function representedFixedRefund(state,owner,month,incomeRows){
+  const sources=(state.recurringIncomeSources||[]).filter(source=>source.legacyKind==='fixed-refund'&&source.eigenaar===owner&&source.actief!==false);
+  return money(sources.reduce((sum,source)=>{
+    const recognition=source.recognition||{};
+    const expected=Math.abs(resolveRecurringAmount(source,month));
+    const tolerance=Math.max(0,Number(recognition.amountTolerance)||0);
+    const recognitionText=bankText(recognition.text||source.naam||'');
+    const represented=incomeRows.some(tx=>{
+      if(getTransactionFinancialDestination(tx)!==owner||getTransactionClassification(tx)==='salaris')return false;
+      const text=bankText(tx.description||tx.title||tx.name||'');
+      return !!recognitionText&&text.includes(recognitionText)&&Math.abs(Math.abs(Number(tx.amount)||0)-expected)<=tolerance;
+    });
+    return represented?sum+expected:sum;
+  },0));
+}
+export function financialForecastForMonth(state,month,{compatibilityIncome,plannedIncome=null,fixedOccurrences=null,members=null,personalAllowance=0}={}){
+
   state=periodDependencyState(state,month);
   if(!validMonth(month))throw new Error('Ongeldige prognosemaand.');
   const planned=Object.fromEntries(['dion','dara'].map(owner=>{
     const config=plannedIncome?.[owner]||resolvePlannedIncomeForMonth(state,month,owner),manual=state.monthlyIncomeOverrides?.[month]?.[owner];
     return [owner,{...config,salary:manual!==undefined?money(manual):money(config.salary)}];
   }));
-  const legacyOwners=legacySalaryForecastOwners(state,month,planned),rows=selectTransactionProjections(state),owners=Object.fromEntries(ACCOUNT_CONTEXTS.map(owner=>[owner,{owner,income:money(compatibilityIncome[owner]),salary:0,salarySource:'none',extraIncome:0,fixedBurden:0,variableBurden:0,savingsDeposit:0,savingsFunded:0,unusedSavings:0,refundCashflow:0,available:0}]));
+  const rows=selectTransactionProjections(state);
+  if(!compatibilityIncome){
+    const transactions=rows.filter(row=>row.calendarMonth===month).map(row=>row.transaction);
+    compatibilityIncome=Object.fromEntries(ACCOUNT_CONTEXTS.map(owner=>{
+      const override=state.monthlyRefundOverrides?.[month]?.[owner];
+      const refund=owner==='gezamenlijk'?0:Number.isFinite(Number(override))?Number(override):planned[owner].refund;
+      return [owner,money(Math.max(0,(refund || 0)-representedFixedRefund(state,owner,month,transactions))+unmatchedMonthlyRefundTotal(state,owner,month,transactions))];
+    }));
+  }
+  const legacyOwners=legacySalaryForecastOwners(state,month,planned),owners=Object.fromEntries(ACCOUNT_CONTEXTS.map(owner=>[owner,{owner,income:money(compatibilityIncome[owner]),salary:0,salarySource:'none',extraIncome:0,fixedBurden:0,variableBurden:0,savingsDeposit:0,savingsFunded:0,unusedSavings:0,refundCashflow:0,available:0}]));
   ['dion','dara'].forEach(owner=>{const income=incomeProjectionForMonth(state,month,owner,planned[owner],{legacyOwners});owners[owner].salary=income.salary;owners[owner].salarySource=income.salaryActual?'transactions':state.monthlyIncomeOverrides?.[month]?.[owner]!==undefined?'manual':'planned';owners[owner].extraIncome=income.extra;owners[owner].income=money(owners[owner].income+income.salary+income.extra);});
   rows.filter(p=>p.calendarMonth===month).forEach(p=>{
     const target=owners[p.financialFor];if(!target)return;
@@ -415,9 +454,36 @@ export function financialForecastForMonth(state,month,{compatibilityIncome={},pl
   const distributable=money(distributionIncomeBasis+allowanceIncome.gezamenlijk-jointPlan.totalReserve);
   const ratioCosts=money(jointPlan.totalReserve-equalJointReserve-allowanceIncome.gezamenlijk);
   dion.allowance=money(allowanceIncome.dion-equalJointReserve*.5-ratioCosts*ratioDion);dara.allowance=money(allowanceIncome.dara-equalJointReserve*.5-ratioCosts*ratioDara);
-  ['dion','dara'].forEach(owner=>{const plan=allowanceOwners[owner];plan.automaticallyAvailableForSavings=money(owners[owner].allowance-plan.fixedReserve-plan.budgetReserve);plan.savingsReserve=Object.hasOwn(savingsOverrides,owner)?money(savingsOverrides[owner]):Math.max(0,plan.automaticallyAvailableForSavings);plan.totalReserve=money(plan.fixedReserve+plan.budgetReserve+plan.savingsReserve);});
-  dion.available=money(dion.allowance-burden(dion));dara.available=money(dara.allowance-burden(dara));
+  const division=allowanceDivision(state,month);
+  if (state.meta?.book==='personal') {
+    const personalRole=state.meta.personalRole || 'dion';
+    const receipts=rows.filter(p=>p.active && p.calendarMonth===month && p.accountContext===personalRole &&
+      p.transactionType==='maandelijkse-bijdrage' && p.effects.accountCashflow!==0);
+    dion.allowance=0;
+    dara.allowance=0;
+    owners[personalRole].allowance=receipts.length ? money(receipts.reduce((sum,p)=>sum+p.effects.accountCashflow,0)) : personalAllowance;
+  } else if (members || division.method==='percent') {
+    const active=members?.filter(member=>member.fromMonth<=month);
+    if (active?.length===0) {
+      dion.allowance=0;
+      dara.allowance=0;
+    } else if (active?.length===1 || division.method==='percent') {
+      const share=active?.length===1 ? (active[0].role==='dion' ? 100 : 0) : division.firstPercent;
+      const totalCents=Math.round(distributable*100);
+      const firstCents=Math.round(totalCents*share/100);
+      dion.allowance=(firstCents || 0)/100;
+      dara.allowance=(totalCents-firstCents)/100;
+    }
+  }
+  const availableIncome=owner=>money(owners[owner].allowance+(state.meta?.book==='personal' ? owners[owner].income : 0));
+  ['dion','dara'].forEach(owner=>{const plan=allowanceOwners[owner];plan.automaticallyAvailableForSavings=money(availableIncome(owner)-plan.fixedReserve-plan.budgetReserve);plan.savingsReserve=Object.hasOwn(savingsOverrides,owner)?money(savingsOverrides[owner]):Math.max(0,plan.automaticallyAvailableForSavings);plan.totalReserve=money(plan.fixedReserve+plan.budgetReserve+plan.savingsReserve);});
+  dion.available=money(availableIncome('dion')-burden(dion));dara.available=money(availableIncome('dara')-burden(dara));
   joint.availableBeforeAllowance=money(incomeBasis+joint.income-burden(joint));joint.available=money(joint.availableBeforeAllowance-dion.allowance-dara.allowance);
   const household={income:money(ACCOUNT_CONTEXTS.reduce((sum,owner)=>sum+owners[owner].income,0)),available:money(ACCOUNT_CONTEXTS.reduce((sum,owner)=>sum+owners[owner].income-burden(owners[owner]),0)),actualIncome:actualIncomeForMonth(state,month).amount,realExpense:sumTransactionEffects(state,'realExpense',{month}),savingsFunded:sumTransactionEffects(state,'savingsFunded',{month}),unusedSavings:sumTransactionEffects(state,'unusedSavings',{month}),refundCashflow:sumTransactionEffects(state,'refundCashflow',{month})};
+  if(state.meta?.book==='personal'){
+    const role=state.meta.personalRole || 'dion';
+    household.income=availableIncome(role);
+    household.available=owners[role].available;
+  }
   return {month,owners,household,ratioDion,ratioDara,distributable,allowanceBasis:{owners:allowanceOwners,distributable,income:money(distributionIncomeBasis+allowanceIncome.gezamenlijk),...(retainedJointIncome?{retainedJointIncome}:{})},coverage:coverageAllocationStatus(state)};
 }
