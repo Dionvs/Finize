@@ -1,7 +1,7 @@
 import { isBankSource, sourceRecordKey, bankSourceForTransaction, bankSourceActive } from './bank-sources.mjs';
 import { processingFamily, processingCents, splitDifference } from './processing-lines.mjs';
 import { ACCOUNT_CONTEXTS, getTransactionAccountContext, getTransactionFinancialDestination, getTransactionSource, getTransactionProcessingStatus, getTransactionDate, getTransactionClassification, isTransactionFinanciallyActive } from './transaction-model.mjs';
-import { allowanceDivision, resolveRecurringAmount, resolvePlannedIncomeForMonth, resolveFixedExpensesForMonth, resolveVariableBudgetsForMonth } from './planning-timeline.mjs';
+import { allowanceDivision, usesLegacyPersonalPlanning, resolveRecurringAmount, resolvePlannedIncomeForMonth, resolveFixedExpensesForMonth, resolveVariableBudgetsForMonth } from './planning-timeline.mjs';
 import { plannedOccurrences } from './recurring-occurrences.mjs';
 import { resolveBudgetAssignment, budgetAssignmentMatches } from './budget-assignment.mjs';
 import { profileCount } from '../storage/performance.mjs';
@@ -393,6 +393,10 @@ export function representedFixedRefund(state,owner,month,incomeRows){
     return represented?sum+expected:sum;
   },0));
 }
+export function incomeExcludedFromAllowance(projection){
+  return projection.effects.incomeImpact>0 && projection.transactionType!=='salaris' &&
+    (projection.transaction.processing?.meetellenVoorVerdeling??projection.transaction.meetellenVoorVerdeling)===false;
+}
 export function financialForecastForMonth(state,month,{compatibilityIncome,plannedIncome=null,fixedOccurrences=null,members=null,personalAllowance=0}={}){
 
   state=periodDependencyState(state,month);
@@ -432,7 +436,7 @@ export function financialForecastForMonth(state,month,{compatibilityIncome,plann
   // Keep all income in the household forecast; only explicitly opted-out extra income
   // stays on the joint account instead of increasing either allowance.
   const allowanceIncome=Object.fromEntries(ACCOUNT_CONTEXTS.map(owner=>[owner,owners[owner].income]));
-  for(const p of rows)if(p.calendarMonth===month&&p.effects.incomeImpact>0&&p.transactionType!=='salaris'&&(p.transaction.processing?.meetellenVoorVerdeling??p.transaction.meetellenVoorVerdeling)===false&&owners[p.financialFor])allowanceIncome[p.financialFor]=money(allowanceIncome[p.financialFor]-p.effects.incomeImpact);
+  for(const p of rows)if(p.calendarMonth===month&&incomeExcludedFromAllowance(p)&&owners[p.financialFor])allowanceIncome[p.financialFor]=money(allowanceIncome[p.financialFor]-p.effects.incomeImpact);
   // A linked saving funded by explicitly joint-retained income consumes that joint
   // money, including when the saving itself belongs to a personal goal.
   const jointFundedSavings=Object.fromEntries(ACCOUNT_CONTEXTS.map(owner=>[owner,0]));
@@ -442,7 +446,8 @@ export function financialForecastForMonth(state,month,{compatibilityIncome,plann
     if(source?.transactionType!=='salaris'&&(source?.transaction.processing?.meetellenVoorVerdeling??source?.transaction.meetellenVoorVerdeling)===false)jointFundedSavings[p.financialFor]=money(jointFundedSavings[p.financialFor]+p.savingsContribution.amountCents/100);
   }
   const jointSavingFunding=money(jointFundedSavings.dion+jointFundedSavings.dara);
-  const retainedJointIncome=money(ACCOUNT_CONTEXTS.reduce((sum,owner)=>sum+owners[owner].income-allowanceIncome[owner],0));
+  const carriedIncome=money(state.planning?.verdeling?.legacyRetainedIncomeByMonth?.[month]);
+  const retainedJointIncome=money(carriedIncome+ACCOUNT_CONTEXTS.reduce((sum,owner)=>sum+owners[owner].income-allowanceIncome[owner],0));
   const dion=owners.dion,dara=owners.dara,joint=owners.gezamenlijk,incomeBasis=money(dion.income+dara.income),distributionIncomeBasis=money(allowanceIncome.dion+allowanceIncome.dara),minimum=Number(state.planning?.verdeling?.minimumDion??.4),ratioDion=Math.max(minimum,distributionIncomeBasis>0?allowanceIncome.dion/distributionIncomeBasis:0),ratioDara=1-ratioDion;
   const burden=owner=>money(owner.fixedBurden+owner.variableBurden+owner.savingsDeposit-(owner.existingCapitalDeposit||0)-(jointFundedSavings[owner.owner]||0)+(owner.owner==='gezamenlijk'?jointSavingFunding:0)-owner.unusedSavings-owner.refundCashflow);
   // Allowance is determined by month planning. Actual spending, refunds, coverage and
@@ -455,13 +460,14 @@ export function financialForecastForMonth(state,month,{compatibilityIncome,plann
   const ratioCosts=money(jointPlan.totalReserve-equalJointReserve-allowanceIncome.gezamenlijk);
   dion.allowance=money(allowanceIncome.dion-equalJointReserve*.5-ratioCosts*ratioDion);dara.allowance=money(allowanceIncome.dara-equalJointReserve*.5-ratioCosts*ratioDara);
   const division=allowanceDivision(state,month);
+  const legacyPersonal=usesLegacyPersonalPlanning(state,month);
   if (state.meta?.book==='personal') {
     const personalRole=state.meta.personalRole || 'dion';
     const receipts=rows.filter(p=>p.active && p.calendarMonth===month && p.accountContext===personalRole &&
       p.transactionType==='maandelijkse-bijdrage' && p.effects.accountCashflow!==0);
     dion.allowance=0;
     dara.allowance=0;
-    owners[personalRole].allowance=receipts.length ? money(receipts.reduce((sum,p)=>sum+p.effects.accountCashflow,0)) : personalAllowance;
+    owners[personalRole].allowance=!legacyPersonal && receipts.length ? money(receipts.reduce((sum,p)=>sum+p.effects.accountCashflow,0)) : personalAllowance;
   } else if (members || division.method==='percent') {
     const active=members?.filter(member=>member.fromMonth<=month);
     if (active?.length===0) {
@@ -475,11 +481,11 @@ export function financialForecastForMonth(state,month,{compatibilityIncome,plann
       dara.allowance=(totalCents-firstCents)/100;
     }
   }
-  const availableIncome=owner=>money(owners[owner].allowance+(state.meta?.book==='personal' ? owners[owner].income : 0));
+  const availableIncome=owner=>money(owners[owner].allowance+(state.meta?.book==='personal' && !legacyPersonal ? owners[owner].income : 0));
   ['dion','dara'].forEach(owner=>{const plan=allowanceOwners[owner];plan.automaticallyAvailableForSavings=money(availableIncome(owner)-plan.fixedReserve-plan.budgetReserve);plan.savingsReserve=Object.hasOwn(savingsOverrides,owner)?money(savingsOverrides[owner]):Math.max(0,plan.automaticallyAvailableForSavings);plan.totalReserve=money(plan.fixedReserve+plan.budgetReserve+plan.savingsReserve);});
   dion.available=money(availableIncome('dion')-burden(dion));dara.available=money(availableIncome('dara')-burden(dara));
-  joint.availableBeforeAllowance=money(incomeBasis+joint.income-burden(joint));joint.available=money(joint.availableBeforeAllowance-dion.allowance-dara.allowance);
-  const household={income:money(ACCOUNT_CONTEXTS.reduce((sum,owner)=>sum+owners[owner].income,0)),available:money(ACCOUNT_CONTEXTS.reduce((sum,owner)=>sum+owners[owner].income-burden(owners[owner]),0)),actualIncome:actualIncomeForMonth(state,month).amount,realExpense:sumTransactionEffects(state,'realExpense',{month}),savingsFunded:sumTransactionEffects(state,'savingsFunded',{month}),unusedSavings:sumTransactionEffects(state,'unusedSavings',{month}),refundCashflow:sumTransactionEffects(state,'refundCashflow',{month})};
+  joint.availableBeforeAllowance=money(incomeBasis+joint.income+carriedIncome-burden(joint));joint.available=money(joint.availableBeforeAllowance-dion.allowance-dara.allowance);
+  const household={income:money(carriedIncome+ACCOUNT_CONTEXTS.reduce((sum,owner)=>sum+owners[owner].income,0)),available:money(carriedIncome+ACCOUNT_CONTEXTS.reduce((sum,owner)=>sum+owners[owner].income-burden(owners[owner]),0)),actualIncome:actualIncomeForMonth(state,month).amount,realExpense:sumTransactionEffects(state,'realExpense',{month}),savingsFunded:sumTransactionEffects(state,'savingsFunded',{month}),unusedSavings:sumTransactionEffects(state,'unusedSavings',{month}),refundCashflow:sumTransactionEffects(state,'refundCashflow',{month})};
   if(state.meta?.book==='personal'){
     const role=state.meta.personalRole || 'dion';
     household.income=availableIncome(role);

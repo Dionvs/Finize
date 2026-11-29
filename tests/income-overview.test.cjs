@@ -1,9 +1,18 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../src/core/runtime.js'),'utf8');
 function setup({salary={dion:2600,dara:2400},refund={dion:20,dara:30},projections=[],manual=0,personalManual=0,represented=0}={}){
-  const state={keep:{schemaVersion:11,unknown:'unchanged'}};
+  const types={terugbetaling:'terugbetaling',belastingteruggave:'belastingteruggave',inkomen:'inkomen',vergoeding:'vergoeding','overige-inkomsten':'overige-inkomsten'};
+  const transactions=projections.filter(row=>types[row.transactionType]).map((row,index)=>({
+    id:'receipt-'+index,source:'manual',transactionType:row.transactionType,
+    processingStatus:'goedgekeurd',accountContext:row.accountContext,financialFor:row.financialFor,
+    date:'2026-10-03',amount:row.amount || row.effects.incomeImpact
+  }));
+  const state={keep:{schemaVersion:11,unknown:'unchanged'},transactions,
+    personen:Object.fromEntries(Object.entries(refund).map(([owner,value])=>[owner,{vasteTeruggaven:[{bedrag:value}]}])),
+    monthlyTeruggaven:{'2026-10':{dion:[{bedrag:personalManual}],dara:[{bedrag:personalManual}]}}
+  };
   const escape=t=>String(t).replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-  const context={state,getSelectedMonth:()=> '2026-10',round2:n=>Math.round((n+Number.EPSILON)*100)/100,calcScenario:()=>({totaalSalaris:5050}),getDistributionIncomeParts:owner=>({salary:salary[owner],refund:refund[owner]}),selectActiveTransactions:()=>[],legacySalaryForecastOwners:()=>new Map(),incomeProjectionForMonth:(_,month,owner)=>({salary:salary[owner]}),selectTransactionProjections:(_,options)=>projections.filter(p=>!options.account||p.accountContext===options.account),representedFixedRefund:()=>represented,unmatchedMonthlyRefundTotal:(_,owner)=>owner==='gezamenlijk'?manual:personalManual,textSafe:escape,attrSafe:escape,eur:n=>n.toFixed(2)};
+  const context={...require('../src/core/personal-month-summary.mjs'),state,getSelectedMonth:()=> '2026-10',round2:n=>Math.round((n+Number.EPSILON)*100)/100,calcScenario:()=>({totaalSalaris:5050}),getDistributionIncomeParts:owner=>({salary:salary[owner],refund:refund[owner]}),selectActiveTransactions:()=>[],legacySalaryForecastOwners:()=>new Map(),incomeProjectionForMonth:(_,month,owner)=>({salary:salary[owner]}),selectTransactionProjections:(_,options)=>projections.filter(p=>!options.account||p.accountContext===options.account),representedFixedRefund:()=>represented,unmatchedMonthlyRefundTotal:(_,owner)=>owner==='gezamenlijk'?manual:personalManual,textSafe:escape,attrSafe:escape,eur:n=>n.toFixed(2)};
   vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function dashboardIncomeBreakdown('),source.indexOf('function budgetCategoryMatches(')),context);
   return {context,read:()=>JSON.parse(JSON.stringify(context.dashboardIncomeBreakdown())),state};
 }

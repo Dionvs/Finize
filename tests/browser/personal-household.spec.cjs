@@ -102,3 +102,39 @@ test('Twee accounts op hetzelfde apparaat houden hun eigen lokale administratie'
   await page.evaluate(()=>sessionStorage.testAccount='Alex');await page.reload();await open('Alex');
   expect(await page.evaluate(()=>window.FinizeTransactions.forecast(state.meta.selectedMonth).owners.dion.salary)).toBe(1234);
 });
+
+
+test('Oude importwachtrij blokkeert de overstap zonder lokaal bewijs te wijzigen',async({page})=>{
+  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+  await page.goto('/terms.html');
+  const scope='migration-old-local';
+  const readQueue=()=>page.evaluate(async scope=>{
+    const {openHouseholdDatabase}=await import('/src/storage/household-store.mjs');
+    const db=await openHouseholdDatabase(scope);
+    return new Promise((resolve,reject)=>{
+      const get=db.transaction('syncQueue','readonly').objectStore('syncQueue').get('kept');
+      get.onsuccess=()=>resolve(get.result);get.onerror=()=>reject(get.error);
+    });
+  },scope);
+  await page.evaluate(async scope=>{
+    const {openHouseholdDatabase}=await import('/src/storage/household-store.mjs');
+    const db=await openHouseholdDatabase(scope);
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction('syncQueue','readwrite');
+      tx.objectStore('syncQueue').put({id:'kept',importId:'pending-import',version:3});
+      tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+    });
+  },scope);
+  const before=await readQueue();
+  await page.addInitScript(householdId=>{
+    const user={uid:'historical-account',email:'synthetic@example.invalid',emailVerified:true};
+    window.__FINIZE_AUTH_ENABLED__=true;
+    window.__FINIZE_AUTH_TEST_DRIVER__={
+      initialize:cb=>cb(user),loadAssignment:()=>({kind:'account',householdId,role:'dion',displayName:'Test',book:'personal',bankAccess:true}),
+      getProfile:()=>({displayName:'Test'}),getHouseholdMembers:()=>[]
+    };
+  },scope);
+  await page.goto('/');
+  await expect(page.locator('#finizeStorageError')).toContainText('lokale wijzigingen');
+  expect(await readQueue()).toEqual(before);
+});

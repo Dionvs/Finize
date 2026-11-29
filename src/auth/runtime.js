@@ -1,3 +1,4 @@
+import { accountAssignmentForView } from '../storage/account-scope.mjs';
 /*
 THESIS: Inloggen is een rustige drempel voor dezelfde vertrouwde Finize-app, geen nieuwe productwereld.
 OWN-WORLD: Bestaande lichte blauwtinten, afgeronde Finize-kaarten, heldere velden en één blauwe hoofdactie.
@@ -265,7 +266,7 @@ async function createFirebaseDriver(){
 
   function accountView(profile,uid){
     const view=JSON.parse(sessionStorage.getItem('finize-view:'+uid)||'null');
-    return {...profile,kind:'account',role:profile.role || 'dion',book:profile.householdId && view?.book==='household'?'household':'personal'};
+    return accountAssignmentForView(profile,view?.book);
   }
   async function ensureMemberProfile(user, assignment){
     const seed = memberProfileSeed(user, assignment);

@@ -18,6 +18,9 @@ function latest(history,month) {
   return (history||[]).filter(entry=>String(entry.effectiveFrom).slice(0,7)<=month)
     .slice().sort((a,b)=>String(a.effectiveFrom).localeCompare(String(b.effectiveFrom))).pop();
 }
+export function usesLegacyPersonalPlanning(state,month){
+  return state.meta?.book==='personal' && state.meta.legacyThroughMonth && month<=state.meta.legacyThroughMonth;
+}
 export function allowanceDivision(state,month) {
   assertPlanningMonth(month);
   return latest(state.planning?.verdeling?.history,month) || {method:'standard'};

@@ -223,8 +223,6 @@ export function validateManualTransactionInput(state,tx,accountContext,{today=lo
     const unchanged=existing&&existing.category===tx.category&&getTransactionDate(existing)===date&&getTransactionFinancialDestination(existing)===owner;
     if(!known&&!unchanged)throw new Error('Kies een actieve budgetcategorie voor de transactiemaand of Overig.');
   }
-  const closed=month=>['afgesloten','correctie-nodig'].includes(state.monthRecords?.[month]?.status);
-  if(closed(date.slice(0,7))||existing&&closed(getTransactionDate(existing).slice(0,7)))throw new Error('Deze maand is afgesloten. Heropen de maand of maak een correctie om financiële gegevens te wijzigen.');
   if((state.manualTransactionReplacements||[]).some(row=>row.active!==false&&(row.manualTransactionId||row.manualTransaction?.id)===tx.id))throw new Error('Deze handmatige transactie is vervangen door CSV. Bewerk de officiële importbron.');
   const p=tx.processing||tx,fixed=p.fixedExpenseId||tx.fixedExpenseId,month=p.fixedOccurrenceMonth||tx.fixedOccurrenceMonth||date.slice(0,7);
   const occurrences=fixed?plannedOccurrences(state.recurringFixedExpenses||[],month):null;

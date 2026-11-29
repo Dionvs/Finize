@@ -1,13 +1,13 @@
 import {financialForecastForMonth,categoryActuals,selectTransactionProjections} from './transaction-engine.mjs';
-import {resolveVariableBudgetsForMonth} from './planning-timeline.mjs';
-import {personalMonthRemaining} from './personal-month-summary.mjs';
+import {resolveVariableBudgetsForMonth,usesLegacyPersonalPlanning} from './planning-timeline.mjs';
+import {personalMonthRemaining,personalMonthIncome} from './personal-month-summary.mjs';
 
 // Only presentation values cross the account boundary. Never return source records.
 export function sharedPersonalMonth(state,month,{hiddenKpis,personalAllowance}){
   if(!state)return null;
   const role=state.meta.personalRole || 'dion';
   const owner=financialForecastForMonth(state,month,{personalAllowance}).owners[role];
-  const income=owner.income+owner.allowance;
+  const {total:income}=personalMonthIncome(state,month,role,{allowance:owner.allowance,showAllowance:true,salary:usesLegacyPersonalPlanning(state,month)?undefined:owner.salary});
   const actuals=categoryActuals(state,month,role);
   const used=Object.values(actuals).reduce((sum,value)=>sum+value,0);
   const result={month};
@@ -23,4 +23,3 @@ export function sharedPersonalMonth(state,month,{hiddenKpis,personalAllowance}){
   result.goals=(state.spaardoelen?.[role] || []).map(goal=>({name:goal.naam,target:goal.doelbedrag,saved:goal.algespaard}));
   return result;
 }
-export {financialForecastForMonth};

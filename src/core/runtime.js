@@ -1,3 +1,6 @@
+import { usesLegacyPersonalPlanning } from './planning-timeline.mjs';
+import { historicalAccountBalances } from './account-profiles.mjs';
+import { incomeSourceLabel, personalMonthIncome } from './personal-month-summary.mjs';
 import { attachCurrentBalance } from './current-account-balance.mjs';
 import { installBankConnection } from '../ui/bank-connection.mjs';
 import { personalMonthRemaining } from './personal-month-summary.mjs';
@@ -54,7 +57,7 @@ import {
   cloudBudgetDocumentPath,
   cloudImportChunkPath,
   cloudImportDocumentPath,
-  storageKeysForSession
+  storageKeysForSession, normalizeAccountSession
 } from "../storage/account-scope.mjs";
 import {
   applyProductSnapshot,
@@ -335,7 +338,7 @@ function getIncomeDefaultsAt(person,month=getSelectedMonth()){
   return resolvePlannedIncomeForMonth(state,month,person);
 }
 function setIncomeDefaultsFromMonth(person,month,salary,refund){
-  assertMonthMutationAllowed(month);
+
   setPlannedIncomeFromMonth(state,person,month,salary,refund);
 }
 function getDistributionIncomeParts(person,month=getSelectedMonth()){
@@ -525,42 +528,6 @@ function u3NormalizeRecurringItem(item,kind){
   }
   return item;
 }
-function u3LegacyFinancialSnapshot(month,record,closure){
-  const summary=isPlainObject(closure?.summary)?closure.summary:{};
-  const actualIncome=round2(Number(summary.actualIncome)||0);
-  const fixedExpenses=round2(Number(summary.plannedFixed)||0);
-  const variableTotal=round2(Number(summary.actualExpenses)||0);
-  const savings=round2(Number(summary.jointSaving)||0);
-  return {
-    month,version:1,status:record.status,legacy:true,
-    income:{dion:0,dara:0,joint:actualIncome,total:actualIncome},
-    fixedExpenses,
-    variableExpenses:{dion:0,dara:0,joint:variableTotal,total:variableTotal},
-    refunds:0,savings,
-    allowance:{dion:round2(Number(summary.allowanceDion)||0),dara:round2(Number(summary.allowanceDara)||0)},
-    contributions:{dion:0,dara:0,joint:0,total:0},
-    remaining:round2(Number(summary.monthResult)||0),
-    goalAllocations:[],
-    closedAt:String(closure?.closedAt||record.closedAt||'')
-  };
-}
-function u3NormalizeClosureSnapshot(month,record,closure){
-  closure.id=closure.id||closure.closingId||`closure-${month}-${closure.revision||1}`;
-  closure.closingId=closure.closingId||closure.id;
-  closure.month=closure.month||month;
-  closure.version=Math.max(1,Number(closure.version||closure.revision)||1);
-  closure.revision=closure.version;
-  closure.status=['actief','vervangen','teruggedraaid'].includes(closure.status)?closure.status:
-    (record.activeClosureId===closure.closingId?'actief':'vervangen');
-  closure.createdAt=closure.createdAt||closure.closedAt||record.closedAt||new Date(0).toISOString();
-  closure.supersedesClosingId=String(closure.supersedesClosingId||'');
-  closure.financialSnapshot=isPlainObject(closure.financialSnapshot)
-    ? closure.financialSnapshot
-    : u3LegacyFinancialSnapshot(month,record,closure);
-  closure.financialSnapshot.month=month;
-  closure.financialSnapshot.closedAt=closure.financialSnapshot.closedAt||closure.closedAt||record.closedAt||'';
-  return closure;
-}
 function u3NormalizeState(target){
   target.meta=isPlainObject(target.meta)?target.meta:{};
   target.monthlyIncomeOverrides=isPlainObject(target.monthlyIncomeOverrides)?target.monthlyIncomeOverrides:{};
@@ -607,14 +574,6 @@ function u3NormalizeState(target){
   target.transactions.forEach(tx=>{
     if(!isPlainObject(tx))throw new Error('Ongeldige transactieregel; oorspronkelijke data behouden.');
     ['fixedExpenseId','fixedOccurrenceId','incomeSourceId','incomeOccurrenceId'].forEach(key=>{if(tx[key]===undefined)tx[key]='';});
-  });
-  Object.entries(target.monthRecords).forEach(([month,record])=>{
-    if(!isPlainObject(record)){delete target.monthRecords[month];return;}
-    record.month=month; record.status=['afgesloten','correctie-nodig'].includes(record.status)?record.status:'open';
-    record.closedAt=record.closedAt||''; record.reopenedAt=record.reopenedAt||'';
-    record.closureHistory=(Array.isArray(record.closureHistory)?record.closureHistory:[])
-      .map(closure=>u3NormalizeClosureSnapshot(month,record,closure));
-    record.activeClosureId=record.activeClosureId||'';
   });
   ['reserveLedger','internalTransfers','monthCorrections','savingsGoalLedger'].forEach(key=>{
     (target[key]||[]).forEach(row=>{
@@ -672,7 +631,7 @@ function getTotalMonthlyIncome(person,month=getSelectedMonth()){
 function getMonthlyIncome(person){ return getMonthlyBaseIncome(person); }
 function setMonthlyIncome(person, amount){
   const month=getSelectedMonth();
-  assertMonthMutationAllowed(month);ensureMonthData(month);
+  ensureMonthData(month);
   state.monthlyIncomeOverrides[month]=isPlainObject(state.monthlyIncomeOverrides[month])?state.monthlyIncomeOverrides[month]:{};
   state.monthlyIncomeOverrides[month][person]=round2(Number(amount)||0);
   state.monthlyIncome[month][person]=round2(Number(amount)||0);
@@ -742,28 +701,12 @@ function dashboardIncomeBreakdown(month=getSelectedMonth()){
     .map(label=>({label,amount:sourceCents.get(label)/100}));
   return {distributionIncome,extra,total:round2(visibleBase+extra),visibleBase,salaries,items};
 }
-function incomeSourceLabel(type){
-  return {terugbetaling:'Terugbetalingen',vakantiegeld:'Vakantiegeld',nabetaling:'Nabetaling',vergoeding:'Vergoedingen',belastingteruggave:'Belastingteruggave','overige-inkomsten':'Overige inkomsten'}[type]||'Overige inkomsten';
-}
-function personalIncomeOverview(owner, allowance, month=getSelectedMonth()){
-  const parts=getDistributionIncomeParts(owner,month);
-  const monthTransactions=selectActiveTransactions(state,{month});
-  const rows=selectActiveTransactions(state,{month,account:owner});
-  const sources=new Map();
-  if(state.meta?.book==='personal')sources.set('Salarissen',monthlyFinancialForecast(month).owners[owner].salary);
-  if(state.meta?.book!=='personal' || activeAuthSession?.assignment?.householdId)sources.set('Zakgeld',round2(Number(allowance)||0));
-  const add=(label,amount)=>{amount=round2(Math.abs(Number(amount)||0));if(amount)sources.set(label,round2((sources.get(label)||0)+amount));};
-  selectTransactionProjections(state,{month,account:owner}).forEach(p=>{
-    const type=p.transactionType,amount=p.effects.incomeImpact||(['terugbetaling','refund'].includes(type)?p.amount:0);
-    if(!amount||type==='salaris')return;
-    const label=incomeSourceLabel(type);
-    add(label,amount);
+function personalIncomeOverview(owner,allowance,month=getSelectedMonth()){
+  const personal=state.meta?.book==='personal';
+  return personalMonthIncome(state,month,owner,{
+    allowance, showAllowance:!personal || Boolean(activeAuthSession?.assignment?.householdId),
+    salary:personal&&!usesLegacyPersonalPlanning(state,month)?monthlyFinancialForecast(month).owners[owner].salary:undefined
   });
-  const monthlyRefunds=unmatchedMonthlyRefundTotal(state,owner,month,monthTransactions);
-  add('Vaste teruggaven',Math.max(0,parts.refund-representedFixedRefund(state,owner,month,rows)));
-  add('Persoonlijke teruggaven',monthlyRefunds);
-  const items=[...sources.entries()].map(([label,amount])=>({label,amount}));
-  return {total:round2(items.reduce((sum,item)=>sum+item.amount,0)),items};
 }
 function renderIncomeSources(overview,owner='gezamenlijk'){
   return `<div class="personal-income-sources">${overview.items.map(item=>`<div><span><button type="button" class="income-source-link" data-income-source="${attrSafe(item.label)}" data-income-owner="${attrSafe(owner)}" data-income-month="${attrSafe(getSelectedMonth())}" aria-label="Transacties bij ${attrSafe(item.label)} bekijken">${textSafe(item.label)}</button></span><strong>${eur(item.amount)}</strong></div>`).join('')}</div>`;
@@ -1595,7 +1538,7 @@ function calcScenario(state,selectedMonth=getSelectedMonth()){
   function persoonlijk(p, zakgeld){
     const persoonlijkeVasteLasten = forecast.owners[p].fixedBurden;
     const persoonlijkVariabelBudget = sumBedrag(s[p].variabel);
-    const persoonlijkInkomen=zakgeld+(state.meta.book==='personal'?forecast.owners[p].income:0);
+    const persoonlijkInkomen=zakgeld+(state.meta.book==='personal'&&!usesLegacyPersonalPlanning(state,selectedMonth)?forecast.owners[p].income:0);
     const resterendVoorVariabel = round2(persoonlijkInkomen - persoonlijkeVasteLasten);
     const variabeleUitgaven = sumTransactions(p,null,selectedMonth);
     // v49: de spaarpot is een planningsbedrag en gebruikt daarom het
@@ -1798,12 +1741,8 @@ const GOAL_IMAGE_STORE_NAME = 'images';
 const GOAL_IMAGE_REF_PREFIX = 'idb:goal-image:';
 let activeAuthSession = globalThis.FinizeAuth?.enabled ? null : {status:'disabled'};
 
-function currentBook(){return activeAuthSession?.assignment?.kind==='account' ? activeAuthSession.assignment.book : null;}
-function financialScope(){
-  if(currentBook()==='personal')return 'account:'+activeAuthSession.user.uid;
-  if(currentBook()==='household')return 'household:'+activeAuthSession.assignment.householdId;
-  return activeAuthSession?.assignment?.householdId || 'legacy';
-}
+function currentBook(){return normalizeAccountSession(activeAuthSession)?.book || null;}
+function financialScope(){return normalizeAccountSession(activeAuthSession)?.storageId || 'legacy';}
 function openBook(book,tab){
   const user=activeAuthSession.user;
   sessionStorage.setItem('finize-view:'+user.uid,JSON.stringify({book,tab,month:getSelectedMonth()}));
@@ -2080,12 +2019,14 @@ function validateGoalRows(rows, label, errors){
   });
 }
 
+function validateScopedBudgetState(candidate){
+  const scope=normalizeAccountSession(activeAuthSession);
+  if(scope?.book && (candidate?.meta?.book!==scope.book || candidate.meta.bookOwner!==scope.bookOwner))
+    return {ok:false,errors:['Deze administratie hoort bij een ander account of huishouden.']};
+  return validateBudgetState(candidate);
+}
+
 function validateBudgetState(candidate){
-  if(currentBook() && Number(candidate?.meta?.schemaVersion)>=11){
-    const owner=currentBook()==='personal'?activeAuthSession.user.uid:activeAuthSession.assignment.householdId;
-    if(candidate.meta.book!==currentBook() || candidate.meta.bookOwner!==owner)
-      return {ok:false,errors:['Deze administratie hoort bij een ander account of huishouden.']};
-  }
   if(Number(candidate?.meta?.schemaVersion)>=11){
     const result=validateTimelineState(candidate),errors=[...result.errors];
     ['meta','personen','spaardoelen','monthRecords','accountSettings'].forEach(key=>{if(!isPlainObject(candidate[key]))errors.push(`${key}: ongeldig onderdeel.`);});
@@ -2409,7 +2350,7 @@ const CloudAdapter = {
     ) + 1;
     merged.meta.updatedAt = new Date().toISOString();
     merged.meta.updatedBy = getDeviceId();
-    const validation = validateBudgetState(merged);
+    const validation = validateScopedBudgetState(merged);
     if (!validation.ok) throw new Error(validation.errors.join(' '));
     if (backupReason && !await DataAdapter.backup(state, backupReason)) throw new Error('Noodback-up niet bevestigd; state is niet vervangen.');
     if(this.initialSyncComplete && isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
@@ -2468,7 +2409,7 @@ const CloudAdapter = {
         renderCloudStatus();
         return;
       }
-      const validation = validateBudgetState(normalizedRemote);
+      const validation = validateScopedBudgetState(normalizedRemote);
       if (!validation.ok){
         console.error('Firestore-data ongeldig', validation.errors);
         this.status = 'Synchronisatie mislukt';
@@ -2597,7 +2538,7 @@ const CloudAdapter = {
     try{
       const cloudSnapshot = clone(snapshot);
       await GoalImageStore.expandStateForTransfer(cloudSnapshot);
-      const validation = validateBudgetState(cloudSnapshot);
+      const validation = validateScopedBudgetState(cloudSnapshot);
       if (!validation.ok){
         this.lastFailureRetryable = false;
         this.status = 'Synchronisatie mislukt';
@@ -2662,7 +2603,7 @@ const CloudAdapter = {
             if (!freshSnapshot.exists()) throw new Error('Het cloud-document ontbreekt.');
             const documentData = await this.cloudStore().hydrate(freshSnapshot.data());
             const normalizedRemote = migrateBudgetState(documentData.state);
-            const remoteValidation = validateBudgetState(normalizedRemote);
+            const remoteValidation = validateScopedBudgetState(normalizedRemote);
             if (!remoteValidation.ok) throw new Error(remoteValidation.errors.join(' '));
             latest = {documentData, normalizedRemote};
           }
@@ -2709,7 +2650,7 @@ const CloudAdapter = {
     ) + 1;
     restored.meta.updatedAt = new Date().toISOString();
     restored.meta.updatedBy = getDeviceId();
-    const validation = validateBudgetState(restored);
+    const validation = validateScopedBudgetState(restored);
     if (!validation.ok) throw new Error(validation.errors.join(' '));
 
     this.status = 'Opslaan…';
@@ -2815,7 +2756,7 @@ const DataAdapter = {
       const store=this.store(),existing=await store.load({allowUnverified:true});
       if(existing){
         if(currentBook()){
-          const validation=validateBudgetState(existing);
+          const validation=validateScopedBudgetState(existing);
           if(!validation.ok)throw new Error(validation.errors.join(' '));
         }
         const migration=store.head.migration;
@@ -2826,7 +2767,7 @@ const DataAdapter = {
       }
       const parsed=raw?JSON.parse(raw):defaultState(),migrated=migrateBudgetState(parsed);
       if(raw&&!await ensureMigrationBackup(parsed))throw new Error('Migratieback-up ontbreekt; lokale state is behouden.');
-      const validation = validateBudgetState(migrated);
+      const validation = validateScopedBudgetState(migrated);
       if (!validation.ok){
         console.error('opgeslagen data ongeldig', validation.errors);
         throw new Error(validation.errors.join(' '));
@@ -2875,7 +2816,7 @@ const DataAdapter = {
 
 installRecordSessions(window,{
   getLocalStore:()=>DataAdapter.store(),
-  validateIncoming(candidate){const validation=validateBudgetState(candidate);if(!validation.ok)throw new Error('De cloudadministratie is ongeldig: '+validation.errors.join(' '));},
+  validateIncoming(candidate){const validation=validateScopedBudgetState(candidate);if(!validation.ok)throw new Error('De cloudadministratie is ongeldig: '+validation.errors.join(' '));},
   onAdopt(candidate,{previousState}){
     if(JSON.stringify(committedStateSnapshot)!==JSON.stringify(previousState))throw Object.assign(new Error('De cloudstand is lokaal bevestigd; herlaad om de inmiddels gewijzigde schermstand veilig te herstellen.'),{code:'storage-operation-committed',commitOutcome:'committed'});
     DataAdapter.adoptDurableState(candidate);renderActiveTab();
@@ -2932,28 +2873,6 @@ async function commitChange(change, options={}){
     assertFinancialMutationSafe(before,state);
     assertOriginalBankDataUnchanged(before.transactions,state.transactions);
     if(JSON.stringify(before)===JSON.stringify(state))return true;
-    Object.entries(before.monthRecords||{}).forEach(([month,record])=>{
-      if(!['afgesloten','correctie-nodig'].includes(record?.status))return;
-      const afterRecord=state.monthRecords?.[month];
-      const lateImportAllowed=['afgesloten','correctie-nodig'].includes(record.status)&&afterRecord?.status==='correctie-nodig'&&
-        (afterRecord.lateImportTransactionIds||[]).length>(record.lateImportTransactionIds||[]).length;
-      const monthData=snapshot=>({
-        transactions:(snapshot.transactions||[]).filter(tx=>transactionMonth(tx)===month),
-        income:snapshot.monthlyIncome?.[month]||null,
-        incomeOverrides:snapshot.monthlyIncomeOverrides?.[month]||null,
-        budgets:snapshot.monthlyBudgets?.[month]||null,
-        savingOverrides:snapshot.monthlySavingOverrides?.[month]||null,
-        refunds:snapshot.monthlyTeruggaven?.[month]||null,
-        savings:(snapshot.savingsGoalLedger||[]).filter(row=>row.month===month),
-        advances:(snapshot.advanceLedger||[]).filter(row=>row.month===month),
-        repayments:(snapshot.advanceRepayments||[]).filter(row=>String(row.date||'').slice(0,7)===month),
-        reserves:(snapshot.reserveLedger||[]).filter(row=>row.month===month),
-        transfers:(snapshot.internalTransfers||[]).filter(row=>row.month===month)
-      });
-      if(!lateImportAllowed&&options.mutationMode!=='correction'&&JSON.stringify(monthData(before))!==JSON.stringify(monthData(state))){
-        throw new Error('Deze maand is afgesloten. Heropen de maand of maak een correctie om financiële gegevens te wijzigen.');
-      }
-    });
     ensurePersistentIds(state);
     const finishAccountNormalization=profileStart('commit.accountNormalization');
     const previousTransactions=new Map(before.transactions.map(tx=>[tx.id,tx]));
@@ -2966,7 +2885,7 @@ async function commitChange(change, options={}){
     state.meta.revision = Math.max(0, Number(state.meta.revision)||0) + 1;
     state.meta.updatedAt = new Date().toISOString();
     state.meta.updatedBy = getDeviceId();
-    const validation = validateBudgetState(state);
+    const validation = validateScopedBudgetState(state);
     if (!validation.ok) throw new Error(validation.errors.join(' '));
     finishFinancial();
     const candidate=clone(state);
@@ -3175,7 +3094,7 @@ function handleTableClicks(root){
       const id = btn.dataset.removeTransaction;
       const tx=(state.transactions||[]).find(item=>item.id===id)||currentBankTransactions().find(item=>item.id===id);
       if(routeImportedTransactionEdit(tx))return;
-      try{if(tx)assertMonthMutationAllowed(transactionMonth(tx));}catch(error){alert(error.message);return;}
+
       await removeWithUndo('transactions', id, 'Transactie verwijderd');
     });
   });
@@ -3496,7 +3415,7 @@ function renderTransactionsTable(owner){
       <td class="row-actions"><button class="danger-ghost" data-remove-transaction="${attrSafe(tx.id)}" title="${getTransactionSource(tx)==='csv'?'Import beheren':'Verwijderen'}">×</button></td>
     </tr>`;}).join('');
   const emptyIcon = owner ? '⌘' : '▤';
-  const emptyText = owner ? `Je persoonlijke uitgaven verschijnen hier zodra je ze toevoegt.` : `Toegevoegde uitgaven verschijnen hier.`;
+  const emptyText = owner==='gezamenlijk' ? 'Gezamenlijke uitgaven verschijnen hier zodra je ze toevoegt.' : owner ? 'Je persoonlijke uitgaven verschijnen hier zodra je ze toevoegt.' : 'Toegevoegde uitgaven verschijnen hier.';
   const emptyRow = `<tr><td colspan="4" style="padding:0">${renderEmptyState(emptyIcon, 'Nog geen uitgaven deze maand', emptyText)}</td></tr>`;
   return `<div class="scroll-area large"><table>
     <thead><tr><th>Datum</th><th>Naam en omschrijving</th><th style="text-align:right">Bedrag</th><th></th></tr></thead>
@@ -4079,7 +3998,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       try{
         const imported = JSON.parse(ev.target.result);
         const migratedImport = migrateBudgetState(imported);
-        const validation = validateBudgetState(migratedImport);
+        const validation = validateScopedBudgetState(migratedImport);
         if (!validation.ok){
           alert('Deze back-up is niet geimporteerd:\n\n' + validation.errors.slice(0,6).join('\n'));
           e.target.value = '';
@@ -4105,7 +4024,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       return;
     }
     const migratedBackup = migrateBudgetState(backup.state);
-    const validation = validateBudgetState(migratedBackup);
+    const validation = validateScopedBudgetState(migratedBackup);
     if (!validation.ok){
       alert('De lokale nood-back-up is ongeldig:\n\n' + validation.errors.slice(0,6).join('\n'));
       return;
@@ -4153,7 +4072,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       if (!freshSnapshot.exists()) throw new Error('Het cloud-document ontbreekt.');
       const documentData = await CloudAdapter.cloudStore().hydrate(freshSnapshot.data());
       const normalizedRemote = migrateBudgetState(documentData.state);
-      const validation = validateBudgetState(normalizedRemote);
+      const validation = validateScopedBudgetState(normalizedRemote);
       if (!validation.ok) throw new Error(validation.errors.join(' '));
       await CloudAdapter.acceptRemote(documentData, normalizedRemote, 'voor handmatig cloudherstel');
     }catch(error){
@@ -4409,11 +4328,11 @@ function openSavingsCoverageModal(transactionId){
       const withdrawal=rows.find(p=>p.id===modal.querySelector('[data-p4-withdrawal]').value),expense=rows.find(p=>p.id===modal.querySelector('[data-p4-expense]').value);if(!withdrawal||!expense)throw new Error('Kies een opname en een uitgave.');
       const amount=bankAmount(modal.querySelector('[data-p4-amount]').value),amountCents=Math.round(amount*100);if(!Number.isFinite(amount)||Math.abs(amount*100-amountCents)>1e-6)throw new Error('Vul gehele eurocenten in.');
       const w=projectionLineReference(withdrawal),e=projectionLineReference(expense),allocation={id:editing||uid(),withdrawalTransactionId:w.transactionId,withdrawalSourceKey:w.sourceKey,withdrawalSplitId:w.splitId,expenseTransactionId:e.transactionId,expenseSourceKey:e.sourceKey,expenseSplitId:e.splitId,amountCents},audit={createdAt:new Date().toISOString(),updatedBy:getDeviceId()};
-      setSavingsCoverageAllocation(clone(state),allocation,audit);assertMonthMutationAllowed(month);
+      setSavingsCoverageAllocation(clone(state),allocation,audit);
       if(!await commitChange(()=>setSavingsCoverageAllocation(state,allocation,audit),{render:false}))throw new Error('Dekking opslaan is afgebroken.');renderActiveTab();openSavingsCoverageModal(transactionId);
     }catch(error){modal.querySelector('[data-p4-error]').textContent=error.message;}};
     modal.querySelectorAll('[data-p4-edit]').forEach(button=>button.onclick=()=>{editing=button.dataset.p4Edit;render();});
-    modal.querySelectorAll('[data-p4-remove]').forEach(button=>button.onclick=async ()=>{try{const audit={updatedAt:new Date().toISOString(),updatedBy:getDeviceId()};removeSavingsCoverageAllocation(clone(state),button.dataset.p4Remove,audit);assertMonthMutationAllowed(month);if(!await commitChange(()=>removeSavingsCoverageAllocation(state,button.dataset.p4Remove,audit),{render:false}))throw new Error('Verwijderen is afgebroken.');renderActiveTab();openSavingsCoverageModal(transactionId);}catch(error){modal.querySelector('[data-p4-error]').textContent=error.message;}});
+    modal.querySelectorAll('[data-p4-remove]').forEach(button=>button.onclick=async ()=>{try{const audit={updatedAt:new Date().toISOString(),updatedBy:getDeviceId()};removeSavingsCoverageAllocation(clone(state),button.dataset.p4Remove,audit);if(!await commitChange(()=>removeSavingsCoverageAllocation(state,button.dataset.p4Remove,audit),{render:false}))throw new Error('Verwijderen is afgebroken.');renderActiveTab();openSavingsCoverageModal(transactionId);}catch(error){modal.querySelector('[data-p4-error]').textContent=error.message;}});
   };render();
 }
 
@@ -4658,7 +4577,7 @@ function openJointVariableCostsModal(focusLast=false, owner='gezamenlijk'){
         bedrag:round2(Number(row.bedrag)||0)
       }));
       const saved = await commitChange(()=>{
-        assertMonthMutationAllowed(month);
+
         ensureMonthData(month);
         setBudgetForMonth(state,owner,month,cleaned,{scope:saveScope});
       },{render:false});
@@ -4730,7 +4649,7 @@ function openSavingEditModal(){
     const parsed = parseFloat(String(input.value).replace(',', '.'));
     if(!Number.isFinite(parsed)){alert('Vul een geldig spaarbedrag in.');return;}
     const saved=await commitChange(()=>{
-      assertMonthMutationAllowed(month);
+
       setSavingsPlanForMonth(state,savingKey,month,parsed);
     },{render:false});
     if(!saved)return;
@@ -4773,7 +4692,7 @@ function openPersonalSavingEditModal(owner){
   const close=()=>{modal.classList.remove('open');modal.innerHTML='';};
   const useRemaining=async ()=>{
     const saved=await commitChange(()=>{
-      assertMonthMutationAllowed(month);
+
       setSavingsPlanForMonth(state,owner,month,suggested);
     },{render:false});
     if(!saved)return;
@@ -4787,7 +4706,7 @@ function openPersonalSavingEditModal(owner){
     const value=bankAmount(document.getElementById('personalSavingInput').value);
     if(!Number.isFinite(value)){alert('Vul een geldig spaarbedrag in.');return;}
     const saved=await commitChange(()=>{
-      assertMonthMutationAllowed(month);
+
       setSavingsPlanForMonth(state,owner,month,value);
     },{render:false});
     if(!saved)return;
@@ -4913,11 +4832,11 @@ function openTotalIncomeEditModal(){
   document.getElementById('btnCancelTotalIncomeEdit').addEventListener('click',close);
   bindModalBackdrop(modal,close);
   document.getElementById('btnSaveTotalIncomeEdit').addEventListener('click',async ()=>{
-    assertMonthMutationAllowed(month);ensureMonthData(month);
+    ensureMonthData(month);
     const values={dion:{salary:amount(inputs[0]),refund:amount(inputs[1])},dara:{salary:amount(inputs[2]),refund:amount(inputs[3])}};
     const onlyMonth=document.getElementById('incomeOnlyThisMonth').checked;
     const saved=await commitChange(()=>{
-      assertMonthMutationAllowed(month);
+
     if(onlyMonth){
       state.monthlyIncomeOverrides[month]=isPlainObject(state.monthlyIncomeOverrides[month])?state.monthlyIncomeOverrides[month]:{};
       state.monthlyRefundOverrides[month]=isPlainObject(state.monthlyRefundOverrides[month])?state.monthlyRefundOverrides[month]:{};
@@ -5871,8 +5790,7 @@ function u2IsProcessed(owner,month=getSelectedMonth()){ return !!state.spaardoel
 function getCalculationDateForSelectedMonth(selectedMonth=getSelectedMonth(),owner='gezamenlijk'){
   const match=String(selectedMonth||'').match(/^(\d{4})-(\d{2})$/);
   if(!match)return new Date(TODAY.getFullYear(),TODAY.getMonth(),1);
-  const record=state.monthRecords?.[selectedMonth];
-  const processed=u2IsProcessed(owner,selectedMonth)||['afgesloten','correctie-nodig'].includes(record?.status);
+  const processed=u2IsProcessed(owner,selectedMonth);
   return new Date(Number(match[1]),Number(match[2])-1+(processed?1:0),1,12);
 }
 function u2FixedFallback(items,pot){
@@ -5884,7 +5802,7 @@ function u2FixedFallback(items,pot){
 }
 function u2OpenProcessModal(owner){
   const month=getSelectedMonth();
-  try{assertMonthMutationAllowed(month);}catch(error){alert(error.message);return;}
+
   if (u2IsProcessed(owner,month)){ alert(`${monthLabel(month)} is voor ${ownerLabel(owner)} al verwerkt.`); return; }
   const goals=state.spaardoelen[owner]||[];
   const pot=u2PotForOwner(owner);
@@ -6215,11 +6133,9 @@ function u3ReserveBalance(owner,throughMonth='9999-12'){
 }
 function u3OpeningBalance(account,month){
   const setting=state.accountSettings?.[account]||{openingBalance:0,effectiveMonth:month};
-  const previous=Object.values(state.monthRecords||{})
-    .filter(record=>record?.status==='afgesloten'&&record.month<month&&record.activeClosureId)
-    .sort((a,b)=>String(b.month).localeCompare(String(a.month)))[0];
-  const closure=previous?.closureHistory?.find(item=>item.id===previous.activeClosureId);
-  return round2(Number(closure?.accountControl?.[account]?.administrativeEnd ?? setting.openingBalance)||0);
+  const history=setting.historicalBalances || historicalAccountBalances(state,account);
+  const previous=history.find(record=>record.month<month);
+  return round2(Number(previous?.administrativeEnd ?? setting.openingBalance)||0);
 }
 function u3ConfirmedTransfersInCalendarMonth(account,month){
   const banks=currentBankTransactions({month}),keys=new Set(banks.map(tx=>tx.bankSourceId||tx.id));
@@ -6273,34 +6189,6 @@ function u3NetAdvances(month=getSelectedMonth()){
   });
   return result;
 }
-function u3MonthRecord(month=getSelectedMonth()){
-  if(!isPlainObject(state.monthRecords[month]))state.monthRecords[month]={month,status:'open',closedAt:'',reopenedAt:'',activeClosureId:'',closureHistory:[]};
-  return state.monthRecords[month];
-}
-function u3DeterministicTransferId(closureId,type,source,target){return `transfer-${closureId}-${type}-${source}-${target}`.replace(/[^a-zA-Z0-9_-]/g,'-');}
-function u3TransferDrafts(month,closureId,scenarioResult){
-  const drafts=[];
-  const add=(type,source,target,amount,label)=>{
-    amount=round2(Number(amount)||0); if(amount<=0)return;
-    if(currentBook()==='personal' && source!==update6AccountContext().role)return;
-    if(currentBook()==='household' && source!=='gezamenlijk' && target!=='gezamenlijk')return;
-    drafts.push({id:u3DeterministicTransferId(closureId,type,source,target),type,sourceAccount:source,targetAccount:U3_ACCOUNTS.includes(target)?target:'',destination:label||target,calculatedAmount:amount,actualAmount:amount,month,status:'nog-te-verwerken',date:'',correction:0,closureId,sourceClosingId:closureId,createdAt:new Date().toISOString()});
-  };
-  const addSigned=(type,source,target,amount,label)=>{
-    amount=round2(Number(amount)||0);
-    if(amount<0)add(`${type}-terug`,target,source,Math.abs(amount),`${label} terug naar gezamenlijk`);
-    else add(type,source,target,amount,label);
-  };
-  if(currentBook()!=='personal'){
-    for(const owner of financialPeople())addSigned('zakgeld-'+owner,'gezamenlijk',owner,scenarioResult[owner].zakgeld,'Zakgeld '+ownerLabel(owner));
-  }
-  add('gezamenlijk-sparen','gezamenlijk','',Math.max(0,scenarioResult.spaarpotDezeMaand),'Gezamenlijke spaarrekening');
-  add('dion-sparen','dion','',Math.max(0,scenarioResult.dion.beschikbaarVoorSparen),ownerLabel('dion')+' spaarrekening');
-  add('dara-sparen','dara','',Math.max(0,scenarioResult.dara.beschikbaarVoorSparen),ownerLabel('dara')+' spaarrekening');
-  // Update 4: open voorschotten blijven informatief en worden alleen door een
-  // expliciet als terugbetaling gemarkeerde banktransactie afgelost.
-  return drafts;
-}
 function u3MonthSummary(month=getSelectedMonth()){
   const scenarioResult=calcScenario(state,month);
   const actualIncome=u3ActualIncome(month);
@@ -6313,15 +6201,6 @@ function u3MonthSummary(month=getSelectedMonth()){
     reserve:{gezamenlijk:u3ReserveDelta('gezamenlijk',month),dion:u3ReserveDelta('dion',month),dara:u3ReserveDelta('dara',month)}
   };
 }
-function u3WithSelectedMonth(month,callback){
-  const previous=state.meta.selectedMonth;
-  try{
-    state.meta.selectedMonth=month;
-    return callback();
-  }finally{
-    state.meta.selectedMonth=previous;
-  }
-}
 function u3LiveFinancialSnapshot(month=getSelectedMonth()){
   const forecast=monthlyFinancialForecast(month),owners=forecast.owners;
   const income={dion:owners.dion.income,dara:owners.dara.income,joint:owners.gezamenlijk.income,total:forecast.household.income,sources:{dion:owners.dion.salarySource,dara:owners.dara.salarySource,joint:'transactions',total:'forecast'}};
@@ -6329,7 +6208,7 @@ function u3LiveFinancialSnapshot(month=getSelectedMonth()){
   const fixedExpenses=round2(U3_ACCOUNTS.reduce((sum,owner)=>sum+owners[owner].fixedBurden,0)),savings=round2(U3_ACCOUNTS.reduce((sum,owner)=>sum+owners[owner].savingsDeposit,0));
   const contributions={dion:0,dara:0,joint:0,total:0};
   (state.savingsGoalLedger||[]).filter(entry=>entry.active!==false&&entry.month===month&&entry.source!=='planned'&&!['geannuleerd','teruggedraaid'].includes(entry.status)).forEach(entry=>{const owner=U3_ACCOUNTS.find(owner=>(state.spaardoelen?.[owner]||[]).some(goal=>goal.id===entry.goalId))||'gezamenlijk';const key=owner==='gezamenlijk'?'joint':owner;contributions[key]=round2(contributions[key]+Number(entry.effectiveAmount||0));});contributions.total=round2(contributions.dion+contributions.dara+contributions.joint);
-  return {month,version:3,status:'open',legacy:false,income,actualIncome:forecast.household.actualIncome,fixedExpenses,variableExpenses,refunds:forecast.household.refundCashflow,savings,unusedSavings:forecast.household.unusedSavings,savingsFunded:forecast.household.savingsFunded,realExpense:forecast.household.realExpense,allowance:{dion:owners.dion.allowance,dara:owners.dara.allowance},contributions,remaining:forecast.household.available,goalAllocations:(state.savingsGoalLedger||[]).filter(entry=>entry.month===month&&entry.active!==false).map(entry=>({id:entry.id,goalId:entry.goalId,amount:round2(Number(entry.effectiveAmount)||0),status:entry.status})),closedAt:''};
+  return {month,version:3,income,actualIncome:forecast.household.actualIncome,fixedExpenses,variableExpenses,refunds:forecast.household.refundCashflow,savings,unusedSavings:forecast.household.unusedSavings,savingsFunded:forecast.household.savingsFunded,realExpense:forecast.household.realExpense,allowance:{dion:owners.dion.allowance,dara:owners.dara.allowance},contributions,remaining:forecast.household.available,goalAllocations:(state.savingsGoalLedger||[]).filter(entry=>entry.month===month&&entry.active!==false).map(entry=>({id:entry.id,goalId:entry.goalId,amount:round2(Number(entry.effectiveAmount)||0),status:entry.status}))};
 }
 function getMonthFinancialResult(month=getSelectedMonth()){
   if(state.__finizePartialHistory&&!state.verifiedPeriods.includes(month)){
@@ -6337,70 +6216,7 @@ function getMonthFinancialResult(month=getSelectedMonth()){
     if(!result)throw Object.assign(new Error('De geverifieerde financiële maandprojectie ontbreekt.'),{code:'period-incomplete'});
     return clone(result);
   }
-  const record=state.monthRecords?.[month];
-  if(record&&['afgesloten','correctie-nodig'].includes(record.status)&&record.activeClosureId){
-    const closure=(record.closureHistory||[]).find(item=>(item.closingId||item.id)===record.activeClosureId);
-    if(closure){
-      const snapshot=clone(closure.financialSnapshot||u3LegacyFinancialSnapshot(month,record,closure));
-      snapshot.status=record.status;
-      snapshot.pendingCorrectionTransactionIds=[...(record.lateImportTransactionIds||[])];
-      return snapshot;
-    }
-  }
   return u3LiveFinancialSnapshot(month);
-}
-function u3DeactivateClosingEffects(closingId){
-  if(!closingId)return;
-  (state.reserveLedger||[]).forEach(row=>{if((row.sourceClosingId||row.closureId)===closingId)row.status='vervallen';});
-  (state.internalTransfers||[]).forEach(row=>{if((row.sourceClosingId||row.closureId)===closingId)row.status='vervallen';});
-  (state.monthCorrections||[]).forEach(row=>{if((row.sourceClosingId||row.closureId)===closingId)row.status='vervallen';});
-  (state.savingsGoalLedger||[]).forEach(row=>{
-    if(row.sourceClosingId!==closingId)return;
-    row.active=false;row.status='teruggedraaid';row.updatedAt=new Date().toISOString();
-  });
-  u2ReconcileSavingsGoals();
-}
-function u3CloseMonth(month=getSelectedMonth(),actualBalances={},correctionAccounts=[],options={}){
-  const pending=u3PendingReviews(month);
-  if(pending.length&&!options.force)return {requiresWarning:true,pendingCount:pending.length,month};
-  const record=u3MonthRecord(month);
-  if(record.status==='afgesloten')return record.closureHistory.find(row=>row.id===record.activeClosureId)||null;
-  const previous=record.closureHistory[record.closureHistory.length-1]||null;
-  const revision=Math.max(0,...record.closureHistory.map(item=>Number(item.version||item.revision)||0))+1;
-  const closureId=`closure-${month}-${revision}`;
-  const summary=u3MonthSummary(month);
-  const accountControl=u3AccountControl(month);
-  U3_ACCOUNTS.forEach(account=>{
-    const actual=Number(actualBalances[account]);
-    accountControl[account].actualBalance=Number.isFinite(actual)?round2(actual):null;
-    accountControl[account].difference=Number.isFinite(actual)?round2(actual-accountControl[account].calculatedEnd):0;
-    accountControl[account].administrativeEnd=accountControl[account].calculatedEnd;
-    if(Number.isFinite(actual)&&correctionAccounts.includes(account)&&Math.abs(accountControl[account].difference)>.004){
-      const id=`correction-${closureId}-${account}`;
-      if(!state.monthCorrections.some(row=>row.id===id))state.monthCorrections.push({id,month,account,effectiveMonth:month,amount:accountControl[account].difference,reason:'Rekeningcorrectie bij maandafsluiting',closureId,sourceClosingId:closureId,status:'actief',createdAt:new Date().toISOString()});
-      accountControl[account].administrativeEnd=round2(actual);
-    }
-  });
-  const scenarioResult=calcScenario(state,month);
-  const drafts=u3TransferDrafts(month,closureId,scenarioResult);
-  if(previous){u3DeactivateClosingEffects(previous.closingId||previous.id);previous.status='vervangen';}
-  drafts.filter(row=>row.calculatedAmount>.004).forEach(row=>{if(!state.internalTransfers.some(item=>item.id===row.id))state.internalTransfers.push(row);});
-  U3_ACCOUNTS.forEach(owner=>{
-    const id=`reserve-${closureId}-${owner}`;
-    if(!state.reserveLedger.some(row=>row.id===id))state.reserveLedger.push({id,month,owner,amount:summary.reserve[owner],reason:'Netto budgetverschil',closureId,sourceClosingId:closureId,status:'actief',createdAt:new Date().toISOString()});
-  });
-  const financialSnapshot=u3LiveFinancialSnapshot(month);
-  financialSnapshot.status='afgesloten';financialSnapshot.closedAt=new Date().toISOString();
-  const closure={id:closureId,closingId:closureId,month,version:revision,revision,status:'actief',createdAt:financialSnapshot.closedAt,supersedesClosingId:previous?.closingId||previous?.id||'',closedAt:financialSnapshot.closedAt,summary,financialSnapshot,accountControl,transferIds:drafts.filter(row=>row.calculatedAmount>.004).map(row=>row.id),transferSnapshot:clone(drafts.filter(row=>row.calculatedAmount>.004)),correctionIds:(state.monthCorrections||[]).filter(row=>row.closureId===closureId).map(row=>row.id),updatedBy:getDeviceId()};
-  record.status='afgesloten';record.closedAt=closure.closedAt;record.activeClosureId=closureId;record.closureHistory.push(closure);
-  return closure;
-}
-function u3ReopenMonth(month=getSelectedMonth()){
-  const record=u3MonthRecord(month);
-  if(record.status!=='afgesloten')return false;
-  const closure=record.closureHistory.find(item=>(item.closingId||item.id)===record.activeClosureId);
-  if(closure){closure.status='teruggedraaid';closure.reopenedAt=new Date().toISOString();u3DeactivateClosingEffects(closure.closingId||closure.id);}
-  record.status='open';record.reopenedAt=new Date().toISOString();record.activeClosureId='';return true;
 }
 function u3ApplyTransferToAdvances(transfer,amount){
   if(!String(transfer.type||'').includes('voorschot'))return;
@@ -6418,7 +6234,7 @@ function u3ApplyTransferToAdvances(transfer,amount){
 function u3ConfirmTransfer(id,actualAmount,date,status='uitgevoerd'){
   const transfer=(state.internalTransfers||[]).find(row=>row.id===id);
   if(!transfer)return false;
-  assertMonthMutationAllowed(transfer.month);
+
   if(transfer.status==='uitgevoerd'&&status==='uitgevoerd')return true;
   transfer.actualAmount=round2(Math.max(0,Number(actualAmount)||0));transfer.date=date||u3IsoDate(new Date());transfer.status=status;
   transfer.correction=round2(transfer.actualAmount-(Number(transfer.calculatedAmount)||0));
@@ -6457,15 +6273,6 @@ function u3RememberRecognition(tx){
 function u3PendingReviews(month=getSelectedMonth()){
   return (state.transactionReviewQueue||[]).filter(row=>(row.reviewStatus||'te-controleren')==='te-controleren'&&String(row.date||'').slice(0,7)===month);
 }
-function assertMonthMutationAllowed(month=getSelectedMonth(),mode='direct'){
-  const status=state.monthRecords?.[month]?.status;
-  if(!['afgesloten','correctie-nodig'].includes(status))return true;
-  if(['reopen','correction','late-import'].includes(mode))return true;
-  throw new Error('Deze maand is afgesloten. Heropen de maand of maak een correctie om financiële gegevens te wijzigen.');
-}
-function u3AssertMonthOpen(month=getSelectedMonth()){
-  return assertMonthMutationAllowed(month);
-}
 function u3AccountLabel(value){return ownerLabel(value||'gezamenlijk');}
 function u3AdminModal(html,extraClass=''){
   const modal=document.getElementById('incomeEditModal');
@@ -6478,12 +6285,10 @@ function u3AdminModal(html,extraClass=''){
 function renderU3AdminPanel(){
   const month=getSelectedMonth();
   const summary=u3MonthSummary(month);
-  const record=state.monthRecords?.[month];
   const pending=u3PendingReviews(month).length;
   const control=u3AccountControl(month);
-  const needsCorrection=record?.status==='correctie-nodig';
-  const status=record?.status==='afgesloten'?'closed':needsCorrection||pending?'pending':'ok';
-  const statusLabel=record?.status==='afgesloten'?'Afgesloten':needsCorrection?'Correctie nodig':pending?`${pending} te controleren`:'Klaar voor controle';
+  const status=pending?'pending':'ok';
+  const statusLabel=pending?`${pending} te controleren`:'Klaar voor controle';
   const body=`<section class="card u3-admin-card">
     <div class="u3-admin-head"><p>Verwacht, werkelijk, rekeningen, reserve en onderlinge voorschotten</p><span class="u3-status ${status}">${statusLabel}</span></div>
     <div class="u3-admin-metrics">
@@ -6496,7 +6301,6 @@ function renderU3AdminPanel(){
       <button type="button" class="ghost small" data-u3-open="planning">Vaste lasten & inkomsten</button>
       <button type="button" class="${pending?'primary':'ghost'} small" data-u3-open="review">Transacties controleren${pending?` (${pending})`:''}</button>
       <button type="button" class="ghost small" data-u3-open="actual-income">Werkelijk inkomen aanpassen</button>
-      <button type="button" class="ghost small" data-u3-open="close">Maandafsluiting</button>
       <button type="button" class="ghost small" data-u3-open="transfers">Overboekingen</button>
     </div>
   </section>`;
@@ -6524,7 +6328,6 @@ function bindU3Admin(root){
       });
       if(!ok)alert('Werkelijk inkomen aanpassen is niet opgeslagen.');
     }
-    else if(view==='close')u3OpenClose();
     else if(view==='transfers')u3OpenTransfers();
   }));
   root.querySelectorAll('[data-u3-add-recurring]').forEach(button=>button.addEventListener('click',()=>{
@@ -6669,13 +6472,13 @@ function u3OpenRecurringEditor(kind,id='',defaults={}){
   modal.querySelector('#u3RecFor')?.addEventListener('change',updateDistributionField);
   updateDistributionField();
   modal.querySelector('#u3RecStop')?.addEventListener('click',async ()=>{
-    try{u3AssertMonthOpen();if(!await commitChange(()=>income?endIncomeSourceFromMonth(state,record,nextPlanningMonth(current)):endRecurringFromMonth(record,nextPlanningMonth(current)),{render:false}))return;u3OpenPlanning(planningOwner,{includeIncome:income});}catch(error){alert(error.message);}
+    try{if(!await commitChange(()=>income?endIncomeSourceFromMonth(state,record,nextPlanningMonth(current)):endRecurringFromMonth(record,nextPlanningMonth(current)),{render:false}))return;u3OpenPlanning(planningOwner,{includeIncome:income});}catch(error){alert(error.message);}
   });
   modal.querySelector('#u3RecDelete')?.addEventListener('click',async ()=>{
     const label=existing?.naam||`${income?'inkomstenbron':'vaste last'}`;
     if(!confirm(`“${label}” verwijderen vanaf ${monthLabel(current)}? Eerdere maanden en bestaande transacties blijven bewaard.`))return;
     try{
-      u3AssertMonthOpen();
+
       if(!await commitChange(()=>income?endIncomeSourceFromMonth(state,record,current):endRecurringFromMonth(record,current),{render:false}))return;
       u3OpenPlanning(planningOwner,{includeIncome:income});
       showQuickToast(`${income?'Inkomstenbron':'Vaste last'} verwijderd vanaf ${monthLabel(current)}`);
@@ -6683,7 +6486,7 @@ function u3OpenRecurringEditor(kind,id='',defaults={}){
   });
   modal.querySelector('#u3RecSave').addEventListener('click',async ()=>{
     try{
-      u3AssertMonthOpen();
+
       const name=modal.querySelector('#u3RecName').value.trim();
       const amount=round2(bankAmount(modal.querySelector('#u3RecAmount').value));
       if(!name||!Number.isFinite(amount)||amount<0)throw new Error('Vul een naam en een geldig bedrag in.');
@@ -6734,7 +6537,7 @@ function u3OpenReview(){
   }));
   modal.querySelectorAll('[data-u3-confirm-review]').forEach(button=>button.addEventListener('click',async ()=>{
     try{
-      u3AssertMonthOpen();
+
       const source=state.transactionReviewQueue.find(item=>item.id===button.dataset.u3ConfirmReview);
       const editor=button.closest('[data-u3-review-row]');
       if(!source||!editor)return;
@@ -6757,43 +6560,6 @@ function u3OpenReview(){
       u3OpenReview();
     }catch(error){alert(error.message);}
   }));
-}
-function u3OpenClose(){
-  const month=getSelectedMonth();
-  const record=u3MonthRecord(month);
-  const summary=u3MonthSummary(month);
-  const control=u3AccountControl(month);
-  const pending=u3PendingReviews(month).length;
-  const budgets=U3_ACCOUNTS.flatMap(owner=>u3BudgetSummary(owner,month).map(row=>({...row,owner})));
-  const budgetHtml=budgets.map(row=>`<div class="u3-budget-row"><strong>${textSafe(u3AccountLabel(row.owner))} · ${textSafe(row.category)}${row.categoryOnlyRefundCorrection?`<small class="hint"> · ${eur(row.categoryOnlyRefundCorrection)} aparte categoriecorrectie</small>`:''}</strong><span>${row.budget===null?'Geen budget ingesteld':eur(row.budget)}</span><span>${eur(row.actual)}</span><span class="${row.difference<0?'value neg':'value pos'}">${eur(row.difference)}</span></div>`).join('');
-  const closeAccounts=currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS;
-  const accounts=closeAccounts.map(account=>{const setting=state.accountSettings[account];const row=control[account];return `<div class="u3-account-row"><div><strong>${textSafe(u3AccountLabel(account))}</strong><br><small>Administratief ${eur(row.calculatedEnd)} · opening ${eur(row.opening)}</small></div><input data-u3-actual="${account}" type="number" step="0.01" inputmode="decimal" placeholder="Banksaldo"><label class="u2-checkbox"><input data-u3-correct="${account}" type="checkbox"> corrigeer verschil</label>${setting?.openingBalanceSet?'':`<div><input data-u3-opening="${account}" type="number" step="0.01" placeholder="Openingssaldo"><button class="ghost small" data-u3-save-opening="${account}">Eenmalig vastleggen</button></div>`}</div>`;}).join('');
-  const {modal}=u3AdminModal(`<div class="u3-admin-head"><div><div class="section-kicker">${monthLabel(month)}</div><h2>Maandafsluiting</h2><p>Afgesloten geschiedenis blijft als onveranderlijke snapshot bewaard.</p></div><span class="u3-status ${record.status==='afgesloten'?'closed':pending?'pending':'ok'}">${record.status==='afgesloten'?'Afgesloten':pending?`${pending} transacties open`:'Open'}</span><button class="ghost" data-u3-close>Sluiten</button></div>
-    <div class="u3-steps">
-      <section class="u3-step"><div class="u3-step-head"><div><h3>1. Controle</h3><p>Alleen ongecontroleerde transacties blokkeren.</p></div><span class="u3-status ${pending?'warn':'ok'}">${pending?`${pending} te doen`:'Compleet'}</span></div><div class="u3-grid"><div>Verwacht inkomen<br><strong>${eur(summary.expectedIncome)}</strong></div><div>Werkelijk inkomen<br><strong>${eur(summary.actualIncome)}</strong></div><div>Geplande vaste lasten<br><strong>${eur(summary.plannedFixed)}</strong></div><div>Werkelijke uitgaven<br><strong>${eur(summary.actualExpenses)}</strong></div></div><div class="u3-budget-list">${budgetHtml||'<small>Geen variabele budgetten.</small>'}</div></section>
-      <section class="u3-step"><div class="u3-step-head"><div><h3>2. Rekeningstanden</h3><p>Een verschil wijzigt alleen met een expliciete correctie het volgende saldo.</p></div></div>${accounts}</section>
-      <section class="u3-step"><div class="u3-step-head"><div><h3>3. Overboekingen</h3><p>${currentBook()==='personal'?'Sparen en openstaande voorschotten':'Zakgeld, sparen en openstaande voorschotten'} worden als voorstellen klaargezet.</p></div></div>${u3NetAdvances(month).map(row=>`<div>${textSafe(u3AccountLabel(row.debtor))} → ${textSafe(u3AccountLabel(row.creditor))} <strong>${eur(row.amount)}</strong></div>`).join('')||'<small>Geen openstaande voorschotten.</small>'}</section>
-      <section class="u3-step"><div class="u3-step-head"><div><h3>4. Bevestigen</h3><p>Open bankcontroles geven een waarschuwing maar blokkeren afsluiten niet.</p></div></div><div class="modal-actions">${record.status==='afgesloten'?'<button class="danger-ghost" id="u3ReopenMonth">Maand heropenen</button>':pending?'<button class="ghost" id="u3GoTransactions">Ga naar banktransacties</button><button class="primary" id="u3CloseMonthForce">Toch maand sluiten</button>':'<button class="primary" id="u3CloseMonth">Maand afsluiten</button>'}</div></section>
-    </div>`);
-  modal.querySelectorAll('[data-u3-save-opening]').forEach(button=>button.addEventListener('click',async ()=>{
-    const account=button.dataset.u3SaveOpening;const value=bankAmount(modal.querySelector(`[data-u3-opening="${account}"]`).value);
-    if(!Number.isFinite(value)){alert('Vul een geldig openingssaldo in.');return;}
-    if(!await commitChange(()=>{state.accountSettings[account]={openingBalance:round2(value),effectiveMonth:month,openingBalanceSet:true};},{render:false}))return;u3OpenClose();
-  }));
-  modal.querySelector('#u3ReopenMonth')?.addEventListener('click',async ()=>{if(!await commitChange(()=>u3ReopenMonth(month),{render:false}))return;u3OpenClose();});
-  modal.querySelector('#u3GoTransactions')?.addEventListener('click',()=>{
-    modal.closest('#incomeEditModal')?.classList.remove('open','u3-admin-open');
-    if(typeof window.openBankImportForOwner==='function')window.openBankImportForOwner('gezamenlijk');
-  });
-  const closeMonth=async (force=false)=>{
-    try{
-      const actual={};const corrections=[];
-      closeAccounts.forEach(account=>{const value=bankAmount(modal.querySelector(`[data-u3-actual="${account}"]`).value);if(Number.isFinite(value))actual[account]=value;if(modal.querySelector(`[data-u3-correct="${account}"]`).checked)corrections.push(account);});
-      if(!await commitChange(()=>u3CloseMonth(month,actual,corrections,{force}),{render:false}))return;u3OpenClose();
-    }catch(error){alert(error.message);}
-  };
-  modal.querySelector('#u3CloseMonth')?.addEventListener('click',async ()=>await closeMonth(false));
-  modal.querySelector('#u3CloseMonthForce')?.addEventListener('click',async ()=>await closeMonth(true));
 }
 function u3OpenTransfers(){
   const month=getSelectedMonth();
@@ -6895,8 +6661,6 @@ window.FinizeUpdate3=Object.freeze({
   reserveDelta:(owner,month,scenario)=>u3ReserveDelta(owner,month,scenario),
   reserveBalance:(owner,throughMonth)=>u3ReserveBalance(owner,throughMonth),
   netAdvances:month=>u3NetAdvances(month),
-  closeMonth:(month,actualBalances,correctionAccounts)=>u3CloseMonth(month,actualBalances,correctionAccounts),
-  reopenMonth:month=>u3ReopenMonth(month),
   confirmTransfer:(id,amount,date,status)=>u3ConfirmTransfer(id,amount,date,status),
   suggestRecognition:(description,account,amount)=>clone(u3SuggestedRecognition(description,account,amount)),
   normalize:candidate=>migrateBudgetState(candidate)
@@ -6943,7 +6707,7 @@ window.__finizeMaybeFinishBootstrap=function(){
       Promise.resolve(window.__finizeAuthGate).then(async session=>{
         activeAuthSession=session;
         if (session?.status === 'ready' || session?.status === 'disabled'){
-          if(session.assignment?.bankAccess && session.assignment.householdId && await createHouseholdStore(session.assignment.householdId).pendingCloud()){
+          if(session.assignment?.bankAccess && session.assignment.householdId && await createHouseholdStore(session.assignment.householdId).hasUnsyncedChanges()){
             throw new Error('Op dit apparaat staan nog lokale wijzigingen in de oude huishoudadministratie. Laat deze eerst vergelijken met de bronkopie.');
           }
           if(currentBook()==='personal' && session.assignment.householdId){
@@ -7032,7 +6796,6 @@ Object.assign(window,{
 export {
   TODAY,
   state,
-  assertMonthMutationAllowed,
   calcDoel,
   calcGroep,
   calcScenario,

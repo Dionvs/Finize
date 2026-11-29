@@ -112,3 +112,17 @@ export function applyAccountProfileCommand(state, command, {imports=[]}={}) {
   state.accountProfiles = candidate.accountProfiles;
   return profile;
 }
+
+
+// Financial balance observations from the retired month-closing records.
+export function historicalAccountBalances(state,owner){
+  return Object.entries(state.monthRecords || {})
+    .filter(([,record])=>record.status==='afgesloten' && record.activeClosureId)
+    .sort(([a],[b])=>b.localeCompare(a))
+    .map(([month,record])=>{
+      const closure=(record.closureHistory || []).find(entry=>(entry.id || entry.closingId)===record.activeClosureId);
+      const control=closure?.accountControl?.[owner];
+      return control?{month,administrativeEnd:control.administrativeEnd,actualBalance:control.actualBalance}: {month};
+    })
+    .map(row=>Object.fromEntries(Object.entries(row).filter(([,value])=>value!==undefined)));
+}

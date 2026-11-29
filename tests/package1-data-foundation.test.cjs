@@ -110,7 +110,7 @@ test('Migration errors/future versions/duplicate IDs retain original input',()=>
 
 test('Closure references are retained when closingId supplies the legacy identity',()=>{
   const input=fixture();input.monthRecords['2026-06']={status:'afgesloten',activeClosureId:'closing-existing',closureHistory:[{closingId:'closing-existing',summary:{}}]};
-  const after=migrate(input),closure=after.monthRecords['2026-06'].closureHistory[0];assert.equal(closure.id,'closing-existing');assert.equal(closure.status,'actief');assert.deepEqual(copy(migrate(after)),copy(after));
+  const after=migrate(input),closure=after.monthRecords['2026-06'].closureHistory[0];assert.equal(closure.id,'closing-existing');assert.equal(closure.status,undefined);assert.deepEqual(copy(migrate(after)),copy(after));
 });
 test('Missing IDs deterministic; existing populated ledger never filled from goal balance',()=>{
   const input=fixture();delete input.transactions[0].id;input.spaardoelen.gezamenlijk[0].algespaard=999;

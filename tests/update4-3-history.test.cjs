@@ -1,7 +1,5 @@
 const assert=require('node:assert/strict');
-const fs=require('node:fs');
 const vm=require('node:vm');
-const path=require('node:path');
 
 const html=require('./helpers/runtime-source.cjs');
 function extractFunction(name){
@@ -36,20 +34,16 @@ const context={
   clone:value=>JSON.parse(JSON.stringify(value)),
   round2:value=>Math.round((Number(value)+Number.EPSILON)*100)/100,
   isPlainObject:value=>value!==null&&typeof value==='object'&&!Array.isArray(value),
-  u3LiveFinancialSnapshot:()=>{throw new Error('Afgesloten maand mag niet live worden herberekend');}
+  u3LiveFinancialSnapshot:month=>({month,income:{total:state.personen.dion.salaris}})
 };
 vm.createContext(context);
-vm.runInContext(extractFunction('u3LegacyFinancialSnapshot'),context);
 vm.runInContext(extractFunction('getMonthFinancialResult'),context);
 
-assert.deepEqual(JSON.parse(JSON.stringify(context.getMonthFinancialResult('2026-01').income)),januarySnapshot.income);
+const archived=JSON.stringify(state.monthRecords);
+assert.equal(context.getMonthFinancialResult('2026-01').income.total,9999);
 state.personen.dion.salaris=12000;
-assert.equal(context.getMonthFinancialResult('2026-01').income.total,5460);
-state.monthRecords['2026-01'].status='correctie-nodig';
-state.monthRecords['2026-01'].lateImportTransactionIds=['late-1'];
-const corrected=context.getMonthFinancialResult('2026-01');
-assert.equal(corrected.income.total,5460);
-assert.deepEqual(JSON.parse(JSON.stringify(corrected.pendingCorrectionTransactionIds)),['late-1']);
+assert.equal(context.getMonthFinancialResult('2026-01').income.total,12000);
+assert.equal(JSON.stringify(state.monthRecords),archived);
 
 const months=Array.from({length:12},(_,index)=>({income:{total:index+1},fixedExpenses:0,variableExpenses:{total:0},savings:0}));
 assert.equal(months.reduce((sum,month)=>sum+month.income.total,0),78);

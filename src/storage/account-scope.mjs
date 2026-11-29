@@ -6,19 +6,26 @@ function cleanSegment(value){
   return String(value || '').trim().replace(/[^a-zA-Z0-9_-]/g,'_');
 }
 
+export function accountAssignmentForView(profile,preferredBook){
+  const book=profile.householdId && preferredBook==='household'?'household':'personal';
+  return {...profile,kind:'account',role:profile.role || 'dion',book};
+}
+
 export function normalizeAccountSession(session){
-  if (session?.status === 'disabled') return Object.freeze({mode:'legacy'});
+  if (session?.status === 'disabled') return Object.freeze({mode:'legacy',storageId:'legacy'});
   const uid = session?.user?.uid;
   if(typeof uid!=='string' || !uid || uid.includes('/'))return null;
   if (session?.status === 'ready' && uid && session.assignment?.kind === 'account') {
     const householdId = session.assignment.householdId;
-    const joint = householdId && session.assignment.book === 'household';
-    return Object.freeze({mode:joint ? 'household' : 'personal', uid, householdId, role:session.assignment.role});
+    const {book}=accountAssignmentForView(session.assignment,session.assignment.book);
+    const bookOwner=book==='household'?householdId:uid;
+    const storageId=(book==='household'?'household:':'account:')+bookOwner;
+    return Object.freeze({mode:book, book, bookOwner, storageId, uid, householdId, role:session.assignment.role});
   }
   const householdId = cleanSegment(session?.assignment?.householdId);
   const role = cleanSegment(session?.assignment?.role);
   if (session?.status !== 'ready' || !uid || !householdId || !['dion','dara'].includes(role)) return null;
-  return Object.freeze({mode:'account',uid,householdId,role});
+  return Object.freeze({mode:'account',storageId:householdId,uid,householdId,role});
 }
 
 export function storageKeysForSession(session){

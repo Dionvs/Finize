@@ -1,3 +1,4 @@
+import { CLOUD_STORAGE_VERSION, CLOUD_READ_CONCURRENCY, chunkRows, canonicalValue, rowsChecksum, buildCloudImportEnvelope, assembleCloudImport, cloudImportError, hashText, readImportChunks, mapWithConcurrency } from './cloud-import-codec.mjs';
 import { applyProviderObservations } from './enable-banking-adapter.mjs';
 import { assertProviderRestartState, assertProviderRestartParent } from './bank-import-generation.mjs';
 import { isSavingsIncomeSource, savingsContributionCapacity } from '../core/savings-contributions.mjs';
@@ -41,8 +42,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   const IMPORT_STORE='imports';
   const JOURNAL_STORE='journal';
   const SYNC_STORE='syncQueue';
-  const CLOUD_STORAGE_VERSION=2;
-  const CLOUD_READ_CONCURRENCY=4;
   const OWNERS=['gezamenlijk','dion','dara'];
   const IMPORT_STATUSES=['concept','verwerkt','teruggedraaid','correctie-nodig'];
 
@@ -188,48 +187,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     deleteJournal(id){return this.request(JOURNAL_STORE,'readwrite',store=>store.delete(String(id)));}
   };
 
-  function chunkRows(rows,maxBytes=700000){
-    const chunks=[];let current=[];let bytes=2;
-    (rows||[]).forEach(row=>{
-      const size=new TextEncoder().encode(JSON.stringify(row)).length+1;
-      if(current.length&&(bytes+size>maxBytes||current.length>=200)){chunks.push(current);current=[];bytes=2;}
-      current.push(row);bytes+=size;
-    });
-    if(current.length)chunks.push(current);
-    return chunks;
-  }
-
-  function canonicalValue(value){
-    if(Array.isArray(value))return value.map(canonicalValue);
-    if(plain(value))return Object.keys(value).sort().reduce((result,key)=>{result[key]=canonicalValue(value[key]);return result;},{});
-    return value;
-  }
-
-  function rowsChecksum(rows){
-    return hashText(JSON.stringify(canonicalValue(rows||[])));
-  }
-
-  function buildCloudImportEnvelope(record){
-    if(!plain(record)||!record.id)throw new Error('Importrecord mist een ID.');
-    const rows=Array.isArray(record.rows)?record.rows:[];
-    const chunks=chunkRows(rows);
-    const header=clone(record);
-    delete header.rows;
-    delete header.rawText;delete header.originalCsv;delete header.confirmedBatch;
-    header.storageVersion=CLOUD_STORAGE_VERSION;
-    header.rowCount=rows.length;
-    header.chunkCount=chunks.length;
-    header.rowsChecksum=rowsChecksum(rows);header.rowsSha256=csvFileDigest(JSON.stringify(canonicalValue(rows)));
-    header.syncedAt=new Date().toISOString();
-    header.generation=record.operationId||'';
-    const sourceText=typeof record.originalCsv==='string'?record.originalCsv:'';const sourceChunks=[];let sourcePart='';for(const char of sourceText){if(sourcePart.length>=100000){sourceChunks.push(sourcePart);sourcePart='';}sourcePart+=char;}if(sourcePart)sourceChunks.push(sourcePart);header.sourceChunkCount=sourceChunks.length;
-    return {header,chunks:chunks.map((chunk,index)=>({index,generation:header.generation,rows:clone(chunk)})),sourceChunks};
-  }
-
-  function cloudImportError(code,message){
-    const error=new Error(message);error.code=code;return error;
-  }
-
   function classifyCloudError(error,context='De import kon niet uit de cloud worden opgehaald.'){
     const code=String(error?.code||error?.name||'').toLocaleLowerCase();
     const message=String(error?.message||error||'').trim();
@@ -240,60 +197,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       return cloudImportError('cloud-offline',`${context} De cloudverbinding is tijdelijk niet beschikbaar.`);
     }
     return cloudImportError('cloud-error',`${context}${message?` ${message}`:''}`);
-  }
-
-  function assembleCloudImport(header,chunks,expectedId=''){
-    if(!plain(header)||!header.id)throw cloudImportError('cloud-invalid','De cloudkopie heeft geen geldig import-ID.');
-    if(expectedId&&String(header.id)!==String(expectedId))throw cloudImportError('cloud-invalid','De cloudkopie hoort bij een andere import.');
-    const chunkCount=Number(header.chunkCount);
-    const rowCount=Number(header.rowCount);
-    if(!Number.isInteger(chunkCount)||chunkCount<0||!Number.isInteger(rowCount)||rowCount<0){
-      throw cloudImportError('cloud-invalid','De cloudkopie bevat ongeldige aantallen.');
-    }
-    if(!Array.isArray(chunks)||chunks.length!==chunkCount){
-      throw cloudImportError('cloud-incomplete','Niet alle importdelen zijn in de cloud beschikbaar.');
-    }
-    const byIndex=new Map();
-    chunks.forEach(chunk=>{
-      if(header.generation&&chunk.generation!==header.generation)throw cloudImportError('cloud-incomplete','Importdelen horen bij verschillende versies.');
-      if(!plain(chunk)||!Number.isInteger(Number(chunk.index))||!Array.isArray(chunk.rows)){
-        throw cloudImportError('cloud-invalid','Een importdeel in de cloud is beschadigd.');
-      }
-      const index=Number(chunk.index);
-      if(index<0||index>=chunkCount||byIndex.has(index)){
-        throw cloudImportError('cloud-incomplete','De importdelen zijn dubbel of niet aaneengesloten.');
-      }
-      byIndex.set(index,chunk.rows);
-    });
-    const rows=[];
-    for(let index=0;index<chunkCount;index++){
-      if(!byIndex.has(index))throw cloudImportError('cloud-incomplete','Een importdeel ontbreekt in de cloud.');
-      rows.push(...clone(byIndex.get(index)));
-    }
-    if(rows.length!==rowCount)throw cloudImportError('cloud-incomplete','Het aantal bankregels in de cloudkopie klopt niet.');
-    if(Number(header.storageVersion)>=CLOUD_STORAGE_VERSION&&!header.rowsChecksum){
-      throw cloudImportError('cloud-invalid','De cloudkopie mist de vereiste controlecode.');
-    }
-    if(header.rowsChecksum&&rowsChecksum(rows)!==String(header.rowsChecksum)){
-      throw cloudImportError('cloud-checksum','De controlecode van de cloudkopie klopt niet.');
-    }
-    if(header.rowsSha256&&header.rowsSha256!==csvFileDigest(JSON.stringify(canonicalValue(rows))))throw cloudImportError('cloud-checksum','Importinhoud wijkt af van de SHA-256-controlecode.');
-    const record=clone(header);
-    delete record.rawText;delete record.rowCount;delete record.chunkCount;delete record.rowsChecksum;
-    record.rows=rows;
-    return record;
-  }
-
-  async function mapWithConcurrency(values,limit,mapper){
-    const result=new Array(values.length);let cursor=0;
-    async function worker(){
-      while(cursor<values.length){
-        const index=cursor++;
-        result[index]=await mapper(values[index],index);
-      }
-    }
-    await Promise.all(Array.from({length:Math.min(Math.max(1,limit),values.length||1)},worker));
-    return result;
   }
 
   async function fetchImportFromCloud(root,id){
@@ -315,19 +218,12 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     }
     const header=headerSnapshot.data();
     if(header?.lifecycle==='deleted')return clone(header);
-    const count=Number(header?.chunkCount);
-    if(!Number.isInteger(count)||count<0)throw cloudImportError('cloud-invalid','De cloudkopie bevat geen geldige importindeling.');
-    const indices=Array.from({length:count},(_,index)=>index);
-    const chunks=await mapWithConcurrency(indices,CLOUD_READ_CONCURRENCY,async index=>{
-      const chunkRef=cloudImportChunkRef(cloud,firestore,id,`${header.generation?header.generation+'-':''}${String(index).padStart(4,'0')}`);
-      let snapshot;
-      try{snapshot=await firestore.getDoc(chunkRef);}
-      catch(error){throw classifyCloudError(error,`Importdeel ${index+1} van ${count} kon niet worden opgehaald.`);}
-      if(!snapshot?.exists?.())throw cloudImportError('cloud-incomplete',`Importdeel ${index+1} van ${count} ontbreekt in de cloud.`);
-      return snapshot.data();
+    const record=await readImportChunks(header,id,async key=>{
+      try{
+        const snapshot=await firestore.getDoc(cloudImportChunkRef(cloud,firestore,id,key));
+        return snapshot?.exists?.()?snapshot.data():null;
+      }catch(error){throw classifyCloudError(error,'Een importdeel kon niet worden opgehaald.');}
     });
-    const record=assembleCloudImport(header,chunks,id);
-    if(header.sourceChunkCount){const textChunks=await mapWithConcurrency(Array.from({length:header.sourceChunkCount},(_,index)=>index),CLOUD_READ_CONCURRENCY,async index=>{const snap=await firestore.getDoc(cloudImportChunkRef(cloud,firestore,id,`${header.generation}-source-${index}`));if(!snap.exists()||snap.data().generation!==header.generation)throw cloudImportError('cloud-incomplete','Originele CSV ontbreekt in deze versie.');return snap.data().text;});record.originalCsv=textChunks.join('');if(header.fileDigest&&csvFileDigest(record.originalCsv)!==header.fileDigest)throw cloudImportError('cloud-checksum','Originele CSV-controlecode wijkt af.');}
     record.baseVersion=importVersion(header);return record;
   }
 
@@ -477,11 +373,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     return mapping;
   }
 
-  function hashText(value){
-    let hash=2166136261;
-    for(const char of String(value||'')){hash^=char.charCodeAt(0);hash=Math.imul(hash,16777619);}
-    return (hash>>>0).toString(16).padStart(8,'0');
-  }
   function fingerprint(original,profileId=''){
     const reference=normalizeText(original.reference);
     const basis=reference
@@ -1338,16 +1229,8 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       const found=findFixedItem(state,adjustment.fixedExpenseId);if(!found)return;
       applyFixedPlanningAdjustment(found.item,adjustment);
     });
-    state.monthRecords=state.monthRecords||{};
-    plan.affectedMonths.forEach(month=>{
-      const record=state.monthRecords[month];
-      if(['afgesloten','correctie-nodig'].includes(record?.status)){
-        record.status='correctie-nodig';
-        record.lateImportTransactionIds=[...new Set([...(record.lateImportTransactionIds||[]),...plan.transactions.filter(tx=>String(tx.date).slice(0,7)===month).map(tx=>tx.id)])];
-      }
-    });
     const summary=state.importSummaries.find(item=>item.id===plan.importId);
-    if(summary){summary.status=plan.affectedMonths.some(month=>state.monthRecords?.[month]?.status==='correctie-nodig')?'correctie-nodig':'verwerkt';summary.processedAt=new Date().toISOString();if(!plan.sourceCorrection)summary.counts=clone(plan.counts);}
+    if(summary){summary.status='verwerkt';summary.processedAt=new Date().toISOString();if(!plan.sourceCorrection)summary.counts=clone(plan.counts);}
     if(state.activeImportId===plan.importId)state.activeImportId='';
     return plan;
   }
@@ -1422,12 +1305,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     state.manualTransactionReplacements=state.manualTransactionReplacements.filter(item=>!replacementIds.has(item.id));
     state.transactions=(state.transactions||[]).filter(tx=>!transactionIds.has(tx.id));
 
-    (manifest.affectedMonths||[]).forEach(month=>{
-      const record=state.monthRecords?.[month];
-      if(!record)return;
-      record.lateImportTransactionIds=(record.lateImportTransactionIds||[]).filter(id=>!transactionIds.has(id));
-      if(record.status==='correctie-nodig'&&!record.lateImportTransactionIds.length)record.status='afgesloten';
-    });
     const summary=(state.importSummaries||[]).find(item=>item.id===draft.id);
     if(summary&&summary.status!=='teruggedraaid'){summary.status='teruggedraaid';summary.undoneAt=new Date().toISOString();summary.updatedAt=summary.undoneAt;}
     if(state.activeImportId===draft.id)state.activeImportId='';
@@ -1489,7 +1366,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     undoImportEffects(clone(root.state),draft);
     const journal={id:`undo-${draft.id}`,importId:draft.id,operation:'undo',status:'pending',createdAt:new Date().toISOString()};
     await ImportStore.putJournal(journal);
-    const ok=await root.commitChange(()=>undoImportEffects(root.state,draft),{render:false,mutationMode:'correction'});
+    const ok=await root.commitChange(()=>undoImportEffects(root.state,draft),{render:false});
     if(!ok){journal.status='rolled-back';journal.updatedAt=new Date().toISOString();await ImportStore.putJournal(journal);throw new Error('Ongedaan maken is afgebroken; er zijn geen halve wijzigingen bewaard.');}
     draft.status='teruggedraaid';draft.undoneAt=new Date().toISOString();
     await ImportStore.putImport(draft);await queueImportSync(draft);
@@ -1511,7 +1388,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     if(!plan.ok){showValidationErrors(root,draft,plan.errors,'Correctie kan nog niet worden verwerkt');return false;}
     const journal={id:`reconcile-${draft.id}-${Date.now()}`,importId:draft.id,operation:'reconcile',status:'pending',createdAt:new Date().toISOString()};
     await ImportStore.putJournal(journal);
-    const ok=await root.commitChange(()=>{undoImportEffects(root.state,draft);applyImportPlan(root.state,plan);rememberRecognitionRules(root.state,draft);},{render:false,mutationMode:'correction'});
+    const ok=await root.commitChange(()=>{undoImportEffects(root.state,draft);applyImportPlan(root.state,plan);rememberRecognitionRules(root.state,draft);},{render:false});
     if(!ok){journal.status='rolled-back';journal.updatedAt=new Date().toISOString();await ImportStore.putJournal(journal);throw new Error('De correctie is volledig afgebroken omdat opslaan mislukte.');}
     draft.status=root.state.importSummaries.find(item=>item.id===draft.id)?.status||'verwerkt';
     draft.correctedAt=new Date().toISOString();draft.effectManifest=effectManifest(plan);
@@ -2647,7 +2524,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       if(ImportStore.scope!==commandScope)throw new Error('Het huishouden is intussen gewijzigd. De oorspronkelijke verwerking blijft behouden.');
       if(JSON.stringify(root.state)!==baseSignature){await preserveImportConflict(root,planned.batch,stored||{id:draft.id,version:0},[{kind:'local-core-changed'}]);throw new Error('De state wijzigde tijdens de opslagcommit. De keuze blijft veilig bewaard; beoordeel de actuele stand.');}
       const importMutation=root.DataAdapter?.supportsAtomicImports?{batch:planned.batch,previousBatch:stored||null,journal,queue:{...pendingQueueReceipt(planned.batch),queuedAt:new Date().toISOString(),attempts:0}}:null;
-      const ok=await root.commitChange(()=>applyFinancialCandidate(root.state,planned.state),{render:false,mutationMode:'correction',throwOnError:true,operationId:intent.operationId,importMutation,payloadPreparation});
+      const ok=await root.commitChange(()=>applyFinancialCandidate(root.state,planned.state),{render:false,throwOnError:true,operationId:intent.operationId,importMutation,payloadPreparation});
       if(!ok)throw new Error('Financiële commit is afgebroken; oorspronkelijke effecten blijven behouden.');
       if(ImportStore.scope===commandScope)ImportStore.bankReadCache.set(String(planned.batch.id),clone(planned.batch));
     }catch(error){
@@ -2832,7 +2709,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       if(!root.DataAdapter?.supportsAtomicImports){await ImportStore.putImport(plan.batch);detailsWritten=true;await queueImportSync(plan.batch);}
       if(ImportStore.scope!==repairScope||JSON.stringify(root.state)!==signature)throw new Error('De financiële toestand wijzigde tijdens opslag van het herstel.');
       const importMutation=root.DataAdapter?.supportsAtomicImports?{batch:plan.batch,previousBatch:baseBatch||null,journal,queue:{...pendingQueueReceipt(plan.batch),queuedAt:new Date().toISOString(),attempts:0}}:null;
-      if(!await root.commitChange(()=>applyFinancialCandidate(root.state,plan.state),{render:false,mutationMode:'correction',throwOnError:true,operationId,importMutation}))throw new Error('Het herstel kon niet worden opgeslagen.');
+      if(!await root.commitChange(()=>applyFinancialCandidate(root.state,plan.state),{render:false,throwOnError:true,operationId,importMutation}))throw new Error('Het herstel kon niet worden opgeslagen.');
       if(ImportStore.scope===repairScope)ImportStore.bankReadCache.set(String(plan.batch.id),clone(plan.batch));
     }catch(error){await reconcileFailedImportCommit(root,journal,error,repairScope,detailsWritten);}
     plan.outcome='committed';plan.operationId=operationId;

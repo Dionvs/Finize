@@ -1,10 +1,14 @@
+import {createChunkedCloudStore,cloudStateManifest} from '../../src/storage/cloud-chunks.mjs';
+import {readBudgetSnapshot} from '../src/bank-profile.mjs';
+import {buildCloudImportEnvelope} from '../../src/import/cloud-import-codec.mjs';
+import {csvFileDigest} from '../../src/import/import-identity.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { householdAction } from '../src/household.mjs';
 import { createEmulatorRecordTransport } from '../../src/storage/firestore-record-transport.mjs';
-import {rehearseHouseholdBooks,restoreStagedHousehold} from '../scripts/rehearse-household-books.mjs';
+import {rehearseHouseholdBooks,restoreStagedHousehold,switchHouseholdRecovery} from '../scripts/rehearse-household-books.mjs';
 import reference from '../../tests/fixtures/v113-financial-reference.json' with {type:'json'};
 import fixtures from '../../tests/helpers/v117-p3-emulator.cjs';
 
@@ -80,9 +84,27 @@ test('Oude bron blijft herstelbaar, voorbereide boeken blijven privé, activerin
   await home.set({label:'proef'});
   const source=home.collection('budgetState').doc('current');
   await source.set({syncVersion:1,commitId:'old',state});
-  for(const row of state.importSummaries)await home.collection('imports').doc(row.id).set({...row,rows:[]});
+  const csv='Datum;Omschrijving;Bedrag\n2026-10-03;Controle;-1,00';
+  for(const row of state.importSummaries){
+    const ref=home.collection('imports').doc(row.id);
+    const {header,chunks}=buildCloudImportEnvelope({...row,rows:[{id:'csv-row'}],operationId:'source',originalCsv:csv,fileDigest:csvFileDigest(csv)});
+    for(const chunk of chunks)await ref.collection('chunks').doc('source-0000').set(chunk);
+    await ref.collection('chunks').doc('source-source-0').set({generation:'source',index:0,text:'beschadigd'});
+    await ref.set(header);
+  }
   const member=createEmulatorRecordTransport({host,token:fixtures.token(users[0].email,users[0].uid)});
   const run=stageOnly=>rehearseHouseholdBooks(db,id,{throughMonth:'2026-12',stageOnly});
+  const recordControl=home.collection('financialStorage').doc('current');
+  await recordControl.set({epoch:'untouched'});
+  await assert.rejects(rehearseHouseholdBooks(db,id,{throughMonth:'2026-12',preflightOnly:true}),/recordopslag/);
+  await assert.rejects(run(true),/recordopslag/);
+  assert.deepEqual((await member.get(source.path)).data.state,state);
+  assert.equal((await db.doc('bookMigrations/'+id).get()).exists,false);
+  await recordControl.delete();
+  await assert.rejects(run(true),/CSV-controlecode/);
+  assert.deepEqual((await member.get(source.path)).data.state,state);
+  for(const row of state.importSummaries)await home.collection('imports').doc(row.id).collection('chunks').doc('source-source-0').update({text:csv});
+  assert.equal((await rehearseHouseholdBooks(db,id,{throughMonth:'2026-12',preflightOnly:true})).phase,'verified');
   assert.equal((await run(true)).phase,'preparing');
   await assert.rejects(()=>member.get(source.path),{code:'permission-denied'});
   await assert.rejects(()=>member.get('accounts/'+users[0].uid+'/budgetState/current'),{code:'permission-denied'});
@@ -95,4 +117,33 @@ test('Oude bron blijft herstelbaar, voorbereide boeken blijven privé, activerin
   assert.equal((await member.get('accounts/'+users[0].uid+'/budgetState/current')).data.syncVersion,1);
   await assert.rejects(()=>member.get('accounts/'+users[1].uid+'/budgetState/current'),{code:'permission-denied'});
   await assert.rejects(()=>member.get(source.path),{code:'permission-denied'});
+  const personalPath='accounts/'+users[0].uid+'/budgetState/current';
+  const personalRef=db.doc(personalPath);
+  const saved=await personalRef.get();
+  const accountRef=db.collection('accounts').doc(users[0].uid);
+  await accountRef.update({displayName:'Nieuwe naam na activering'});
+  const savedProfile=(await accountRef.get()).data();
+  const approved={id:'post-activation',source:'manual',accountContext:'dion',financialFor:'dion',
+    date:'2026-11-07',amount:1.23,transactionType:'uitgave',processingStatus:'goedgekeurd'};
+  const revised=await readBudgetSnapshot(personalRef);
+  revised.transactions.push(approved);
+  revised.meta.revision++;
+  const cloud=createChunkedCloudStore({
+    doc:(db,key)=>db.doc(key),
+    getDocFromServer:async ref=>{const snap=await ref.get();return {exists:()=>snap.exists,data:()=>snap.data()};},
+    setDoc:(ref,data)=>ref.set(data),updateDoc:(ref,data)=>ref.update(data)
+  },db,personalRef);
+  const descriptor=await cloud.prepare(revised,'after-activation');
+  await personalRef.set(cloudStateManifest(descriptor,{syncVersion:2,commitId:'after-activation',updatedAt:'2026-11-07',updatedBy:users[0].uid}));
+  assert.equal(await switchHouseholdRecovery(db,id),'rolled-back');
+  assert.deepEqual((await member.get(source.path)).data.state,state);
+  await assert.rejects(()=>member.get(personalPath),{code:'permission-denied'});
+  await assert.rejects(()=>member.commit([{path:source.path,data:{syncVersion:2,commitId:'paused',state}}]),{code:'permission-denied'});
+  assert.deepEqual((await readBudgetSnapshot(personalRef)).transactions.at(-1),approved);
+  assert.equal(await switchHouseholdRecovery(db,id,{resume:true}),'active');
+  assert.equal((await member.get(personalPath)).data.syncVersion,2);
+  assert.deepEqual(await readBudgetSnapshot(personalRef),revised);
+  assert.notEqual(saved.data().activeGeneration,(await personalRef.get()).data().activeGeneration);
+  assert.deepEqual((await accountRef.get()).data(),savedProfile);
+  assert.equal((await db.collection('accountLinks').doc(users[0].email).get()).data().bookUid,users[0].uid);
 });

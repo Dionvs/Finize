@@ -85,14 +85,20 @@ service cloud.firestore {
 
     // Both financial books use the same version, integrity and commit rules.
     match /{book}/{householdId} {
+      function migrationPath() {
+        return /databases/$(database)/documents/bookMigrations/$(householdId);
+      }
       function bookAccess() {
         return (book == 'accounts' && verifiedAccount() && request.auth.uid == householdId && exists(ownAccount()))
           || (book == 'householdBooks' && verifiedAccount() && exists(ownAccount()) && linkedTo(householdId))
           || (book == 'households' && hasAccountLink() && !exists(ownAccount()) && linkedTo(householdId)
-            && !exists(/databases/$(database)/documents/bookMigrations/$(householdId)));
+            && (!exists(migrationPath()) || get(migrationPath()).data.phase == 'rolled-back'));
+      }
+      function bookWrite() {
+        return bookAccess() && (book != 'households' || !exists(migrationPath()));
       }
       function legacyWriter() {
-        return bookAccess() && !exists(/databases/$(database)/documents/$(book)/$(householdId)/financialStorage/current);
+        return bookWrite() && !exists(/databases/$(database)/documents/$(book)/$(householdId)/financialStorage/current);
       }
 
       match /budgetState/current {
@@ -212,14 +218,14 @@ service cloud.firestore {
 
       match /financialStorage/current {
         allow read: if bookAccess();
-        allow create: if bookAccess()
+        allow create: if bookWrite()
           && request.resource.data.storageVersion == 2
           && request.resource.data.minClientVersion == 117
           && request.resource.data.epoch is string
           && request.resource.data.phase == 'preparing'
           && request.resource.data.sourceVersion == (exists(/databases/$(database)/documents/$(book)/$(householdId)/budgetState/current)
             ? get(/databases/$(database)/documents/$(book)/$(householdId)/budgetState/current).data.syncVersion : 0);
-        allow update: if bookAccess()
+        allow update: if bookWrite()
           && request.resource.data.storageVersion == resource.data.storageVersion
           && request.resource.data.minClientVersion == resource.data.minClientVersion
           && request.resource.data.epoch == resource.data.epoch
@@ -242,7 +248,7 @@ service cloud.firestore {
           return get(/databases/$(database)/documents/$(book)/$(householdId)/financialStorage/current).data;
         }
         function ownEpoch() {
-          return bookAccess() && control().storageVersion == 2 && control().epoch == epoch;
+          return bookWrite() && control().storageVersion == 2 && control().epoch == epoch;
         }
         function head() {
           return get(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(epoch)/meta/head).data;
@@ -259,7 +265,7 @@ service cloud.firestore {
         }
         match /meta/head {
           allow read: if ownEpoch();
-          allow create: if bookAccess()
+          allow create: if bookWrite()
             && getAfter(/databases/$(database)/documents/$(book)/$(householdId)/financialStorage/current).data.epoch == epoch
             && request.resource.data.storageVersion == 2 && request.resource.data.epoch == epoch
             && request.resource.data.revision == 0 && request.resource.data.phase == 'ready';
