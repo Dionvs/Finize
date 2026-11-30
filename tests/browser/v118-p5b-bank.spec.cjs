@@ -298,3 +298,39 @@ test('P5b existing approved CSV remains intact when API overlap is explicitly li
   expect(await page.evaluate(() => FinizeTransactions.total('realExpense', { month: '2026-10' }))).toBe(10);
   expect(await page.evaluate(() => state.transactions.filter(row => row.recordRole !== 'bank-source'))).toEqual(original);
 });
+test('rekeningdetails scheiden de laatste automatische poging van de laatste volledige update',async({page})=>{
+  await boot(page);
+  await page.route('http://127.0.0.1:4999/bank/status',route=>route.fulfill({json:{
+    connected:true,backendReady:true,accountProfileId:'joint',
+    lastSuccessfulSync:{fetchedAt:'2026-10-20T08:00:00Z'},
+    lastAutomaticAttempt:{at:'2026-10-23T09:00:00Z',issue:'rate-limited'}
+  }}));
+  await page.evaluate(()=>openBankAccountDetails('joint'));
+  const status=page.locator('[data-bank-status]:visible');
+  await expect(status).toContainText('Laatste volledige synchronisatie');
+  await expect(status).toContainText('Laatste automatische poging');
+  await expect(status).toContainText('De bank beperkt tijdelijk het ophalen.');
+  await expect(status).toContainText('Bankgegevens zijn ouder dan 36 uur.');
+  await expect(page.locator('[data-bank-sync]:visible')).toBeEnabled();
+});
+
+test('automatische bankwachtrij wacht bij verbinden op de eerste bevestigde cloudstand',async({page})=>{
+  await boot(page);
+  const scopes=[];
+  await page.route('http://127.0.0.1:4999/bank/auto/next',route=>{
+    scopes.push(route.request().postDataJSON().accountProfileId);
+    return route.fulfill({json:{snapshot:null}});
+  });
+  const result=await page.evaluate(async()=>{
+    FinizeAuth.assignment={bankAccess:true};
+    CloudAdapter.isConnected=()=>true;
+    CloudAdapter.initialSyncComplete=false;
+    const early=await FinizeBank.catchUpBook();
+    window.dispatchEvent(new CustomEvent('finize:cloud-connected'));
+    const record=structuredClone(state);
+    const accepted=await CloudAdapter.acceptRemote({version:1,state:record},record,'');
+    return {early,accepted};
+  });
+  expect(result).toEqual({early:undefined,accepted:true});
+  await expect.poll(()=>scopes).toEqual(['joint']);
+});

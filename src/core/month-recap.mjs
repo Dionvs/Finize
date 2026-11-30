@@ -61,7 +61,7 @@ export function selectMonthRecap(state, options) {
   });
   const balance = current
     ? selectCurrentAccountBalance(state, {...options, toDate})
-    : selectAccountBalance(state, {...options, toDate});
+    : selectAccountBalance(state, {...options, toDate, historicalClosing:true});
   const reliable = Number.isSafeInteger(balance.balanceCents) && (current
     ? (balance.source === 'external' ? balance.asOfDate === toDate : ['confirmed', 'provisional'].includes(balance.status))
     : balance.quality.coverage === 'complete' && balance.quality.storage === 'verified' &&
@@ -69,8 +69,13 @@ export function selectMonthRecap(state, options) {
       (balance.checkpoint?.boundary === 'end-of-bank-day'));
   const view = selectRecapSavings(state, {...options, toDate, balance: reliable ? balance : null, historical: !current});
   const sync = state.bankSyncStatus?.[accountProfileId];
+  const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) ||
+    (state.bankBalanceObservations || []).some(row => row.accountProfileId === accountProfileId &&
+      row.facts?.asOfDate === toDate));
+  const balanceStatus = reliable ? 'confirmed' : provisionalClose ? 'provisional' : 'unknown';
   const messages = [...new Set([
-    ...(!reliable ? ['Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar.'] : []),
+    ...(provisionalClose ? ['Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs.'] :
+      !reliable ? ['Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar.'] : []),
     ...(balance.source === 'external' && balance.balanceType === 'expected' ? ['De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt.'] : []),
     ...(current && sync?.complete === false ? ['De laatste banksynchronisatie is onvolledig.'] : []),
     ...(balance.reasons || []).map(liquidityReasonMessage),
@@ -117,7 +122,7 @@ export function selectMonthRecap(state, options) {
   }
   return {
     month, owner, current, actual, averageIncome: average('income'), averageExpense: average('expense'),
-    comparisonCount: earlier.length, budgets, goals, savings: view, messages,
+    comparisonCount: earlier.length, budgets, goals, savings: view, balanceStatus, messages,
     syncedAt: current ? sync?.fetchedAt || balance.fetchedAt || null : null
   };
 }

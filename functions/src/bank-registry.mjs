@@ -71,6 +71,10 @@ export function createAccountMetadataStore(store, entry, legacyProfileId) {
       getSessionOwner: sessionId => tx.get(ownerKey(sessionId)),
       setSessionOwner: session => tx.set(ownerKey(session.sessionId), { ...scopeOf(entry), validUntil: session.validUntil, version: 1 })
     })),
+    listAutomatic: store.listAutomatic && (async (limit, prefix = 'auto-snapshot-') =>
+      (await store.listAutomatic(limit,key(prefix))).map(row => ({
+        ...row, key:row.key.slice(key(prefix).length - prefix.length)
+      }))),
     listRetired: async limit => (await store.listRetired(limit, key('retired-'))).map(row => ({ ...row, key: row.key.slice(key('retired-').length - 'retired-'.length) })),
     async claimSession(session) {
       if (!session.sessionId) return;

@@ -4,6 +4,8 @@ import { providerImportIdentity } from './bank-import-generation.mjs';
 
 const copy = value => structuredClone(value);
 const fail = code => { throw Object.assign(new Error(code), { code }); };
+const bankCalendar = new Intl.DateTimeFormat('sv-SE', { timeZone:'Europe/Amsterdam', dateStyle:'short' });
+export const providerBankDay = value => Number.isFinite(Date.parse(value)) ? bankCalendar.format(Date.parse(value)) : null;
 const authority = 'enablebanking:ING:NL';
 const iban = value => String(value || '').replace(/\s/g, '').toUpperCase();
 const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
@@ -39,15 +41,18 @@ export function normalizeProviderTransaction(raw, snapshot, scope) {
 
 export function normalizeProviderBalances(snapshot, scope) {
   return (snapshot.balances || []).map((raw, index) => {
+    let amountCents;
+    try { amountCents = providerAmountCents(raw?.balance_amount?.amount); }
+    catch { return {id:'unusable-balance-' + index, unusable:true, raw:copy(raw), errors:[{code:'invalid-provider-amount'}]}; }
     // CLBD is closing booked; ITBD interim booked. Available balances never seed P1.
     const type = ['CLBD', 'ITBD', 'OPBD'].includes(raw.balance_type) ? 'booked' :
       ['CLAV', 'ITAV', 'OPAV', 'PRAV', 'FWAV'].includes(raw.balance_type) ? 'available' : raw.balance_type === 'XPCD' ? 'expected' : null;
     const timestamp = raw.last_change_date_time;
     const boundary = raw.balance_type === 'CLBD' && validCalendarDate(raw.reference_date) ? 'end-of-bank-day' : 'timestamp';
-    const asOfDate = boundary === 'end-of-bank-day' ? raw.reference_date : typeof timestamp === 'string' ? timestamp.slice(0, 10) : raw.reference_date;
+    const asOfDate = boundary === 'end-of-bank-day' ? raw.reference_date : providerBankDay(timestamp) || raw.reference_date;
     const input = { version: 1, recordType: 'balance-observation', householdId: snapshot.householdId, accountProfileId: snapshot.accountProfileId,
       channel: 'bank-api', authority, identity: { kind: 'observation-id', id: 'provider-balance-' + csvFileDigest(canonical([snapshot.account.identificationHash, raw, snapshot.fetchedAt])) },
-      facts: { amountCents: providerAmountCents(raw.balance_amount?.amount), currency: raw.balance_amount?.currency,
+      facts: { amountCents, currency: raw.balance_amount?.currency,
         balanceType: type, boundary, asOfDate, observedAt: timestamp || null },
       provenance: { payload: copy(raw), fetchedAt: snapshot.fetchedAt, providerType: raw.balance_type, accountHash: snapshot.account.identificationHash } };
     const normalized = normalizeBankInput(input, scope);
@@ -117,7 +122,8 @@ export function stageProviderSnapshot(snapshot, state, previous, imports, classi
   batch.rows = [...rows.values()];
   const dates = batch.rows.map(row => row.bankOriginal.bankDate).sort();
   batch.periodFrom = dates[0] || snapshot.fromDate; batch.periodTo = dates.at(-1) || snapshot.toDate;
-  batch.status = 'concept'; batch.updatedAt = snapshot.fetchedAt;
+  if (!snapshot.balanceOnly || !previous) batch.status = 'concept';
+  batch.updatedAt = snapshot.fetchedAt;
   batch.balanceObservations = normalizeProviderBalances(snapshot, scope);
   const coverage = normalizeBankInput({
     version: 1, recordType: 'coverage', channel: 'bank-api', authority, householdId: scope.householdId, accountProfileId: profile.id,
@@ -128,18 +134,33 @@ export function stageProviderSnapshot(snapshot, state, previous, imports, classi
   if (!coverage.ok) fail('invalid-provider-coverage');
   // Exhausting pagination alone is not proof of the bank's full historical coverage.
   batch.providerCoverage = { id: coverage.record.identity.id, ...coverage.record };
-  batch.providerSync = { fetchedAt: snapshot.fetchedAt, complete: snapshot.complete === true, issue: snapshot.issue || null };
+  if (!snapshot.balanceOnly || !previous?.providerSync)
+    batch.providerSync = { fetchedAt: snapshot.fetchedAt, complete: snapshot.complete === true, issue: snapshot.issue || null, ...(snapshot.balanceOnly ? {balanceOnly:true} : {}) };
   return batch;
 }
 
 export function applyProviderObservations(state, batch) {
   if (batch.channel !== 'bank-api') return;
   const observations = new Map((state.bankBalanceObservations || []).map(row => [row.id, row]));
-  for (const row of batch.balanceObservations || []) if (!row.unusable) observations.set(row.id, copy(row));
+  // A pre-midnight CLBD and a confirmation fetched on a later bank day are distinct evidence.
+  const key = row => canonical([row.accountProfileId, row.facts, row.provenance?.accountHash,
+    row.provenance?.providerType, row.facts?.boundary === 'end-of-bank-day'
+      ? providerBankDay(row.provenance?.fetchedAt) > row.facts.asOfDate : false,
+    row.provenance?.payload?.last_committed_transaction]);
+  const facts = new Set([...observations.values()].map(key));
+  for (const row of batch.balanceObservations || []) {
+    if (row.unusable) continue;
+    const signature = key(row);
+    if (facts.has(signature)) continue;
+    observations.set(row.id, copy(row));
+    facts.add(signature);
+  }
   state.bankBalanceObservations = [...observations.values()];
   if (batch.providerCoverage) {
     const previous = state.bankCoverage || [];
     state.bankCoverage = [...previous.filter(row => row.id !== batch.providerCoverage.id), copy(batch.providerCoverage)];
   }
-  state.bankSyncStatus = { ...(state.bankSyncStatus || {}), [batch.accountProfileId]: copy(batch.providerSync) };
+  const previous = state.bankSyncStatus?.[batch.accountProfileId];
+  if (batch.providerSync && !batch.providerSync.balanceOnly && (!previous?.fetchedAt || Date.parse(batch.providerSync.fetchedAt) >= Date.parse(previous.fetchedAt)))
+    state.bankSyncStatus = { ...(state.bankSyncStatus || {}), [batch.accountProfileId]: copy(batch.providerSync) };
 }

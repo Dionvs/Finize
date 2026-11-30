@@ -42,6 +42,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
   if (!local && (target.origin !== production.origin || target.pathname !== production.pathname || target.protocol !== 'https:')) throw new Error('Ongeldige bankbackend.');
   const busyAccounts = new Set();
   const panels = new Map();
+  const automaticReads = new Map();
   let lastFailure = null;
   const phaseNames = { authorization: 'Aanmelding controleren', request: 'Bankgegevens ophalen', response: 'Bankantwoord lezen',
     'import-read': 'Bestaande import lezen', staging: 'Bankgegevens vergelijken', storage: 'Import opslaan' };
@@ -134,6 +135,71 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
     await inPhase('storage', () => runtime.persistImportDraft(root, batch));
     return batch;
   }
+  function catchUp(profile) {
+    const cloud = root.CloudAdapter;
+    const householdId = cloud.importScope();
+    const key = JSON.stringify([householdId,profile.id]);
+    if (automaticReads.has(key)) return automaticReads.get(key);
+    if (!enabled || profile.status === 'archived' || !cloud.isConnected?.() || cloud.conflict ||
+        cloud.initialSyncComplete === false || busyAccounts.has(key)) return Promise.resolve(false);
+    let changed = false;
+    const operation = (async () => {
+      const sameScope = () => cloud.importScope() === householdId && !cloud.conflict;
+      for (let count = 0; count < 8 && sameScope(); count++) {
+        const {snapshot, slot, balanceOnly} = await request('/auto/next',{accountProfileId:profile.id});
+        if (!snapshot || !sameScope()) break;
+        if (!root.state.bankCoverage?.some(row => row.id === 'provider-coverage-' + snapshot.runId &&
+            row.accountProfileId === profile.id)) {
+          await ingest({...snapshot,balanceOnly}, householdId, profile.id);
+          changed = true;
+        }
+        // Keep the protected queue until the existing import commit has reached cloud.
+        if (!sameScope() || !await root.FinizeUpdate4Runtime.flushImportSync(root) || !sameScope()) break;
+        const queued = await root.FinizeUpdate4Runtime.ImportStore.listSync();
+        if (!sameScope() || queued.some(item => item.importId === providerBatchId(profile.id, snapshot.account.identificationHash) ||
+            root.state.importSummaries?.some(summary => summary.id === item.importId && summary.accountProfileId === profile.id && summary.channel === 'bank-api'))) break;
+        await request('/auto/ack',{accountProfileId:profile.id,slot,runId:snapshot.runId});
+      }
+      return changed;
+    })().catch(() => changed).finally(() => {
+      automaticReads.delete(key);
+      busyAccounts.delete(key);
+      refreshControls();
+    });
+    automaticReads.set(key,operation);
+    busyAccounts.add(key);
+    refreshControls();
+    return operation;
+  }
+  async function catchUpBook() {
+    let changed = false;
+    const scope = root.CloudAdapter.importScope();
+    if (root.FinizeAuth?.assignment?.bankAccess !== true) return;
+    for (const profile of root.state?.accountProfiles || []) {
+      if (root.CloudAdapter.importScope() !== scope) return;
+      if (await catchUp(profile)) changed = true;
+    }
+    if (changed && root.CloudAdapter.importScope() === scope) root.renderActiveTab?.();
+  }
+  function automaticStatus(result) {
+    const attempt = result.lastAutomaticAttempt;
+    if (!attempt?.at) return '';
+    const when = new Date(attempt.at);
+    if (!Number.isFinite(when.getTime())) return '';
+    const shown = new Intl.DateTimeFormat('nl-NL',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Amsterdam'}).format(when);
+    const detail = ({
+      'reauthorization-required':'Opnieuw toestemming nodig.',
+      'rate-limited':'De bank beperkt tijdelijk het ophalen.',
+      'transactions-incomplete':'Bankgegevens deels opgehaald.',
+      'balance-incomplete':'De bank gaf geen bruikbaar saldo.',
+      'automatic-sync-failed':'Automatisch bijwerken is niet gelukt.',
+      'in-progress':'Een volledige automatische update is nog niet bevestigd.'
+    })[attempt.issue] || 'Automatisch opgehaald.';
+    const last = Date.parse(result.lastSuccessfulSync?.fetchedAt);
+    const freshness = !Number.isFinite(last) ? '' : Date.now() - last > 36 * 3600000
+      ? ' Bankgegevens zijn ouder dan 36 uur.' : ' Bankgegevens zijn in de afgelopen 36 uur opgehaald.';
+    return ' Laatste automatische poging ' + shown + '. ' + detail + freshness;
+  }
   function bind(panel, profile) {
     const element = panel.querySelector('[data-bank-connection]');
     if (!element || element.dataset.bound) return;
@@ -178,7 +244,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
           activationBlocked ? messages['provider-access-blocked'] : connected ? (compact ? '' : 'Verbonden. Je kunt de bank handmatig bijwerken.') : 'Geen geldige bankverbinding. Geef toestemming bij ING om deze rekening te koppelen.') +
           (!compact && result.validUntil && Number.isFinite(consent.getTime()) ? ' Toestemming geldig tot ' + new Intl.DateTimeFormat('nl-NL', {dateStyle:'short'}).format(consent) + '.' : '') +
           (!compact && Number.isFinite(lastSuccessful.getTime()) ? ' Laatste volledige synchronisatie: ' + new Intl.DateTimeFormat('nl-NL', {dateStyle:'short',timeStyle:'short'}).format(lastSuccessful) + '.' : '') +
-          (result.revocationPending ? ' Eerdere banktoegang is nog niet volledig ingetrokken. Kies Banktoegang intrekken om het opnieuw te proberen.' : '') + (sameSuccessfulFetch ? '' : lastSync(profile));
+          (result.revocationPending ? ' Eerdere banktoegang is nog niet volledig ingetrokken. Kies Banktoegang intrekken om het opnieuw te proberen.' : '') + (sameSuccessfulFetch ? '' : lastSync(profile)) + automaticStatus(result);
       } catch (error) {
         connected = false;
         activationBlocked = ['forbidden-user','forbidden-account','provider-access-blocked','bank-registry-migration-required','account-identity-changed','session-owner-missing'].includes(error.code);
@@ -233,5 +299,5 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
       }
     });
   }
-  return { render, bind, ingest, get lastFailure() { return lastFailure && { ...lastFailure }; } };
+  return { render, bind, ingest, catchUpBook, get lastFailure() { return lastFailure && { ...lastFailure }; } };
 }

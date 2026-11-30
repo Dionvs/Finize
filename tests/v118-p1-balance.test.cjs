@@ -48,6 +48,19 @@ test('P1 07/08 review sources count provisionally; approval changes quality, nev
   header.processingStatus='goedgekeurd';header.approvalSource='manual';
   const b=project(s,{coverage:completeCoverage(s)});assert.equal(b.balanceCents,a.balanceCents);assert.equal(b.quality.bankSources,'confirmed');assert.equal(b.status,'confirmed');
 });
+test('Historical closing is recalculated when a delayed booked transaction is imported',()=>{
+  const s=setup();
+  const options={historicalClosing:true,coverage:completeCoverage(s)};
+  const before=project(s,options);
+  assert.equal(before.status,'confirmed');
+  assert.equal(before.balanceCents,100000);
+  const {header}=source(s,{id:'delayed-debit',date:'2026-10-13',amount:-25});
+  header.importReferences.push({batchId:'repeat',rowId:'repeat-row'});
+  const after=project(s,options);
+  assert.equal(after.status,'confirmed');
+  assert.equal(after.balanceCents,97500);
+  assert.equal(after.mutations.length,1);
+});
 test('P1 09 unresolved possible duplicate is excluded and explained',()=>{
   const s=setup(),{batch,header}=source(s);batch.rows[0].possibleDuplicate={batchId:'other',rowId:'other'};batch.rows[0].bankSourceId=header.bankSourceId;
   const p=project(s,{imports:[batch]});assert.equal(p.balanceCents,100000);assert.equal(p.status,'incomplete');assert(p.reasons.some(row=>row.code==='possible-duplicate'));

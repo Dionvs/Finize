@@ -2814,6 +2814,8 @@
   var fail3 = (code) => {
     throw Object.assign(new Error(code), { code });
   };
+  var bankCalendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Amsterdam", dateStyle: "short" });
+  var providerBankDay = (value) => Number.isFinite(Date.parse(value)) ? bankCalendar.format(Date.parse(value)) : null;
   var authority = "enablebanking:ING:NL";
   var iban2 = (value) => String(value || "").replace(/\s/g, "").toUpperCase();
   var canonical = (value) => JSON.stringify(value, (_, item) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
@@ -2857,10 +2859,16 @@
   function normalizeProviderBalances(snapshot2, scope) {
     return (snapshot2.balances || []).map((raw, index) => {
       var _a2, _b;
+      let amountCents;
+      try {
+        amountCents = providerAmountCents((_a2 = raw == null ? void 0 : raw.balance_amount) == null ? void 0 : _a2.amount);
+      } catch (e) {
+        return { id: "unusable-balance-" + index, unusable: true, raw: copy4(raw), errors: [{ code: "invalid-provider-amount" }] };
+      }
       const type = ["CLBD", "ITBD", "OPBD"].includes(raw.balance_type) ? "booked" : ["CLAV", "ITAV", "OPAV", "PRAV", "FWAV"].includes(raw.balance_type) ? "available" : raw.balance_type === "XPCD" ? "expected" : null;
       const timestamp = raw.last_change_date_time;
       const boundary = raw.balance_type === "CLBD" && validCalendarDate(raw.reference_date) ? "end-of-bank-day" : "timestamp";
-      const asOfDate = boundary === "end-of-bank-day" ? raw.reference_date : typeof timestamp === "string" ? timestamp.slice(0, 10) : raw.reference_date;
+      const asOfDate = boundary === "end-of-bank-day" ? raw.reference_date : providerBankDay(timestamp) || raw.reference_date;
       const input = {
         version: 1,
         recordType: "balance-observation",
@@ -2870,7 +2878,7 @@
         authority,
         identity: { kind: "observation-id", id: "provider-balance-" + csvFileDigest(canonical([snapshot2.account.identificationHash, raw, snapshot2.fetchedAt])) },
         facts: {
-          amountCents: providerAmountCents((_a2 = raw.balance_amount) == null ? void 0 : _a2.amount),
+          amountCents,
           currency: (_b = raw.balance_amount) == null ? void 0 : _b.currency,
           balanceType: type,
           boundary,
@@ -2979,7 +2987,7 @@
     const dates = batch.rows.map((row) => row.bankOriginal.bankDate).sort();
     batch.periodFrom = dates[0] || snapshot2.fromDate;
     batch.periodTo = dates.at(-1) || snapshot2.toDate;
-    batch.status = "concept";
+    if (!snapshot2.balanceOnly || !previous) batch.status = "concept";
     batch.updatedAt = snapshot2.fetchedAt;
     batch.balanceObservations = normalizeProviderBalances(snapshot2, scope);
     const coverage = normalizeBankInput({
@@ -2995,31 +3003,53 @@
     }, scope);
     if (!coverage.ok) fail3("invalid-provider-coverage");
     batch.providerCoverage = { id: coverage.record.identity.id, ...coverage.record };
-    batch.providerSync = { fetchedAt: snapshot2.fetchedAt, complete: snapshot2.complete === true, issue: snapshot2.issue || null };
+    if (!snapshot2.balanceOnly || !(previous == null ? void 0 : previous.providerSync))
+      batch.providerSync = { fetchedAt: snapshot2.fetchedAt, complete: snapshot2.complete === true, issue: snapshot2.issue || null, ...snapshot2.balanceOnly ? { balanceOnly: true } : {} };
     return batch;
   }
   function applyProviderObservations(state2, batch) {
+    var _a2;
     if (batch.channel !== "bank-api") return;
     const observations = new Map((state2.bankBalanceObservations || []).map((row) => [row.id, row]));
-    for (const row of batch.balanceObservations || []) if (!row.unusable) observations.set(row.id, copy4(row));
+    const key = (row) => {
+      var _a3, _b, _c, _d, _e, _f;
+      return canonical([
+        row.accountProfileId,
+        row.facts,
+        (_a3 = row.provenance) == null ? void 0 : _a3.accountHash,
+        (_b = row.provenance) == null ? void 0 : _b.providerType,
+        ((_c = row.facts) == null ? void 0 : _c.boundary) === "end-of-bank-day" ? providerBankDay((_d = row.provenance) == null ? void 0 : _d.fetchedAt) > row.facts.asOfDate : false,
+        (_f = (_e = row.provenance) == null ? void 0 : _e.payload) == null ? void 0 : _f.last_committed_transaction
+      ]);
+    };
+    const facts = new Set([...observations.values()].map(key));
+    for (const row of batch.balanceObservations || []) {
+      if (row.unusable) continue;
+      const signature2 = key(row);
+      if (facts.has(signature2)) continue;
+      observations.set(row.id, copy4(row));
+      facts.add(signature2);
+    }
     state2.bankBalanceObservations = [...observations.values()];
     if (batch.providerCoverage) {
-      const previous = state2.bankCoverage || [];
-      state2.bankCoverage = [...previous.filter((row) => row.id !== batch.providerCoverage.id), copy4(batch.providerCoverage)];
+      const previous2 = state2.bankCoverage || [];
+      state2.bankCoverage = [...previous2.filter((row) => row.id !== batch.providerCoverage.id), copy4(batch.providerCoverage)];
     }
-    state2.bankSyncStatus = { ...state2.bankSyncStatus || {}, [batch.accountProfileId]: copy4(batch.providerSync) };
+    const previous = (_a2 = state2.bankSyncStatus) == null ? void 0 : _a2[batch.accountProfileId];
+    if (batch.providerSync && !batch.providerSync.balanceOnly && (!(previous == null ? void 0 : previous.fetchedAt) || Date.parse(batch.providerSync.fetchedAt) >= Date.parse(previous.fetchedAt)))
+      state2.bankSyncStatus = { ...state2.bankSyncStatus || {}, [batch.accountProfileId]: copy4(batch.providerSync) };
   }
 
   // src/core/provider-balances.mjs
-  function providerBalanceAnchor(state2, accountProfileId, toDate, scope, checkpointId = null) {
-    var _a2;
+  function providerBalanceAnchor(state2, accountProfileId, toDate, scope, checkpointId = null, historicalClosing = false) {
     const candidates = [];
     for (const value of state2.bankBalanceObservations || []) {
       const result2 = normalizeBankInput(value, scope);
       if (!result2.ok) continue;
       const { facts, provenance, identity } = result2.record;
-      if (result2.record.accountProfileId !== accountProfileId || facts.balanceType !== "booked" || facts.asOfDate > toDate || !Number.isFinite(Date.parse(provenance.fetchedAt)) || facts.asOfDate > provenance.fetchedAt.slice(0, 10) || checkpointId && identity.id !== checkpointId) continue;
-      if (facts.boundary === "timestamp" && (provenance.providerType !== "ITBD" || !facts.observedAt || Date.parse(facts.observedAt) > Date.parse(provenance.fetchedAt) || facts.asOfDate !== ((_a2 = provenance.fetchedAt) == null ? void 0 : _a2.slice(0, 10)))) continue;
+      if (result2.record.accountProfileId !== accountProfileId || facts.balanceType !== "booked" || facts.asOfDate > toDate || !Number.isFinite(Date.parse(provenance.fetchedAt)) || facts.asOfDate > providerBankDay(provenance.fetchedAt) || checkpointId && identity.id !== checkpointId) continue;
+      if (historicalClosing && (result2.record.channel !== "bank-api" || result2.record.authority !== "enablebanking:ING:NL" || facts.boundary !== "end-of-bank-day" || providerBankDay(provenance.fetchedAt) <= facts.asOfDate)) continue;
+      if (facts.boundary === "timestamp" && (provenance.providerType !== "ITBD" || !facts.observedAt || Date.parse(facts.observedAt) > Date.parse(provenance.fetchedAt) || facts.asOfDate !== providerBankDay(provenance.fetchedAt))) continue;
       if (facts.boundary === "end-of-bank-day" && provenance.providerType !== "CLBD") continue;
       candidates.push({
         id: identity.id,
@@ -3033,9 +3063,9 @@
         fetchedAt: provenance.fetchedAt
       });
     }
-    candidates.sort((a, b) => b.asOfDate.localeCompare(a.asOfDate) || (b.boundary === "end-of-bank-day") - (a.boundary === "end-of-bank-day") || String(b.observedAt || b.fetchedAt).localeCompare(String(a.observedAt || a.fetchedAt)));
+    candidates.sort((a, b) => b.asOfDate.localeCompare(a.asOfDate) || (b.boundary === "end-of-bank-day") - (a.boundary === "end-of-bank-day") || Date.parse(historicalClosing ? b.fetchedAt : b.observedAt || b.fetchedAt) - Date.parse(historicalClosing ? a.fetchedAt : a.observedAt || a.fetchedAt));
     const selected = candidates[0];
-    if (selected && candidates.some((row) => row.asOfDate === selected.asOfDate && row.boundary === selected.boundary && row.observedAt === selected.observedAt && row.amountCents !== selected.amountCents)) return null;
+    if (selected && candidates.some((row) => row.asOfDate === selected.asOfDate && row.boundary === selected.boundary && (historicalClosing ? row.fetchedAt === selected.fetchedAt : row.observedAt === selected.observedAt) && row.amountCents !== selected.amountCents)) return null;
     return selected || null;
   }
   function providerBalanceHistory(state2, accountProfileId, toDate, scope) {
@@ -3120,15 +3150,15 @@
     }
     return { status: cursor > toDate ? "complete" : valid.some((row) => row.toDate >= from && row.fromDate <= toDate) ? "partial" : "unknown", basis: "bank-evidence" };
   }
-  function selectAccountBalance(state2, { accountProfileId, toDate, scope, imports = [], importsAvailable = true, coverage = [], checkpointId = null } = {}) {
-    var _a2, _b, _c, _d, _e;
+  function selectAccountBalance(state2, { accountProfileId, toDate, scope, imports = [], importsAvailable = true, coverage = [], checkpointId = null, historicalClosing = false } = {}) {
+    var _a2, _b, _c, _d;
     const reasons2 = [], add = (code, sourceId = "") => {
       if (!reasons2.some((row) => row.code === code && row.sourceId === sourceId)) reasons2.push({ code, sourceId });
     };
     const history2 = checkpointHistory(state2, accountProfileId, scope);
     history2.issues.forEach((code) => add(code));
     const manualCheckpoint = history2.active.find((row) => row.asOfDate <= toDate && (!checkpointId || row.id === checkpointId)) || null;
-    const providerCheckpoint = providerBalanceAnchor(state2, accountProfileId, toDate, scope, checkpointId);
+    const providerCheckpoint = providerBalanceAnchor(state2, accountProfileId, toDate, scope, checkpointId, historicalClosing);
     const checkpoint = providerCheckpoint && (!manualCheckpoint || providerCheckpoint.asOfDate >= manualCheckpoint.asOfDate) ? providerCheckpoint : manualCheckpoint;
     const result2 = {
       accountProfileId,
@@ -3184,7 +3214,8 @@
     result2.quality.coverage = cov.status;
     if (cov.status !== "complete") add(cov.status === "partial" ? "partial-bank-coverage" : "unknown-bank-coverage");
     const profile = profiles[0];
-    if (((_c = (_b = state2.bankSyncStatus) == null ? void 0 : _b[accountProfileId]) == null ? void 0 : _c.complete) === false) add("provider-sync-incomplete");
+    const lastSync = (_b = state2.bankSyncStatus) == null ? void 0 : _b[accountProfileId];
+    if ((lastSync == null ? void 0 : lastSync.complete) === false && (!historicalClosing || checkpoint.asOfDate !== toDate && providerBankDay(lastSync.fetchedAt) <= toDate)) add("provider-sync-incomplete");
     const relevant = (row) => row.accountProfileId ? row.accountProfileId === accountProfileId : !getTransactionAccountContext(row, { accountProfiles: state2.accountProfiles }) || getTransactionAccountContext(row, { accountProfiles: state2.accountProfiles }) === profile.accountOwner;
     const within = (row) => {
       var _a3;
@@ -3202,7 +3233,7 @@
         if (row.bankSourceId) unusable.add(row.bankSourceId);
         add("possible-duplicate", batch.id + ":" + row.id);
       }
-      if (!candidate.accountProfileId || row.importError || !((_d = row.bankOriginal) == null ? void 0 : _d.valid))
+      if (!candidate.accountProfileId || row.importError || !((_c = row.bankOriginal) == null ? void 0 : _c.valid))
         add(!candidate.accountProfileId ? "unresolved-account-profile" : "invalid-bank-source", batch.id + ":" + row.id);
     }
     const selected = /* @__PURE__ */ new Map();
@@ -3258,7 +3289,7 @@
         add("possible-duplicate", key);
         continue;
       }
-      const original2 = row.bankOriginal, status2 = (_e = original2.bankStatus) != null ? _e : "booked";
+      const original2 = row.bankOriginal, status2 = (_d = original2.bankStatus) != null ? _d : "booked";
       if (!validCalendarDate(original2.bankDate) || !original2.valid || original2.currency !== "EUR" || !ref) {
         add("invalid-bank-source", key);
         continue;
@@ -3407,8 +3438,8 @@
       const r = result2.record, { facts: f, provenance: p } = r;
       if (r.accountProfileId !== accountProfileId || r.channel !== "bank-api" || r.authority !== "enablebanking:ING:NL" || !p.accountHash || f.currency !== "EUR" || !["XPCD", "ITAV", "ITBD", "CLBD"].includes(p.providerType)) continue;
       if ({ XPCD: "expected", ITAV: "available", ITBD: "booked", CLBD: "booked" }[p.providerType] !== f.balanceType) continue;
-      const observed = f.observedAt || f.asOfDate + "T23:59:59Z";
-      if (!Number.isFinite(Date.parse(p.fetchedAt)) || !Number.isFinite(Date.parse(observed)) || Date.parse(observed) > Date.parse(p.fetchedAt) || f.asOfDate > toDate || p.fetchedAt.slice(0, 10) > toDate) continue;
+      const observed = f.observedAt || f.asOfDate + "T12:00:00Z";
+      if (!Number.isFinite(Date.parse(p.fetchedAt)) || !Number.isFinite(Date.parse(observed)) || f.observedAt && Date.parse(observed) > Date.parse(p.fetchedAt) || f.asOfDate > toDate || providerBankDay(p.fetchedAt) > toDate) continue;
       candidates.push({ source: "external", accountProfileId, accountHash: p.accountHash, balanceCents: f.amountCents, balanceType: f.balanceType, boundary: f.boundary, providerType: p.providerType, observedAt: f.observedAt, asOfDate: f.asOfDate, fetchedAt: p.fetchedAt, authority: r.authority, observationId: r.identity.id, sortAt: observed });
     }
     candidates.sort((a, b) => Date.parse(b.sortAt) - Date.parse(a.sortAt) || Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt) || ["XPCD", "ITAV", "ITBD", "CLBD"].indexOf(a.providerType) - ["XPCD", "ITAV", "ITBD", "CLBD"].indexOf(b.providerType));
@@ -3482,6 +3513,7 @@
     if (!local && (target.origin !== production.origin || target.pathname !== production.pathname || target.protocol !== "https:")) throw new Error("Ongeldige bankbackend.");
     const busyAccounts = /* @__PURE__ */ new Set();
     const panels = /* @__PURE__ */ new Map();
+    const automaticReads = /* @__PURE__ */ new Map();
     let lastFailure = null;
     const phaseNames = {
       authorization: "Aanmelding controleren",
@@ -3582,6 +3614,73 @@
       await inPhase("storage", () => runtime.persistImportDraft(root2, batch));
       return batch;
     }
+    function catchUp(profile) {
+      var _a3;
+      const cloud = root2.CloudAdapter;
+      const householdId = cloud.importScope();
+      const key = JSON.stringify([householdId, profile.id]);
+      if (automaticReads.has(key)) return automaticReads.get(key);
+      if (!enabled2 || profile.status === "archived" || !((_a3 = cloud.isConnected) == null ? void 0 : _a3.call(cloud)) || cloud.conflict || cloud.initialSyncComplete === false || busyAccounts.has(key)) return Promise.resolve(false);
+      let changed = false;
+      const operation = (async () => {
+        var _a4;
+        const sameScope = () => cloud.importScope() === householdId && !cloud.conflict;
+        for (let count = 0; count < 8 && sameScope(); count++) {
+          const { snapshot: snapshot2, slot, balanceOnly } = await request2("/auto/next", { accountProfileId: profile.id });
+          if (!snapshot2 || !sameScope()) break;
+          if (!((_a4 = root2.state.bankCoverage) == null ? void 0 : _a4.some((row) => row.id === "provider-coverage-" + snapshot2.runId && row.accountProfileId === profile.id))) {
+            await ingest({ ...snapshot2, balanceOnly }, householdId, profile.id);
+            changed = true;
+          }
+          if (!sameScope() || !await root2.FinizeUpdate4Runtime.flushImportSync(root2) || !sameScope()) break;
+          const queued = await root2.FinizeUpdate4Runtime.ImportStore.listSync();
+          if (!sameScope() || queued.some((item) => {
+            var _a5;
+            return item.importId === providerBatchId(profile.id, snapshot2.account.identificationHash) || ((_a5 = root2.state.importSummaries) == null ? void 0 : _a5.some((summary) => summary.id === item.importId && summary.accountProfileId === profile.id && summary.channel === "bank-api"));
+          })) break;
+          await request2("/auto/ack", { accountProfileId: profile.id, slot, runId: snapshot2.runId });
+        }
+        return changed;
+      })().catch(() => changed).finally(() => {
+        automaticReads.delete(key);
+        busyAccounts.delete(key);
+        refreshControls();
+      });
+      automaticReads.set(key, operation);
+      busyAccounts.add(key);
+      refreshControls();
+      return operation;
+    }
+    async function catchUpBook() {
+      var _a3, _b, _c, _d;
+      let changed = false;
+      const scope = root2.CloudAdapter.importScope();
+      if (((_b = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b.bankAccess) !== true) return;
+      for (const profile of ((_c = root2.state) == null ? void 0 : _c.accountProfiles) || []) {
+        if (root2.CloudAdapter.importScope() !== scope) return;
+        if (await catchUp(profile)) changed = true;
+      }
+      if (changed && root2.CloudAdapter.importScope() === scope) (_d = root2.renderActiveTab) == null ? void 0 : _d.call(root2);
+    }
+    function automaticStatus(result2) {
+      var _a3;
+      const attempt = result2.lastAutomaticAttempt;
+      if (!(attempt == null ? void 0 : attempt.at)) return "";
+      const when = new Date(attempt.at);
+      if (!Number.isFinite(when.getTime())) return "";
+      const shown = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" }).format(when);
+      const detail = {
+        "reauthorization-required": "Opnieuw toestemming nodig.",
+        "rate-limited": "De bank beperkt tijdelijk het ophalen.",
+        "transactions-incomplete": "Bankgegevens deels opgehaald.",
+        "balance-incomplete": "De bank gaf geen bruikbaar saldo.",
+        "automatic-sync-failed": "Automatisch bijwerken is niet gelukt.",
+        "in-progress": "Een volledige automatische update is nog niet bevestigd."
+      }[attempt.issue] || "Automatisch opgehaald.";
+      const last = Date.parse((_a3 = result2.lastSuccessfulSync) == null ? void 0 : _a3.fetchedAt);
+      const freshness = !Number.isFinite(last) ? "" : Date.now() - last > 36 * 36e5 ? " Bankgegevens zijn ouder dan 36 uur." : " Bankgegevens zijn in de afgelopen 36 uur opgehaald.";
+      return " Laatste automatische poging " + shown + ". " + detail + freshness;
+    }
     function bind(panel, profile) {
       const element = panel.querySelector("[data-bank-connection]");
       if (!element || element.dataset.bound) return;
@@ -3622,7 +3721,7 @@
           if (authorizeButton) authorizeButton.textContent = bootstrapCandidate ? "Banktoegang controleren" : "Banktoegang autoriseren";
           const consent = new Date(result2.validUntil), lastSuccessful = new Date((_a3 = result2.lastSuccessfulSync) == null ? void 0 : _a3.fetchedAt);
           const sameSuccessfulFetch = !compact && Number.isFinite(lastSuccessful.getTime()) && result2.lastSuccessfulSync.fetchedAt === ((_d = (_c = (_b = root2.state) == null ? void 0 : _b.bankSyncStatus) == null ? void 0 : _c[profile.id]) == null ? void 0 : _d.fetchedAt);
-          status2.textContent = (result2.bootstrapReviewRequired ? messages["bootstrap-review-required"] : bootstrapCandidate ? "Toestemming ontvangen. Deze rekening wacht nog op activering. Je kunt de banktoegang alvast controleren." : bootstrapAvailable ? "Je kunt voor deze gezamenlijke rekening afzonderlijk toestemming geven bij ING." : activationBlocked ? messages["provider-access-blocked"] : connected ? compact ? "" : "Verbonden. Je kunt de bank handmatig bijwerken." : "Geen geldige bankverbinding. Geef toestemming bij ING om deze rekening te koppelen.") + (!compact && result2.validUntil && Number.isFinite(consent.getTime()) ? " Toestemming geldig tot " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short" }).format(consent) + "." : "") + (!compact && Number.isFinite(lastSuccessful.getTime()) ? " Laatste volledige synchronisatie: " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short" }).format(lastSuccessful) + "." : "") + (result2.revocationPending ? " Eerdere banktoegang is nog niet volledig ingetrokken. Kies Banktoegang intrekken om het opnieuw te proberen." : "") + (sameSuccessfulFetch ? "" : lastSync(profile));
+          status2.textContent = (result2.bootstrapReviewRequired ? messages["bootstrap-review-required"] : bootstrapCandidate ? "Toestemming ontvangen. Deze rekening wacht nog op activering. Je kunt de banktoegang alvast controleren." : bootstrapAvailable ? "Je kunt voor deze gezamenlijke rekening afzonderlijk toestemming geven bij ING." : activationBlocked ? messages["provider-access-blocked"] : connected ? compact ? "" : "Verbonden. Je kunt de bank handmatig bijwerken." : "Geen geldige bankverbinding. Geef toestemming bij ING om deze rekening te koppelen.") + (!compact && result2.validUntil && Number.isFinite(consent.getTime()) ? " Toestemming geldig tot " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short" }).format(consent) + "." : "") + (!compact && Number.isFinite(lastSuccessful.getTime()) ? " Laatste volledige synchronisatie: " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short" }).format(lastSuccessful) + "." : "") + (result2.revocationPending ? " Eerdere banktoegang is nog niet volledig ingetrokken. Kies Banktoegang intrekken om het opnieuw te proberen." : "") + (sameSuccessfulFetch ? "" : lastSync(profile)) + automaticStatus(result2);
         } catch (error2) {
           connected = false;
           activationBlocked = ["forbidden-user", "forbidden-account", "provider-access-blocked", "bank-registry-migration-required", "account-identity-changed", "session-owner-missing"].includes(error2.code);
@@ -3687,7 +3786,7 @@
         }
       });
     }
-    return { render: render2, bind, ingest, get lastFailure() {
+    return { render: render2, bind, ingest, catchUpBook, get lastFailure() {
       return lastFailure && { ...lastFailure };
     } };
   }
@@ -4916,12 +5015,17 @@
       const name = row.post || row.categorie;
       return { name, limit: cents4(row.bedrag), used: (actual == null ? void 0 : actual.expense) != null ? cents4(budgetActual(state2, month, owner, name, row.id, { acceptProjection: onAccount })) : null };
     });
-    const balance = current ? selectCurrentAccountBalance(state2, { ...options, toDate }) : selectAccountBalance(state2, { ...options, toDate });
+    const balance = current ? selectCurrentAccountBalance(state2, { ...options, toDate }) : selectAccountBalance(state2, { ...options, toDate, historicalClosing: true });
     const reliable = Number.isSafeInteger(balance.balanceCents) && (current ? balance.source === "external" ? balance.asOfDate === toDate : ["confirmed", "provisional"].includes(balance.status) : balance.quality.coverage === "complete" && balance.quality.storage === "verified" && ["confirmed", "provisional"].includes(balance.status) && ((_a2 = balance.checkpoint) == null ? void 0 : _a2.boundary) === "end-of-bank-day");
     const view = selectRecapSavings(state2, { ...options, toDate, balance: reliable ? balance : null, historical: !current });
     const sync = (_b = state2.bankSyncStatus) == null ? void 0 : _b[accountProfileId];
+    const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) || (state2.bankBalanceObservations || []).some((row) => {
+      var _a3;
+      return row.accountProfileId === accountProfileId && ((_a3 = row.facts) == null ? void 0 : _a3.asOfDate) === toDate;
+    }));
+    const balanceStatus = reliable ? "confirmed" : provisionalClose ? "provisional" : "unknown";
     const messages2 = [.../* @__PURE__ */ new Set([
-      ...!reliable ? ["Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar."] : [],
+      ...provisionalClose ? ["Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs."] : !reliable ? ["Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar."] : [],
       ...balance.source === "external" && balance.balanceType === "expected" ? ["De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt."] : [],
       ...current && (sync == null ? void 0 : sync.complete) === false ? ["De laatste banksynchronisatie is onvolledig."] : [],
       ...(balance.reasons || []).map(liquidityReasonMessage),
@@ -4976,6 +5080,7 @@
       budgets,
       goals,
       savings: view,
+      balanceStatus,
       messages: messages2,
       syncedAt: current ? (sync == null ? void 0 : sync.fetchedAt) || balance.fetchedAt || null : null
     };
@@ -12522,7 +12627,7 @@
       }
     },
     async acceptRemote(documentData, normalizedRemote, backupReason = "voor Firestore-sync", { initialBook = false } = {}) {
-      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
+      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
       const acceptanceScope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state, acceptanceRef = this.docRef;
       const acceptanceSnapshot = committedStateSnapshot;
       const retainNewLocalCommit = () => {
@@ -12578,6 +12683,7 @@
         clearTimeout(this.saveTimer);
         this.pendingState = null;
         this.remoteStateWaiting = null;
+        const firstCloudAcceptance = !this.initialSyncComplete;
         this.initialSyncComplete = true;
         this.cloudVersion = cloudDocumentVersion(documentData);
         this.lastCloudSignature = cloudStateSignature(normalizedRemote);
@@ -12613,6 +12719,7 @@
         }
         (_l = (_k = window.FinizeImportSync) == null ? void 0 : _k.refresh) == null ? void 0 : _l.call(_k);
         (_n = (_m = window.FinizeImportSync) == null ? void 0 : _m.onCloudAccepted) == null ? void 0 : _n.call(_m);
+        if (firstCloudAcceptance && !initialBook && !backupReason) void ((_o = window.FinizeBank) == null ? void 0 : _o.catchUpBook());
         return true;
       } finally {
         releaseAcceptance();
@@ -17529,6 +17636,9 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     return ((_b = (_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.user) == null ? void 0 : _b.uid) || null;
   } });
   window.FinizeBank = installBankConnection(window);
+  window.addEventListener("finize:cloud-connected", () => {
+    void window.FinizeBank.catchUpBook();
+  });
   window.FinizeAccounts = createBankAccountsUI({
     getState: () => state,
     getScope: () => CloudAdapter.importScope(),

@@ -1,3 +1,4 @@
+import { providerBankDay } from '../import/enable-banking-adapter.mjs';
 import { providerBalanceAnchor } from './provider-balances.mjs';
 import { normalizeBankInput, decimalAmountToCents } from '../import/bank-input-contract.mjs';
 import { validCalendarDate } from '../import/import-identity.mjs';
@@ -68,12 +69,12 @@ function coverageFor(coverage, checkpoint, toDate, scope) {
 }
 
 /** End-of-day bank balance, independent of budget effects and future planning. Never writes. */
-export function selectAccountBalance(state, { accountProfileId, toDate, scope, imports = [], importsAvailable = true, coverage = [], checkpointId = null } = {}) {
+export function selectAccountBalance(state, { accountProfileId, toDate, scope, imports = [], importsAvailable = true, coverage = [], checkpointId = null, historicalClosing = false } = {}) {
   const reasons = [], add = (code, sourceId = '') => { if (!reasons.some(row => row.code === code && row.sourceId === sourceId)) reasons.push({ code, sourceId }); };
   const history = checkpointHistory(state, accountProfileId, scope);
   history.issues.forEach(code => add(code));
   const manualCheckpoint = history.active.find(row => row.asOfDate <= toDate && (!checkpointId || row.id === checkpointId)) || null;
-  const providerCheckpoint = providerBalanceAnchor(state, accountProfileId, toDate, scope, checkpointId);
+  const providerCheckpoint = providerBalanceAnchor(state, accountProfileId, toDate, scope, checkpointId, historicalClosing);
   const checkpoint = providerCheckpoint && (!manualCheckpoint || providerCheckpoint.asOfDate >= manualCheckpoint.asOfDate) ? providerCheckpoint : manualCheckpoint;
   const result = { accountProfileId, toDate, boundary: 'end-of-bank-day', checkpoint, openingCents: checkpoint?.amountCents ?? null,
     mutations: [], confirmedCents: 0, provisionalCents: 0, balanceCents: null, status: 'unknown',
@@ -95,7 +96,9 @@ export function selectAccountBalance(state, { accountProfileId, toDate, scope, i
   result.quality.coverage = cov.status;
   if (cov.status !== 'complete') add(cov.status === 'partial' ? 'partial-bank-coverage' : 'unknown-bank-coverage');
   const profile = profiles[0];
-  if(state.bankSyncStatus?.[accountProfileId]?.complete===false)add('provider-sync-incomplete');
+  const lastSync = state.bankSyncStatus?.[accountProfileId];
+  if(lastSync?.complete===false&&(!historicalClosing||
+      checkpoint.asOfDate!==toDate&&providerBankDay(lastSync.fetchedAt)<=toDate))add('provider-sync-incomplete');
   const relevant = row => row.accountProfileId ? row.accountProfileId === accountProfileId :
     !getTransactionAccountContext(row, { accountProfiles: state.accountProfiles }) || getTransactionAccountContext(row, { accountProfiles: state.accountProfiles }) === profile.accountOwner;
   const within = row => {

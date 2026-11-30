@@ -20,6 +20,8 @@ De actieve V118-runtime wordt reproduceerbaar gebouwd naar `app.js` en `app.css`
 
 De maandrecap leest dezelfde transactieprojecties, historische planning en saldobewijzen als het dashboard. Het bijbehorende Inter-lettertype staat lokaal in `fonts/`, met de OFL-licentie.
 
+De [technische documentatie voor automatische banksynchronisatie](docs/v118-automatische-banksynchronisatie.md) beschrijft de scheduler, historische saldobewijzen en voorwaarden voor activering.
+
 ## PWA installeren
 
 - Android Chrome: open de app, gebruik het browsermenu en kies **Toevoegen aan startscherm**.

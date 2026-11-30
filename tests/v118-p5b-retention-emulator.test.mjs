@@ -58,3 +58,20 @@ test('pending-revocation query ignores cleared documents and respects the batch 
 });
 
 test.after(async () => { await db.terminate(); await deleteApp(app); });
+test('native private inbox honors per-account prefixes and leaves balance evidence outside TTL', async () => {
+  const first='auto-snapshot-2026-10-23T0001';
+  const second='auto-snapshot-2026-10-24T0001';
+  const proof='bank-balance-2026-10-23-' + 'b'.repeat(64);
+  const other='account-' + 'a'.repeat(64) + '-' + first;
+  const expiresAt=clock + 45 * 86400000;
+  await store.set(first,{pending:true,payload:'synthetic',expiresAt});
+  await store.set(second,{pending:true,payload:'later',expiresAt});
+  await store.set(other,{pending:true,payload:'other account',expiresAt});
+  await store.set(proof,{pending:true,payload:'balance'});
+  assert.equal((await ref(first).get()).data().finizeBankExpiresAt.toMillis(),expiresAt);
+  assert.equal((await ref(proof).get()).data().finizeBankExpiresAt,undefined);
+  assert.deepEqual((await store.listAutomatic(1)).map(row=>row.key),[first]);
+  assert.deepEqual((await store.listAutomatic(2,'bank-balance-')).map(row=>row.key),[proof]);
+  await store.update(first,value=>({pending:false,expiresAt:value.expiresAt}));
+  assert.deepEqual((await store.listAutomatic(10)).map(row=>row.key),[second]);
+});

@@ -16,6 +16,9 @@ export function memoryBankStore() {
       const result=await action({get:async key=>{assert(!writing,'Firestore reads must precede writes');return clone(records.get(key));},set:(key,value)=>{writing=true;writes.set(key,clone(value));}});
       for(const [key,value] of writes)records.set(key,value);return result;});queue=task.catch(()=>{});return task;},
     update(key,fn){return store.transaction(async tx=>{const value=fn(await tx.get(key));tx.set(key,value);return value;});},
+    listAutomatic:async(limit=1,prefix='auto-snapshot-')=>[...records]
+      .filter(([key,value])=>key.startsWith(prefix)&&value?.pending).sort(([a],[b])=>a.localeCompare(b))
+      .slice(0,limit).map(([key,value])=>({key,value:clone(value)})),
     listRetired:async(limit=6,prefix='retired-')=>[...records].filter(([key,value])=>key.startsWith(prefix)&&value?.revokePending).sort(([a],[b])=>a.localeCompare(b)).slice(0,limit).map(([key,value])=>({key,value:clone(value)}))};
   return {store,records};
 }

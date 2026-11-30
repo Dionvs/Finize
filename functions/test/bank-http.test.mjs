@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { registerHooks } from 'node:module';
+import { BANK_SCHEDULER_JOB } from '../src/bank-auto-sync.mjs';
 import { multiFixture, clock } from '../../tests/helpers/bank-multi-fixture.mjs';
 
 test('actual Functions HTTP entry enforces each configured identity and profile; all provider and SDK operations are synthetic',async()=>{
   const f=multiFixture();await f.adopt(true);
   const key=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});
-  const warnings=[];let init,options,migration,secretReads=0;
+  const warnings=[];let init,migration,secretReads=0,autoEnabled=false;
+  const options=new Map();
   const sdkUrl=name=>new URL('./sdk-stub.mjs?module='+encodeURIComponent(name),import.meta.url).href;
   registerHooks({resolve(specifier,context,next){
     if(specifier.startsWith('firebase-admin/')||specifier.startsWith('firebase-functions/'))return {url:sdkUrl(specifier),shortCircuit:true};
@@ -28,16 +30,31 @@ test('actual Functions HTTP entry enforces each configured identity and profile;
     runTransaction:null};
   db.runTransaction=action=>f.store.transaction(tx=>action({get:async ref=>{const value=await tx.get(ref.key);return {data:()=>value===null?undefined:{value}};},set:(ref,value)=>tx.set(ref.key,value.value)}));
   const vars={APP_ID:f.config.applicationId,UID:f.config.uid,EMAIL:f.config.email,HOUSEHOLD_ID:f.config.householdId,ACCOUNT_PROFILE_ID:f.config.accountProfileId,IBAN:f.config.iban,ACCOUNT_HASH:f.config.accountHash,ASPSP_NAME:'ING',REDIRECT_URL:f.config.redirectUrl,ACCOUNTS:JSON.stringify(f.config.registry)};
-  sdkMock('firebase-functions/v2/https',{namedExports:{onRequest:(value,handler)=>(options=value,handler)}});
+  sdkMock('firebase-functions/v2/https',{namedExports:{onRequest:(value,handler)=>(options.set(handler,value),handler)}});
   sdkMock('firebase-functions/v2/core',{namedExports:{onInit:callback=>{init=callback;}}});
-  sdkMock('firebase-functions/params',{namedExports:{defineString:name=>({value:()=>vars[name.replace('ENABLE_BANKING_','')]||''}),defineBoolean:name=>({value:()=>name==='ENABLE_BANKING_ENABLED'}),defineSecret:()=>({value:()=>{secretReads++;return key;}})}});
+  sdkMock('firebase-functions/params',{namedExports:{defineString:name=>({value:()=>vars[name.replace('ENABLE_BANKING_','')]||''}),defineBoolean:name=>({value:()=>name==='ENABLE_BANKING_ENABLED'||name==='FINIZE_AUTO_BANK_SYNC_ENABLED'&&autoEnabled}),defineSecret:()=>({value:()=>{secretReads++;return key;}})}});
   sdkMock('firebase-admin/app',{namedExports:{initializeApp:()=>({})}});
   sdkMock('firebase-admin/auth',{namedExports:{getAuth:()=>({verifyIdToken:async(token,revoked)=>{assert.equal(revoked,true);return f.dependencies.verifyToken(token);},getUser:async uid=>({uid,email:uid==='uid-dion'?'dion@example.invalid':'dara@example.invalid',emailVerified:true,disabled:f.disabledUsers.has(uid)})})}});
   sdkMock('firebase-admin/firestore',{namedExports:{getFirestore:()=>db,Timestamp:{fromMillis:millis=>({millis})},FieldPath:{documentId:()=> '__name__'}}});
-  mock.method(Date,'now',()=>clock);mock.method(console,'warn',value=>warnings.push(value));
+  let time=clock;
+  mock.method(Date,'now',()=>time);mock.method(console,'warn',value=>warnings.push(value));
   mock.method(globalThis,'fetch',async(url,request)=>{assert(String(url).startsWith('https://api.enablebanking.com/'));const u=new URL(url);const result=await f.dependencies.provider(request.method,u.pathname+u.search,request.body?JSON.parse(request.body):undefined);return {ok:true,status:200,json:async()=>result};});
-  const {enableBanking}=await import('../src/index.mjs');await init();
-  assert.equal(options.serviceAccount,'finize-bank@financien-7dd43.iam.gserviceaccount.com');assert.equal(options.region,'europe-west4');assert.equal(options.maxInstances,1);
+  const {enableBanking,scheduledBankSync}=await import('../src/index.mjs');await init();
+  const manual=options.get(enableBanking),scheduled=options.get(scheduledBankSync);
+  assert.equal(manual.serviceAccount,'finize-bank@financien-7dd43.iam.gserviceaccount.com');
+  assert.equal(manual.region,'europe-west4');assert.equal(manual.maxInstances,1);
+  assert.deepEqual(scheduled.invoker,['finize-bank-scheduler@financien-7dd43.iam.gserviceaccount.com']);
+  assert.equal(scheduled.serviceAccount,manual.serviceAccount);
+  async function scheduledCall(job,scheduleTime) {
+    const output={};
+    const req={method:'POST',get:key=>({'X-CloudScheduler-JobName':job,'X-CloudScheduler-ScheduleTime':scheduleTime}[key])};
+    const res={set:()=>res,status:status=>(output.status=status,res),sendStatus:status=>(output.status=status,res),json:body=>(output.body=body,res)};
+    await scheduledBankSync(req,res);
+    return output;
+  }
+  assert.equal((await scheduledCall('unauthorized','2026-10-25T23:01:00Z')).status,403);
+  assert.equal((await scheduledCall(BANK_SCHEDULER_JOB,'2026-10-25T23:01:00Z')).status,204);
+  assert.equal(secretReads,0);
   async function call(path,body={},token='dion',extra={}){const output={status:200};
     const req={path,body,method:'POST',query:{},ip:'127.0.0.1',is:()=>true,get:name=>({'Origin':'https://dionvs.github.io',Authorization:'Bearer '+token,'User-Agent':'synthetic'}[name]),...extra};
     const res={set:()=>res,status:value=>(output.status=value,res),json:value=>(output.body=value,res),redirect:(status,url)=>(output.status=status,output.url=url,res),end:()=>res};await enableBanking(req,res);return output;}
@@ -62,6 +79,17 @@ test('actual Functions HTTP entry enforces each configured identity and profile;
   assert.equal((await call('/disconnect',{accountProfileId:'profile-gezamenlijk'})).body.connected,false);
   assert.equal((await call('/status',{accountProfileId:'profile-dion'})).body.connected,true);
   assert.equal((await call('/path-with-private-value')).status,404);assert(warnings.every(line=>!line.includes('path-with-private-value')&&!line.includes('attacker-input')&&!line.includes('session-')));
+  autoEnabled=true;
+  const beforeSchedule=f.calls.length;
+  assert.equal((await scheduledCall(BANK_SCHEDULER_JOB,'2026-10-25T11:59:00Z')).status,204);
+  assert.equal(f.calls.length,beforeSchedule);
+  const eventTime='2026-10-25T23:01:00Z';
+  time=Date.parse(eventTime);
+  const run=await scheduledCall(BANK_SCHEDULER_JOB,eventTime);
+  assert.equal(run.status,200);assert.equal(run.body.partial,1);assert.equal(run.body.skipped,1);
+  assert.equal((await scheduledCall(BANK_SCHEDULER_JOB,eventTime)).body.skipped,2);
+  assert.equal((await call('/auto/next',{accountProfileId:'profile-dion'},'dara')).status,403);
+  time=clock;
   // Directly changed HTTP integration: legacy mode plus the separately enabled bootstrap.
   const joint='account-388ed1e4',dionBefore=structuredClone(f.records.get('connection'));
   assert.equal((await call('/bootstrap/start',{accountProfileId:joint})).status,403);
