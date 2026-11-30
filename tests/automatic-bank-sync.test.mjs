@@ -174,6 +174,21 @@ test('rate limit blocks further calls across both sync modes, other successful e
   assert.deepEqual(await call(service,'profile-gezamenlijk'),{state:'complete'});
 });
 
+test('rate limit without Retry-After blocks repeats for six hours',async()=>{
+  const f=await connected(), provider=f.dependencies.provider;
+  f.dependencies.provider=(...args)=>{
+    if(args[1].includes('account-dion/transactions'))
+      throw deny('rate-limit');
+    return provider(...args);
+  };
+  await assert.rejects(call(f.service()),{status:429});
+  assert.equal(f.records.get('sync-status').retryAt,clock+6*3600000);
+  f.advance(6*3600000-1);
+  await assert.rejects(f.sync('dion'),{status:429});
+  f.advance(1);
+  f.dependencies.provider=provider;
+  assert.equal((await f.sync('dion')).complete,true);
+});
 test('provider Retry-After seconds survive an empty response body',async()=>{
   const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});
   const provider=createProviderClient({applicationId:'fake',privateKey:()=>privateKey,now:()=>clock,fetchImpl:async()=>

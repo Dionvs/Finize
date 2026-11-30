@@ -226,7 +226,7 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
           error.code === 'reauthorization-required' ? error.code : 'automatic-sync-failed';
         await store.update('sync-status', old => ({ ...old, lastAttemptAt: new Date(now()).toISOString(),
           ...(slot ? { lastAutomaticAttempt: { slot, at: new Date(now()).toISOString(), issue } } : {}),
-          ...(error.status === 429 ? { retryAt: Math.max(old?.retryAt || 0, error.retryAt || now() + 4 * 3600000) } : {}) }));
+          ...(error.status === 429 ? { retryAt: Math.max(old?.retryAt || 0, error.retryAt || now() + 6 * 3600000) } : {}) }));
       }
       throw error;
     } finally {
