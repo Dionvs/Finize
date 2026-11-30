@@ -8,7 +8,7 @@ import { multiFixture, clock } from '../../tests/helpers/bank-multi-fixture.mjs'
 test('actual Functions HTTP entry enforces each configured identity and profile; all provider and SDK operations are synthetic',async()=>{
   const f=multiFixture();await f.adopt(true);
   const key=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});
-  const warnings=[];let init,options,secretReads=0;
+  const warnings=[];let init,options,migration,secretReads=0;
   const sdkUrl=name=>new URL('./sdk-stub.mjs?module='+encodeURIComponent(name),import.meta.url).href;
   registerHooks({resolve(specifier,context,next){
     if(specifier.startsWith('firebase-admin/')||specifier.startsWith('firebase-functions/'))return {url:sdkUrl(specifier),shortCircuit:true};
@@ -16,7 +16,12 @@ test('actual Functions HTTP entry enforces each configured identity and profile;
   }});
   const sdkMock=(name,options)=>mock.module(sdkUrl(name),options);
   const document=key=>({key,get:async()=>({data:()=>f.records.has(key)?{value:structuredClone(f.records.get(key))}:undefined}),set:async value=>f.store.set(key,value.value)});
-  const db={collection(path){assert.equal(path,'finizeBankPrivate/ing/metadata');
+  const db={collection(path){
+    if(path==='bookMigrations')return {doc:id=>{
+      assert.equal(id,'synthetic-house');
+      return {get:async()=>({data:()=>migration})};
+    }};
+    assert.equal(path,'finizeBankPrivate/ing/metadata');
     return {doc:document,where(){let prefix='',limit=6;const query={orderBy:()=>query,startAt:value=>(prefix=value,query),endAt:()=>query,limit:value=>(limit=value,query),get:async()=>({docs:[...f.records].filter(([k,v])=>k.startsWith(prefix)&&v?.revokePending).slice(0,limit).map(([id,value])=>({id,data:()=>({value})}))})};return query;}};},
     doc(path){if(path.startsWith('accountLinks/'))return {get:async()=>({data:()=>f.assignments.get(path.slice('accountLinks/'.length))})};
       assert.equal(path,'households/synthetic-house/budgetState/current');return {get:async()=>({updateTime:{toMillis:()=>1},data:()=>({state:{accountProfiles:[...f.profiles.values()]}})})};},
@@ -38,6 +43,13 @@ test('actual Functions HTTP entry enforces each configured identity and profile;
     const res={set:()=>res,status:value=>(output.status=value,res),json:value=>(output.body=value,res),redirect:(status,url)=>(output.status=status,output.url=url,res),end:()=>res};await enableBanking(req,res);return output;}
   assert.equal((await call('/status',{accountProfileId:'profile-dion'})).body.connected,true);
   const reads=secretReads;
+  for(const phase of ['preparing','rolled-back']){
+    migration={phase};
+    assert.equal((await call('/status',{accountProfileId:'profile-dion'})).status,503);
+    assert.equal((await call('/callback',{},'dion',{method:'GET'})).status,503);
+  }
+  assert.equal(secretReads,reads);
+  migration={phase:'active'};
   assert.equal((await call('/sync',{accountProfileId:'profile-dara'})).status,403);
   assert.equal((await call('/status',{accountProfileId:'profile-dara'},'dara')).body.activationBlocked,true);
   assert.equal((await call('/status',{accountProfileId:'unknown'})).status,403);
