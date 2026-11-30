@@ -784,9 +784,9 @@
     if (typeof amount !== "number" || !Number.isFinite(amount)) throw new Error("invalid-amount");
     const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(String(amount));
     if (!match) throw new Error("invalid-amount-precision");
-    const cents5 = Number(match[1] + match[2] + (match[3] || "").padEnd(2, "0"));
-    if (!Number.isSafeInteger(cents5)) throw new Error("unsafe-amount");
-    return cents5 === 0 ? 0 : cents5;
+    const cents6 = Number(match[1] + match[2] + (match[3] || "").padEnd(2, "0"));
+    if (!Number.isSafeInteger(cents6)) throw new Error("unsafe-amount");
+    return cents6 === 0 ? 0 : cents6;
   }
   function normalizeBankInput(input, scope) {
     var _a2;
@@ -1083,8 +1083,8 @@
         return p.accountOwner === owner && p.status !== "archived" && ((_a2 = p.liquidity) == null ? void 0 : _a2.primaryForOwner);
       });
       return primary.length === 1 && primary[0].id === profile.id;
-    })).reduce((total, row) => {
-      const next = total + decimalAmountToCents(Number(row.bedrag || 0));
+    })).reduce((total2, row) => {
+      const next = total2 + decimalAmountToCents(Number(row.bedrag || 0));
       if (!Number.isSafeInteger(next)) throw new Error("Budgetbedrag valt buiten het exacte centbereik.");
       return next;
     }, 0);
@@ -1818,8 +1818,8 @@
     return result2;
   }
   function redistributeProcessing(processing) {
-    const cents5 = processingCents(processing.processedAmount);
-    if (cents5 !== null) processing.splits = distributeProcessingCents(Math.abs(cents5), processing.splits || []);
+    const cents6 = processingCents(processing.processedAmount);
+    if (cents6 !== null) processing.splits = distributeProcessingCents(Math.abs(cents6), processing.splits || []);
     return processing;
   }
   function addProcessingSplit(processing, id, nextId) {
@@ -1850,8 +1850,8 @@
   function removeProcessingSplit(processing, index) {
     processing.splits.splice(index, 1);
     if (processing.splits.length === 1) {
-      const remaining = processing.splits[0], total = processing.processedAmount;
-      Object.assign(processing, remaining, { processedAmount: total, singleLineAmount: remaining.amount, singleLineId: remaining.id, splits: [] });
+      const remaining = processing.splits[0], total2 = processing.processedAmount;
+      Object.assign(processing, remaining, { processedAmount: total2, singleLineAmount: remaining.amount, singleLineId: remaining.id, splits: [] });
       delete processing.id;
       delete processing.amount;
     } else redistributeProcessing(processing);
@@ -1859,13 +1859,13 @@
   }
   function splitDifference(processing) {
     var _a2, _b;
-    const total = processingCents(processing.processedAmount);
+    const total2 = processingCents(processing.processedAmount);
     const lines = ((_a2 = processing.splits) == null ? void 0 : _a2.length) ? processing.splits : [{ amount: (_b = processing.singleLineAmount) != null ? _b : processing.processedAmount }];
     const actual = lines.reduce((sum2, line) => {
       var _a3;
       return sum2 + ((_a3 = processingCents(line.amount)) != null ? _a3 : 0);
     }, 0);
-    return { expectedCents: total === null ? 0 : Math.abs(total), actualCents: actual, differenceCents: (total === null ? 0 : Math.abs(total)) - actual };
+    return { expectedCents: total2 === null ? 0 : Math.abs(total2), actualCents: actual, differenceCents: (total2 === null ? 0 : Math.abs(total2)) - actual };
   }
 
   // src/core/recurring-occurrences.mjs
@@ -2294,11 +2294,11 @@
     if (splits !== void 0 && !Array.isArray(splits)) errors.push({ code: "splits", message: "Ongeldige splitstructuur." });
     if (Array.isArray(splits) && splits.length) {
       const signed = splits.some((split) => Number(split.amount) < 0);
-      const total = splits.reduce((sum2, split) => sum2 + (validMoney(split.amount) ? cents2(split.amount) : 0), 0);
+      const total2 = splits.reduce((sum2, split) => sum2 + (validMoney(split.amount) ? cents2(split.amount) : 0), 0);
       const expected = signed ? Number(amount) < 0 ? cents2(amount) : -Math.abs(cents2(amount)) : Math.abs(cents2(amount));
-      if (total !== expected || splits.some((split) => !validMoney(split.amount))) {
-        const diff = Math.abs(expected) - Math.abs(total), format = (c) => (c / 100).toLocaleString("nl-NL", { style: "currency", currency: "EUR" });
-        errors.push({ code: "splits", field: "amount", expectedCents: Math.abs(expected), actualCents: Math.abs(total), differenceCents: diff, message: diff > 0 ? `Er is ${format(Math.abs(total))} verdeeld. Nog ${format(diff)} te verdelen.` : diff < 0 ? `De splitsingen zijn samen ${format(-diff)} hoger dan het transactiebedrag.` : "Vul alle splitbedragen in gehele eurocenten in." });
+      if (total2 !== expected || splits.some((split) => !validMoney(split.amount))) {
+        const diff = Math.abs(expected) - Math.abs(total2), format = (c) => (c / 100).toLocaleString("nl-NL", { style: "currency", currency: "EUR" });
+        errors.push({ code: "splits", field: "amount", expectedCents: Math.abs(expected), actualCents: Math.abs(total2), differenceCents: diff, message: diff > 0 ? `Er is ${format(Math.abs(total2))} verdeeld. Nog ${format(diff)} te verdelen.` : diff < 0 ? `De splitsingen zijn samen ${format(-diff)} hoger dan het transactiebedrag.` : "Vul alle splitbedragen in gehele eurocenten in." });
       }
     }
     (Array.isArray(splits) && splits.length ? splits : [p]).forEach((line, index) => {
@@ -2484,7 +2484,7 @@
       }
     });
     refundGroups.forEach((refunds, key) => {
-      const total = refunds.reduce((sum2, p) => sum2 + cents2(p.amount), 0);
+      const total2 = refunds.reduce((sum2, p) => sum2 + cents2(p.amount), 0);
       refunds.forEach((p) => {
         p.effects.refundCorrection = p.amount;
         p.effects.categoryOnlyRefundCorrection = fixedCategories.has(key) ? p.amount : 0;
@@ -2720,9 +2720,9 @@
   // src/core/personal-month-summary.mjs
   var round2 = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
   function personalMonthRemaining({ income, fixed, usedBudget }) {
-    const cents5 = decimalAmountToCents(income) - decimalAmountToCents(fixed) - decimalAmountToCents(usedBudget);
-    if (!Number.isSafeInteger(cents5)) throw new Error("Maandbedrag valt buiten het exacte centbereik.");
-    return cents5 / 100;
+    const cents6 = decimalAmountToCents(income) - decimalAmountToCents(fixed) - decimalAmountToCents(usedBudget);
+    if (!Number.isSafeInteger(cents6)) throw new Error("Maandbedrag valt buiten het exacte centbereik.");
+    return cents6 / 100;
   }
   function incomeSourceLabel(type) {
     return { terugbetaling: "Terugbetalingen", vakantiegeld: "Vakantiegeld", nabetaling: "Nabetaling", vergoeding: "Vergoedingen", belastingteruggave: "Belastingteruggave", "overige-inkomsten": "Overige inkomsten" }[type] || "Overige inkomsten";
@@ -2820,16 +2820,16 @@
   function providerAmountCents(value) {
     if (typeof value !== "string" || !/^-?\d+(?:\.\d{1,2})?$/.test(value)) fail3("invalid-provider-amount");
     const negative = value.startsWith("-"), [integer, fraction = ""] = value.replace(/^-/, "").split(".");
-    const cents5 = Number(integer) * 100 + Number(fraction.padEnd(2, "0"));
-    if (!Number.isSafeInteger(cents5)) fail3("unsafe-provider-amount");
-    return negative ? -cents5 : cents5;
+    const cents6 = Number(integer) * 100 + Number(fraction.padEnd(2, "0"));
+    if (!Number.isSafeInteger(cents6)) fail3("unsafe-provider-amount");
+    return negative ? -cents6 : cents6;
   }
   var providerBatchId = (profileId, accountHash) => "bank-api-" + csvFileDigest(JSON.stringify([profileId, accountHash])).slice(0, 32);
   function normalizeProviderTransaction(raw, snapshot2, scope) {
     var _a2, _b, _c, _d, _e, _f;
-    const cents5 = providerAmountCents((_a2 = raw.transaction_amount) == null ? void 0 : _a2.amount);
-    if (!["CRDT", "DBIT"].includes(raw.credit_debit_indicator) || cents5 < 0) fail3("invalid-credit-debit-indicator");
-    const amountCents = raw.credit_debit_indicator === "DBIT" ? -cents5 : cents5;
+    const cents6 = providerAmountCents((_a2 = raw.transaction_amount) == null ? void 0 : _a2.amount);
+    if (!["CRDT", "DBIT"].includes(raw.credit_debit_indicator) || cents6 < 0) fail3("invalid-credit-debit-indicator");
+    const amountCents = raw.credit_debit_indicator === "DBIT" ? -cents6 : cents6;
     const booked = raw.status === "BOOK";
     const description = (raw.remittance_information || []).filter((value) => typeof value === "string").join(" ").trim() || ((_b = raw.creditor) == null ? void 0 : _b.name) || ((_c = raw.debtor) == null ? void 0 : _c.name) || "Banktransactie";
     return normalizeBankInput({
@@ -3711,6 +3711,7 @@
   var issue = (code, eventId = "", severity = "incomplete") => ({ code, eventId, severity });
   function liquidityReasonMessage(reason) {
     return {
+      "recap-open-payment": "Deze maand bevat nog geplande of ongekoppelde betalingen. Controleer of die al in de bankstand zitten.",
       "intraday-provider-balance": "Het beginsaldo is een geboekte bankstand op het vermelde tijdstip; de bankdag is nog niet afgesloten.",
       "provider-sync-incomplete": "De laatste banksynchronisatie is onvolledig. Eerdere gegevens blijven behouden.",
       "missing-checkpoint": "Er is nog geen bruikbaar saldo-ijkpunt voor deze rekening.",
@@ -3875,14 +3876,14 @@
     const end = validCalendarDate(periodEnd) ? periodEnd : monthEnd(nextPlanningMonth(planningReference.slice(0, 7)));
     return balanceRequiredMonths(startDate && checkpoint ? shiftLiquidityDay(checkpoint.asOfDate, 1) : (checkpoint == null ? void 0 : checkpoint.asOfDate) || startDate || asOfDate, end);
   }
-  function buildLiquidityInput(state2, { accountProfileId, asOfDate, endDate, scope, imports = [], importsAvailable = true, coverage = [], monthlyForecast = financialForecastForMonth, salaryOnly = false, planningBasis = false, incomeOnly = false, includeReceipt = false } = {}) {
+  function buildLiquidityInput(state2, { accountProfileId, asOfDate, endDate, scope, imports = [], importsAvailable = true, coverage = [], monthlyForecast = financialForecastForMonth, salaryOnly = false, planningBasis = false, incomeOnly = false, includeReceipt = false, recapOpening = null } = {}) {
     var _a2, _b, _c, _d, _e, _f, _g;
     if (!validCalendarDate(asOfDate) || endDate !== void 0 && (!validCalendarDate(endDate) || endDate < asOfDate)) throw new Error("Kies geldige prognosedatums; de einddatum mag niet vóór de berekendatum liggen.");
     if (!planningBasis && endDate && balanceRequiredMonths(asOfDate, endDate).length > 24) throw new Error("Kies een prognose van maximaal 24 kalendermaanden.");
     const reasons2 = [], events = [], reservations = [], savingsPlans = [];
     const profile = (state2.accountProfiles || []).find((p) => p.id === accountProfileId);
-    const current = planningBasis ? null : selectCurrentAccountBalance(state2, { accountProfileId, toDate: asOfDate, scope, imports, importsAvailable, coverage });
-    const opening = (current == null ? void 0 : current.source) === "external" ? {
+    const current = planningBasis || recapOpening ? null : selectCurrentAccountBalance(state2, { accountProfileId, toDate: asOfDate, scope, imports, importsAvailable, coverage });
+    const opening = recapOpening || ((current == null ? void 0 : current.source) === "external" ? {
       ...current,
       toDate: asOfDate,
       openingCents: current.balanceCents,
@@ -3893,7 +3894,7 @@
       reasons: [],
       status: "observed",
       quality: { bankSources: "not-applied", coverage: "unknown", storage: "verified" }
-    } : current || selectAccountBalance(state2, { accountProfileId, toDate: asOfDate, scope, imports, importsAvailable, coverage });
+    } : current || selectAccountBalance(state2, { accountProfileId, toDate: asOfDate, scope, imports, importsAvailable, coverage }));
     const includeAsOfPlans = opening.source === "external" && opening.boundary === "timestamp" || !!opening.checkpoint && (opening.boundary === "timestamp" || opening.checkpoint.asOfDate < asOfDate);
     opening.reasons.forEach((row) => reasons2.push(issue(row.code, row.sourceId, opening.status === "incomplete" || opening.status === "unknown" ? "incomplete" : "provisional")));
     let projections = [];
@@ -3943,7 +3944,7 @@
     const requiredMonths = liquidityRequiredMonths(state2, { accountProfileId, asOfDate, endDate: horizonEnd2 || asOfDate, scope }).filter((month) => !planningBasis || month >= shiftLiquidityDay(asOfDate, 1).slice(0, 7));
     for (const month of requiredMonths) if (state2.__finizePartialHistory && !((_c = state2.verifiedPeriods) == null ? void 0 : _c.includes(month))) reasons2.push(issue("missing-period", month));
     const last = horizonEnd2 || asOfDate;
-    const future = opening.source === "external" ? { mutations: [], reasons: [] } : selectAccountBalance(state2, { accountProfileId, toDate: last, scope, imports, importsAvailable, coverage, checkpointId: (_d = opening.checkpoint) == null ? void 0 : _d.id });
+    const future = recapOpening || opening.source === "external" ? { mutations: [], reasons: [] } : selectAccountBalance(state2, { accountProfileId, toDate: last, scope, imports, importsAvailable, coverage, checkpointId: (_d = opening.checkpoint) == null ? void 0 : _d.id });
     future.reasons.filter((row) => !["unknown-bank-coverage", "partial-bank-coverage"].includes(row.code)).forEach((row) => reasons2.push(issue(row.code, row.sourceId, ["awaiting-review", "intraday-provider-balance"].includes(row.code) ? "provisional" : "incomplete")));
     for (const row of future.mutations.filter((row2) => row2.date > asOfDate)) {
       const linked = projections.filter((p) => sourceRecordKey(p.transaction) === row.sourceId);
@@ -4371,8 +4372,8 @@
     var _a2, _b, _c, _d, _e, _f, _g;
     if (options.monthEndSavingsMonth) {
       const { monthEndSavingsMonth, ...base } = options;
-      const result3 = selectDailyLiquidity(state2, base), monthEndSavings = selectMonthEndSavings(state2, { ...base, month: monthEndSavingsMonth });
-      return { ...result3, monthEndSavings, requiredMonths: [.../* @__PURE__ */ new Set([...result3.requiredMonths, ...monthEndSavings.requiredMonths])].sort() };
+      const result3 = selectDailyLiquidity(state2, base), monthEndSavings2 = selectMonthEndSavings(state2, { ...base, month: monthEndSavingsMonth });
+      return { ...result3, monthEndSavings: monthEndSavings2, requiredMonths: [.../* @__PURE__ */ new Set([...result3.requiredMonths, ...monthEndSavings2.requiredMonths])].sort() };
     }
     if (options.incomeKpis) {
       const input2 = buildLiquidityInput(state2, { ...options, endDate: void 0, incomeOnly: true, salaryOnly: false, includeReceipt: false });
@@ -4463,6 +4464,39 @@
     };
   }
   function selectMonthEndSavings(state2, options) {
+    return monthEndSavings(state2, options);
+  }
+  function selectRecapSavings(state2, { toDate, balance, historical, ...options }) {
+    var _a2;
+    const month = toDate.slice(0, 7);
+    const result2 = { balance: (_a2 = balance == null ? void 0 : balance.balanceCents) != null ? _a2 : null, required: null, space: null, shortage: null, reasons: [] };
+    if (!balance) return result2;
+    if (historical) state2 = {
+      ...state2,
+      transactions: (state2.transactions || []).filter((row) => {
+        var _a3;
+        return String(((_a3 = row.bankOriginal) == null ? void 0 : _a3.bankDate) || row.transactionDate || row.date || "") <= toDate;
+      })
+    };
+    const recapOpening = {
+      ...balance,
+      status: balance.source === "external" ? "observed" : balance.status,
+      toDate,
+      openingCents: balance.balanceCents,
+      quality: balance.quality || { storage: "verified", coverage: "unknown" },
+      reasons: [],
+      mutations: [],
+      confirmedCents: 0,
+      provisionalCents: 0
+    };
+    const calculation = monthEndSavings(state2, { ...options, month, asOfDate: toDate }, recapOpening);
+    result2.reasons = calculation.reasons;
+    result2.required = calculation.requiredOpeningCents;
+    if (result2.required === null) return result2;
+    const difference = safe(result2.balance - result2.required);
+    return { ...result2, space: Math.max(0, difference), shortage: Math.max(0, -difference) };
+  }
+  function monthEndSavings(state2, options, recapOpening = null) {
     var _a2, _b, _c, _d;
     const { month, asOfDate, accountProfileId } = options;
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !validCalendarDate(asOfDate)) throw new Error("Kies een geldige maand voor de spaarprognose.");
@@ -4470,7 +4504,7 @@
     const empty = { month, transferDate, nextMonth, assessmentEndDate: nextMonthEnd, status: "unknown", safeCents: null, indicativeCents: null, expectedEndBalanceCents: null, requiredOpeningCents: null, minimumCumulativeCents: null, plannedCents: null, extraCents: null, requiredMonths: [], reasons: [] };
     if (transferDate < asOfDate) return { ...empty, reasons: [issue("past-saving-date")] };
     const assessmentEndDate = nextMonthEnd;
-    const input = buildLiquidityInput(state2, { ...options, endDate: assessmentEndDate, salaryOnly: false });
+    const input = buildLiquidityInput(state2, { ...options, endDate: assessmentEndDate, salaryOnly: false, recapOpening });
     const profile = (state2.accountProfiles || []).find((p) => p.id === accountProfileId);
     const monthlyTransfers = (state2.internalTransfers || []).filter((t) => t.month === month && t.type === (profile == null ? void 0 : profile.accountOwner) + "-sparen" && (t.sourceClosingId || t.closureId) && ["gepland", "planned", "concept", "nog-te-verwerken"].includes(t.status));
     const candidateTransferId = options.savingsTransferId || (monthlyTransfers.length === 1 ? monthlyTransfers[0].id : null);
@@ -4485,7 +4519,7 @@
     };
     const projection = projectDailyLiquidity(normalized);
     const reasons2 = [...projection.reasons];
-    const closedOpeningMonth = input.opening.boundary === "end-of-bank-day" && ((_a2 = input.opening.checkpoint) == null ? void 0 : _a2.asOfDate) === asOfDate && asOfDate === monthEnd(asOfDate.slice(0, 7)) ? asOfDate.slice(0, 7) : null;
+    const closedOpeningMonth = recapOpening ? month : input.opening.boundary === "end-of-bank-day" && ((_a2 = input.opening.checkpoint) == null ? void 0 : _a2.asOfDate) === asOfDate && asOfDate === monthEnd(asOfDate.slice(0, 7)) ? asOfDate.slice(0, 7) : null;
     const budgetBeforeIncomeCents = budgetBeforeIncome(profile, month);
     const firstIncomeDate = (_d = [...Object.values(((_b = profile == null ? void 0 : profile.liquidity) == null ? void 0 : _b.salaryDays) || {}), ...Object.values(((_c = profile == null ? void 0 : profile.liquidity) == null ? void 0 : _c.allowanceDays) || {})].map((day) => monthlyPaymentDate(nextMonth, day)).filter(Boolean).sort()[0]) != null ? _d : null;
     const nextBudgetPots = projection.reservations.filter((r) => r.type === "budget" && r.month === nextMonth);
@@ -4516,6 +4550,8 @@
     const selected = protectionDays.find((d) => d.date === transferDate);
     const plannedCents = sum(input.savingsPlans.filter((p) => p.month === month && p.owner === (profile == null ? void 0 : profile.accountOwner)).map((p) => p.amountCents));
     if (monthlyTransfers.length > 1 && !options.savingsTransferId) reasons2.push(issue("ambiguous-saving-plan"));
+    if (recapOpening && input.events.some((row) => row.month === month && row.amountCents < 0 && row.status !== "replaced" && !candidateIds.has(row.id)))
+      reasons2.push(issue("recap-open-payment", "", "provisional"));
     const base = { ...empty, assessmentEndDate, bufferCents: normalized.bufferCents, plannedCents, budgetBeforeIncomeCents, appliedBudgetBeforeIncomeCents, earlyBudgetCents, firstIncomeDate, requiredMonths: input.requiredMonths, reasons: reasons2, protectionDays };
     const coverageAdvisories = /* @__PURE__ */ new Set(["partial-bank-coverage", "unknown-bank-coverage"]);
     const blocked2 = !selected || projection.opening.balanceCents === null || reasons2.some((r) => !coverageAdvisories.has(r.code) && (r.severity === "incomplete" || ["unknown-cash-date", "missing-checkpoint"].includes(r.code)));
@@ -4589,14 +4625,577 @@
     });
   }
 
+  // src/core/data-normalization.mjs
+  var OWNERS = ACCOUNT_CONTEXTS;
+  var plain2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  var clone2 = (value) => JSON.parse(JSON.stringify(value));
+  var round22 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+  var normalizeIban = (value) => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  var epoch = (/* @__PURE__ */ new Date(0)).toISOString();
+  function list(target, key) {
+    if (target[key] === void 0) target[key] = [];
+    if (!Array.isArray(target[key]) || target[key].some((row) => !plain2(row))) throw new Error(`${key}: ongeldige regels; oorspronkelijke data behouden.`);
+    return target[key];
+  }
+  function stableId(path, index) {
+    return `schema-${encodeURIComponent(path)}-${index}`;
+  }
+  function ensureStableRowIds(rows, path) {
+    if (rows === void 0) return;
+    if (!Array.isArray(rows)) throw new Error(`${path}: geen lijst; oorspronkelijke data behouden.`);
+    const seen = new Set(rows.filter(plain2).map((row) => row.id).filter(Boolean));
+    const existing = /* @__PURE__ */ new Set();
+    rows.forEach((row, index) => {
+      if (!plain2(row)) throw new Error(`${path}[${index}]: ongeldige regel.`);
+      if (row.id) {
+        if (existing.has(row.id)) throw new Error(`${path}: dubbel ID ${row.id}; verwijzingen worden niet gegokt.`);
+        existing.add(row.id);
+        return;
+      }
+      let suffix = 0, id = stableId(path, index);
+      while (seen.has(id)) id = `${stableId(path, index)}-${++suffix}`;
+      row.id = id;
+      seen.add(id);
+      existing.add(id);
+    });
+  }
+  function detectSchemaVersion(candidate) {
+    var _a2;
+    if (!plain2(candidate)) throw new Error("State ontbreekt of is ongeldig; oorspronkelijke data behouden.");
+    if (candidate.meta !== void 0 && !plain2(candidate.meta)) throw new Error("meta: ongeldig object; oorspronkelijke data behouden.");
+    const raw = (_a2 = candidate.meta) == null ? void 0 : _a2.schemaVersion;
+    if (raw === void 0) return 1;
+    const version = Number(raw);
+    if (!Number.isSafeInteger(version) || version < 1 || version > CURRENT_SCHEMA_VERSION) throw new Error(`Niet-ondersteunde schemaVersion: ${String(raw)}`);
+    return version;
+  }
+  function allGoals(state2) {
+    return OWNERS.flatMap((owner) => {
+      var _a2;
+      return (((_a2 = state2 == null ? void 0 : state2.spaardoelen) == null ? void 0 : _a2[owner]) || []).map((goal) => ({ owner, goal }));
+    });
+  }
+  function contributionAmount(entry) {
+    var _a2, _b, _c;
+    if ((entry == null ? void 0 : entry.active) === false || ["geannuleerd", "teruggedraaid"].includes(entry == null ? void 0 : entry.status)) return 0;
+    if ((entry == null ? void 0 : entry.source) === "planned") return 0;
+    if (["bank-import", "bank-match"].includes(entry == null ? void 0 : entry.source) && (entry == null ? void 0 : entry.transactionId)) {
+      const actual = Number((_b = (_a2 = entry == null ? void 0 : entry.actualAmount) != null ? _a2 : entry == null ? void 0 : entry.amount) != null ? _b : entry == null ? void 0 : entry.effectiveAmount);
+      return Number.isFinite(actual) ? round22(actual) : 0;
+    }
+    const value = Number((_c = entry == null ? void 0 : entry.effectiveAmount) != null ? _c : entry == null ? void 0 : entry.amount);
+    return Number.isFinite(value) ? round22(value) : 0;
+  }
+  function calculateGoalSavedAmount(state2, goalId) {
+    var _a2, _b, _c;
+    let baseline = (state2 == null ? void 0 : state2.__finizePartialHistory) ? (_b = (_a2 = state2.__finizePeriodContext) == null ? void 0 : _a2.ledgerBaseline) == null ? void 0 : _b[goalId] : 0;
+    if ((state2 == null ? void 0 : state2.__finizePartialHistory) && baseline === void 0 && ((_c = state2.__finizePeriodContext) == null ? void 0 : _c.explicitFullHistory) && !Object.values(JSON.parse(state2.__finizePeriodContext.global.payload).goals || {}).flat().some((goal) => goal.id === goalId)) baseline = 0;
+    if ((state2 == null ? void 0 : state2.__finizePartialHistory) && !Number.isFinite(baseline)) throw Object.assign(new Error("De geverifieerde historische spaardoelbasis ontbreekt."), { code: "period-incomplete" });
+    return round22(Number(baseline || 0) + ((state2 == null ? void 0 : state2.savingsGoalLedger) || []).filter((entry) => entry.goalId === goalId).reduce((sum2, entry) => sum2 + contributionAmount(entry), 0));
+  }
+  function reconcileGoalSavedAmounts(state2, goalIds = null) {
+    const selected = goalIds ? new Set(goalIds) : null;
+    allGoals(state2).forEach(({ goal }) => {
+      if (selected && !selected.has(goal.id)) return;
+      const saved = Math.max(0, calculateGoalSavedAmount(state2, goal.id));
+      goal.algespaard = round22(saved);
+      if (Array.isArray(goal.subdoelen) && goal.subdoelen.length) {
+        let remaining = Math.round(saved * 100);
+        goal.subdoelen.forEach((child) => {
+          const capacity = Math.max(0, Math.round((Number(child.doelbedrag) || 0) * 100));
+          const applied = Math.min(capacity, Math.max(0, remaining));
+          child.gespaard = round22(applied / 100);
+          child.voltooid = capacity > 0 && applied >= capacity;
+          remaining -= applied;
+        });
+        goal.algespaard = round22(saved);
+      }
+    });
+    return state2;
+  }
+  function normalizeSavingsLedger(target, { seedLegacyOpening = false } = {}) {
+    const entries = list(target, "savingsGoalLedger");
+    ensureStableRowIds(entries, "savingsGoalLedger");
+    entries.forEach((entry) => {
+      if (entry.goalId === void 0) entry.goalId = "";
+      if (entry.effectiveAmount === void 0 && entry.amount !== void 0) entry.effectiveAmount = entry.amount;
+      if (entry.createdAt === void 0) entry.createdAt = epoch;
+      if (entry.updatedAt === void 0) entry.updatedAt = entry.createdAt;
+    });
+    const openingIds = /* @__PURE__ */ new Set();
+    if (seedLegacyOpening && !entries.length) allGoals(target).forEach(({ goal }) => {
+      if (!goal.id || !Number.isFinite(Number(goal.algespaard))) throw new Error("Legacy spaardoel mist een betrouwbaar ID of saldo.");
+      if (openingIds.has(goal.id)) throw new Error(`Dubbel spaardoel-ID ${goal.id}; openingssaldo wordt niet gegokt.`);
+      openingIds.add(goal.id);
+      entries.push({
+        id: `saving-opening-${goal.id}`,
+        goalId: goal.id,
+        month: "",
+        plannedAmount: 0,
+        actualAmount: null,
+        effectiveAmount: Number(goal.algespaard),
+        status: "uitgevoerd",
+        source: "legacy-opening",
+        transactionId: "",
+        active: true,
+        createdAt: epoch,
+        updatedAt: epoch
+      });
+    });
+  }
+  function normalizeImportCore(candidate, { diagnostics = [], seedLegacyOpening, legacyMain } = {}) {
+    const from = detectSchemaVersion(candidate);
+    const target = clone2(candidate);
+    target.meta = plain2(target.meta) ? target.meta : {};
+    list(target, "accountProfiles");
+    ensureStableRowIds(target.accountProfiles, "accountProfiles");
+    target.accountProfiles = target.accountProfiles.map((profile) => {
+      var _a2;
+      const next = { ...profile };
+      next.name = next.name || next.rekeningnaam || "Rekening";
+      next.identifier = next.identifier || normalizeIban(next.iban);
+      if (!next.accountOwner && OWNERS.includes(next.owner)) next.accountOwner = next.owner;
+      next.bank = (_a2 = next.bank) != null ? _a2 : "ING";
+      next.csvFormat = next.csvFormat || "ing";
+      next.createdAt = next.createdAt || epoch;
+      next.updatedAt = next.updatedAt || epoch;
+      return next;
+    });
+    list(target, "importSummaries");
+    ensureStableRowIds(target.importSummaries, "importSummaries");
+    target.importSummaries.forEach((summary) => {
+      if (summary.status === void 0) summary.status = "concept";
+    });
+    if (target.activeImportId === void 0) target.activeImportId = "";
+    normalizeSavingsLedger(target, { seedLegacyOpening: seedLegacyOpening != null ? seedLegacyOpening : from < 10 });
+    ["manualTransactionReplacements", "internalTransferPairs", "advanceRepayments", "recognitionRules", "transactions"].forEach((key) => {
+      list(target, key);
+      ensureStableRowIds(target[key], key);
+    });
+    ["actualIncomeOverrides", "monthlyIncomeOverrides"].forEach((key) => {
+      if (target[key] === void 0) target[key] = {};
+      if (!plain2(target[key])) throw new Error(`${key}: ongeldig object.`);
+    });
+    target.recognitionRules = target.recognitionRules.map((rule, index) => ({
+      ...rule,
+      id: rule.id || stableId("recognitionRules", index),
+      enabled: rule.enabled !== false,
+      level: ["counterparty", "description", "organization", "keyword", "prediction"].includes(rule.level) ? rule.level : rule.counterparty ? "counterparty" : "description",
+      value: String(rule.value || rule.counterparty || rule.text || rule.match || "").trim(),
+      category: rule.category || "Ongecategoriseerd",
+      transactionType: rule.transactionType || rule.kind || "uitgave",
+      updatedAt: rule.updatedAt || epoch
+    }));
+    target.transactions = target.transactions.map((tx) => normalizeDataTransaction(tx, { accountProfiles: target.accountProfiles, legacyMain: legacyMain != null ? legacyMain : from < 10, diagnostics }));
+    if (Array.isArray(target.transactionReviewQueue)) target.transactionReviewQueue = target.transactionReviewQueue.map((tx) => normalizeDataTransaction(tx, { accountProfiles: target.accountProfiles, diagnostics }));
+    target.meta.schemaVersion = from >= 11 ? CURRENT_SCHEMA_VERSION : 10;
+    return target;
+  }
+  function migrateStateData(candidate, { normalizeLegacy, validate, diagnostics = [], targetVersion = CURRENT_SCHEMA_VERSION } = {}) {
+    const from = detectSchemaVersion(candidate);
+    let target = clone2(candidate);
+    if (from < 10) {
+      if (normalizeLegacy) assertPersistentShapes(target);
+      if (normalizeLegacy) {
+        target = normalizeLegacy(target, from);
+        target.meta.schemaVersion = 9;
+      }
+      target = normalizeImportCore(target, { diagnostics, seedLegacyOpening: true, legacyMain: true });
+    }
+    if (targetVersion >= 11) target = migratePlanningTimeline(target);
+    if (validate) {
+      const result2 = validate(target);
+      if (!result2.ok) throw new Error(result2.errors.join(" "));
+    }
+    return target;
+  }
+  function assertPersistentShapes(target) {
+    const optionalObject = (value, path) => {
+      if (value !== void 0 && !plain2(value)) throw new Error(`${path}: ongeldig object.`);
+    };
+    const optionalRows = (value, path) => {
+      if (value !== void 0) ensureStableRowIds(value, path);
+    };
+    ["personen", "voor", "na", "spaardoelen"].forEach((key) => {
+      if (!plain2(target[key])) throw new Error(`${key}: verplicht onderdeel ontbreekt of is ongeldig.`);
+    });
+    ["incomeDefaultsHistory", "budgetDefaultsHistory", "monthlyIncomeOverrides", "monthlyRefundOverrides", "accountSettings", "monthRecords", "recurringFixedExpenses"].forEach((key) => {
+      if (target[key] !== void 0 && !plain2(target[key])) throw new Error(`${key}: ongeldig object.`);
+    });
+    ["transactions", "bankImportRules", "transactionReviewQueue", "recognitionRules", "reserveLedger", "advanceLedger", "internalTransfers", "monthCorrections", "recurringIncomeSources"].forEach((key) => {
+      if (target[key] !== void 0 && (!Array.isArray(target[key]) || target[key].some((row) => !plain2(row)))) throw new Error(`${key}: ongeldige regels.`);
+    });
+    ["dion", "dara"].forEach((owner) => {
+      var _a2;
+      if (!plain2(target.personen[owner])) throw new Error(`personen.${owner}: ongeldig onderdeel.`);
+      if (target.personen[owner].vasteTeruggaven !== void 0) ensureStableRowIds(target.personen[owner].vasteTeruggaven, `personen.${owner}.vasteTeruggaven`);
+      if (((_a2 = target.incomeDefaultsHistory) == null ? void 0 : _a2[owner]) !== void 0) ensureStableRowIds(target.incomeDefaultsHistory[owner], `incomeDefaultsHistory.${owner}`);
+    });
+    ["voor", "na"].forEach((scenario) => {
+      var _a2, _b;
+      optionalObject((_a2 = target.budgetDefaultsHistory) == null ? void 0 : _a2[scenario], `budgetDefaultsHistory.${scenario}`);
+      ["gezamenlijk", "dion", "dara"].forEach((owner) => {
+        var _a3, _b2, _c, _d;
+        optionalObject((_a3 = target.accountSettings) == null ? void 0 : _a3[owner], `accountSettings.${owner}`);
+        const path = `budgetDefaultsHistory.${scenario}.${owner}`, history2 = (_c = (_b2 = target.budgetDefaultsHistory) == null ? void 0 : _b2[scenario]) == null ? void 0 : _c[owner];
+        optionalRows(history2, path);
+        (history2 || []).forEach((entry, index) => optionalRows(entry.rows, `${path}.${index}.rows`));
+        (((_d = target.spaardoelen) == null ? void 0 : _d[owner]) || []).forEach((goal, index) => optionalRows(goal.subdoelen, `spaardoelen.${owner}.${index}.subdoelen`));
+      });
+      optionalRows((_b = target.recurringFixedExpenses) == null ? void 0 : _b[scenario], `recurringFixedExpenses.${scenario}`);
+    });
+    const recurring = [...target.recurringIncomeSources || [], ...["voor", "na"].flatMap((scenario) => {
+      var _a2;
+      return ((_a2 = target.recurringFixedExpenses) == null ? void 0 : _a2[scenario]) || [];
+    })];
+    recurring.forEach((row, index) => {
+      optionalRows(row.amountHistory, `recurring.${index}.amountHistory`);
+      optionalObject(row.monthOverrides, `recurring.${index}.monthOverrides`);
+      optionalObject(row.recognition, `recurring.${index}.recognition`);
+    });
+    Object.entries(target.monthRecords || {}).forEach(([month, row]) => {
+      if (!plain2(row)) throw new Error(`monthRecords.${month}: ongeldig record.`);
+      if (Array.isArray(row.closureHistory)) row.closureHistory.forEach((closure) => {
+        if (plain2(closure) && !closure.id && closure.closingId) closure.id = closure.closingId;
+      });
+      optionalRows(row.closureHistory, `monthRecords.${month}.closureHistory`);
+      (row.closureHistory || []).forEach((closure, index) => optionalObject(closure.financialSnapshot, `monthRecords.${month}.closureHistory.${index}.financialSnapshot`));
+    });
+  }
+
+  // src/core/month-recap.mjs
+  var dutchClock = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Amsterdam",
+    dateStyle: "short",
+    timeStyle: "short",
+    hourCycle: "h23"
+  });
+  var cents4 = (value) => Math.round(value * 100);
+  var total = (values) => values.reduce((sum2, value) => sum2 + value, 0);
+  var recapDate = (now) => dutchClock.format(now).slice(0, 10);
+  function recapMonths(month) {
+    return Array.from({ length: 3 }, () => {
+      month = shiftLiquidityDay(month + "-01", -1).slice(0, 7);
+      return month;
+    });
+  }
+  function recapAvailable(month, now = /* @__PURE__ */ new Date()) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return false;
+    const local = dutchClock.format(now);
+    return local >= monthEnd(month) + " 00:01";
+  }
+  function selectMonthRecap(state2, options) {
+    var _a2, _b, _c;
+    const { month, now, accountProfileId, allocate, goalTarget, goalSaved, expectedDate, distribute, historicalGoals = [] } = options;
+    if (!recapAvailable(month, now)) throw new Error("De maandrecap is nog niet beschikbaar.");
+    const profile = state2.accountProfiles.find((row) => row.id === accountProfileId);
+    if (!profile || profile.status === "archived") throw new Error("De betaalrekening is niet beschikbaar.");
+    const owner = profile.accountOwner;
+    const current = month === recapDate(now).slice(0, 7);
+    const toDate = monthEnd(month);
+    const onAccount = (row) => row.transaction.accountProfileId ? row.transaction.accountProfileId === accountProfileId : row.accountContext === owner && options.primary;
+    const forMonth = (period) => {
+      var _a3, _b2, _c2;
+      if (state2.__finizePartialHistory && (!((_a3 = state2.verifiedPeriods) == null ? void 0 : _a3.includes(period)) || !((_c2 = (_b2 = state2.__finizePeriodContext) == null ? void 0 : _b2.periods) == null ? void 0 : _c2.some((item) => item.month === period)))) return null;
+      const rows = selectTransactionProjections(state2, { month: period, includeInactive: true }).filter(onAccount);
+      const active2 = rows.filter((row) => row.active);
+      const known = active2.length > 0 || rows.some((row) => row.status === "niet-meetellen");
+      const pending = rows.some((row) => ["nakijken", "onbekend"].includes(row.status));
+      if (!known && !pending) return null;
+      return {
+        income: known ? cents4(sumProjectionEffects(active2, "incomeImpact")) : null,
+        expense: known ? cents4(sumProjectionEffects(active2, "realExpense")) : null,
+        pending
+      };
+    };
+    const actual = forMonth(month);
+    const transactionIds = new Set(actual ? selectTransactionProjections(state2, { month }).filter(onAccount).flatMap((row) => [row.id, row.transaction.id]) : []);
+    const earlier = recapMonths(month).map(forMonth).filter((value) => value && !value.pending);
+    const average = (dimension) => earlier.length ? Math.round(total(earlier.map((row) => row[dimension])) / earlier.length) : null;
+    const budgets = resolveVariableBudgetsForMonth(state2, month, owner).filter((row) => row.accountProfileId ? row.accountProfileId === accountProfileId : options.primary).map((row) => {
+      const name = row.post || row.categorie;
+      return { name, limit: cents4(row.bedrag), used: (actual == null ? void 0 : actual.expense) != null ? cents4(budgetActual(state2, month, owner, name, row.id, { acceptProjection: onAccount })) : null };
+    });
+    const balance = current ? selectCurrentAccountBalance(state2, { ...options, toDate }) : selectAccountBalance(state2, { ...options, toDate });
+    const reliable = Number.isSafeInteger(balance.balanceCents) && (current ? balance.source === "external" ? balance.asOfDate === toDate : ["confirmed", "provisional"].includes(balance.status) : balance.quality.coverage === "complete" && balance.quality.storage === "verified" && ["confirmed", "provisional"].includes(balance.status) && ((_a2 = balance.checkpoint) == null ? void 0 : _a2.boundary) === "end-of-bank-day");
+    const view = selectRecapSavings(state2, { ...options, toDate, balance: reliable ? balance : null, historical: !current });
+    const sync = (_b = state2.bankSyncStatus) == null ? void 0 : _b[accountProfileId];
+    const messages2 = [.../* @__PURE__ */ new Set([
+      ...!reliable ? ["Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar."] : [],
+      ...balance.source === "external" && balance.balanceType === "expected" ? ["De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt."] : [],
+      ...current && (sync == null ? void 0 : sync.complete) === false ? ["De laatste banksynchronisatie is onvolledig."] : [],
+      ...(balance.reasons || []).map(liquidityReasonMessage),
+      ...view.reasons.map(liquidityReasonMessage)
+    ])];
+    const goalRows = current ? ((_c = state2.spaardoelen) == null ? void 0 : _c[owner]) || [] : historicalGoals;
+    const recorded = state2.savingsGoalLedger || [];
+    const goals = goalRows.map((goal) => {
+      var _a3;
+      const paid = !state2.__finizePartialHistory || ((_a3 = state2.verifiedPeriods) == null ? void 0 : _a3.includes(month)) ? total(recorded.filter((entry) => entry.goalId === goal.id && entry.month === month && transactionIds.has(entry.transactionId) && entry.source !== "manual-correction").map((entry) => Math.max(0, cents4(contributionAmount(entry))))) : null;
+      return { goal, paid, next: view.space === null || !current ? null : 0, impact: null };
+    });
+    if (current && view.space !== null && goals.length && goals.every((row) => row.paid !== null)) {
+      const gross = view.space + total(goals.map((row) => row.paid));
+      const before = goals.map(({ goal, paid }) => ({
+        ...structuredClone(goal),
+        algespaard: Math.max(0, cents4(goalSaved(goal)) - paid) / 100,
+        subdoelen: (goal.subdoelen || []).map((child) => ({ ...child, gespaard: 0 }))
+      }));
+      const plan = allocate(before, gross / 100);
+      const remaining = goals.map(({ goal, paid }, index) => Math.max(0, Math.min(cents4(goalTarget(goal) - goalSaved(goal)), cents4(plan[index].werkelijkeInleg) - paid)));
+      const amounts = total(remaining) <= view.space ? remaining : [...distribute(view.space, remaining.map((weight, index) => ({ index, weight })), remaining).output.values()];
+      goals.forEach((row, index) => {
+        row.next = amounts[index];
+      });
+    }
+    if (current) for (const row of goals) {
+      const { goal, paid, next } = row;
+      const target = goalTarget(goal);
+      const saved = goalSaved(goal);
+      const monthly = paid === null || next === null ? null : paid + next;
+      if (target > 0 && saved >= target) row.impact = { reached: true };
+      else if (monthly > 0 && /^\d{4}-\d{2}-\d{2}$/.test(goal.doeldatum || "")) {
+        const after = { ...goal, algespaard: saved + next / 100 };
+        const expected = after.algespaard >= target ? /* @__PURE__ */ new Date(toDate + "T12:00:00") : expectedDate(after, monthly / 100);
+        if (expected && target > 0) {
+          const [year, goalMonth] = goal.doeldatum.split("-").map(Number);
+          const monthsEarlier = (year - expected.getFullYear()) * 12 + goalMonth - 1 - expected.getMonth();
+          const prediction = String(expected.getFullYear()).padStart(4, "0") + "-" + String(expected.getMonth() + 1).padStart(2, "0");
+          row.impact = { monthly, targetMonth: goal.doeldatum.slice(0, 7), prediction, monthsEarlier };
+        }
+      }
+    }
+    return {
+      month,
+      owner,
+      current,
+      actual,
+      averageIncome: average("income"),
+      averageExpense: average("expense"),
+      comparisonCount: earlier.length,
+      budgets,
+      goals,
+      savings: view,
+      messages: messages2,
+      syncedAt: current ? (sync == null ? void 0 : sync.fetchedAt) || balance.fetchedAt || null : null
+    };
+  }
+
+  // src/ui/month-recap.mjs
+  var monthName = (month, long = false) => new Intl.DateTimeFormat("nl-NL", {
+    month: "long",
+    ...long ? { year: "numeric" } : {},
+    timeZone: "UTC"
+  }).format(/* @__PURE__ */ new Date(month + "-01T12:00:00Z")).replace(/^./u, (char) => char.toUpperCase());
+  var ratio = (amount, maximum) => maximum > 0 ? Math.max(0, Math.min(100, 100 * amount / maximum)) : 0;
+  var arrow = (direction) => `<svg aria-hidden="true" viewBox="0 0 28 20" class="recap-arrow"><path d="${direction === "back" ? "M26 10H3m7-7-7 7 7 7" : "M2 10h23m-7-7 7 7-7 7"}"/></svg>`;
+  function recapScenes(data, { escape: escape6, money: money4, iconSvg: iconSvg2, categoryIconName: categoryIconName2, goalIconName: goalIconName2 }, account) {
+    var _a2, _b, _c;
+    const icon = (name) => `<span class="recap-icon">${iconSvg2(name)}</span>`;
+    const card = (contents, style = "") => `<article class="recap-card ${style}">${contents}</article>`;
+    const note = (message) => `<p class="recap-note">${message}</p>`;
+    const amount = (value) => `<strong class="recap-amount">${money4(value)}</strong>`;
+    const hero = (label, value, options = {}) => card(`
+    ${options.icon ? icon(options.icon) : ""}<h2>${label}</h2>
+    ${amount(value)}${options.text ? note(options.text) : ""}`, "recap-hero " + (options.style || ""));
+    const bar = (value, maximum, style = "") => `<div class="recap-track" aria-hidden="true">
+    <span class="${style}" style="--recap-share:${ratio(value, maximum)}%"></span></div>`;
+    const line = (label, value) => `<div class="recap-line"><span>${label}</span><strong>${value}</strong></div>`;
+    const empty = (text2) => card(note(text2));
+    const month = monthName(data.month);
+    const pending = ((_a2 = data.actual) == null ? void 0 : _a2.pending) ? note("Er zijn nog transacties die je moet nakijken.") : "";
+    const compare = (dimension, average) => {
+      var _a3;
+      const value = (_a3 = data.actual) == null ? void 0 : _a3[dimension];
+      if (value == null || average == null) return empty(
+        (value == null ? "Er zijn onvoldoende verwerkte gegevens voor deze maand." : "Er zijn geen eerdere maanden met vergelijkbare gegevens.") + (pending ? " Er staan transacties bij Nakijken." : "")
+      );
+      const difference = value - average;
+      const maximum = Math.max(value, average, 1);
+      const good = dimension === "income" ? difference > 0 : difference < 0;
+      return card(`
+      ${note(`Vergeleken met ${data.comparisonCount === 1 ? "1 eerdere maand" : data.comparisonCount + " eerdere maanden"}`)}
+      <strong class="recap-subamount ${difference ? good ? "recap-positive" : "recap-negative" : ""}">
+        ${difference === 0 ? "Evenveel" : money4(Math.abs(difference)) + (difference > 0 ? " meer" : " minder")}
+      </strong>
+      <div class="recap-chart">
+        ${line(month, money4(value))}${bar(value, maximum)}
+        ${line("Gemiddeld", money4(average))}${bar(average, maximum, "recap-old")}
+      </div>${pending}`);
+    };
+    const budgetKnown = data.budgets.length && data.budgets.every((row) => row.used !== null);
+    const budgetDifference = data.budgets.reduce((total2, row) => total2 + row.limit - row.used, 0);
+    const budgetScene = hero("Budgetten", budgetKnown ? Math.abs(budgetDifference) : null, {
+      style: "recap-dark",
+      text: budgetKnown ? (budgetDifference > 0 ? "minder uitgegeven dan begroot" : budgetDifference < 0 ? "meer uitgegeven dan begroot" : "precies volgens budget") + `<br>${data.budgets.filter((row) => row.used <= row.limit).length} van ${data.budgets.length} budgetten binnen de limiet` : "Voor deze maand is geen budgettotaal beschikbaar."
+    }) + data.budgets.map(({ name, used, limit }) => {
+      const difference = used === null ? null : limit - used;
+      const tone = difference === null || difference === 0 ? "" : difference < 0 ? "recap-negative" : "recap-positive";
+      return card(`<div class="recap-tile">${icon(categoryIconName2(name))}
+      <div><h3>${escape6(name)}</h3>${note(used === null ? "Budget " + money4(limit) : money4(used) + " van " + money4(limit))}</div>
+      ${used !== null && limit > 0 ? `<strong class="${tone}">${Math.round(100 * used / limit)}%</strong>` : ""}
+      </div>${used !== null ? bar(used, limit || Math.max(used, 1), difference < 0 ? "recap-over" : "") : ""}
+      <p class="recap-status ${tone}">${difference === null ? "Besteding onbekend" : difference === 0 ? "Exact binnen budget" : money4(Math.abs(difference)) + (difference < 0 ? " overschreden" : " minder uitgegeven")}</p>`, "recap-budget");
+    }).join("") + pending;
+    const { balance, required, space, shortage } = data.savings;
+    const synced = data.syncedAt && Number.isFinite(Date.parse(data.syncedAt)) ? "Laatste banksynchronisatie " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" }).format(new Date(data.syncedAt)) : "Laatste banksynchronisatie onbekend.";
+    const savingsScene = hero("Daadwerkelijk beschikbaar om te sparen", space, {
+      style: "recap-dark",
+      icon: "wallet",
+      text: space === null ? "De spaarruimte is niet vast te stellen." : shortage ? "Tekort van " + money4(shortage) : data.current ? "Op basis van de laatst beschikbare rekeningstand." : "Op basis van het eindsaldo van deze maand."
+    }) + card(`<h3>Zo is het opgebouwd</h3>
+    ${line("Saldo " + month.toLowerCase(), money4(balance))}
+    ${line("Nodig voor " + monthName(nextPlanningMonth(data.month)).toLowerCase(), required === null ? money4(null) : "− " + money4(required))}
+    ${space !== null && balance > 0 ? `<div class="recap-stack" aria-hidden="true">
+      <span class="recap-old" style="--recap-share:${ratio(required, balance)}%"></span>
+      <span style="--recap-share:${ratio(space, balance)}%"></span></div>` : ""}
+    ${note("Ongebruikt budget van deze maand wordt niet meer gereserveerd.")}
+    ${data.current ? note(synced) : ""}
+    ${data.messages.length ? `<details class="recap-quality" open><summary>Aandachtspunten bij deze berekening</summary>
+      <ul>${data.messages.map((message) => `<li>${escape6(message)}</li>`).join("")}</ul></details>` : ""}`);
+    const hasProposal = data.goals.some((row) => row.next !== null);
+    const proposed = data.goals.reduce((sum2, row) => sum2 + (row.next || 0), 0);
+    const allocation = card(`<h2>${data.current ? "Te verdelen over spaardoelen" : "Ingelegd in " + month.toLowerCase()}</h2>
+    ${amount(data.current ? hasProposal ? proposed : null : data.goals.some((row) => row.paid !== null) ? data.goals.reduce((sum2, row) => sum2 + (row.paid || 0), 0) : null)}
+    ${proposed > 0 ? `<div class="recap-stack recap-goal-stack" aria-hidden="true">${data.goals.filter((row) => row.next > 0).map((row) => `<span style="--recap-share:${ratio(row.next, proposed)}%"></span>`).join("")}</div>` : ""}
+    ${hasProposal && space > proposed ? note(money4(space - proposed) + " blijft onverdeeld.") : ""}
+    `, "recap-hero") + data.goals.map(({ goal, paid, next }) => card(
+      `<div class="recap-tile recap-goal">
+      ${icon(goalIconName2(goal))}<div><h3>${escape6(goal.naam)}</h3>
+      ${data.current ? note("Nog over te maken") : note("Deze maand ingelegd")}</div>
+      <strong class="recap-subamount">${money4(data.current ? next : paid)}</strong></div>
+      ${data.current ? note("Deze maand ingelegd · " + money4(paid)) : ""}`
+    )).join("") + (data.current ? data.goals.length ? note("Advies · overboeken doe je zelf.") : empty("Er zijn geen spaardoelen voor deze rekening.") : empty("Een voorstel voor deze maand is niet beschikbaar. Historische doelinstellingen zijn niet vastgelegd."));
+    const impacts = data.goals.filter((row) => row.impact).map(({ goal, impact }) => {
+      const name = escape6(goal.naam);
+      if (impact.reached) return card(`<h3>${name}</h3>${note("Doel bereikt.")}`);
+      const { monthsEarlier, targetMonth, prediction, monthly } = impact;
+      const timing = monthsEarlier > 0 ? `<strong class="recap-amount">${monthsEarlier} ${monthsEarlier === 1 ? "maand" : "maanden"}</strong><span class="recap-subamount">eerder</span>` : `<strong class="recap-subamount">${monthsEarlier === 0 ? "Op doeldatum" : "Na de doeldatum"}</strong>`;
+      return card(`${icon("target")}<h2>Een blik vooruit · ${name}</h2>
+      ${timing}${note("Bij een maandelijkse inleg van " + money4(monthly) + ".")}`, "recap-hero recap-dark") + card(`<h3>Verwachte doeldatum</h3><div class="recap-dates">
+        <div>${note("Ingestelde datum")}<strong>${monthName(targetMonth, true)}</strong></div>
+        <span aria-hidden="true">→</span>
+        <div>${note("Nieuwe verwachting")}<strong class="${monthsEarlier > 0 ? "recap-positive" : ""}">${monthName(prediction, true)}</strong></div>
+      </div>${note("Prognose bij gelijkblijvende inleg.")}`);
+    }).join("");
+    return [
+      card(`<h2>Een terugblik op deze maand.</h2><div><span class="recap-kicker">Jouw maandrecap</span>
+      <strong class="recap-amount">${month}</strong><span class="recap-intro-year">${data.month.slice(0, 4)}</span></div>
+      ${note(account)}`, "recap-hero recap-dark recap-intro"),
+      hero(data.owner === "gezamenlijk" ? "Deze maand ontvingen jullie" : "Deze maand ontvangen", (_b = data.actual) == null ? void 0 : _b.income, { icon: "download" }) + compare("income", data.averageIncome),
+      hero("Deze maand uitgegeven", (_c = data.actual) == null ? void 0 : _c.expense, { style: "recap-neutral", icon: "upload" }) + compare("expense", data.averageExpense),
+      budgetScene,
+      savingsScene,
+      allocation,
+      (impacts || card(`<h2>Een blik vooruit</h2>${note(data.current ? "Er is geen spaardoel met voldoende gegevens voor een prognose." : "De historische doeldatum en doelinstellingen zijn niet beschikbaar voor een prognose.")}`, "recap-hero recap-dark")) + note("Dat was " + month.toLowerCase() + ".")
+    ];
+  }
+  async function openMonthRecap({ profile, month, now, trigger, deps, escape: escape6, money: money4 }) {
+    if (document.querySelector(".finize-recap[open]")) return;
+    const account = profile.accountOwner === "gezamenlijk" ? "Gezamenlijke rekening" : "Persoonlijk · " + deps.ownerLabel(profile.accountOwner);
+    const dialog = document.createElement("dialog");
+    dialog.className = "finize-recap";
+    dialog.setAttribute("aria-label", "Maandrecap " + monthName(month, true));
+    dialog.innerHTML = `<header class="recap-header"><div class="recap-top">
+    <span class="recap-brand">Finize.</span><span class="recap-context">${monthName(month, true)}<br>${escape6(account)}</span>
+    <button type="button" data-recap-close autofocus aria-label="Sluiten">${deps.iconSvg("close")}</button></div>
+    <div class="recap-steps" role="status"></div></header>
+    <section class="recap-stage" tabindex="0" aria-label="Tik of druk op Enter om verder te gaan">
+      <p role="status">Maandrecap laden…</p></section>
+    <footer class="recap-footer" hidden><button type="button" data-recap-back aria-label="Vorige scène">Terug${arrow("back")}</button>
+      <span class="recap-hint"></span><button type="button" data-recap-skip>Overslaan${arrow("forward")}</button></footer>`;
+    document.body.append(dialog);
+    dialog.showModal();
+    const stage = dialog.querySelector(".recap-stage");
+    const steps = dialog.querySelector(".recap-steps");
+    const back = dialog.querySelector("[data-recap-back]");
+    const skip = dialog.querySelector("[data-recap-skip]");
+    const hint = dialog.querySelector(".recap-hint");
+    let scenes = [], index = 0, nextAt = 0, timer, gesture;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    dialog.querySelector("[data-recap-close]").onclick = () => dialog.close();
+    dialog.addEventListener("close", () => {
+      var _a2;
+      clearTimeout(timer);
+      dialog.remove();
+      (_a2 = trigger.isConnected ? trigger : document.querySelector('[data-p3-action="recap"]')) == null ? void 0 : _a2.focus();
+    }, { once: true });
+    function render2(backwards = false) {
+      stage.innerHTML = `<div class="recap-scene${backwards ? " recap-backwards" : ""}" data-scene="${index}">${scenes[index]}</div>`;
+      stage.querySelectorAll(".recap-card").forEach((element, cardIndex) => {
+        element.style.setProperty("--recap-delay", Math.min(cardIndex, 4) * 90 + "ms");
+      });
+      stage.scrollTop = 0;
+      steps.innerHTML = '<span class="recap-sr">Scène ' + (index + 1) + " van " + scenes.length + "</span>" + scenes.map((_, value) => `<i aria-hidden="true" data-step="${value < index ? "done" : value === index ? "current" : "next"}"></i>`).join("");
+      back.disabled = index === 0;
+      skip.hidden = index >= 5;
+      hint.textContent = index === 6 ? "Tik om af te sluiten" : "Tik om verder te gaan";
+    }
+    function go(target) {
+      if (!scenes.length || performance.now() < nextAt || target < 0 || target === index) return;
+      if (target === scenes.length) {
+        dialog.close();
+        return;
+      }
+      const backwards = target < index;
+      nextAt = performance.now() + (reduced.matches ? 180 : 550);
+      const show = () => {
+        index = target;
+        render2(backwards);
+      };
+      if (reduced.matches) show();
+      else {
+        const scene = stage.firstElementChild;
+        scene.classList.toggle("recap-backwards", backwards);
+        scene.classList.add("recap-leaving");
+        timer = setTimeout(show, 200);
+      }
+    }
+    back.onclick = () => go(index - 1);
+    skip.onclick = () => {
+      go(5);
+      stage.focus({ preventScroll: true });
+    };
+    stage.onpointerdown = (event2) => {
+      gesture = { x: event2.clientX, y: event2.clientY, scroll: stage.scrollTop };
+    };
+    stage.onpointercancel = () => {
+      gesture = null;
+    };
+    stage.onclick = (event2) => {
+      var _a2;
+      if (event2.target.closest("button, a, summary, details") || ((_a2 = getSelection()) == null ? void 0 : _a2.toString())) return;
+      const start = gesture;
+      gesture = null;
+      if (event2.detail === 0 || start && Math.hypot(event2.clientX - start.x, event2.clientY - start.y) <= 12 && Math.abs(stage.scrollTop - start.scroll) <= 2) go(index + 1);
+    };
+    dialog.onkeydown = (event2) => {
+      if (event2.repeat || event2.target.closest("button, a, summary")) return;
+      if (["Enter", "ArrowRight", " ", "ArrowLeft"].includes(event2.key)) {
+        event2.preventDefault();
+        go(index + (event2.key === "ArrowLeft" ? -1 : 1));
+      }
+    };
+    try {
+      const data = await deps.recap(profile, month, now);
+      if (!dialog.open) return;
+      scenes = recapScenes(data, { ...deps, escape: escape6, money: money4 }, escape6(account));
+      dialog.querySelector(".recap-footer").hidden = false;
+      render2();
+      stage.focus({ preventScroll: true });
+    } catch (e) {
+      if (dialog.open) stage.innerHTML = '<p role="status">De maandrecap kon niet worden geladen. Sluit het venster en probeer opnieuw.</p>';
+    }
+  }
+
   // src/ui/dashboard.mjs
   var escape2 = (value) => String(value != null ? value : "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  var money2 = (cents5) => Number.isSafeInteger(cents5) ? new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(cents5 / 100) : "—";
+  var money2 = (cents6) => Number.isSafeInteger(cents6) ? new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(cents6 / 100) : "—";
   var date = (value) => value ? new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "short", timeZone: "UTC" }).format(/* @__PURE__ */ new Date(value + "T12:00:00Z")) : "Datum onbekend";
   var status = (value) => ({ projected: "Prognose", confirmed: "Bevestigd", provisional: "Voorlopig", incomplete: "Onvolledig", unknown: "Onbekend", actual: "Werkelijk", planned: "Gepland" })[value] || "Onbekend";
   function allowanceShare(amount, distribution) {
-    const total = distribution.reduce((sum2, value) => sum2 + value, 0);
-    return total > 0 && distribution.every((value) => value >= 0) ? amount / total * 100 : null;
+    const total2 = distribution.reduce((sum2, value) => sum2 + value, 0);
+    return total2 > 0 && distribution.every((value) => value >= 0) ? amount / total2 * 100 : null;
   }
   function forecastPeriod(p) {
     var _a2;
@@ -4681,8 +5280,8 @@
         return { key, missing: true };
       }
     });
-    const known = months.filter((m) => !m.missing), total = (field) => known.length ? known.reduce((sum2, m) => sum2 + m[field], 0) : null;
-    return { months, count: known.length, income: total("income"), spent: total("spent"), saving: total("saving"), average: known.length ? Math.round(total("spent") / known.length) : null };
+    const known = months.filter((m) => !m.missing), total2 = (field) => known.length ? known.reduce((sum2, m) => sum2 + m[field], 0) : null;
+    return { months, count: known.length, income: total2("income"), spent: total2("spent"), saving: total2("saving"), average: known.length ? Math.round(total2("spent") / known.length) : null };
   }
   var head = (title, action2 = "") => `<div class="p3-head"><h2>${title}</h2>${action2}</div>`;
   var action = (name, label = "Bekijk alles") => `<button type="button" class="p3-link" data-p3-action="${name}">${label}<span aria-hidden="true"> ›</span></button>`;
@@ -4756,7 +5355,10 @@
       if ((_b = (_a2 = e.target).matches) == null ? void 0 : _b.call(_a2, "[data-p3-buffer-warning]")) e.target.querySelector("summary").setAttribute("aria-expanded", String(e.target.open));
     }, { capture: true, ...signal ? { signal } : {} });
   }
-  function outlookHtml(p, profile, label, iconSvg2, bankMarkup = "") {
+  function recapAction(iconSvg2) {
+    return `<button type="button" class="p3-recap-link" data-p3-action="recap" hidden>${iconSvg2("calendar")} Bekijk maandrecap <span aria-hidden="true">›</span></button>`;
+  }
+  function outlookHtml(p, profile, label, iconSvg2, bankMarkup = "", hasRecap = false) {
     var _a2, _b;
     if (!profile) return `<p class="p3-empty">Kies de primaire betaalrekening voor deze context. Er wordt geen willekeurige rekening gebruikt.</p>${action("accounts", "Rekening instellen")}`;
     if (!p) return '<p class="p3-empty" role="status">Vooruitblik laden…</p>';
@@ -4764,7 +5366,7 @@
     const balance = p.externalCurrentBalance || p.currentBalance || p.opening;
     const balanceSub = balance.source === "external" ? `${balance.balanceType === "expected" ? "Verwacht banksaldo" : balance.balanceType === "available" ? "Beschikbaar banksaldo" : "Geboekt banksaldo"} · ${escape2(balance.providerType)} · ${escape2(new Date(balance.observedAt || balance.fetchedAt).toLocaleString("nl-NL"))}` : `Reconstructie · ${status(balance.status)}`;
     const reasons2 = explainLiquidityReasons({ reasons: ((saving == null ? void 0 : saving.reasons) || []).filter((r) => r.severity === "incomplete") });
-    return `<section class="p3-savings-card"><div class="p3-savings-main"><div class="p3-savings-copy"><h2>Veilig te sparen</h2><strong class="p3-savings-amount">${amount === null ? "—" : money2(amount)}</strong><span class="p3-savings-date">${amount === null ? "Bedrag niet vast te stellen" : `Op ${savingDate(saving.transferDate)}${saving.status === "provisional" ? " · Indicatie" : ""}`}</span>${info("free", "Veilig te sparen", calculationHelp(p) + qualityHelp(p), "Bekijk berekening →")}</div><img class="p3-savings-art" src="dashboard-house.png" alt="" aria-hidden="true"></div><div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${v.balance === null ? "Saldo onbekend" : money2(v.balance)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small>${balanceSub}</small>${bankMarkup ? `<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>` : ""}</div></section>${bufferWarningHtml(p.bufferWarning, label, iconSvg2)}${amount === null ? `<div class="p3-warning" role="status">Spaarbedrag nog niet te berekenen.${reasons2.length ? `<ul>${reasons2.map((r) => `<li>${escape2(r.problem)} ${escape2(r.solution)}</li>`).join("")}</ul>` : ""}</div>` : ""}<div class="p3-outlook-footer"><span class="p3-account-name">Rekening: ${escape2(profile.name)}</span>${p.reasons.length ? action("settings", p.reasons.some((r) => r.code === "missing-reliable-horizon") ? "Salarisdatum instellen" : "Prognose instellen") : ""}</div>`;
+    return `<section class="p3-savings-card"><div class="p3-savings-main"><div class="p3-savings-copy"><h2>Veilig te sparen</h2><strong class="p3-savings-amount">${amount === null ? "—" : money2(amount)}</strong><span class="p3-savings-date">${amount === null ? "Bedrag niet vast te stellen" : `Op ${savingDate(saving.transferDate)}${saving.status === "provisional" ? " · Indicatie" : ""}`}</span>${info("free", "Veilig te sparen", calculationHelp(p) + qualityHelp(p), "Bekijk berekening →")}</div><img class="p3-savings-art" src="dashboard-house.png" alt="" aria-hidden="true"></div><div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${v.balance === null ? "Saldo onbekend" : money2(v.balance)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small>${balanceSub}</small>${hasRecap ? recapAction(iconSvg2) : ""}${bankMarkup ? `<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>` : ""}</div></section>${bufferWarningHtml(p.bufferWarning, label, iconSvg2)}${amount === null ? `<div class="p3-warning" role="status">Spaarbedrag nog niet te berekenen.${reasons2.length ? `<ul>${reasons2.map((r) => `<li>${escape2(r.problem)} ${escape2(r.solution)}</li>`).join("")}</ul>` : ""}</div>` : ""}<div class="p3-outlook-footer"><span class="p3-account-name">Rekening: ${escape2(profile.name)}</span>${p.reasons.length ? action("settings", p.reasons.some((r) => r.code === "missing-reliable-horizon") ? "Salarisdatum instellen" : "Prognose instellen") : ""}</div>`;
   }
   function chartStatsHtml(p, iconSvg2) {
     if (!p) return "";
@@ -4776,7 +5378,7 @@
     return `${head(`Jaaroverzicht ${year}`, `<label class="p3-year-select">Jaar <select data-p3-year>${Array.from({ length: 11 }, (_, i) => year - 5 + i).map((y) => `<option ${y === year ? "selected" : ""}>${y}</option>`).join("")}</select></label>`)}<p class="p3-caption">Huishouden · bestaande maandprojecties${v.count < 12 ? ` · Onvolledig: ${v.count} van 12 maanden beschikbaar` : ""}. Open en toekomstige maanden zijn prognoses.</p><div class="p3-year-body"><div class="p3-year-kpis">${[["Totaal besteed", v.spent], ["Totaal inkomen", v.income], ["Totaal gespaard", v.saving], ["Gemiddeld per maand", v.average]].map(([title, value]) => `<div><span>${title}</span><strong>${money2(value)}</strong></div>`).join("")}</div><div class="p3-year-chart"><div class="p3-chart-legend"><span class="p3-year-income-key"><i aria-hidden="true">■</i> Inkomsten</span><span class="p3-year-expense-key"><i aria-hidden="true">■</i> Uitgaven</span></div><div class="p3-year-bars">${v.months.map((m) => `<div tabindex="0" role="img" aria-label="${m.key}: ${m.missing ? "Niet beschikbaar" : `inkomen ${money2(m.income)}, uitgaven ${money2(m.spent)}`}" title="${m.key}: ${m.missing ? "Niet beschikbaar" : `inkomen ${money2(m.income)}, uitgaven ${money2(m.spent)}`}"><div class="p3-bar-pair">${m.missing ? "<span>—</span>" : `<i style="height:${Math.max(0, m.income / max * 100)}%"></i><i style="height:${Math.max(0, m.spent / max * 100)}%"></i>`}</div><span>${new Intl.DateTimeFormat("nl-NL", { month: "short", timeZone: "UTC" }).format(/* @__PURE__ */ new Date(m.key + "-01T12:00:00Z"))}</span></div>`).join("")}</div></div></div>`;
   }
   function createDashboard(deps) {
-    let controller = null, chartObserver = null, chartFrame = 0, selectedDay = null, lastChartWidth = 0;
+    let controller = null, chartObserver = null, chartFrame = 0, recapTimer = 0, selectedDay = null, lastChartWidth = 0;
     let generation = 0, projection = null, filter = "month", custom = "", context = "gezamenlijk", year = null, localPerson = "dion", selectedMonth = null;
     try {
       const pref = JSON.parse(localStorage.getItem("finize-dashboard-context") || "null");
@@ -4853,6 +5455,7 @@
     function unmount() {
       ++generation;
       controller == null ? void 0 : controller.abort();
+      clearTimeout(recapTimer);
       chartObserver == null ? void 0 : chartObserver.disconnect();
       chartObserver = null;
       if (chartFrame) cancelAnimationFrame(chartFrame);
@@ -4888,6 +5491,24 @@
         chartObserver.observe(root2.querySelector("[data-p3-chart]"));
       } else window.addEventListener("resize", schedule, { signal: controller.signal });
     }
+    function updateRecapLink(root2) {
+      clearTimeout(recapTimer);
+      const button = root2.querySelector('[data-p3-action="recap"]');
+      if (!button) return;
+      button.hidden = !recapAvailable(deps.month());
+      if (button.hidden) recapTimer = setTimeout(() => updateRecapLink(root2), 6e4 - Date.now() % 6e4 + 25);
+    }
+    function showOutlookError(root2, message, profile = primaryAccount(deps.profiles(), owner())) {
+      const outlook = root2.querySelector("[data-p3-outlook]");
+      outlook.innerHTML = message;
+      if (profile && deps.recap) {
+        outlook.insertAdjacentHTML("beforeend", `<section class="p3-savings-card p3-recap-fallback">
+        <div class="p3-savings-balance"><button type="button" data-p3-action="balance">
+        <span>Huidig saldo</span><strong>Open saldobeheer</strong><span class="p3-balance-arrow" aria-hidden="true">›</span>
+        </button>${recapAction(deps.iconSvg)}</div></section>`);
+      }
+      updateRecapLink(root2);
+    }
     async function load(root2, retry = 0) {
       var _a2, _b;
       const token = ++generation;
@@ -4916,7 +5537,8 @@
           throw new Error("De gegevens wijzigden tijdens het berekenen. Open het dashboard opnieuw.");
         }
         projection = p;
-        root2.querySelector("[data-p3-outlook]").innerHTML = outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_a2 = deps.bankMarkup) == null ? void 0 : _a2.call(deps, profile)) || "");
+        root2.querySelector("[data-p3-outlook]").innerHTML = outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_a2 = deps.bankMarkup) == null ? void 0 : _a2.call(deps, profile)) || "", !!deps.recap);
+        updateRecapLink(root2);
         root2.querySelector("[data-p3-chart-stats]").innerHTML = chartStatsHtml(kpis, deps.iconSvg);
         (_b = deps.bindBank) == null ? void 0 : _b.call(deps, root2.querySelector("[data-p3-outlook]"), profile);
         root2.querySelector("[data-p3-period]").textContent = forecastPeriod(p);
@@ -4924,7 +5546,7 @@
         root2.querySelector("[data-p3-payments]").innerHTML = paymentsHtml(p, deps.eventLabel, deps.canOpenEvent, deps.iconSvg);
       } catch (e) {
         if (token !== generation || !root2.isConnected) return;
-        root2.querySelector("[data-p3-outlook]").innerHTML = `<p class="p3-empty" role="status">${escape2(e.message)}</p>${action("settings", "Prognose instellen")}`;
+        showOutlookError(root2, `<p class="p3-empty" role="status">${escape2(e.message)}</p>${action("settings", "Prognose instellen")}`, profile);
         root2.querySelector("[data-p3-chart-stats]").innerHTML = "";
         root2.querySelector("[data-p3-period]").textContent = forecastPeriod(null);
         root2.querySelector("[data-p3-chart]").innerHTML = chartHtml(null);
@@ -5087,7 +5709,7 @@
             ++generation;
             projection = null;
             root2.querySelector("[data-p3-period]").textContent = "Kies een einddatum";
-            root2.querySelector("[data-p3-outlook]").innerHTML = '<p class="p3-empty" role="status">Kies een einddatum voor je prognose.</p>';
+            showOutlookError(root2, '<p class="p3-empty" role="status">Kies een einddatum voor je prognose.</p>');
             root2.querySelector("[data-p3-chart]").innerHTML = chartHtml(null);
             root2.querySelector("[data-p3-payments]").innerHTML = '<li class="p3-empty">Kies eerst een einddatum.</li>';
             root2.querySelector("[data-p3-custom]").focus();
@@ -5101,6 +5723,11 @@
         if (button.dataset.p3Action) {
           const profile = primaryAccount(deps.profiles(), owner());
           switch (button.dataset.p3Action) {
+            case "recap": {
+              const month2 = deps.month(), now = /* @__PURE__ */ new Date();
+              if (profile && deps.recap && recapAvailable(month2, now)) void openMonthRecap({ profile, month: month2, now, trigger: button, deps, escape: escape2, money: money2 });
+              break;
+            }
             case "balance":
               deps.balance(profile == null ? void 0 : profile.id);
               break;
@@ -5144,7 +5771,7 @@
             ++generation;
             projection = null;
             root2.querySelector("[data-p3-period]").textContent = "Kies een einddatum";
-            root2.querySelector("[data-p3-outlook]").innerHTML = '<p class="p3-empty" role="status">Kies een einddatum voor je prognose.</p>';
+            showOutlookError(root2, '<p class="p3-empty" role="status">Kies een einddatum voor je prognose.</p>');
             root2.querySelector("[data-p3-chart]").innerHTML = chartHtml(null);
             root2.querySelector("[data-p3-payments]").innerHTML = '<li class="p3-empty">Kies eerst een einddatum.</li>';
             root2.querySelector("[data-p3-custom]").focus();
@@ -5768,11 +6395,11 @@
   var storageError = (code, message) => Object.assign(new Error(message), { code, storageFailure: true });
   var validMonth2 = (month) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
   var dimensions = ["accountCashflow", "externalHouseholdCashflow", "incomeImpact", "realExpense", "budgetImpact", "fixedRealization", "savingsDeposit", "savingsWithdrawal", "goalDelta", "savingsFunded", "unusedSavings", "refundCashflow", "advanceRepaymentEffect"];
-  var cents4 = (value) => Math.round(Number(value) * 100);
+  var cents5 = (value) => Math.round(Number(value) * 100);
   function periodFinancials(state2, month, { applicationProjection } = {}) {
     var _a2;
     if (!validMonth2(month)) throw storageError("invalid-period", "Ongeldige financiële periode.");
-    const totalsCents = Object.fromEntries(dimensions.map((dimension) => [dimension, cents4(sumTransactionEffects(state2, dimension, { month }))]));
+    const totalsCents = Object.fromEntries(dimensions.map((dimension) => [dimension, cents5(sumTransactionEffects(state2, dimension, { month }))]));
     const categories = Object.fromEntries(["gezamenlijk", "dion", "dara"].map((owner) => [owner, categoryFinancialActuals(state2, month, owner)]));
     const forecast = financialForecastForMonth(state2, month);
     return {
@@ -5844,7 +6471,7 @@
     }
     return {
       version: PERIOD_PROJECTION_VERSION,
-      totalsCents: Object.fromEntries(dimensions.map((dimension) => [dimension, cents4(projections ? sumProjectionEffects(projections, dimension) : sumTransactionEffects(state2, dimension))])),
+      totalsCents: Object.fromEntries(dimensions.map((dimension) => [dimension, cents5(projections ? sumProjectionEffects(projections, dimension) : sumTransactionEffects(state2, dimension))])),
       goals,
       bankSourceCount: selectBankTransactions(state2).length,
       approvedEffectCount: (projections || selectTransactionProjections(state2)).length
@@ -5894,7 +6521,7 @@
   // src/storage/cloud-record-model.mjs
   var RECORD_STORAGE_VERSION = 2;
   var MAX_RECORD_PAYLOAD = 18e4;
-  var clone2 = (value) => structuredClone(value);
+  var clone3 = (value) => structuredClone(value);
   function parts(text2) {
     const result2 = [];
     let part = "", bytes3 = 0;
@@ -5922,9 +6549,9 @@
       assertProviderRestartParent(batch.providerRestartFrom, imports.find((parent) => parent.id === batch.providerRestartFrom.id));
       assertProviderRestartParent(batch.providerRestartFrom, (state2.importDeletionProofs || []).find((parent) => parent.id === batch.providerRestartFrom.id));
     }
-    const expanded = clone2(state2);
+    const expanded = clone3(state2);
     expanded["@imports"] = imports.map((batch) => {
-      const { rows, ...header } = clone2(batch);
+      const { rows, ...header } = clone3(batch);
       expanded["@rows:" + batch.id] = rows || [];
       return header;
     });
@@ -5994,244 +6621,6 @@
       result2.push({ id: path.replace("/", "_"), path, before, after });
     }
     return result2;
-  }
-
-  // src/core/data-normalization.mjs
-  var OWNERS = ACCOUNT_CONTEXTS;
-  var plain2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-  var clone3 = (value) => JSON.parse(JSON.stringify(value));
-  var round22 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-  var normalizeIban = (value) => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  var epoch = (/* @__PURE__ */ new Date(0)).toISOString();
-  function list(target, key) {
-    if (target[key] === void 0) target[key] = [];
-    if (!Array.isArray(target[key]) || target[key].some((row) => !plain2(row))) throw new Error(`${key}: ongeldige regels; oorspronkelijke data behouden.`);
-    return target[key];
-  }
-  function stableId(path, index) {
-    return `schema-${encodeURIComponent(path)}-${index}`;
-  }
-  function ensureStableRowIds(rows, path) {
-    if (rows === void 0) return;
-    if (!Array.isArray(rows)) throw new Error(`${path}: geen lijst; oorspronkelijke data behouden.`);
-    const seen = new Set(rows.filter(plain2).map((row) => row.id).filter(Boolean));
-    const existing = /* @__PURE__ */ new Set();
-    rows.forEach((row, index) => {
-      if (!plain2(row)) throw new Error(`${path}[${index}]: ongeldige regel.`);
-      if (row.id) {
-        if (existing.has(row.id)) throw new Error(`${path}: dubbel ID ${row.id}; verwijzingen worden niet gegokt.`);
-        existing.add(row.id);
-        return;
-      }
-      let suffix = 0, id = stableId(path, index);
-      while (seen.has(id)) id = `${stableId(path, index)}-${++suffix}`;
-      row.id = id;
-      seen.add(id);
-      existing.add(id);
-    });
-  }
-  function detectSchemaVersion(candidate) {
-    var _a2;
-    if (!plain2(candidate)) throw new Error("State ontbreekt of is ongeldig; oorspronkelijke data behouden.");
-    if (candidate.meta !== void 0 && !plain2(candidate.meta)) throw new Error("meta: ongeldig object; oorspronkelijke data behouden.");
-    const raw = (_a2 = candidate.meta) == null ? void 0 : _a2.schemaVersion;
-    if (raw === void 0) return 1;
-    const version = Number(raw);
-    if (!Number.isSafeInteger(version) || version < 1 || version > CURRENT_SCHEMA_VERSION) throw new Error(`Niet-ondersteunde schemaVersion: ${String(raw)}`);
-    return version;
-  }
-  function allGoals(state2) {
-    return OWNERS.flatMap((owner) => {
-      var _a2;
-      return (((_a2 = state2 == null ? void 0 : state2.spaardoelen) == null ? void 0 : _a2[owner]) || []).map((goal) => ({ owner, goal }));
-    });
-  }
-  function contributionAmount(entry) {
-    var _a2, _b, _c;
-    if ((entry == null ? void 0 : entry.active) === false || ["geannuleerd", "teruggedraaid"].includes(entry == null ? void 0 : entry.status)) return 0;
-    if ((entry == null ? void 0 : entry.source) === "planned") return 0;
-    if (["bank-import", "bank-match"].includes(entry == null ? void 0 : entry.source) && (entry == null ? void 0 : entry.transactionId)) {
-      const actual = Number((_b = (_a2 = entry == null ? void 0 : entry.actualAmount) != null ? _a2 : entry == null ? void 0 : entry.amount) != null ? _b : entry == null ? void 0 : entry.effectiveAmount);
-      return Number.isFinite(actual) ? round22(actual) : 0;
-    }
-    const value = Number((_c = entry == null ? void 0 : entry.effectiveAmount) != null ? _c : entry == null ? void 0 : entry.amount);
-    return Number.isFinite(value) ? round22(value) : 0;
-  }
-  function calculateGoalSavedAmount(state2, goalId) {
-    var _a2, _b, _c;
-    let baseline = (state2 == null ? void 0 : state2.__finizePartialHistory) ? (_b = (_a2 = state2.__finizePeriodContext) == null ? void 0 : _a2.ledgerBaseline) == null ? void 0 : _b[goalId] : 0;
-    if ((state2 == null ? void 0 : state2.__finizePartialHistory) && baseline === void 0 && ((_c = state2.__finizePeriodContext) == null ? void 0 : _c.explicitFullHistory) && !Object.values(JSON.parse(state2.__finizePeriodContext.global.payload).goals || {}).flat().some((goal) => goal.id === goalId)) baseline = 0;
-    if ((state2 == null ? void 0 : state2.__finizePartialHistory) && !Number.isFinite(baseline)) throw Object.assign(new Error("De geverifieerde historische spaardoelbasis ontbreekt."), { code: "period-incomplete" });
-    return round22(Number(baseline || 0) + ((state2 == null ? void 0 : state2.savingsGoalLedger) || []).filter((entry) => entry.goalId === goalId).reduce((sum2, entry) => sum2 + contributionAmount(entry), 0));
-  }
-  function reconcileGoalSavedAmounts(state2, goalIds = null) {
-    const selected = goalIds ? new Set(goalIds) : null;
-    allGoals(state2).forEach(({ goal }) => {
-      if (selected && !selected.has(goal.id)) return;
-      const saved = Math.max(0, calculateGoalSavedAmount(state2, goal.id));
-      goal.algespaard = round22(saved);
-      if (Array.isArray(goal.subdoelen) && goal.subdoelen.length) {
-        let remaining = Math.round(saved * 100);
-        goal.subdoelen.forEach((child) => {
-          const capacity = Math.max(0, Math.round((Number(child.doelbedrag) || 0) * 100));
-          const applied = Math.min(capacity, Math.max(0, remaining));
-          child.gespaard = round22(applied / 100);
-          child.voltooid = capacity > 0 && applied >= capacity;
-          remaining -= applied;
-        });
-        goal.algespaard = round22(saved);
-      }
-    });
-    return state2;
-  }
-  function normalizeSavingsLedger(target, { seedLegacyOpening = false } = {}) {
-    const entries = list(target, "savingsGoalLedger");
-    ensureStableRowIds(entries, "savingsGoalLedger");
-    entries.forEach((entry) => {
-      if (entry.goalId === void 0) entry.goalId = "";
-      if (entry.effectiveAmount === void 0 && entry.amount !== void 0) entry.effectiveAmount = entry.amount;
-      if (entry.createdAt === void 0) entry.createdAt = epoch;
-      if (entry.updatedAt === void 0) entry.updatedAt = entry.createdAt;
-    });
-    const openingIds = /* @__PURE__ */ new Set();
-    if (seedLegacyOpening && !entries.length) allGoals(target).forEach(({ goal }) => {
-      if (!goal.id || !Number.isFinite(Number(goal.algespaard))) throw new Error("Legacy spaardoel mist een betrouwbaar ID of saldo.");
-      if (openingIds.has(goal.id)) throw new Error(`Dubbel spaardoel-ID ${goal.id}; openingssaldo wordt niet gegokt.`);
-      openingIds.add(goal.id);
-      entries.push({
-        id: `saving-opening-${goal.id}`,
-        goalId: goal.id,
-        month: "",
-        plannedAmount: 0,
-        actualAmount: null,
-        effectiveAmount: Number(goal.algespaard),
-        status: "uitgevoerd",
-        source: "legacy-opening",
-        transactionId: "",
-        active: true,
-        createdAt: epoch,
-        updatedAt: epoch
-      });
-    });
-  }
-  function normalizeImportCore(candidate, { diagnostics = [], seedLegacyOpening, legacyMain } = {}) {
-    const from = detectSchemaVersion(candidate);
-    const target = clone3(candidate);
-    target.meta = plain2(target.meta) ? target.meta : {};
-    list(target, "accountProfiles");
-    ensureStableRowIds(target.accountProfiles, "accountProfiles");
-    target.accountProfiles = target.accountProfiles.map((profile) => {
-      var _a2;
-      const next = { ...profile };
-      next.name = next.name || next.rekeningnaam || "Rekening";
-      next.identifier = next.identifier || normalizeIban(next.iban);
-      if (!next.accountOwner && OWNERS.includes(next.owner)) next.accountOwner = next.owner;
-      next.bank = (_a2 = next.bank) != null ? _a2 : "ING";
-      next.csvFormat = next.csvFormat || "ing";
-      next.createdAt = next.createdAt || epoch;
-      next.updatedAt = next.updatedAt || epoch;
-      return next;
-    });
-    list(target, "importSummaries");
-    ensureStableRowIds(target.importSummaries, "importSummaries");
-    target.importSummaries.forEach((summary) => {
-      if (summary.status === void 0) summary.status = "concept";
-    });
-    if (target.activeImportId === void 0) target.activeImportId = "";
-    normalizeSavingsLedger(target, { seedLegacyOpening: seedLegacyOpening != null ? seedLegacyOpening : from < 10 });
-    ["manualTransactionReplacements", "internalTransferPairs", "advanceRepayments", "recognitionRules", "transactions"].forEach((key) => {
-      list(target, key);
-      ensureStableRowIds(target[key], key);
-    });
-    ["actualIncomeOverrides", "monthlyIncomeOverrides"].forEach((key) => {
-      if (target[key] === void 0) target[key] = {};
-      if (!plain2(target[key])) throw new Error(`${key}: ongeldig object.`);
-    });
-    target.recognitionRules = target.recognitionRules.map((rule, index) => ({
-      ...rule,
-      id: rule.id || stableId("recognitionRules", index),
-      enabled: rule.enabled !== false,
-      level: ["counterparty", "description", "organization", "keyword", "prediction"].includes(rule.level) ? rule.level : rule.counterparty ? "counterparty" : "description",
-      value: String(rule.value || rule.counterparty || rule.text || rule.match || "").trim(),
-      category: rule.category || "Ongecategoriseerd",
-      transactionType: rule.transactionType || rule.kind || "uitgave",
-      updatedAt: rule.updatedAt || epoch
-    }));
-    target.transactions = target.transactions.map((tx) => normalizeDataTransaction(tx, { accountProfiles: target.accountProfiles, legacyMain: legacyMain != null ? legacyMain : from < 10, diagnostics }));
-    if (Array.isArray(target.transactionReviewQueue)) target.transactionReviewQueue = target.transactionReviewQueue.map((tx) => normalizeDataTransaction(tx, { accountProfiles: target.accountProfiles, diagnostics }));
-    target.meta.schemaVersion = from >= 11 ? CURRENT_SCHEMA_VERSION : 10;
-    return target;
-  }
-  function migrateStateData(candidate, { normalizeLegacy, validate, diagnostics = [], targetVersion = CURRENT_SCHEMA_VERSION } = {}) {
-    const from = detectSchemaVersion(candidate);
-    let target = clone3(candidate);
-    if (from < 10) {
-      if (normalizeLegacy) assertPersistentShapes(target);
-      if (normalizeLegacy) {
-        target = normalizeLegacy(target, from);
-        target.meta.schemaVersion = 9;
-      }
-      target = normalizeImportCore(target, { diagnostics, seedLegacyOpening: true, legacyMain: true });
-    }
-    if (targetVersion >= 11) target = migratePlanningTimeline(target);
-    if (validate) {
-      const result2 = validate(target);
-      if (!result2.ok) throw new Error(result2.errors.join(" "));
-    }
-    return target;
-  }
-  function assertPersistentShapes(target) {
-    const optionalObject = (value, path) => {
-      if (value !== void 0 && !plain2(value)) throw new Error(`${path}: ongeldig object.`);
-    };
-    const optionalRows = (value, path) => {
-      if (value !== void 0) ensureStableRowIds(value, path);
-    };
-    ["personen", "voor", "na", "spaardoelen"].forEach((key) => {
-      if (!plain2(target[key])) throw new Error(`${key}: verplicht onderdeel ontbreekt of is ongeldig.`);
-    });
-    ["incomeDefaultsHistory", "budgetDefaultsHistory", "monthlyIncomeOverrides", "monthlyRefundOverrides", "accountSettings", "monthRecords", "recurringFixedExpenses"].forEach((key) => {
-      if (target[key] !== void 0 && !plain2(target[key])) throw new Error(`${key}: ongeldig object.`);
-    });
-    ["transactions", "bankImportRules", "transactionReviewQueue", "recognitionRules", "reserveLedger", "advanceLedger", "internalTransfers", "monthCorrections", "recurringIncomeSources"].forEach((key) => {
-      if (target[key] !== void 0 && (!Array.isArray(target[key]) || target[key].some((row) => !plain2(row)))) throw new Error(`${key}: ongeldige regels.`);
-    });
-    ["dion", "dara"].forEach((owner) => {
-      var _a2;
-      if (!plain2(target.personen[owner])) throw new Error(`personen.${owner}: ongeldig onderdeel.`);
-      if (target.personen[owner].vasteTeruggaven !== void 0) ensureStableRowIds(target.personen[owner].vasteTeruggaven, `personen.${owner}.vasteTeruggaven`);
-      if (((_a2 = target.incomeDefaultsHistory) == null ? void 0 : _a2[owner]) !== void 0) ensureStableRowIds(target.incomeDefaultsHistory[owner], `incomeDefaultsHistory.${owner}`);
-    });
-    ["voor", "na"].forEach((scenario) => {
-      var _a2, _b;
-      optionalObject((_a2 = target.budgetDefaultsHistory) == null ? void 0 : _a2[scenario], `budgetDefaultsHistory.${scenario}`);
-      ["gezamenlijk", "dion", "dara"].forEach((owner) => {
-        var _a3, _b2, _c, _d;
-        optionalObject((_a3 = target.accountSettings) == null ? void 0 : _a3[owner], `accountSettings.${owner}`);
-        const path = `budgetDefaultsHistory.${scenario}.${owner}`, history2 = (_c = (_b2 = target.budgetDefaultsHistory) == null ? void 0 : _b2[scenario]) == null ? void 0 : _c[owner];
-        optionalRows(history2, path);
-        (history2 || []).forEach((entry, index) => optionalRows(entry.rows, `${path}.${index}.rows`));
-        (((_d = target.spaardoelen) == null ? void 0 : _d[owner]) || []).forEach((goal, index) => optionalRows(goal.subdoelen, `spaardoelen.${owner}.${index}.subdoelen`));
-      });
-      optionalRows((_b = target.recurringFixedExpenses) == null ? void 0 : _b[scenario], `recurringFixedExpenses.${scenario}`);
-    });
-    const recurring = [...target.recurringIncomeSources || [], ...["voor", "na"].flatMap((scenario) => {
-      var _a2;
-      return ((_a2 = target.recurringFixedExpenses) == null ? void 0 : _a2[scenario]) || [];
-    })];
-    recurring.forEach((row, index) => {
-      optionalRows(row.amountHistory, `recurring.${index}.amountHistory`);
-      optionalObject(row.monthOverrides, `recurring.${index}.monthOverrides`);
-      optionalObject(row.recognition, `recurring.${index}.recognition`);
-    });
-    Object.entries(target.monthRecords || {}).forEach(([month, row]) => {
-      if (!plain2(row)) throw new Error(`monthRecords.${month}: ongeldig record.`);
-      if (Array.isArray(row.closureHistory)) row.closureHistory.forEach((closure) => {
-        if (plain2(closure) && !closure.id && closure.closingId) closure.id = closure.closingId;
-      });
-      optionalRows(row.closureHistory, `monthRecords.${month}.closureHistory`);
-      (row.closureHistory || []).forEach((closure, index) => optionalObject(closure.financialSnapshot, `monthRecords.${month}.closureHistory.${index}.financialSnapshot`));
-    });
   }
 
   // src/storage/period-workspace.mjs
@@ -6542,19 +6931,19 @@
       if (!db.objectStoreNames.contains(storeName)) throw new Error("Onbekende beschermde opslagstructuur: " + name);
       return await new Promise((resolve, reject) => {
         const tx = db.transaction(storeName, "readonly"), cursor = tx.objectStore(storeName).openCursor();
-        let total = 0, failure2;
+        let total2 = 0, failure2;
         cursor.onsuccess = () => {
           const row = cursor.result;
           if (!row) return;
           try {
-            if (include(row.key, row.value)) total += bytes2(row.value);
+            if (include(row.key, row.value)) total2 += bytes2(row.value);
             row.continue();
           } catch (error2) {
             failure2 = error2;
             tx.abort();
           }
         };
-        tx.oncomplete = () => resolve(total);
+        tx.oncomplete = () => resolve(total2);
         tx.onabort = tx.onerror = () => reject(failure2 || tx.error || cursor.error);
       });
     } finally {
@@ -8023,15 +8412,15 @@
     var _a2;
     const id = manifest.activeGeneration;
     if (manifest.stateFormat !== CLOUD_STATE_FORMAT || !(descriptor == null ? void 0 : descriptor.complete) || descriptor.generation !== id || descriptor.schema !== 11 || descriptor.stateFormat !== CLOUD_STATE_FORMAT || !Number.isSafeInteger(manifest.chunkCount) || manifest.chunkCount < 1 || manifest.chunkCount !== descriptor.chunkCount || chunks.length !== descriptor.chunkCount || manifest.totalSha256 !== descriptor.totalSha256 || manifest.totalByteLength !== descriptor.totalByteLength || canonical4(manifest.stateMeta) !== canonical4(descriptor.stateMeta)) fail6("generation/manifest niet compleet of onjuist");
-    let total = 0;
+    let total2 = 0;
     for (let sequence2 = 0; sequence2 < chunks.length; sequence2++) {
       const chunk = chunks[sequence2];
       if (!chunk || chunk.generation !== id || chunk.sequence !== sequence2 || chunk.chunkCount !== chunks.length || typeof chunk.payload !== "string" || chunk.byteLength !== byteLength(chunk.payload) || chunk.byteLength > CLOUD_CHUNK_BYTES || chunk.sha256 !== await backupDigest(chunk.payload, crypto2)) fail6(`deel ${sequence2} ontbreekt of is corrupt`);
-      total += chunk.byteLength;
-      if (chunk.cumulativeBytes !== total) fail6(`deel ${sequence2} volgorde/lengte ongeldig`);
+      total2 += chunk.byteLength;
+      if (chunk.cumulativeBytes !== total2) fail6(`deel ${sequence2} volgorde/lengte ongeldig`);
     }
     const payload = chunks.map((chunk) => chunk.payload).join("");
-    if (total !== manifest.totalByteLength || await backupDigest(payload, crypto2) !== manifest.totalSha256) fail6("totale checksum/lengte ongeldig");
+    if (total2 !== manifest.totalByteLength || await backupDigest(payload, crypto2) !== manifest.totalSha256) fail6("totale checksum/lengte ongeldig");
     const state2 = JSON.parse(payload);
     if (((_a2 = state2 == null ? void 0 : state2.meta) == null ? void 0 : _a2.schemaVersion) !== 11 || canonical4(state2.meta) !== canonical4(manifest.stateMeta)) fail6("state/schema/metadata ongeldig");
     return state2;
@@ -8265,7 +8654,7 @@
       const result2 = await verifiedPeriodResult(c.head.data, period == null ? void 0 : period.data, rows.map((row) => row.data), global == null ? void 0 : global.data), after = await transport.get(c.root + "/meta/head");
       if (!same5(c.head.data, after == null ? void 0 : after.data)) throw storageError("cloud-conflict", "De financiële periode wijzigde tijdens het laden. Probeer opnieuw.");
       result2.transactions = (await decodeRecordValues(result2.records)).filter((row) => row.collection === "transactions").map((row) => row.value);
-      result2.state = { __finizePartialHistory: true, verifiedPeriods: [month], transactions: clone2(result2.transactions) };
+      result2.state = { __finizePartialHistory: true, verifiedPeriods: [month], transactions: clone3(result2.transactions) };
       return result2;
     }
     async function loadImport(id) {
@@ -10386,7 +10775,7 @@
     return categoryActuals(state, month, owner);
   }
   var jointBudgetForAllowance = null;
-  function monthlyFinancialForecast(month = getSelectedMonth()) {
+  function monthlyFinancialForecast(month = getSelectedMonth(), candidate = state) {
     var _a2;
     const members = ((_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.householdMembers) || [];
     let personalAllowance = 0;
@@ -10394,8 +10783,8 @@
       const role = activeAuthSession.assignment.role;
       personalAllowance = financialForecastForMonth(jointBudgetForAllowance, month, { members }).owners[role].allowance;
     }
-    return financialForecastForMonth(state, month, {
-      fixedOccurrences: u3FixedOccurrences(month),
+    return financialForecastForMonth(candidate, month, {
+      fixedOccurrences: u3PlannedOccurrences2(resolveFixedExpensesForMonth(candidate, month), month),
       members: currentBook() === "household" ? members : null,
       personalAllowance
     });
@@ -10509,10 +10898,10 @@
   }
   function budgetStatus(used, budget) {
     if (!budget) return { ratio: 0, label: "Geen budget", cls: "muted" };
-    const ratio = used / budget;
-    if (ratio > 1) return { ratio, label: "Overschreden", cls: "red" };
-    if (ratio >= 0.85) return { ratio, label: "Bijna vol", cls: "amber" };
-    return { ratio, label: "Op schema", cls: "" };
+    const ratio2 = used / budget;
+    if (ratio2 > 1) return { ratio: ratio2, label: "Overschreden", cls: "red" };
+    if (ratio2 >= 0.85) return { ratio: ratio2, label: "Bijna vol", cls: "amber" };
+    return { ratio: ratio2, label: "Op schema", cls: "" };
   }
   function textSafe(value) {
     return String(value != null ? value : "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
@@ -10951,8 +11340,8 @@
   </div>`;
   }
   function goalMonthlyInlegText(item) {
-    const total = Number(item.werkelijkeInleg) || 0;
-    return `<span class="goal-inleg-breakdown"><b style="grid-column:1/-1"><span class="goal-inleg-label">Inleg deze maand</span><span class="goal-inleg-value">${eur(total)}</span></b></span>`;
+    const total2 = Number(item.werkelijkeInleg) || 0;
+    return `<span class="goal-inleg-breakdown"><b style="grid-column:1/-1"><span class="goal-inleg-label">Inleg deze maand</span><span class="goal-inleg-value">${eur(total2)}</span></b></span>`;
   }
   function goalMonthlyInlegBreakdown(item) {
     var _a2;
@@ -13024,7 +13413,7 @@
   }
   function renderRowsTable(basePath, rows, opts = {}) {
     const withJaar = !!opts.jaarlijks;
-    const total = withJaar ? sumEffective(rows) : sumBedrag(rows);
+    const total2 = withJaar ? sumEffective(rows) : sumBedrag(rows);
     const useScroll = opts.fixedHeight !== false || (rows || []).length > 5;
     const moveOptions = opts.moveable ? moveTargetOptions(basePath) : null;
     const moveHead = moveOptions ? "<th>Van/naar</th>" : "";
@@ -13052,7 +13441,7 @@
         ${withJaar ? '<th style="text-align:center" title="Bedrag is jaarlijks">Jaarlijks?</th>' : ""}${moveHead}<th></th>
       </tr></thead>
       <tbody>${rowsHtml || `<tr><td colspan="${colspan}" style="color:var(--text-faint)">Nog geen posten toegevoegd.</td></tr>`}</tbody>
-      <tfoot><tr class="tot-row"><td colspan="3">Totaal per maand</td><td class="num">${eur(total)}</td>${withJaar ? "<td></td>" : ""}${moveOptions ? "<td></td>" : ""}<td></td></tr></tfoot>
+      <tfoot><tr class="tot-row"><td colspan="3">Totaal per maand</td><td class="num">${eur(total2)}</td>${withJaar ? "<td></td>" : ""}${moveOptions ? "<td></td>" : ""}<td></td></tr></tfoot>
     </table>
     </div>
     <button class="ghost small add-row-btn" data-addrow="${basePath}">+ Post toevoegen</button>
@@ -13390,6 +13779,9 @@
       eur,
       project: (options) => window.FinizeLiquidity.project(options),
       balance: openBankAccountDetails,
+      recap: loadDashboardRecap,
+      categoryIconName,
+      goalIconName,
       bankMarkup: (profile) => {
         var _a2;
         return ((_a2 = window.FinizeBank) == null ? void 0 : _a2.render(profile, { compact: true })) || "";
@@ -13489,18 +13881,18 @@
     </button>`;
     }).join("") || '<p class="hint">Nog geen budgetten.</p>'}</div>`;
   }
-  function renderFixedCostsOverviewCard(owner, data, total) {
+  function renderFixedCostsOverviewCard(owner, data, total2) {
     const fixedByCategory = {};
     ((data == null ? void 0 : data.vasteLasten) || []).forEach((row) => {
       const category = normalizeCategoryName(row.categorie);
       fixedByCategory[category] = round23((fixedByCategory[category] || 0) + effectiveBedrag(row));
     });
     const rows = Object.entries(fixedByCategory).sort((a, b) => b[1] - a[1]).map(([category, amount]) => {
-      const ratio = total > 0 ? Math.min(1, amount / total) : 0;
+      const ratio2 = total2 > 0 ? Math.min(1, amount / total2) : 0;
       return `<div class="progress-item">
         <div class="progress-item-icon tone-green">${iconSvg(jointFixedCategoryIconName(category))}</div>
-        <div class="progress-top"><strong>${textSafe(category)}</strong><span>${eur(amount)} · ${pct(ratio)}</span></div>
-        <div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio * 100)}%"></div></div>
+        <div class="progress-top"><strong>${textSafe(category)}</strong><span>${eur(amount)} · ${pct(ratio2)}</span></div>
+        <div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio2 * 100)}%"></div></div>
       </div>`;
     }).join("");
     return `<div class="card span-12 u5-fixed-costs-overview">
@@ -13514,7 +13906,7 @@
       return financialFor === owner;
     });
     const month = getSelectedMonth();
-    const total = round23(u3FixedOccurrences(month).filter((item) => (item.financialFor || item.rekening || "gezamenlijk") === owner).reduce((sum2, item) => sum2 + (Number(item.amount) || 0), 0));
+    const total2 = round23(u3FixedOccurrences(month).filter((item) => (item.financialFor || item.rekening || "gezamenlijk") === owner).reduce((sum2, item) => sum2 + (Number(item.amount) || 0), 0));
     const rowsHtml = rows.map((item) => `
     <div class="summary-line">
       <span><strong>${textSafe(item.naam || "Vaste last")}</strong><small class="hint">${textSafe(item.categorie || "Overig")} · elke ${Math.max(1, Number(item.frequentieAantal) || 1)} ${textSafe(item.frequentieEenheid || "maanden")}${item.actief === false ? " · gestopt" : ""}</small></span>
@@ -13523,7 +13915,7 @@
     return `<div class="card">
     <div class="card-head"><div><h2>Terugkerende vaste lasten</h2><span class="hint">Bron van het maandbedrag</span></div><button type="button" class="primary small" data-u3-add-recurring="fixed" data-u3-recurring-owner="${owner}">+ Vaste last</button></div>
     <div class="summary-list">${rowsHtml || '<p class="hint">Nog geen vaste lasten toegevoegd.</p>'}</div>
-    <div class="card-total"><span>Totaal in ${monthLabel(month)}</span><strong class="value neg">${eur(total)}</strong></div>
+    <div class="card-total"><span>Totaal in ${monthLabel(month)}</span><strong class="value neg">${eur(total2)}</strong></div>
   </div>`;
   }
   function ownerVariableBudgetRows(owner, data) {
@@ -13538,8 +13930,8 @@
     uncategorized = round23(sumTransactions(owner) - Object.values(used).reduce((sum2, n) => sum2 + n, 0));
     const rows = [...budgets.entries()].map(([key, row]) => {
       const amount = used[key] || 0;
-      const ratio = row.budget > 0 ? Math.min(1, amount / row.budget) : 0;
-      return `<button type="button" class="budget-preview-item budget-preview-button" data-open-budget-transactions="${textSafe(row.label)}" data-budget-id="${textSafe(row.id || "")}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(row.label)}"><div class="budget-preview-thumb tone-green">${iconSvg(categoryIconName(row.label))}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>${textSafe(row.label)}</strong><span>${eur(amount)} / ${eur(row.budget)}</span></div><div class="progress-track budget-gradient"><div class="progress-fill budget-gradient" style="width:${Math.round(ratio * 100)}%"></div></div></div></button>`;
+      const ratio2 = row.budget > 0 ? Math.min(1, amount / row.budget) : 0;
+      return `<button type="button" class="budget-preview-item budget-preview-button" data-open-budget-transactions="${textSafe(row.label)}" data-budget-id="${textSafe(row.id || "")}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(row.label)}"><div class="budget-preview-thumb tone-green">${iconSvg(categoryIconName(row.label))}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>${textSafe(row.label)}</strong><span>${eur(amount)} / ${eur(row.budget)}</span></div><div class="progress-track budget-gradient"><div class="progress-fill budget-gradient" style="width:${Math.round(ratio2 * 100)}%"></div></div></div></button>`;
     });
     if (uncategorized > 0) {
       rows.push(`<button type="button" class="budget-preview-item budget-preview-button joint-variable-unassigned" data-open-budget-transactions="Ongecategoriseerd" data-budget-owner="${owner}"><div class="budget-preview-thumb">${iconSvg("more")}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>Ongecategoriseerd</strong><span>${eur(uncategorized)}</span></div><div class="progress-track"><div class="progress-fill" style="width:100%"></div></div></div></button>`);
@@ -13953,8 +14345,8 @@
     const groupSummary = calculated.map((group) => {
       const goalTarget = round23(group.items.reduce((sum2, item) => sum2 + (Number(item.doel.doelbedrag) || 0), 0));
       const goalSaved = round23(group.items.reduce((sum2, item) => sum2 + (Number(item.doel.algespaard) || 0), 0));
-      const ratio = target > 0 ? goalTarget / target : 0;
-      return { label: group.label, saved: goalSaved, target: goalTarget, ratio, monthly: round23(group.items.reduce((sum2, item) => sum2 + (item.werkelijkeInleg || 0), 0)) };
+      const ratio2 = target > 0 ? goalTarget / target : 0;
+      return { label: group.label, saved: goalSaved, target: goalTarget, ratio: ratio2, monthly: round23(group.items.reduce((sum2, item) => sum2 + (item.werkelijkeInleg || 0), 0)) };
     });
     const distribution = groupSummary.map((group) => `<div class="mobile-goal-summary-line"><span>${group.label}</span><i><b style="width:${Math.round(group.ratio * 100)}%"></b></i><strong>${eur(group.target)} (${pct(group.ratio)})</strong></div>`).join("");
     const monthSummary = groupSummary.map((group) => `<div class="mobile-goal-summary-line"><span>${group.label}</span><i><b style="width:${monthly > 0 ? Math.round(group.monthly / monthly * 100) : 0}%"></b></i><strong>${eur(group.monthly)}</strong></div>`).join("");
@@ -13989,9 +14381,9 @@
     </div>`;
     }).join("");
     const distribution = groups.map((g) => {
-      const total = round23(calcGroep(g.doelen, g.pot, TODAY).reduce((s, b) => s + (Number(b.doel.doelbedrag) || 0), 0));
-      const ratio = totaalDoel > 0 ? total / totaalDoel : 0;
-      return `<div class="progress-item"><div class="progress-top"><strong>${g.label}</strong><span>${eur(total)} · ${pct(ratio)}</span></div><div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio * 100)}%"></div></div></div>`;
+      const total2 = round23(calcGroep(g.doelen, g.pot, TODAY).reduce((s, b) => s + (Number(b.doel.doelbedrag) || 0), 0));
+      const ratio2 = totaalDoel > 0 ? total2 / totaalDoel : 0;
+      return `<div class="progress-item"><div class="progress-top"><strong>${g.label}</strong><span>${eur(total2)} · ${pct(ratio2)}</span></div><div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio2 * 100)}%"></div></div></div>`;
     }).join("");
     const inlegColors = ["var(--green)", "var(--blue)", "var(--terracotta)"];
     const inlegPerGroup = groups.map((g, i) => {
@@ -14761,7 +15153,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     }));
     const name = ownerLabel(owner);
     const scenarioLabel = "Planning";
-    const total = () => round23(sumBedrag(draftRows));
+    const total2 = () => round23(sumBedrag(draftRows));
     let saveScope = "from";
     const draw = (focusNewest = false) => {
       var _a2, _b, _c, _d;
@@ -14775,7 +15167,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
           </div>
           <button type="button" class="ghost joint-variable-editor-close" data-close-joint-variable-costs>Sluiten</button>
         </div>
-        <div class="joint-variable-editor-summary"><span>Totaal maandbudget</span><strong>${eur(total())}</strong></div>
+        <div class="joint-variable-editor-summary"><span>Totaal maandbudget</span><strong>${eur(total2())}</strong></div>
         <div class="joint-variable-editor-list">${draftRows.length ? renderJointVariableBudgetEditorRows(draftRows) : '<p class="hint" style="padding:10px;margin:0">Nog geen variabele budgetcategorieën.</p>'}</div>
         <label class="income-sheet-field">Geldigheid
           <select data-variable-scope>
@@ -14802,7 +15194,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
           }
         });
         const summary = modal.querySelector(".joint-variable-editor-summary strong");
-        if (summary) summary.textContent = eur(total());
+        if (summary) summary.textContent = eur(total2());
       };
       const close = () => {
         modal.classList.remove("open", "joint-variable-editor-open");
@@ -15196,12 +15588,12 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     unassignedUsed = round23(sumTransactions("gezamenlijk") - Object.values(usedByBudgetKey).reduce((sum2, n) => sum2 + n, 0));
     const variableRows = Array.from(variableBudgetMap.entries()).map(([key, row]) => {
       const used = usedByBudgetKey[key] || 0;
-      const ratio = row.budget > 0 ? Math.max(0, Math.min(1, used / row.budget)) : 0;
+      const ratio2 = row.budget > 0 ? Math.max(0, Math.min(1, used / row.budget)) : 0;
       return `<button type="button" class="budget-preview-item budget-preview-button" data-open-budget-transactions="${textSafe(row.label)}" data-budget-id="${textSafe(row.id || "")}" data-budget-owner="gezamenlijk" aria-label="Open transacties voor ${textSafe(row.label)}">
       <div class="budget-preview-thumb tone-green">${iconSvg(categoryIconName(row.label))}</div>
       <div class="budget-preview-main">
         <div class="budget-preview-top"><strong>${textSafe(row.label)}</strong><span><span class="neutral-amount">${eur(used)}</span> / <span class="neutral-amount">${eur(row.budget)}</span></span></div>
-        <div class="progress-track budget-gradient"><div class="progress-fill budget-gradient" style="width:${Math.round(ratio * 100)}%"></div></div>
+        <div class="progress-track budget-gradient"><div class="progress-fill budget-gradient" style="width:${Math.round(ratio2 * 100)}%"></div></div>
       </div>
     </button>`;
     });
@@ -15221,10 +15613,10 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     });
     const vasteEntriesSorted = Object.entries(vasteByCat).sort((a, b) => b[1] - a[1]);
     const vasteRows = vasteEntriesSorted.map(([cat, amount]) => {
-      const ratio = r.overigeVasteLastenTotaal > 0 ? amount / r.overigeVasteLastenTotaal : 0;
+      const ratio2 = r.overigeVasteLastenTotaal > 0 ? amount / r.overigeVasteLastenTotaal : 0;
       return `<div class="progress-item">
-      <div class="progress-item-icon tone-green">${iconSvg(jointFixedCategoryIconName(cat))}</div><div class="progress-top"><strong>${cat}</strong><span>${eur(amount)} · ${pct(ratio)}</span></div>
-      <div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio * 100)}%"></div></div>
+      <div class="progress-item-icon tone-green">${iconSvg(jointFixedCategoryIconName(cat))}</div><div class="progress-top"><strong>${cat}</strong><span>${eur(amount)} · ${pct(ratio2)}</span></div>
+      <div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio2 * 100)}%"></div></div>
     </div>`;
     }).join("");
     return `<div class="mobile-kpi-grid v4-mobile-only-grid joint-first-row" aria-label="Gezamenlijk rij 1">
@@ -15274,8 +15666,8 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const name = ownerLabel(owner);
     const rows = getAccountMonthTransactions(owner).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
     const rowsHtml = rows.map((tx) => renderOverviewTransactionRow(tx, owner)).join("");
-    const total = round23(sumTransactionEffects(state, "realExpense", { month: getSelectedMonth(), account: owner }));
-    return `<div class="card joint-two-column-card joint-transactions-card"><div class="card-head joint-transactions-card-head"><div class="card-head-title"><h2>${name} transacties <span>— ${monthLabel(getSelectedMonth())}</span></h2><button type="button" class="joint-transaction-add-btn" data-open-personal-transaction="${owner}" aria-label="Uitgave toevoegen">${iconSvg("receipt")}</button></div></div><div class="joint-transactions-list">${rowsHtml || '<p class="joint-transactions-empty">Nog geen uitgaven deze maand.</p>'}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(total)}</strong></div></div>`;
+    const total2 = round23(sumTransactionEffects(state, "realExpense", { month: getSelectedMonth(), account: owner }));
+    return `<div class="card joint-two-column-card joint-transactions-card"><div class="card-head joint-transactions-card-head"><div class="card-head-title"><h2>${name} transacties <span>— ${monthLabel(getSelectedMonth())}</span></h2><button type="button" class="joint-transaction-add-btn" data-open-personal-transaction="${owner}" aria-label="Uitgave toevoegen">${iconSvg("receipt")}</button></div></div><div class="joint-transactions-list">${rowsHtml || '<p class="joint-transactions-empty">Nog geen uitgaven deze maand.</p>'}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(total2)}</strong></div></div>`;
   }
   function openPersonalTransactionModal(owner, transactionId = "") {
     if (["dion", "dara"].includes(owner) && !isReadOnlyPersonalTab(owner)) openContextTransactionModal(owner, transactionId);
@@ -15294,8 +15686,8 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       fixed[cat] = round23((fixed[cat] || 0) + effectiveBedrag(row));
     });
     const fixedRows = Object.entries(fixed).sort((a, b) => b[1] - a[1]).map(([cat, amount]) => {
-      const ratio = person.persoonlijkeVasteLasten > 0 ? amount / person.persoonlijkeVasteLasten : 0;
-      return `<div class="progress-item"><div class="progress-item-icon tone-green">${iconSvg(jointFixedCategoryIconName(cat))}</div><div class="progress-top"><strong>${cat}</strong><span>${eur(amount)} · ${pct(ratio)}</span></div><div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio * 100)}%"></div></div></div>`;
+      const ratio2 = person.persoonlijkeVasteLasten > 0 ? amount / person.persoonlijkeVasteLasten : 0;
+      return `<div class="progress-item"><div class="progress-item-icon tone-green">${iconSvg(jointFixedCategoryIconName(cat))}</div><div class="progress-top"><strong>${cat}</strong><span>${eur(amount)} · ${pct(ratio2)}</span></div><div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio2 * 100)}%"></div></div></div>`;
     }).join("");
     const variableBudget = sumBedrag(data.variabel || []);
     const variablePct = variableBudget > 0 ? Math.min(100, Math.round(person.variabeleUitgaven / variableBudget * 100)) : 0;
@@ -15326,7 +15718,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const income = joint ? dashboardIncomeBreakdown(getSelectedMonth()).total : personalIncomeOverview(owner, person.zakgeld).total;
     const remaining = joint ? r.forecast.owners.gezamenlijk.available : personalMonthRemaining({ income, fixed: person.persoonlijkeVasteLasten, usedBudget: person.variabeleUitgaven });
     const used = joint ? r.variabelTotaal : person.variabeleUitgaven, budget = joint ? r.variabelBudgetTotaal : sumBedrag(data.variabel || []);
-    const ratio = budget > 0 ? Math.min(100, Math.max(0, Math.round(used / budget * 100))) : 0;
+    const ratio2 = budget > 0 ? Math.min(100, Math.max(0, Math.round(used / budget * 100))) : 0;
     const pot = joint ? r.spaarpotDezeMaand : person.beschikbaarVoorSparen;
     const goals = calcGroep(state.spaardoelen[owner] || [], pot, TODAY);
     const savingsAction = joint ? "data-saving-edit" : `data-personal-saving-edit="${owner}"`;
@@ -15343,7 +15735,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     </section>
     <div class="mt-kpis">
       ${visible2("fixed") ? `<section class="mt-kpi"><span class="mt-icon">${iconSvg("house")}</span><div><h3>Vaste lasten</h3>${fixedPaymentKpi(owner)}</div></section>` : ""}
-      ${visible2("variable") ? `<section class="mt-kpi"><span class="mt-icon">${iconSvg("chart")}</span><div><h3>Variabel</h3><strong>${eur(used)}</strong> <small>gebruikt</small><span class="mt-budget-total">van ${eur(budget)}</span><div class="progress-track" role="progressbar" aria-label="Variabel budget gebruikt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${ratio}"><span class="progress-fill" style="width:${ratio}%"></span><span class="fixed-payment-percent">${ratio}%</span></div></div></section>` : ""}
+      ${visible2("variable") ? `<section class="mt-kpi"><span class="mt-icon">${iconSvg("chart")}</span><div><h3>Variabel</h3><strong>${eur(used)}</strong> <small>gebruikt</small><span class="mt-budget-total">van ${eur(budget)}</span><div class="progress-track" role="progressbar" aria-label="Variabel budget gebruikt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${ratio2}"><span class="progress-fill" style="width:${ratio2}%"></span><span class="fixed-payment-percent">${ratio2}%</span></div></div></section>` : ""}
     </div>
     <section class="mt-section mt-fixed"><div class="mt-heading"><h2>Vaste lasten</h2><button type="button" class="mt-link" data-u3-open="planning" data-u3-planning-owner="${owner}">Verdeling bekijken →</button><button type="button" class="mt-add" data-mt-add-fixed="${owner}" aria-label="Vaste last toevoegen">+</button></div><div class="mt-fixed-list">${renderMobileFixedRows(owner)}</div><details class="mt-extra"><summary>Lasten per categorie</summary>${fixedDetails}</details></section>
     <section class="mt-section"><div class="mt-heading"><h2>Variabele lasten</h2><button type="button" class="mt-link" data-open-owner-variable="${owner}">Wijzig →</button></div><div class="joint-variable-overview-list">${variableList}</div></section>
@@ -15450,8 +15842,8 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const modal = document.getElementById("transactionModal");
     const month = getSelectedMonth();
     const rows = categoryProcessingDetails(state, month, owner, { budgetOnly: true }).filter((tx) => budgetCategoryMatches(tx, category, owner, month, budgetItemId)).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
-    const total = round23(rows.reduce((sum2, tx) => sum2 + tx.displayImpact, 0));
-    modal.innerHTML = `<div class="modal budget-transactions-modal"><div class="modal-head"><div><h2>${textSafe(category)}</h2><p>${monthLabel(month)} · ${rows.length} transactie${rows.length === 1 ? "" : "s"} · ${eur(total)}</p></div><button type="button" class="ghost" data-close-budget-transactions>Sluiten</button></div><div class="budget-transactions-list">${rows.length ? rows.map((tx) => `<button type="button" class="budget-transaction-row" data-open-budget-transaction-id="${textSafe(tx.id)}"><span><strong>${textSafe(tx.description || tx.category || "Transactie")}</strong><small>${formatDateNL(tx.date)} · ${textSafe(tx.category || "Overig")}${tx.savingsFunded ? " · gedekt " + eur(tx.savingsFunded) : ""}${tx.categoryOnlyRefundCorrection ? " · aparte categoriecorrectie" : tx.refundCorrection ? " · refundcorrectie" : ""}</small></span><b class="${tx.displayImpact < 0 ? "value pos" : "value neg"}">${eur(tx.displayImpact)}</b></button>`).join("") : '<p class="muted-empty">Geen budgettransacties in deze categorie.</p>'}</div></div>`;
+    const total2 = round23(rows.reduce((sum2, tx) => sum2 + tx.displayImpact, 0));
+    modal.innerHTML = `<div class="modal budget-transactions-modal"><div class="modal-head"><div><h2>${textSafe(category)}</h2><p>${monthLabel(month)} · ${rows.length} transactie${rows.length === 1 ? "" : "s"} · ${eur(total2)}</p></div><button type="button" class="ghost" data-close-budget-transactions>Sluiten</button></div><div class="budget-transactions-list">${rows.length ? rows.map((tx) => `<button type="button" class="budget-transaction-row" data-open-budget-transaction-id="${textSafe(tx.id)}"><span><strong>${textSafe(tx.description || tx.category || "Transactie")}</strong><small>${formatDateNL(tx.date)} · ${textSafe(tx.category || "Overig")}${tx.savingsFunded ? " · gedekt " + eur(tx.savingsFunded) : ""}${tx.categoryOnlyRefundCorrection ? " · aparte categoriecorrectie" : tx.refundCorrection ? " · refundcorrectie" : ""}</small></span><b class="${tx.displayImpact < 0 ? "value pos" : "value neg"}">${eur(tx.displayImpact)}</b></button>`).join("") : '<p class="muted-empty">Geen budgettransacties in deze categorie.</p>'}</div></div>`;
     modal.classList.add("open");
     const close = () => {
       modal.classList.remove("open");
@@ -15975,19 +16367,18 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   function u2AverageContribution(goal) {
     const rows = u2MonthHistory(goal.eigenaar).slice(0, 6);
     if (!rows.length) return null;
-    const total = rows.reduce((sum2, entry) => {
+    const total2 = rows.reduce((sum2, entry) => {
       const transaction = entry.transacties.find((tx) => tx.doelId === goal.id);
       return sum2 + (Number(transaction == null ? void 0 : transaction.bedrag) || 0);
     }, 0);
-    return round23(total / rows.length);
+    return round23(total2 / rows.length);
   }
-  function u2ExpectedDate(goal, monthly) {
+  function u2ExpectedDate(goal, monthly, reference = getCalculationDateForSelectedMonth(getSelectedMonth(), goal.eigenaar || "gezamenlijk")) {
     const target = u2GoalTarget(goal);
     let balance = u2GoalSaved(goal);
     if (target <= balance) return /* @__PURE__ */ new Date();
     if (!(monthly > 0)) return null;
     const rate = monthlyRateFromGoal(goal);
-    const reference = getCalculationDateForSelectedMonth(getSelectedMonth(), goal.eigenaar || "gezamenlijk");
     const date2 = new Date(reference.getFullYear(), reference.getMonth(), 1);
     for (let month = 1; month <= 1200; month++) {
       balance = balance * (1 + rate) + monthly;
@@ -16002,9 +16393,9 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   function u2Status(item) {
     if (item.nogTeGaan <= 0) return { key: "voltooid", label: "Voltooid" };
     if (!(item.benodigdPerMaand > 0)) return { key: "geen-datum", label: "Doeldatum nodig" };
-    const ratio = (Number(item.gemiddeldeInleg) || 0) / item.benodigdPerMaand;
-    if (ratio >= 1) return { key: "op-schema", label: "Op schema" };
-    if (ratio >= 0.8) return { key: "bijna", label: "Bijna op schema" };
+    const ratio2 = (Number(item.gemiddeldeInleg) || 0) / item.benodigdPerMaand;
+    if (ratio2 >= 1) return { key: "op-schema", label: "Op schema" };
+    if (ratio2 >= 0.8) return { key: "bijna", label: "Bijna op schema" };
     return { key: "achter", label: "Achter op schema" };
   }
   calcDoel = function(doel, today) {
@@ -16123,22 +16514,22 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   function u2ApplyContribution(goal, amount) {
     var _a2;
     const fullBalance = round23(u2GoalSaved(goal) + amount);
-    let cents5 = Math.max(0, Math.round(amount * 100));
+    let cents6 = Math.max(0, Math.round(amount * 100));
     if ((_a2 = goal.subdoelen) == null ? void 0 : _a2.length) {
       goal.subdoelen.forEach((child) => {
-        if (cents5 <= 0) return;
+        if (cents6 <= 0) return;
         const room = Math.max(0, Math.round((Number(child.doelbedrag) || 0) * 100) - Math.round((Number(child.gespaard) || 0) * 100));
-        const applied = Math.min(room, cents5);
+        const applied = Math.min(room, cents6);
         child.gespaard = round23((Math.round((Number(child.gespaard) || 0) * 100) + applied) / 100);
         child.voltooid = Number(child.doelbedrag) > 0 && child.gespaard >= Number(child.doelbedrag);
-        cents5 -= applied;
+        cents6 -= applied;
       });
       goal.doelbedrag = u2GoalTarget(goal);
       goal.algespaard = fullBalance;
     } else {
       goal.algespaard = round23((Number(goal.algespaard) || 0) + amount);
     }
-    return round23(cents5 / 100);
+    return round23(cents6 / 100);
   }
   function u2ReconcileSavingsGoals(goalIds = null) {
     const runtime = window.FinizeUpdate4Runtime;
@@ -16165,10 +16556,10 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     return new Date(Number(match[1]), Number(match[2]) - 1 + (processed ? 1 : 0), 1, 12);
   }
   function u2FixedFallback(items, pot) {
-    const cents5 = Math.round(pot * 100);
+    const cents6 = Math.round(pot * 100);
     const candidates = items.map((item, index) => ({ index, weight: Math.max(0, Number(item.doel.vasteInleg) || 0) })).filter((item) => item.weight > 0);
     const capacities = items.map((item) => Math.max(0, Math.round(item.nogTeGaan * 100)));
-    const result2 = u2DistributeCents(cents5, candidates, capacities);
+    const result2 = u2DistributeCents(cents6, candidates, capacities);
     return items.map((item, index) => round23((result2.output.get(index) || 0) / 100));
   }
   function u2OpenProcessModal(owner) {
@@ -16189,20 +16580,20 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const modal = document.getElementById("transactionModal");
     const render2 = () => {
       var _a2;
-      const total = round23(amounts.reduce((sum2, value) => sum2 + (Number(value) || 0), 0));
+      const total2 = round23(amounts.reduce((sum2, value) => sum2 + (Number(value) || 0), 0));
       const rows = items.map((item, index) => `<label class="u2-process-row"><span><strong>${textSafe(item.doel.naam)}</strong><small>Vast ${eur(Number(item.doel.vasteInleg) || 0)} · nodig ${item.benodigdPerMaand === null ? "—" : eur(item.benodigdPerMaand)}</small></span><input type="number" min="0" max="${item.nogTeGaan}" step="0.01" data-u2-process="${index}" value="${Number(amounts[index]).toFixed(2)}"></label>`).join("");
       modal.innerHTML = `<div class="modal u2-process-modal"><div class="u2-modal-head"><div><div class="section-kicker">${textSafe(ownerLabel(owner))}</div><h2>Spaarpot ${monthLabel(month)}</h2></div><button class="ghost" data-u2-close>Sluiten</button></div>
       ${insufficient ? `<div class="u2-warning"><strong>Onvoldoende spaargeld om alle vaste inleggen uit te voeren.</strong><span>Kies automatische ratoverdeling over de vaste inleggen of pas de bedragen zelf aan.</span><button class="ghost small" data-u2-fixed-ratio>Automatisch naar rato</button></div>` : ""}
       <div class="u2-process-list">${rows}</div>
-      <div class="u2-process-total"><span>Spaarpot ${eur(pot)}</span><strong data-u2-total>${eur(total)}</strong></div>
+      <div class="u2-process-total"><span>Spaarpot ${eur(pot)}</span><strong data-u2-total>${eur(total2)}</strong></div>
       <p class="hint" data-u2-error></p>
       <div class="modal-actions"><button class="ghost" data-u2-close>Annuleren</button><button class="primary" data-u2-confirm>Spaarpot verwerken</button></div></div>`;
       modal.classList.add("open", "u2-process-open");
       const refresh = () => {
-        const total2 = round23(amounts.reduce((sum2, value) => sum2 + (Number(value) || 0), 0));
-        modal.querySelector("[data-u2-total]").textContent = eur(total2);
+        const total3 = round23(amounts.reduce((sum2, value) => sum2 + (Number(value) || 0), 0));
+        modal.querySelector("[data-u2-total]").textContent = eur(total3);
         const error2 = modal.querySelector("[data-u2-error]");
-        error2.textContent = total2 > pot + 5e-3 ? "De verdeling is hoger dan de beschikbare spaarpot." : "";
+        error2.textContent = total3 > pot + 5e-3 ? "De verdeling is hoger dan de beschikbare spaarpot." : "";
       };
       modal.querySelectorAll("[data-u2-process]").forEach((input) => input.addEventListener("input", () => {
         amounts[Number(input.dataset.u2Process)] = Math.max(0, round23(bankAmount(input.value) || 0));
@@ -16217,13 +16608,13 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         render2();
       });
       modal.querySelector("[data-u2-confirm]").addEventListener("click", async () => {
-        const total2 = round23(amounts.reduce((sum2, value) => sum2 + (Number(value) || 0), 0));
+        const total3 = round23(amounts.reduce((sum2, value) => sum2 + (Number(value) || 0), 0));
         const invalid = amounts.some((value, index) => value < 0 || value > items[index].nogTeGaan + 5e-3);
         if (invalid) {
           modal.querySelector("[data-u2-error]").textContent = "Een bedrag is ongeldig of hoger dan de resterende doelruimte.";
           return;
         }
-        if (total2 > pot + 5e-3) {
+        if (total3 > pot + 5e-3) {
           modal.querySelector("[data-u2-error]").textContent = "De verdeling is hoger dan de beschikbare spaarpot.";
           return;
         }
@@ -16251,7 +16642,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
             return { id: uid(), contributionId, type: "spaardoelInleg", doelId: goal.id, doelNaam: goal.naam, bedrag: amount, vasteInleg: Math.min(amount, Number(goal.vasteInleg) || 0), ratoInleg: Math.max(0, round23(amount - (Number(goal.vasteInleg) || 0))), handmatigeCorrectie: round23(amount - (proposed[index] || 0)) };
           });
           u2ReconcileSavingsGoals(goals.map((goal) => goal.id));
-          state.spaardoelGeschiedenis[u2HistoryKey(owner, month)] = { id: u2HistoryKey(owner, month), maand: month, eigenaar: owner, spaarpot: pot, verdeeld: total2, onverdeeld: round23(pot - total2), transacties: transactions, verwerktOp: (/* @__PURE__ */ new Date()).toISOString(), updatedBy: getDeviceId() };
+          state.spaardoelGeschiedenis[u2HistoryKey(owner, month)] = { id: u2HistoryKey(owner, month), maand: month, eigenaar: owner, spaarpot: pot, verdeeld: total3, onverdeeld: round23(pot - total3), transacties: transactions, verwerktOp: (/* @__PURE__ */ new Date()).toISOString(), updatedBy: getDeviceId() };
         }, { render: false });
         if (!ok) {
           modal.querySelector("[data-u2-error]").textContent = "Verwerken is mislukt; de vorige gegevens zijn behouden.";
@@ -17183,6 +17574,71 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   window.FinizeAccountsSave = saveBankAccount;
   window.FinizeAccountView = { ownerLabel, financialPeople, book: currentBook, owners: () => currentBook() ? manageableGoalOwnerKeys() : U3_ACCOUNTS };
   window.openBankAccountDetails = openBankAccountDetails;
+  async function loadDashboardRecap(profile, month, now) {
+    var _a2, _b, _c, _d;
+    const householdId = CloudAdapter.importScope();
+    const book = currentBook();
+    const ensureContext = () => {
+      if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth() || !state.accountProfiles.some((row) => row.id === profile.id && row.accountOwner === profile.accountOwner))
+        throw new Error("De maand of rekening is gewijzigd. Open de maandrecap opnieuw.");
+    };
+    ensureContext();
+    const scope = () => ({ householdId, accountProfiles: state.accountProfiles || [] });
+    const asOfDate = monthEnd(month);
+    if (state.__finizePartialHistory && CloudAdapter.recordSession) {
+      const months = [...recapMonths(month), ...liquidityRequiredMonths(state, {
+        accountProfileId: profile.id,
+        asOfDate,
+        monthEndSavingsMonth: month,
+        scope: scope()
+      })];
+      const bankAnchor = providerBalanceAnchor(state, profile.id, asOfDate, scope());
+      if ((bankAnchor == null ? void 0 : bankAnchor.asOfDate) < asOfDate) months.push(...balanceRequiredMonths(bankAnchor.asOfDate, asOfDate));
+      if (months.some((period) => {
+        var _a3;
+        return !((_a3 = state.verifiedPeriods) == null ? void 0 : _a3.includes(period));
+      })) {
+        try {
+          await CloudAdapter.recordSession.openMonth(month, { additionalMonths: [...new Set(months)] });
+        } catch (error2) {
+          if (!error2.storageFailure && !["cloud-conflict", "cloud-offline", "firestore-error", "cloud-pending"].includes(error2.code)) throw error2;
+        }
+      }
+    }
+    let imports = [], importsAvailable = true;
+    try {
+      imports = await window.FinizeUpdate4.importStore.listImports();
+    } catch (e) {
+      importsAvailable = false;
+    }
+    ensureContext();
+    const owner = profile.accountOwner;
+    const knownGoals = new Map((((_a2 = state.spaardoelen) == null ? void 0 : _a2[owner]) || []).map((goal) => [goal.id, goal]));
+    const historicalGoals = /* @__PURE__ */ new Map();
+    for (const entry of ((_c = (_b = state.spaardoelGeschiedenis) == null ? void 0 : _b[u2HistoryKey(owner, month)]) == null ? void 0 : _c.transacties) || [])
+      historicalGoals.set(entry.doelId, { id: entry.doelId, naam: entry.doelNaam });
+    for (const entry of state.savingsGoalLedger || []) {
+      if (entry.month === month && entry.transactionId && knownGoals.has(entry.goalId) && !historicalGoals.has(entry.goalId))
+        historicalGoals.set(entry.goalId, knownGoals.get(entry.goalId));
+    }
+    const reference = /* @__PURE__ */ new Date(month + "-01T12:00:00");
+    return selectMonthRecap(state, {
+      month,
+      now,
+      accountProfileId: profile.id,
+      scope: scope(),
+      imports,
+      importsAvailable,
+      primary: ((_d = profile.liquidity) == null ? void 0 : _d.primaryForOwner) === true,
+      monthlyForecast: (candidate, period) => monthlyFinancialForecast(period, candidate),
+      allocate: (goals, pot) => calcGroep(goals, pot, reference),
+      goalTarget: u2GoalTarget,
+      goalSaved: u2GoalSaved,
+      expectedDate: (goal, monthly) => u2ExpectedDate(goal, monthly, reference),
+      distribute: u2DistributeCents,
+      historicalGoals: [...historicalGoals.values()]
+    });
+  }
   window.FinizeLiquidity = Object.freeze({
     select: (options) => selectDailyLiquidity(state, { importsAvailable: Array.isArray(options.imports), ...options, monthlyForecast: (_, month) => monthlyFinancialForecast(month), scope: { householdId: CloudAdapter.importScope(), accountProfiles: state.accountProfiles || [] } }),
     requiredMonths: (options) => liquidityRequiredMonths(state, { ...options, scope: { householdId: CloudAdapter.importScope(), accountProfiles: state.accountProfiles || [] } }),

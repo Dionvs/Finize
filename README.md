@@ -18,6 +18,8 @@ pnpm test
 
 De actieve V118-runtime wordt reproduceerbaar gebouwd naar `app.js` en `app.css`. De releasepagina `index.html` bevat dezelfde JavaScript en CSS inline, zodat de statische app ook als één HTML-bestand werkt.
 
+De maandrecap leest dezelfde transactieprojecties, historische planning en saldobewijzen als het dashboard. Het bijbehorende Inter-lettertype staat lokaal in `fonts/`, met de OFL-licentie.
+
 ## PWA installeren
 
 - Android Chrome: open de app, gebruik het browsermenu en kies **Toevoegen aan startscherm**.

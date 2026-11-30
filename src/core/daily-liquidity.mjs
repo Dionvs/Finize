@@ -17,12 +17,13 @@ const safe = value => { if (!Number.isSafeInteger(value)) throw new Error('Progn
 export const shiftLiquidityDay = (date, offset) => {
   const parsed = new Date(date+'T12:00:00Z'); parsed.setUTCDate(parsed.getUTCDate()+offset); return parsed.toISOString().slice(0,10);
 };
-const monthEnd = month => shiftLiquidityDay(nextPlanningMonth(month)+'-01',-1);
+export const monthEnd = month => shiftLiquidityDay(nextPlanningMonth(month)+'-01',-1);
 const salaryDate = monthlyPaymentDate;
 const event = values => ({id:'',accountProfileId:null,date:null,amountCents:0,type:'other',status:'planned',dateQuality:'unknown',sourceId:null,occurrenceId:null,replacedBy:[],warnings:[],...values});
 const issue = (code, eventId='', severity='incomplete') => ({code,eventId,severity});
 export function liquidityReasonMessage(reason) {
   return ({
+    'recap-open-payment':'Deze maand bevat nog geplande of ongekoppelde betalingen. Controleer of die al in de bankstand zitten.',
     'intraday-provider-balance':'Het beginsaldo is een geboekte bankstand op het vermelde tijdstip; de bankdag is nog niet afgesloten.',
     'provider-sync-incomplete':'De laatste banksynchronisatie is onvolledig. Eerdere gegevens blijven behouden.',
     'missing-checkpoint':'Er is nog geen bruikbaar saldo-ijkpunt voor deze rekening.',
@@ -158,16 +159,16 @@ export function liquidityRequiredMonths(state,{accountProfileId,asOfDate,endDate
 }
 
 /** Adds physical cash timing to the existing financial selectors. Never persists or changes state. */
-export function buildLiquidityInput(state,{accountProfileId,asOfDate,endDate,scope,imports=[],importsAvailable=true,coverage=[],monthlyForecast=financialForecastForMonth,salaryOnly=false,planningBasis=false,incomeOnly=false,includeReceipt=false}={}) {
+export function buildLiquidityInput(state,{accountProfileId,asOfDate,endDate,scope,imports=[],importsAvailable=true,coverage=[],monthlyForecast=financialForecastForMonth,salaryOnly=false,planningBasis=false,incomeOnly=false,includeReceipt=false,recapOpening=null}={}) {
   if (!validCalendarDate(asOfDate) || endDate !== undefined && (!validCalendarDate(endDate) || endDate < asOfDate)) throw new Error('Kies geldige prognosedatums; de einddatum mag niet vóór de berekendatum liggen.');
   if (!planningBasis && endDate && balanceRequiredMonths(asOfDate,endDate).length > 24) throw new Error('Kies een prognose van maximaal 24 kalendermaanden.');
   const reasons=[],events=[],reservations=[],savingsPlans=[];
   const profile = (state.accountProfiles || []).find(p => p.id === accountProfileId);
-  const current = planningBasis ? null : selectCurrentAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage});
-  const opening = current?.source==='external' ? {...current,toDate:asOfDate,openingCents:current.balanceCents,
+  const current = planningBasis || recapOpening ? null : selectCurrentAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage});
+  const opening = recapOpening || (current?.source==='external' ? {...current,toDate:asOfDate,openingCents:current.balanceCents,
     checkpoint:null,confirmedCents:0,provisionalCents:0,mutations:[],reasons:[],status:'observed',
     quality:{bankSources:'not-applied',coverage:'unknown',storage:'verified'}}
-    : current || selectAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage});
+    : current || selectAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage}));
   // Rolling an older observation forward through available bank rows does not
   // confirm that today's bank day has closed. Unmatched plans for today remain
   // on today's expected cash line; an explicit end-of-day observation does not.
@@ -213,7 +214,7 @@ export function buildLiquidityInput(state,{accountProfileId,asOfDate,endDate,sco
   const last=horizonEnd || asOfDate;
   // Keep the starting checkpoint fixed even if a later observation is present.
   // External balance is the whole current cash basis. Imported bookings only affect administration.
-  const future=opening.source==='external'?{mutations:[],reasons:[]}:selectAccountBalance(state,{accountProfileId,toDate:last,scope,imports,importsAvailable,coverage,checkpointId:opening.checkpoint?.id});
+  const future=recapOpening||opening.source==='external'?{mutations:[],reasons:[]}:selectAccountBalance(state,{accountProfileId,toDate:last,scope,imports,importsAvailable,coverage,checkpointId:opening.checkpoint?.id});
   future.reasons.filter(row=>!['unknown-bank-coverage','partial-bank-coverage'].includes(row.code)).forEach(row=>reasons.push(issue(row.code,row.sourceId,['awaiting-review','intraday-provider-balance'].includes(row.code)?'provisional':'incomplete')));
   for (const row of future.mutations.filter(row=>row.date>asOfDate)) {
     const linked=projections.filter(p=>sourceRecordKey(p.transaction)===row.sourceId);
@@ -577,13 +578,34 @@ export function selectDailyLiquidity(state, options) {
  * Only the complete next calendar month determines the required opening balance.
  * A deadline protects an undated debit without inventing a bank payment day. */
 export function selectMonthEndSavings(state,options){
+  return monthEndSavings(state,options);
+}
+
+export function selectRecapSavings(state,{toDate,balance,historical,...options}){
+  const month=toDate.slice(0,7);
+  const result={balance:balance?.balanceCents??null, required:null, space:null, shortage:null, reasons:[]};
+  if(!balance)return result;
+  if(historical)state={...state,
+    transactions:(state.transactions||[]).filter(row=>String(row.bankOriginal?.bankDate||row.transactionDate||row.date||'')<=toDate)};
+  const recapOpening={...balance, status:balance.source==='external'?'observed':balance.status,
+    toDate, openingCents:balance.balanceCents, quality:balance.quality || {storage:'verified',coverage:'unknown'},
+    reasons:[], mutations:[], confirmedCents:0, provisionalCents:0};
+  const calculation=monthEndSavings(state,{...options,month,asOfDate:toDate},recapOpening);
+  result.reasons=calculation.reasons;
+  result.required=calculation.requiredOpeningCents;
+  if(result.required===null)return result;
+  const difference=safe(result.balance-result.required);
+  return {...result,space:Math.max(0,difference),shortage:Math.max(0,-difference)};
+}
+
+function monthEndSavings(state,options,recapOpening=null){
   const {month,asOfDate,accountProfileId}=options;
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||!validCalendarDate(asOfDate))throw new Error('Kies een geldige maand voor de spaarprognose.');
   const transferDate=monthEnd(month),nextMonth=nextPlanningMonth(month),nextMonthEnd=monthEnd(nextMonth);
   const empty={month,transferDate,nextMonth,assessmentEndDate:nextMonthEnd,status:'unknown',safeCents:null,indicativeCents:null,expectedEndBalanceCents:null,requiredOpeningCents:null,minimumCumulativeCents:null,plannedCents:null,extraCents:null,requiredMonths:[],reasons:[]};
   if(transferDate<asOfDate)return {...empty,reasons:[issue('past-saving-date')]};
   const assessmentEndDate=nextMonthEnd;
-  const input=buildLiquidityInput(state,{...options,endDate:assessmentEndDate,salaryOnly:false});
+  const input=buildLiquidityInput(state,{...options,endDate:assessmentEndDate,salaryOnly:false,recapOpening});
   // The selected month's proposed saving is the amount being solved for. Actual
   // bank movements remain intact; explicitly dated later savings still count.
   const profile=(state.accountProfiles||[]).find(p=>p.id===accountProfileId);
@@ -598,7 +620,7 @@ export function selectMonthEndSavings(state,options){
   const reasons=[...projection.reasons];
   // A confirmed closing balance already contains the whole bank day. Unspent
   // budget from that closed month remains cash; it is not a future payment.
-  const closedOpeningMonth=input.opening.boundary==='end-of-bank-day'&&input.opening.checkpoint?.asOfDate===asOfDate&&asOfDate===monthEnd(asOfDate.slice(0,7))?asOfDate.slice(0,7):null;
+  const closedOpeningMonth=recapOpening?month:input.opening.boundary==='end-of-bank-day'&&input.opening.checkpoint?.asOfDate===asOfDate&&asOfDate===monthEnd(asOfDate.slice(0,7))?asOfDate.slice(0,7):null;
   const budgetBeforeIncomeCents=budgetBeforeIncome(profile,month);
   const firstIncomeDate=[...Object.values(profile?.liquidity?.salaryDays || {}),...Object.values(profile?.liquidity?.allowanceDays || {})]
     .map(day=>monthlyPaymentDate(nextMonth,day)).filter(Boolean).sort()[0] ?? null;
@@ -628,6 +650,8 @@ export function selectMonthEndSavings(state,options){
   const selected=protectionDays.find(d=>d.date===transferDate);
   const plannedCents=sum(input.savingsPlans.filter(p=>p.month===month&&p.owner===profile?.accountOwner).map(p=>p.amountCents));
   if(monthlyTransfers.length>1&&!options.savingsTransferId)reasons.push(issue('ambiguous-saving-plan'));
+  if(recapOpening && input.events.some(row=>row.month===month&&row.amountCents<0&&row.status!=='replaced'&&!candidateIds.has(row.id)))
+    reasons.push(issue('recap-open-payment','','provisional'));
   const base={...empty,assessmentEndDate,bufferCents:normalized.bufferCents,plannedCents,budgetBeforeIncomeCents,appliedBudgetBeforeIncomeCents,earlyBudgetCents,firstIncomeDate,requiredMonths:input.requiredMonths,reasons,protectionDays};
   // Coverage is advisory: the user updates the bank at month-end. Calculate
   // from the available balance/transactions without claiming complete coverage.
