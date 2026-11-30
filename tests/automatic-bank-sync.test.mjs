@@ -12,13 +12,14 @@ import { selectAccountBalance } from '../src/core/balance-checkpoints.mjs';
 const slot = '2026-10-25T0001';
 const date = '2026-10-25';
 const job = {id:slot,date};
+const nextJob = {id:'2026-10-26T0001',date:'2026-10-26'};
 const key = 'auto-snapshot-' + slot;
 const closing = (asOf,amount='125.01') => ({
   balance_type:'CLBD', reference_date:asOf, balance_amount:{currency:'EUR',amount}
 });
 const deny = code => Object.assign(new Error(code),{code,status:code==='rate-limit'?429:409});
-async function connected({balance=true}={}) {
-  const f=multiFixture();
+async function connected({balance=true,startAt=clock}={}) {
+  const f=multiFixture(startAt);
   const provider=f.dependencies.provider;
   f.dependencies.provider=async(...args)=> {
     const response=await provider(...args);
@@ -31,22 +32,63 @@ async function connected({balance=true}={}) {
 }
 const call = (service,id='profile-dion',value=job) => service.syncAutomatically(value.id,value.date,id);
 
-test('one scheduler covers both Amsterdam slots in winter, summer, leap February and December',()=>{
-  assert.equal(BANK_SCHEDULE,'1,55 0,23 * * *');
+test('daily 00:01 in Amsterdam covers winter, summer, leap February and year transitions',()=>{
+  assert.equal(BANK_SCHEDULE,'1 0 * * *');
   for(const [sent,expected] of [
     ['2027-01-31T23:01:00Z','2027-02-01T0001'],
-    ['2024-02-29T22:55:00Z','2024-02-29T2355'],
-    ['2025-02-28T22:55:00Z','2025-02-28T2355'],
-    ['2026-12-31T22:55:00Z','2026-12-31T2355'],
+    ['2024-02-29T23:01:00Z','2024-03-01T0001'],
+    ['2025-02-28T23:01:00Z','2025-03-01T0001'],
     ['2026-12-31T23:01:00Z','2027-01-01T0001'],
     ['2026-03-29T22:01:00Z','2026-03-30T0001'],
     ['2026-10-25T23:01:00Z','2026-10-26T0001'],
-    ['2026-04-30T21:55:00Z','2026-04-30T2355']
+    ['2026-04-30T22:01:00Z','2026-05-01T0001']
   ]) assert.equal(automaticBankSlot(sent,Date.parse(sent)+1000)?.id,expected);
-  for(const sent of ['2026-02-27T22:55:00Z','2026-04-30T22:55:00Z','2026-04-30T21:01:00Z'])
+  for(const sent of ['2026-02-27T22:55:00Z','2026-12-31T22:55:00Z','2026-04-30T21:55:00Z'])
     assert.equal(automaticBankSlot(sent,Date.parse(sent)),null);
-  const old='2026-12-31T22:55:00Z';
+  const old='2026-12-31T23:01:00Z';
   assert.equal(automaticBankSlot(old,Date.parse(old)+11*60000),null);
+});
+
+test('daily overlap imports transactions into their booking month when the bank delivers them late',async()=>{
+  const startAt=Date.parse('2026-10-31T23:01:00Z');
+  const f=await connected({startAt}), provider=f.dependencies.provider;
+  const validUntil='2026-11-05T00:00:00Z';
+  f.records.get('connection').validUntil=validUntil;
+  f.sessions.get('session-dion').validUntil=validUntil;
+  const booking=(id,day)=>({entry_reference:id,status:'BOOK',booking_date:day,
+    transaction_amount:{amount:'10.00',currency:'EUR'},credit_debit_indicator:'DBIT'});
+  const first=booking('october-first','2026-10-31'), late=booking('october-late','2026-10-31');
+  const november=booking('november-first','2026-11-01');
+  let published=[first,november];
+  f.dependencies.provider=(method,path,...rest)=>{
+    if(!path.includes('/transactions?'))return provider(method,path,...rest);
+    const query=new URLSearchParams(path.split('?')[1]);
+    assert(query.get('date_from')<='2026-10-31');
+    assert(query.get('date_to')>='2026-11-01');
+    return Promise.resolve({transactions:published});
+  };
+  const service=f.service(), profile=f.profiles.get('profile-dion');
+  const state={accountProfiles:[profile],transactions:[]};
+  const classify=original=>({processing:{processingDate:original.bankDate}});
+  const collect=async(day,previous=null)=>{
+    const plan=automaticBankSlot(new Date(f.dependencies.now()).toISOString(),f.dependencies.now());
+    assert.equal(plan.date,day);
+    assert.deepEqual(await call(service,profile.id,plan),{state:'complete'});
+    const {snapshot,slot}=await service.automaticSnapshot('dion',profile.id);
+    const draft=stageProviderSnapshot(snapshot,state,previous,[],classify);
+    await service.automaticSnapshot('dion',profile.id,{slot,runId:snapshot.runId});
+    return draft;
+  };
+  const firstDraft=await collect('2026-11-01');
+  f.advance(86400000);
+  published=[first,november,late];
+  const next=await collect('2026-11-02',firstDraft);
+  assert.equal(firstDraft.rows.length,2);
+  assert.deepEqual(next.rows.map(row=>[row.bankOriginal.bookingDate,row.processing.processingDate,row.processingStatus]),[
+    ['2026-10-31','2026-10-31','nakijken'],
+    ['2026-11-01','2026-11-01','nakijken'],
+    ['2026-10-31','2026-10-31','nakijken']
+  ]);
 });
 
 test('server retrieves and stores two allowed accounts without a Firebase user token or PSU headers',async()=>{
@@ -127,7 +169,8 @@ test('rate limit blocks further calls across both sync modes, other successful e
   assert.equal(f.records.get('sync-status').lastSuccessfulSync.fetchedAt,'2026-10-24T00:01:00Z');
   await assert.rejects(f.sync('dion'),{status:429});
   assert.equal(f.calls.filter(row=>row.path.includes('account-dion/balances')).length,0);
-  assert.equal((await call(service,'profile-dion',{id:'2026-10-25T2355',date})).state,'skipped');
+  f.advance(13 * 3600000);
+  assert.equal((await call(service,'profile-dion',nextJob)).state,'skipped');
   assert.deepEqual(await call(service,'profile-gezamenlijk'),{state:'complete'});
 });
 
@@ -168,7 +211,8 @@ test('failed staging has no success receipt and never erases a prior snapshot',a
   const provider=f.dependencies.provider;
   f.dependencies.provider=(...args)=>args[1].includes('transactions?')?
     Promise.resolve({transactions:[{description:'f'.repeat(650*1024)}]}):provider(...args);
-  await assert.rejects(call(createBankService(f.dependencies),'profile-dion',{id:'2026-10-25T2355',date}),
+  f.advance(13 * 3600000);
+  await assert.rejects(call(createBankService(f.dependencies),'profile-dion',nextJob),
     {code:'automatic-snapshot-too-large'});
   assert.deepEqual(f.records.get(key),before);
   assert.equal(f.records.get('sync-status').lastAutomaticAttempt.issue,'automatic-sync-failed');

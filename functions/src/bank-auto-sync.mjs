@@ -1,5 +1,5 @@
 export const DAY = 86400000;
-export const BANK_SCHEDULE = '1,55 0,23 * * *';
+export const BANK_SCHEDULE = '1 0 * * *';
 export const BANK_SCHEDULER_JOB = 'projects/financien-7dd43/locations/europe-west4/jobs/finize-bank-sync';
 export const BANK_TIME_ZONE = 'Europe/Amsterdam';
 const clock = new Intl.DateTimeFormat('sv-SE', {
@@ -7,16 +7,15 @@ const clock = new Intl.DateTimeFormat('sv-SE', {
 });
 
 export function validSlot(slot) {
-  return typeof slot === 'string' && /^\d{4}-\d{2}-\d{2}T(?:0001|2355)$/.test(slot);
+  return typeof slot === 'string' && /^\d{4}-\d{2}-\d{2}T0001$/.test(slot);
 }
 
 export function automaticBankSlot(scheduled, now) {
   const instant = Date.parse(scheduled);
   if (!Number.isFinite(instant) || instant > now + 60000 || now - instant > 10 * 60000) return null;
   const [day, time] = clock.format(instant).split(' ');
-  const closing = time === '23:55' && new Date(Date.parse(day) + DAY).getUTCDate() === 1;
-  if (time !== '00:01' && !closing) return null;
-  return { date:day, id:day + 'T' + time.replace(':','') };
+  if (time !== '00:01') return null;
+  return { date:day, id:day + 'T0001' };
 }
 
 export async function runAutomaticBankSync(service, slot) {

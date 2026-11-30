@@ -22,9 +22,9 @@ export function memoryBankStore() {
     listRetired:async(limit=6,prefix='retired-')=>[...records].filter(([key,value])=>key.startsWith(prefix)&&value?.revokePending).sort(([a],[b])=>a.localeCompare(b)).slice(0,limit).map(([key,value])=>({key,value:clone(value)}))};
   return {store,records};
 }
-export function multiFixture() {
+export function multiFixture(startAt = clock) {
   const {store,records}=memoryBankStore(),calls=[],sessions=new Map(),states=new Map(),disabledUsers=new Set();
-  let time=clock,exchangeOverride=null,transactionHook=null,revokeFailure=false;
+  let time=startAt,exchangeOverride=null,transactionHook=null,revokeFailure=false;
   const entries=['dion','gezamenlijk','dara'].map((owner,i)=>({owner,actorRole:owner==='gezamenlijk'?'dion':owner,
     accountProfileId:'profile-'+owner,uid:owner==='dara'?'uid-dara':'uid-dion',email:owner==='dara'?'dara@example.invalid':'dion@example.invalid',
     householdId:'synthetic-house',iban:syntheticIban(i+1),accountHash:'hash-'+owner,enabled:true,providerLinked:true}));
