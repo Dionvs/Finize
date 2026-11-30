@@ -1,5 +1,7 @@
 import { createHash, randomBytes, randomUUID, sign } from 'node:crypto';
+import { normalizeProviderBalances, providerBankDay } from '../shared/shared-month.mjs';
 import { bankAuthorizationUrl } from '../shared/bank-authorization-url.mjs';
+import { DAY, validSlot } from './bank-auto-sync.mjs';
 import { parseBankRegistry, createAccountMetadataStore, assertRegistryAdopted } from './bank-registry.mjs';
 
 export const failure = (code, status = 400) => Object.assign(new Error(code), { code, status });
@@ -38,16 +40,21 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
   async function authorize(token, profileId) {
     settings();
     const user = await verifyToken(token);
-    if (!user || user.uid !== config.uid || user.email_verified !== true || user.email?.toLowerCase() !== config.email.toLowerCase() ||
-        !await verifyIdentity(user.uid, config.email)) throw failure('forbidden-user', 403);
-    const assignment = await readAssignment(user.email);
+    if (!user || user.uid !== config.uid || user.email_verified !== true || user.email?.toLowerCase() !== config.email.toLowerCase()) throw failure('forbidden-user', 403);
+    const profile = await authorizeConfigured(profileId);
+    return {...user,profile};
+  }
+  async function authorizeConfigured(profileId) {
+    settings();
+    if (!await verifyIdentity(config.uid, config.email)) throw failure('forbidden-user', 403);
+    const assignment = await readAssignment(config.email);
     if (assignment?.householdId !== config.householdId) throw failure('forbidden-household', 403);
     if (config.actorRole && assignment?.role !== config.actorRole) throw failure('forbidden-user', 403);
     if (profileId !== config.accountProfileId) throw failure('forbidden-account', 403);
     const profile = await readProfile(config.householdId, config.accountProfileId,{bookUid:assignment.bookUid,owner:config.accountOwner});
     if (!profile || profile.status === 'archived' || config.accountOwner && profile.accountOwner !== config.accountOwner ||
         iban(profile.identifier || profile.iban) !== iban(config.iban)) throw failure('account-profile-mismatch', 403);
-    return user;
+    return profile;
   }
   const accountMatches = account => typeof account.identification_hash === 'string' && account.identification_hash.length > 0 &&
     (!config.accountHash || (account.identification_hashes || [account.identification_hash]).includes(config.accountHash)) &&
@@ -92,8 +99,8 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
     await store.set(key, retirement(session));
     await revokeRetired(key, session);
   }
-  async function current() {
-    const session = await store.transaction(async tx => {
+  async function storedConnection() {
+    return store.transaction(async tx => {
       const existing = await tx.get('connection'), binding = await tx.get('account-binding'), control = await tx.get('connection-control');
       if (existing && (!scope(existing) || !existing.accountHash)) throw failure('account-identity-changed', 403);
       if (!existing || existing.disabled || !scope(existing) || !existing.accountHash ||
@@ -104,6 +111,9 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
       if (existing.retentionVersion !== 1) tx.set('connection', { ...existing, retentionVersion: 1 });
       return existing;
     });
+  }
+  async function current() {
+    const session = await storedConnection();
     await store.assertSession?.(session);
     const status = await provider('GET', '/sessions/' + encodeURIComponent(session.sessionId));
     if (status.status !== 'AUTHORIZED' || !Number.isFinite(Date.parse(status.access?.valid_until)) || Date.parse(status.access.valid_until) <= now() ||
@@ -111,6 +121,117 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
     const account = status.accounts_data?.find(row => row.uid === session.accountUid);
     if (!account || !(account.identification_hashes || [account.identification_hash]).includes(session.accountHash)) throw failure('account-identity-changed', 403);
     return { ...session, validUntil: new Date(Math.min(Date.parse(session.validUntil), Date.parse(status.access.valid_until))).toISOString() };
+  }
+  async function syncAccount({ accountProfileId, fromDate, toDate }, recheck, psuHeaders, slot) {
+    const timestamp = new Date(now()).toISOString();
+    const latestDate = slot ? providerBankDay(timestamp) : timestamp.slice(0, 10);
+    if (!date(fromDate) || !date(toDate) || fromDate > toDate || toDate > latestDate ||
+        Date.parse(toDate) - Date.parse(fromDate) > 90 * 86400000) throw failure('invalid-period');
+    const lockId = randomUUID();
+    const started = await store.transaction(async tx => {
+      const lock = await tx.get('sync-lock'), status = await tx.get('sync-status');
+      if (slot && status?.lastAutomaticAttempt?.slot >= slot) return false;
+      if (status?.retryAt > now()) {
+        if (slot) return false;
+        throw failure('ASPSP_RATE_LIMIT_EXCEEDED', 429);
+      }
+      if (lock?.until > now()) throw failure('synchronization-busy', 409);
+      tx.set('sync-lock', { id: lockId, until: now() + 180000, expiresAt: now() + 180000 });
+      if (slot) tx.set('sync-status', { ...status, lastAutomaticAttempt: { slot, at: new Date(now()).toISOString(), issue: 'in-progress' } });
+      return true;
+    });
+    if (!started) return {state:'skipped'};
+    try {
+      const session = await current();
+      const prefix = '/accounts/' + encodeURIComponent(session.accountUid);
+      const required = session.requiredPsuHeaders || [];
+      const headers = required.length && required.every(key => typeof psuHeaders[key] === 'string' && psuHeaders[key])
+        ? Object.fromEntries(required.map(key => [key, psuHeaders[key]])) : {};
+      // ASPSPs require either their complete online-header set, or no PSU headers.
+      const transactions = [], seen = new Set();
+      let continuation = null, complete = true, issue = null;
+      try {
+        do {
+          const query = new URLSearchParams({ date_from: fromDate, date_to: toDate, transaction_status: 'BOOK', strategy: 'default' });
+          if (continuation) query.set('continuation_key', continuation);
+          const page = await provider('GET', prefix + '/transactions?' + query, undefined, headers);
+          if (!Array.isArray(page.transactions)) throw failure('invalid-provider-page', 502);
+          transactions.push(...page.transactions);
+          continuation = page.continuation_key || null;
+          if (continuation && (seen.has(continuation) || seen.size >= (slot ? 2 : 99))) throw failure('pagination-incomplete', 502);
+          if (continuation) seen.add(continuation);
+        } while (continuation);
+      } catch (error) {
+        if (['EXPIRED_SESSION', 'EXPIREDSESSION', 'INVALID_SESSION', 'INVALIDSESSION'].includes(error.code)) throw failure('reauthorization-required', 409);
+        if (error.status === 429) throw error;
+        complete = false; issue = 'transactions-incomplete';
+      }
+      let balances;
+      try { balances = await provider('GET', prefix + '/balances', undefined, headers); }
+      catch (error) {
+        if (!slot || error.status === 429 || error.code === 'reauthorization-required') throw error;
+        balances = {balances:[]};
+        complete = false;
+        issue ||= 'balance-incomplete';
+      }
+      // Recheck membership and connection before exposing financial information.
+      const profile = await recheck();
+      const active = await store.get('connection');
+      if (active?.disabled || active?.sessionId !== session.sessionId) throw failure('connection-changed', 409);
+      const fetchedAt = new Date(now()).toISOString();
+      const snapshot = { version: 1, runId: lockId, householdId: config.householdId, accountProfileId,
+        account: { iban: iban(config.iban), identificationHash: session.accountHash }, fetchedAt,
+        fromDate, toDate, complete, issue, balances: Array.isArray(balances.balances) ? balances.balances : [], transactions };
+      // Reuse the frontend bank contract to recognize usable observations.
+      const rawBal = normalizeProviderBalances(snapshot, {householdId:config.householdId,
+        accountProfiles:[profile || {id:accountProfileId}]}).filter(row =>
+        !row.unusable && ['CLBD','ITBD','ITAV','XPCD'].includes(row.provenance.providerType) && row.facts.currency === 'EUR');
+      if (slot && !rawBal.length) {
+        snapshot.complete = false;
+        snapshot.issue ||= 'balance-incomplete';
+      }
+      const proofKey = rawBal.length ? 'bank-balance-' + rawBal.map(row=>row.facts.asOfDate).sort().at(-1) + '-' +
+        hash(JSON.stringify(rawBal.map(row => JSON.stringify([row.facts, row.provenance.providerType, row.provenance.accountHash,
+          row.facts.boundary === 'end-of-bank-day' && providerBankDay(fetchedAt) > row.facts.asOfDate,
+          row.provenance.payload.last_committed_transaction || null])).sort())) : null;
+      await store.transaction(async tx => {
+        const status = await tx.get('sync-status'), connection = await tx.get('connection');
+        const priorProof = proofKey && await tx.get(proofKey);
+        if (connection?.disabled || connection?.sessionId !== session.sessionId || connection?.revocationVersion !== active.revocationVersion)
+          throw failure('connection-changed', 409);
+        if (slot) {
+          const payload = JSON.stringify(snapshot);
+          if (Buffer.byteLength(payload) > 600 * 1024) throw failure('automatic-snapshot-too-large', 503);
+          tx.set('auto-snapshot-' + slot, { pending: true, payload, proofKey, expiresAt: now() + 45 * DAY });
+        }
+        if (proofKey && !priorProof) {
+          const balanceSnapshot = {...snapshot, transactions:[], complete:false, issue:null,
+            balances:rawBal.map(row => {
+              const raw = row.provenance.payload;
+              return {balance_type:raw.balance_type, balance_amount:raw.balance_amount,
+                reference_date:raw.reference_date, last_change_date_time:raw.last_change_date_time,
+                last_committed_transaction:raw.last_committed_transaction};
+            })};
+          tx.set(proofKey, {pending:true, payload:JSON.stringify(balanceSnapshot)});
+        }
+        const result = { ...status, lastAttemptAt: fetchedAt, complete: snapshot.complete, issue: snapshot.issue,
+          lastSuccessfulSync: snapshot.complete ? { fetchedAt } : status?.lastSuccessfulSync || null };
+        if (slot) result.lastAutomaticAttempt = { slot, at: fetchedAt, issue: snapshot.issue };
+        tx.set('sync-status', result);
+      });
+      return slot ? {state:snapshot.complete ? 'complete' : 'partial'} : snapshot;
+    } catch (error) {
+      if (slot || error.status === 429) {
+        const issue = error.status === 429 ? 'rate-limited' :
+          error.code === 'reauthorization-required' ? error.code : 'automatic-sync-failed';
+        await store.update('sync-status', old => ({ ...old, lastAttemptAt: new Date(now()).toISOString(),
+          ...(slot ? { lastAutomaticAttempt: { slot, at: new Date(now()).toISOString(), issue } } : {}),
+          ...(error.status === 429 ? { retryAt: Math.max(old?.retryAt || 0, error.retryAt || now() + 6 * 3600000) } : {}) }));
+      }
+      throw error;
+    } finally {
+      await store.update('sync-lock', old => old?.id === lockId ? { ...old, until: 0 } : old);
+    }
   }
   const publicStatus = session => ({
     connected: !!session, accountProfileId: config.accountProfileId,
@@ -196,57 +317,66 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
       try { result = publicStatus(await current()); }
       catch (error) { if (['reauthorization-required', 'EXPIRED_SESSION', 'EXPIREDSESSION'].includes(error.code)) result = { ...publicStatus(null), reauthorize: true }; else throw error; }
       const active = await store.get('connection');
-      result.lastSuccessfulSync = (await store.get('sync-status'))?.lastSuccessfulSync || null;
+      const status = await store.get('sync-status');
+      result.lastSuccessfulSync = status?.lastSuccessfulSync || null;
+      if (status?.lastAutomaticAttempt) result.lastAutomaticAttempt = status.lastAutomaticAttempt;
       result.revocationPending = !!(active?.disabled && active.sessionId) || (await store.listRetired(1)).length > 0;
       return result;
     },
-    async sync(token, { accountProfileId, fromDate, toDate }, psuHeaders = {}) {
-      await authorize(token, accountProfileId);
-      if (!date(fromDate) || !date(toDate) || fromDate > toDate || toDate > new Date(now()).toISOString().slice(0, 10) ||
-          Date.parse(toDate) - Date.parse(fromDate) > 90 * 86400000) throw failure('invalid-period');
-      const lockId = randomUUID();
-      await store.update('sync-lock', old => {
-        if (old?.until > now()) throw failure('synchronization-busy', 409);
-        return { id: lockId, until: now() + 180000, expiresAt: now() + 180000 };
-      });
-      try {
-        const session = await current();
-        const prefix = '/accounts/' + encodeURIComponent(session.accountUid);
-        const required = session.requiredPsuHeaders || [];
-        const headers = required.length && required.every(key => typeof psuHeaders[key] === 'string' && psuHeaders[key])
-          ? Object.fromEntries(required.map(key => [key, psuHeaders[key]])) : {};
-        // ASPSPs require either their complete online-header set, or no PSU headers.
-        const transactions = [], seen = new Set();
-        let continuation = null, complete = true, issue = null;
-        try {
-          do {
-            const query = new URLSearchParams({ date_from: fromDate, date_to: toDate, transaction_status: 'BOOK', strategy: 'default' });
-            if (continuation) query.set('continuation_key', continuation);
-            const page = await provider('GET', prefix + '/transactions?' + query, undefined, headers);
-            if (!Array.isArray(page.transactions)) throw failure('invalid-provider-page', 502);
-            transactions.push(...page.transactions);
-            continuation = page.continuation_key || null;
-            if (continuation && (seen.has(continuation) || seen.size >= 99)) throw failure('pagination-incomplete', 502);
-            if (continuation) seen.add(continuation);
-          } while (continuation);
-        } catch (error) {
-          if (['EXPIRED_SESSION', 'EXPIREDSESSION', 'INVALID_SESSION', 'INVALIDSESSION'].includes(error.code)) throw failure('reauthorization-required', 409);
-          complete = false; issue = 'transactions-incomplete';
-        }
-        const balances = await provider('GET', prefix + '/balances', undefined, headers);
-        // Recheck membership and connection before exposing financial information.
-        await authorize(token, accountProfileId);
-        const active = await store.get('connection');
-        if (active?.disabled || active?.sessionId !== session.sessionId) throw failure('connection-changed', 409);
-        const fetchedAt = new Date(now()).toISOString();
-        await store.update('sync-status', old => ({ lastAttemptAt: fetchedAt, complete, issue,
-          lastSuccessfulSync: complete ? { fetchedAt } : old?.lastSuccessfulSync || null }));
-        return { version: 1, runId: lockId, householdId: config.householdId, accountProfileId,
-          account: { iban: iban(config.iban), identificationHash: session.accountHash }, fetchedAt,
-          fromDate, toDate, complete, issue, balances: balances.balances || [], transactions };
-      } finally {
-        await store.update('sync-lock', old => old?.id === lockId ? { ...old, until: 0 } : old);
+    async sync(token, body, psuHeaders = {}) {
+      await authorize(token, body.accountProfileId);
+      return syncAccount(body, async () => (await authorize(token, body.accountProfileId)).profile, psuHeaders);
+    },
+    async syncAutomatically(slot, toDate) {
+      await authorizeConfigured(config.accountProfileId);
+      const connection = await store.get('connection');
+      if (!connection || connection.disabled) return {state:'skipped'};
+      const status = await store.get('sync-status');
+      const previous = Date.parse(status?.lastSuccessfulSync?.fetchedAt);
+      const lookback = Number.isFinite(previous) ? Math.min(30, Math.max(7, Math.ceil((Date.parse(toDate) - previous) / DAY) + 1)) : 30;
+      const fromDate = new Date(Date.parse(toDate) - lookback * DAY).toISOString().slice(0, 10);
+      return syncAccount({accountProfileId:config.accountProfileId, fromDate, toDate},
+        () => authorizeConfigured(config.accountProfileId), {}, slot);
+    },
+    async automaticSnapshot(token, profileId, acknowledgement) {
+      await authorize(token, profileId);
+      let row;
+      if (acknowledgement === undefined) {
+        row = (await store.listAutomatic?.(8))?.find(item => item.value.expiresAt > now()) ||
+          (await store.listAutomatic?.(1,'bank-balance-'))?.[0];
+        if (!row) return {snapshot:null};
       }
+      const session = await storedConnection();
+      await store.assertSession?.(session);
+      if (acknowledgement !== undefined) {
+        const {slot, runId} = acknowledgement || {};
+        const proofOnly = /^bank-balance-\d{4}-\d{2}-\d{2}-[a-f0-9]{64}$/.test(slot || '');
+        if ((!validSlot(slot) && !proofOnly) || typeof runId !== 'string' || !/^[a-f0-9-]{36}$/.test(runId))
+          throw failure('invalid-automatic-slot');
+        const key = proofOnly ? slot : 'auto-snapshot-' + slot;
+        await store.transaction(async tx => {
+          const value = await tx.get(key), active = await tx.get('connection');
+          const proof = value?.proofKey && await tx.get(value.proofKey);
+          if (active?.disabled || active?.sessionId !== session.sessionId) throw failure('connection-changed', 409);
+          if (!value?.pending) return;
+          const snapshot = JSON.parse(value.payload);
+          if (snapshot.runId !== runId || snapshot.account.identificationHash !== session.accountHash)
+            throw failure('connection-changed', 409);
+          if (proofOnly) tx.set(key, {...value, pending:false});
+          else {
+            tx.set(key, {pending:false, expiresAt:value.expiresAt});
+            if (proof?.pending) tx.set(value.proofKey, {...proof, pending:false});
+          }
+        });
+        return { acknowledged:true };
+      }
+      const snapshot = JSON.parse(row.value.payload);
+      if (snapshot.account.identificationHash !== session.accountHash || snapshot.accountProfileId !== profileId ||
+          snapshot.householdId !== config.householdId) throw failure('connection-changed', 409);
+      const active = await store.get('connection');
+      if (active?.disabled || active?.sessionId !== session.sessionId) throw failure('connection-changed', 409);
+      const balanceOnly = row.key.startsWith('bank-balance-');
+      return {snapshot, slot:balanceOnly ? row.key : row.key.slice('auto-snapshot-'.length), balanceOnly};
     },
     async disconnect(token, profileId) {
       await authorize(token, profileId);
@@ -285,7 +415,10 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
 
 export function createBankService(dependencies) {
   const { config, store } = dependencies, registry = parseBankRegistry(config);
-  if (!registry) return createSingleBankService(dependencies);
+  if (!registry) {
+    const service = createSingleBankService(dependencies);
+    return {...service, automaticAccounts: config.enabled ? [config.accountProfileId] : []};
+  }
   const entries = new Map(registry.accounts.map(entry => [entry.accountProfileId, entry]));
   const services = new Map(registry.accounts.map(entry => [entry.accountProfileId, createSingleBankService({ ...dependencies,
     config: { ...config, ...entry, enabled: config.enabled, accountOwner: entry.owner },
@@ -304,6 +437,16 @@ export function createBankService(dependencies) {
     return { entry, service };
   }
   return {
+    automaticAccounts: config.enabled ? [...entries.values()].filter(entry => !blocked(entry)).map(entry => entry.accountProfileId) : [],
+    async syncAutomatically(slot, toDate, profileId) {
+      const entry = entries.get(profileId);
+      if (!entry || blocked(entry)) throw failure('provider-access-blocked', 403);
+      await admitted(entry);
+      return services.get(profileId).syncAutomatically(slot, toDate);
+    },
+    async automaticSnapshot(token, profileId, acknowledgement) {
+      return (await selected(token, profileId)).service.automaticSnapshot(token, profileId, acknowledgement);
+    },
     async start(token, profileId) { return (await selected(token, profileId)).service.start(token, profileId); },
     async sync(token, body, headers) { return (await selected(token, body.accountProfileId)).service.sync(token, body, headers); },
     async status(token, profileId) {
@@ -334,10 +477,16 @@ export function createProviderClient({ applicationId, privateKey, fetchImpl = fe
       headers: { ...allowed, Accept: 'application/json', 'Content-Type': 'application/json', Authorization: 'Bearer ' + providerJwt(applicationId, privateKey(), now()) },
       body: body === undefined ? undefined : JSON.stringify(body)
     });
-    const result = await response.json();
+    const result = await response.json().catch(error => { if (!response.ok) return {}; throw error; });
     if (!response.ok) {
       if (['EXPIRED_SESSION','EXPIREDSESSION','INVALID_SESSION','INVALIDSESSION','SESSION_EXPIRED','SESSION_NOT_FOUND'].includes(result.error)) throw failure('reauthorization-required',409);
-      throw failure(/^[A-Z_]{1,80}$/.test(result.error || '') ? result.error : 'provider-unavailable', response.status === 429 ? 429 : 502);
+      const error = failure(/^[A-Z_]{1,80}$/.test(result.error || '') ? result.error : 'provider-unavailable', response.status === 429 ? 429 : 502);
+      if (response.status === 429) {
+        const value = response.headers?.get('Retry-After');
+        const duration = value && /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now();
+        if (Number.isSafeInteger(duration) && duration > 0) error.retryAt = now() + duration;
+      }
+      throw error;
     }
     return result;
   };

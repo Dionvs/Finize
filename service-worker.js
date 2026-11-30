@@ -1,10 +1,10 @@
-const CACHE_NAME = "finize-v118-r51";
+const CACHE_NAME = "finize-v118-r52";
 const CACHE_PREFIX = "finize-";
 
 const CRITICAL_SHELL = [
   "./index.html",
-  "./app.js?v=118-r51",
-  "./app.css?v=118-r51",
+  "./app.js?v=118-r52",
+  "./app.css?v=118-r52",
   "./manifest.json"
 ];
 
@@ -46,7 +46,7 @@ self.addEventListener("activate", event => {
 });
 
 function isCurrentShellHtml(html) {
-  if (html.includes('<meta name="finize-inline-release" content="118-r51">')) return true;
+  if (html.includes('<meta name="finize-inline-release" content="118-r52">')) return true;
   const script = html.match(/<script\b[^>]*\bsrc=["']([^"']*app\.js\?v=[^"']+)["']/)?.[1];
   const style = html.match(/<link\b[^>]*\bhref=["']([^"']*app\.css\?v=[^"']+)["']/)?.[1];
   return CRITICAL_SHELL.includes(script) && CRITICAL_SHELL.includes(style);

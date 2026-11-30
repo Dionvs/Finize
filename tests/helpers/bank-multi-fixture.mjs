@@ -16,12 +16,15 @@ export function memoryBankStore() {
       const result=await action({get:async key=>{assert(!writing,'Firestore reads must precede writes');return clone(records.get(key));},set:(key,value)=>{writing=true;writes.set(key,clone(value));}});
       for(const [key,value] of writes)records.set(key,value);return result;});queue=task.catch(()=>{});return task;},
     update(key,fn){return store.transaction(async tx=>{const value=fn(await tx.get(key));tx.set(key,value);return value;});},
+    listAutomatic:async(limit=1,prefix='auto-snapshot-')=>[...records]
+      .filter(([key,value])=>key.startsWith(prefix)&&value?.pending).sort(([a],[b])=>a.localeCompare(b))
+      .slice(0,limit).map(([key,value])=>({key,value:clone(value)})),
     listRetired:async(limit=6,prefix='retired-')=>[...records].filter(([key,value])=>key.startsWith(prefix)&&value?.revokePending).sort(([a],[b])=>a.localeCompare(b)).slice(0,limit).map(([key,value])=>({key,value:clone(value)}))};
   return {store,records};
 }
-export function multiFixture() {
+export function multiFixture(startAt = clock) {
   const {store,records}=memoryBankStore(),calls=[],sessions=new Map(),states=new Map(),disabledUsers=new Set();
-  let time=clock,exchangeOverride=null,transactionHook=null,revokeFailure=false;
+  let time=startAt,exchangeOverride=null,transactionHook=null,revokeFailure=false;
   const entries=['dion','gezamenlijk','dara'].map((owner,i)=>({owner,actorRole:owner==='gezamenlijk'?'dion':owner,
     accountProfileId:'profile-'+owner,uid:owner==='dara'?'uid-dara':'uid-dion',email:owner==='dara'?'dara@example.invalid':'dion@example.invalid',
     householdId:'synthetic-house',iban:syntheticIban(i+1),accountHash:'hash-'+owner,enabled:true,providerLinked:true}));

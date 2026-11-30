@@ -2324,6 +2324,7 @@ const CloudAdapter = {
     clearTimeout(this.saveTimer);
     this.pendingState = null;
     this.remoteStateWaiting = null;
+    const firstCloudAcceptance = !this.initialSyncComplete;
     this.initialSyncComplete = true;
     this.cloudVersion = cloudDocumentVersion(documentData);
     this.lastCloudSignature = cloudStateSignature(normalizedRemote);
@@ -2351,6 +2352,7 @@ const CloudAdapter = {
     if(pendingImportConflict){this.conflict=true;this.status='Synchronisatieconflict — lokale keuze bewaard';renderCloudStatus();}
     window.FinizeImportSync?.refresh?.();
     window.FinizeImportSync?.onCloudAccepted?.();
+    if(firstCloudAcceptance && !initialBook && !backupReason) void window.FinizeBank?.catchUpBook();
     return true;
     }finally{releaseAcceptance();}
   },
@@ -6615,6 +6617,7 @@ window.FinizePlanning=Object.freeze({
 window.FinizeManual=Object.freeze({open:(owner,id='')=>openContextTransactionModal(owner,id),categories:(owner,month)=>expenseCategoriesForMonth(state,month,owner),save:async (tx,account)=>{upsertManualFinancialTransaction(clone(state),tx,account);return await commitChange(()=>upsertManualFinancialTransaction(state,tx,account),{render:false});}});
 window.FinizeBalances=createAccountBalanceUI({getState:()=>state,getScope:()=>({householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}),getImports:()=>window.FinizeUpdate4.importStore.listImports(),commit:(change,options)=>commitChange(change,options),today:localTransactionToday,actor:()=>globalThis.FinizeAuth?.user?.uid||null});
 window.FinizeBank=installBankConnection(window);
+window.addEventListener('finize:cloud-connected',()=>{ void window.FinizeBank.catchUpBook(); });
 window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getScope:()=>CloudAdapter.importScope(),getImports:()=>window.FinizeUpdate4.importStore.listImports(),balances:window.FinizeBalances,
   ownerLabel,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings')bankAccountsSettingsOpen=false;activeTab='settings';renderActiveTab();},
   save:saveBankAccount,hasConflict:()=>CloudAdapter.conflict,openConflicts:()=>window.FinizeUpdate4.openConflicts()});

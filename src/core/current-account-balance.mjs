@@ -1,5 +1,5 @@
 import { normalizeBankInput } from '../import/bank-input-contract.mjs';
-import { normalizeProviderBalances } from '../import/enable-banking-adapter.mjs';
+import { normalizeProviderBalances, providerBankDay } from '../import/enable-banking-adapter.mjs';
 import { selectAccountBalance } from './balance-checkpoints.mjs';
 
 // Latest external current balance; never reclassify an expected balance as booked.
@@ -23,8 +23,8 @@ export function selectCurrentAccountBalance(state, options) {
     const r=result.record,{facts:f,provenance:p}=r;
     if(r.accountProfileId!==accountProfileId||r.channel!=='bank-api'||r.authority!=='enablebanking:ING:NL'||!p.accountHash||f.currency!=='EUR'||!['XPCD','ITAV','ITBD','CLBD'].includes(p.providerType))continue;
     if(({XPCD:'expected',ITAV:'available',ITBD:'booked',CLBD:'booked'})[p.providerType]!==f.balanceType)continue;
-    const observed=f.observedAt||f.asOfDate+'T23:59:59Z';
-    if(!Number.isFinite(Date.parse(p.fetchedAt))||!Number.isFinite(Date.parse(observed))||Date.parse(observed)>Date.parse(p.fetchedAt)||f.asOfDate>toDate||p.fetchedAt.slice(0,10)>toDate)continue;
+    const observed=f.observedAt||f.asOfDate+'T12:00:00Z';
+    if(!Number.isFinite(Date.parse(p.fetchedAt))||!Number.isFinite(Date.parse(observed))||f.observedAt&&Date.parse(observed)>Date.parse(p.fetchedAt)||f.asOfDate>toDate||providerBankDay(p.fetchedAt)>toDate)continue;
     candidates.push({source:'external',accountProfileId,accountHash:p.accountHash,balanceCents:f.amountCents,balanceType:f.balanceType,boundary:f.boundary,providerType:p.providerType,observedAt:f.observedAt,asOfDate:f.asOfDate,fetchedAt:p.fetchedAt,authority:r.authority,observationId:r.identity.id,sortAt:observed});
   }
   candidates.sort((a,b)=>Date.parse(b.sortAt)-Date.parse(a.sortAt)||Date.parse(b.fetchedAt)-Date.parse(a.fetchedAt)||(['XPCD','ITAV','ITBD','CLBD'].indexOf(a.providerType)-['XPCD','ITAV','ITBD','CLBD'].indexOf(b.providerType)));

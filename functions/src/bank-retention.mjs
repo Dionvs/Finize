@@ -8,6 +8,7 @@ const temporaryKey = key => ['connection', 'sync-lock', 'bootstrap-candidate', '
 // Deadlines depend on original validity, never on status reads or retry time.
 export function bankMetadataExpiry(key, value, now) {
   key = baseKey(key);
+  if (key.startsWith('auto-snapshot-')) return time(value?.expiresAt);
   if (!temporaryKey(key)) return null;
   if (value === null) return time(now) === null ? null : now + DAY;
   if (key.startsWith('state-')) return time(value?.expiresAt) === null ? null : value.expiresAt + DAY;
@@ -26,7 +27,7 @@ export function bankMetadataDocument(key, value, { now, timestamp }) {
 export function createBankMetadataStore({ db, Timestamp, FieldPath, now = Date.now }) {
   const collection = db.collection('finizeBankPrivate/ing/metadata');
   const ref = key => {
-    if (!/^(?:(?:account-[a-f0-9]{64}-)?(?:connection|account-binding|connection-control|sync-lock|sync-status|retired-[a-f0-9]{64}|bootstrap-(?:candidate|identity|control|lock|promotion|retired-[a-f0-9]{64}))|state-[a-f0-9]{64}|session-owner-[a-f0-9]{64}|registry-control)$/.test(key)) throw new Error('invalid-bank-metadata-key');
+    if (!/^(?:(?:account-[a-f0-9]{64}-)?(?:connection|account-binding|connection-control|sync-lock|sync-status|auto-snapshot-\d{4}-\d{2}-\d{2}T0001|bank-balance-\d{4}-\d{2}-\d{2}-[a-f0-9]{64}|retired-[a-f0-9]{64}|bootstrap-(?:candidate|identity|control|lock|promotion|retired-[a-f0-9]{64}))|state-[a-f0-9]{64}|session-owner-[a-f0-9]{64}|registry-control)$/.test(key)) throw new Error('invalid-bank-metadata-key');
     return collection.doc(key);
   };
   const document = (key, value) => bankMetadataDocument(key, value, { now: now(), timestamp: value => Timestamp.fromMillis(value) });
@@ -45,6 +46,12 @@ export function createBankMetadataStore({ db, Timestamp, FieldPath, now = Date.n
         tx.set(key, value);
         return value;
       });
+    },
+    async listAutomatic(limit = 1, prefix = 'auto-snapshot-') {
+      if (!/^(?:account-[a-f0-9]{64}-)?(?:auto-snapshot|bank-balance)-$/.test(prefix)) throw new Error('invalid-bank-metadata-key');
+      const snapshot = await collection.where('value.pending', '==', true).orderBy(FieldPath.documentId())
+        .startAt(prefix).endAt(prefix+'\uf8ff').limit(limit).get();
+      return snapshot.docs.map(doc => ({key:doc.id, value:doc.data().value}));
     },
     async listRetired(limit = 6, prefix = 'retired-') {
       if (!/^(?:account-[a-f0-9]{64}-)?(?:bootstrap-)?retired-$/.test(prefix)) throw new Error('invalid-bank-metadata-key');

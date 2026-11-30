@@ -10,6 +10,7 @@ import { createBankService, createProviderClient, checkProviderConfiguration, fa
 import { createBankMetadataStore } from './bank-retention.mjs';
 import { parseBankRegistry } from './bank-registry.mjs';
 import { digest } from './bank-registry.mjs';
+import { automaticBankSlot, BANK_SCHEDULER_JOB, runAutomaticBankSync } from './bank-auto-sync.mjs';
 import { createJointBootstrapService, parseBootstrap } from './bank-bootstrap.mjs';
 
 initializeApp();
@@ -18,6 +19,8 @@ const privateKey = defineSecret('ENABLE_BANKING_PRIVATE_KEY');
 // Fixed runtime identity: an environment parameter must not select a broader account.
 const serviceAccount = 'finize-bank@financien-7dd43.iam.gserviceaccount.com';
 const enabled = defineBoolean('ENABLE_BANKING_ENABLED', { default: false });
+const autoEnabled = defineBoolean('FINIZE_AUTO_BANK_SYNC_ENABLED', { default: false });
+const schedulerAccount = 'finize-bank-scheduler@financien-7dd43.iam.gserviceaccount.com';
 const verifyProvider = defineBoolean('ENABLE_BANKING_VERIFY_CONFIGURATION', { default: false });
 const accounts = defineString('ENABLE_BANKING_ACCOUNTS', { default: '' });
 const bootstrap = defineString('ENABLE_BANKING_BOOTSTRAP', { default: '' });
@@ -32,7 +35,7 @@ function bankConfiguration() {
     accountHash: values.ACCOUNT_HASH, aspspName: values.ASPSP_NAME, redirectUrl: values.REDIRECT_URL, registry: accounts.value(), bootstrap: bootstrap.value() };
 }
 onInit(async () => {
-  if(process.env.FUNCTION_TARGET==='finizeHousehold')return;
+  if(['finizeHousehold','scheduledBankSync'].includes(process.env.FUNCTION_TARGET))return;
   const config = bankConfiguration();
   parseBankRegistry(config);
   parseBootstrap(config);
@@ -65,6 +68,52 @@ export const finizeHousehold = onRequest({region:'europe-west1', invoker:'public
   }
 });
 
+async function bankDependencies() {
+  const config = bankConfiguration();
+  if (config.householdId) {
+    const migration = (await db.collection('bookMigrations').doc(config.householdId).get()).data();
+    if (migration && migration.phase !== 'active') throw failure('household-migration-paused', 503);
+  }
+  const provider = createProviderClient({applicationId:config.applicationId, privateKey:() => privateKey.value()});
+  return {config, store, provider, readProfile,
+    verifyToken: token => auth.verifyIdToken(token, true).catch(() => { throw failure('invalid-token', 401); }),
+    verifyIdentity: async (uid, email) => {
+      const user = await auth.getUser(uid).catch(error => {
+        if (error.code === 'auth/user-not-found') return null;
+        throw error;
+      });
+      return !!user && !user.disabled && user.emailVerified && user.email?.toLowerCase() === email.toLowerCase();
+    },
+    readAssignment: async email => {
+      if (!email) return null;
+      const link = (await db.doc('accountLinks/' + email.trim().toLowerCase()).get()).data();
+      if (!link?.bookUid) return link;
+      const profile = (await db.collection('accounts').doc(link.bookUid).get()).data();
+      return profile?.bankAccess && profile.householdId === link.householdId && profile.role === link.role ? link : null;
+    }
+  };
+}
+
+export const scheduledBankSync = onRequest({
+  invoker: [schedulerAccount], serviceAccount, region:'europe-west4',
+  minInstances:0, maxInstances:1, concurrency:1, memory:'256MiB', timeoutSeconds:540, secrets:[privateKey]
+}, async (req,res) => {
+  res.set('Cache-Control','no-store');
+  if (req.method !== 'POST') return res.sendStatus(405);
+  if (req.get('X-CloudScheduler-JobName') !== BANK_SCHEDULER_JOB) return res.sendStatus(403);
+  if (!autoEnabled.value()) return res.sendStatus(204);
+  const slot = automaticBankSlot(req.get('X-CloudScheduler-ScheduleTime'), Date.now());
+  if (!slot) return res.sendStatus(204);
+  try {
+    const result = await runAutomaticBankSync(createBankService(await bankDependencies()), slot);
+    console.info(JSON.stringify({event:'finize-automatic-bank-sync', slot:slot.id, ...result}));
+    return res.status(200).json(result);
+  } catch {
+    console.warn(JSON.stringify({event:'finize-automatic-bank-sync-failed', slot:slot.id}));
+    return res.sendStatus(503);
+  }
+});
+
 export const enableBanking = onRequest({
   invoker: 'public', serviceAccount, region: 'europe-west4', minInstances: 0, maxInstances: 1, concurrency: 8,
   memory: '256MiB', timeoutSeconds: 180, secrets: [privateKey]
@@ -79,23 +128,8 @@ export const enableBanking = onRequest({
     if (req.method !== 'POST' || !req.is('application/json')) return res.status(405).json({ error: 'unsupported-request' });
   } else if (req.method !== 'GET') return res.status(405).end();
   try {
-    const config = bankConfiguration();
-    if(config.householdId){
-      const migration=(await db.collection('bookMigrations').doc(config.householdId).get()).data();
-      if(migration&&migration.phase!=='active')return res.status(503).json({error:'household-migration-paused'});
-    }
     if (JSON.stringify(req.body || {}).length > 16384) throw failure('request-too-large', 413);
-    const provider = createProviderClient({ applicationId: config.applicationId, privateKey: () => privateKey.value() });
-    const dependencies = { config, store, provider, readProfile,
-      verifyToken: token => auth.verifyIdToken(token, true).catch(() => { throw failure('invalid-token', 401); }),
-      verifyIdentity: async (uid, email) => { const user = await auth.getUser(uid); return !user.disabled && user.emailVerified && user.email?.toLowerCase() === email.toLowerCase(); },
-      readAssignment: async email => {
-        if(!email)return null;
-        const link=(await db.doc('accountLinks/'+email.trim().toLowerCase()).get()).data();
-        if(!link?.bookUid)return link;
-        const profile=(await db.collection('accounts').doc(link.bookUid).get()).data();
-        return profile?.bankAccess && profile.householdId===link.householdId && profile.role===link.role ? link : null;
-      } };
+    const dependencies = await bankDependencies();
     const service = createBankService(dependencies), jointBootstrap = createJointBootstrapService(dependencies);
     if (callback) {
       const state = req.query.state;
@@ -107,6 +141,8 @@ export const enableBanking = onRequest({
     if (!token) throw failure('unauthenticated', 401);
     const body = req.body || {};
     const routes = {
+      '/auto/next': () => service.automaticSnapshot(token, body.accountProfileId),
+      '/auto/ack': () => service.automaticSnapshot(token, body.accountProfileId, {slot:body.slot, runId:body.runId}),
       '/auth/start': () => service.start(token, body.accountProfileId),
       '/status': async () => {
         if(jointBootstrap.isTarget(body.accountProfileId)) {
@@ -127,7 +163,7 @@ export const enableBanking = onRequest({
     return res.json(await routes[req.path]());
   } catch (error) {
     // No request URL, body, bank response, authorization code or token in application logs.
-    const route = ['/auth/start', '/status', '/sync', '/disconnect', '/callback', '/bootstrap/start', '/bootstrap/verify', '/bootstrap/disconnect'].includes(req.path) ? req.path : 'unknown';
+    const route = ['/auto/next', '/auto/ack', '/auth/start', '/status', '/sync', '/disconnect', '/callback', '/bootstrap/start', '/bootstrap/verify', '/bootstrap/disconnect'].includes(req.path) ? req.path : 'unknown';
     const errorCode = typeof error.code === 'string' && /^[A-Za-z_-]{1,80}$/.test(error.code) ? error.code : 'bank-unavailable';
     console.warn(JSON.stringify({ event: 'finize-bank-request-failed', route, errorCode, status: error.status || 503 }));
     return res.status(error.status || 503).json({ error: error.code || 'bank-unavailable' });
