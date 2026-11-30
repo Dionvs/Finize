@@ -80,6 +80,10 @@ export const enableBanking = onRequest({
   } else if (req.method !== 'GET') return res.status(405).end();
   try {
     const config = bankConfiguration();
+    if(config.householdId){
+      const migration=(await db.collection('bookMigrations').doc(config.householdId).get()).data();
+      if(migration&&migration.phase!=='active')return res.status(503).json({error:'household-migration-paused'});
+    }
     if (JSON.stringify(req.body || {}).length > 16384) throw failure('request-too-large', 413);
     const provider = createProviderClient({ applicationId: config.applicationId, privateKey: () => privateKey.value() });
     const dependencies = { config, store, provider, readProfile,

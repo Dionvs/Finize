@@ -82,6 +82,19 @@ test('Oude bron blijft herstelbaar, voorbereide boeken blijven privé, activerin
     await home.collection('members').doc(user.uid).set(user);
   }
   await home.set({label:'proef'});
+  const shape=JSON.parse(process.env.FINIZE_ASSIGNMENT_SHAPE||'{"proofs":["gezamenlijk"],"fixed":["dion"],"rules":[["I",["dion","dara","gezamenlijk"]],["H",["gezamenlijk"]]]}');
+  const proofOwners=shape.proofs.map((role,index)=>['deleted-'+index,role]);
+  const recognitionFromFixed=shape.fixed.map((role,index)=>['fixed-recognition-'+index,role]);
+  const selectedRuleDestinations=shape.rules.map(([type,roles],index)=>[type+'|explicit-'+index,roles]);
+  state.importDeletionProofs=proofOwners.map(([id])=>({id,lifecycle:'deleted',version:2,operationId:'old-delete'}));
+  for(const proof of state.importDeletionProofs)await home.collection('imports').doc(proof.id).set(proof);
+  state.bankImportRules=selectedRuleDestinations.filter(([key])=>key.startsWith('I|')).map(([key])=>({match:key.slice(2),category:'Overig'}));
+  state.recognitionRules=[...recognitionFromFixed.map(([id])=>id),
+    ...selectedRuleDestinations.filter(([key])=>key.startsWith('H|')).map(([key])=>key.slice(2))].map(id=>({id,text:id}));
+  const approval={project:'financien-7dd43',backupReadTime:new Date(Date.now()+60000).toISOString(),assignments:{
+    syncVersion:1,revision:state.meta.revision,proofOwners,recognitionFromFixed,selectedRuleDestinations,
+    choices:{orphanSavings:'archive',unknownDeletions:'archive-if-unreferenced'}
+  }};
   const source=home.collection('budgetState').doc('current');
   await source.set({syncVersion:1,commitId:'old',state});
   const csv='Datum;Omschrijving;Bedrag\n2026-10-03;Controle;-1,00';
@@ -93,10 +106,10 @@ test('Oude bron blijft herstelbaar, voorbereide boeken blijven privé, activerin
     await ref.set(header);
   }
   const member=createEmulatorRecordTransport({host,token:fixtures.token(users[0].email,users[0].uid)});
-  const run=stageOnly=>rehearseHouseholdBooks(db,id,{throughMonth:'2026-12',stageOnly});
+  const run=(stageOnly,activateOnly=false)=>rehearseHouseholdBooks(db,id,{throughMonth:'2026-12',stageOnly,activateOnly,approval});
   const recordControl=home.collection('financialStorage').doc('current');
   await recordControl.set({epoch:'untouched'});
-  await assert.rejects(rehearseHouseholdBooks(db,id,{throughMonth:'2026-12',preflightOnly:true}),/recordopslag/);
+  await assert.rejects(rehearseHouseholdBooks(db,id,{throughMonth:'2026-12',preflightOnly:true,approval}),/recordopslag/);
   await assert.rejects(run(true),/recordopslag/);
   assert.deepEqual((await member.get(source.path)).data.state,state);
   assert.equal((await db.doc('bookMigrations/'+id).get()).exists,false);
@@ -104,14 +117,28 @@ test('Oude bron blijft herstelbaar, voorbereide boeken blijven privé, activerin
   await assert.rejects(run(true),/CSV-controlecode/);
   assert.deepEqual((await member.get(source.path)).data.state,state);
   for(const row of state.importSummaries)await home.collection('imports').doc(row.id).collection('chunks').doc('source-source-0').update({text:csv});
-  assert.equal((await rehearseHouseholdBooks(db,id,{throughMonth:'2026-12',preflightOnly:true})).phase,'verified');
+  assert.equal((await rehearseHouseholdBooks(db,id,{throughMonth:'2026-12',preflightOnly:true,approval})).phase,'verified');
   assert.equal((await run(true)).phase,'preparing');
   await assert.rejects(()=>member.get(source.path),{code:'permission-denied'});
   await assert.rejects(()=>member.get('accounts/'+users[0].uid+'/budgetState/current'),{code:'permission-denied'});
-  await restoreStagedHousehold(db,id);
+  await assert.rejects(restoreStagedHousehold(db,id),/opdracht wijkt af/);
+  await restoreStagedHousehold(db,id,{approval});
   assert.deepEqual((await member.get(source.path)).data.state,state);
-  await run(true);const complete=await run(false);
-  assert.equal(complete.phase,'active');assert.deepEqual((await run(false)).checked,complete.checked);
+  await assert.rejects(run(false,true),/Bereid/);
+  await run(true);const complete=await run(false,true);
+  assert.equal(complete.phase,'active');assert.deepEqual((await run(false,true)).checked,complete.checked);
+  for(const [role,root] of [['gezamenlijk','householdBooks/'+id],...users.map(u=>[u.role,'accounts/'+u.uid])]){
+    const book=await readBudgetSnapshot(db.doc(root+'/budgetState/current'));
+    const expectedProofs=proofOwners.filter(([,owner])=>owner===role).map(([key])=>key);
+    assert.deepEqual(book.importDeletionProofs.map(r=>r.id),expectedProofs);
+    for(const key of expectedProofs)assert.equal((await db.doc(root+'/imports/'+key).get()).data().accountOwner,role);
+    assert.deepEqual(book.bankImportRules.map(row=>row.match),
+      selectedRuleDestinations.filter(([key,owners])=>key.startsWith('I|')&&owners.includes(role)).map(([key])=>key.slice(2)));
+    assert.deepEqual(book.recognitionRules.map(row=>row.text),[
+      ...recognitionFromFixed.filter(([,owner])=>owner===role).map(([key])=>key),
+      ...selectedRuleDestinations.filter(([key,owners])=>key.startsWith('H|')&&owners.includes(role)).map(([key])=>key.slice(2))
+    ]);
+  }
   assert.deepEqual((await source.get()).data().state,state);
   assert.equal((await member.get('householdBooks/'+id+'/budgetState/current')).data.syncVersion,1);
   assert.equal((await member.get('accounts/'+users[0].uid+'/budgetState/current')).data.syncVersion,1);
@@ -135,12 +162,12 @@ test('Oude bron blijft herstelbaar, voorbereide boeken blijven privé, activerin
   },db,personalRef);
   const descriptor=await cloud.prepare(revised,'after-activation');
   await personalRef.set(cloudStateManifest(descriptor,{syncVersion:2,commitId:'after-activation',updatedAt:'2026-11-07',updatedBy:users[0].uid}));
-  assert.equal(await switchHouseholdRecovery(db,id),'rolled-back');
+  assert.equal(await switchHouseholdRecovery(db,id,{approval}),'rolled-back');
   assert.deepEqual((await member.get(source.path)).data.state,state);
   await assert.rejects(()=>member.get(personalPath),{code:'permission-denied'});
   await assert.rejects(()=>member.commit([{path:source.path,data:{syncVersion:2,commitId:'paused',state}}]),{code:'permission-denied'});
   assert.deepEqual((await readBudgetSnapshot(personalRef)).transactions.at(-1),approved);
-  assert.equal(await switchHouseholdRecovery(db,id,{resume:true}),'active');
+  assert.equal(await switchHouseholdRecovery(db,id,{resume:true,approval}),'active');
   assert.equal((await member.get(personalPath)).data.syncVersion,2);
   assert.deepEqual(await readBudgetSnapshot(personalRef),revised);
   assert.notEqual(saved.data().activeGeneration,(await personalRef.get()).data().activeGeneration);
