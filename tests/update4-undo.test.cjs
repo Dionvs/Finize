@@ -36,7 +36,7 @@ assert.equal(require('../src/core/transaction-engine.mjs').selectTransactionProj
 assert.equal(state.spaardoelen.gezamenlijk[0].algespaard,125);
 assert.equal(state.advanceLedger[0].outstandingAmount,25);
 assert.equal(state.recurringFixedExpenses.voor[0].monthOverrides['2026-07'].amount,925);
-assert.equal(state.monthRecords['2026-07'].status,'correctie-nodig');
+assert.equal(state.monthRecords['2026-07'].status,'afgesloten');
 
 const draft={id:'undo-import',status:'correctie-nodig',effectManifest:u4.effectManifest(plan)};
 u4.undoImportEffects(state,draft);

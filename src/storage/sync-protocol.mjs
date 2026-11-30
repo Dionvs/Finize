@@ -2,7 +2,7 @@ import { normalizeAccountIban, assertAccountProfileMutation } from '../core/acco
 import { validateLiquiditySettings } from '../core/liquidity-settings.mjs';
 export const CLOUD_CONFLICT_CODE = "finize/cloud-conflict";
 
-export function mergeAccountProfiles(base=[],local=[],remote=[]) {
+export function mergeAccountProfiles(base=[],local=[],remote=[],book) {
   const conflict=()=>{throw Object.assign(new Error('Rekeninggegevens verschillen tussen lokaal en cloud. Beide versies blijven bewaard; beoordeel het rekeningconflict.'),{code:CLOUD_CONFLICT_CODE,accountProfileConflict:true});};
   for(const rows of [base,local,remote])if(!Array.isArray(rows)||new Set(rows.map(row=>row.id)).size!==rows.length)conflict();
   const b=new Map(base.map(row=>[row.id,row])),l=new Map(local.map(row=>[row.id,row])),r=new Map(remote.map(row=>[row.id,row]));
@@ -37,14 +37,14 @@ export function mergeAccountProfiles(base=[],local=[],remote=[]) {
     }
     seen.set(iban,row.id);
   }
-  try { for (const profile of result) validateLiquiditySettings(profile,result); } catch { conflict(); }
+  try { for (const profile of result) validateLiquiditySettings(profile,result,book); } catch { conflict(); }
   return result;
 }
 export function assertAccountProfilesPreserved(previous,next,base=null) {
   try{
     assertAccountProfileMutation(previous,next);
     if(base){
-      const merged=mergeAccountProfiles(base.accountProfiles||[],previous.accountProfiles||[],next.accountProfiles||[]);
+      const merged=mergeAccountProfiles(base.accountProfiles||[],previous.accountProfiles||[],next.accountProfiles||[],next.meta?.book);
       const byId=rows=>JSON.stringify([...rows].sort((a,b)=>a.id.localeCompare(b.id)),(_,value)=>isPlainObject(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value);
       if(byId(merged)!==byId(next.accountProfiles||[]))throw new Error('Lokale rekeningwijzigingen ontbreken in de cloudstand.');
     }else{
@@ -201,7 +201,7 @@ export function rebaseLocalChanges(base, local, remote) {
     result[providerKey]=[...rows.values()];return result;
   }
   if([base,local,remote].some(value=>isPlainObject(value)&&Object.hasOwn(value,'accountProfiles'))){
-    const profiles=mergeAccountProfiles(base?.accountProfiles||[],local?.accountProfiles||[],remote?.accountProfiles||[]);
+    const profiles=mergeAccountProfiles(base?.accountProfiles||[],local?.accountProfiles||[],remote?.accountProfiles||[],local?.meta?.book);
     const without=value=>{if(!isPlainObject(value))return value;const copy={...value};delete copy.accountProfiles;return copy;};
     const result=rebaseLocalChanges(without(base),without(local),without(remote));
     result.accountProfiles=profiles;return result;

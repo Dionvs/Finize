@@ -4,6 +4,8 @@ Finize is een persoonlijke budgetplanner voor gezamenlijke uitgaven, persoonlijk
 
 Live app: https://dionvs.github.io/Finize/
 
+De [productafspraken](PRODUCT.md), [ontwerpstandaard](DESIGN.md) en [werkwijze](AGENTS.md) hebben elk een eigen document. Volg de [testinstructies](docs/FINIZE-TESTEN.md) voor lokale controle en CI.
+
 ## Lokaal gebruiken
 
 De app werkt rechtstreeks als statische webapp. Voor ontwikkeling:
@@ -23,7 +25,7 @@ De actieve V118-runtime wordt reproduceerbaar gebouwd naar `app.js` en `app.css`
 
 ## Opslag
 
-Gegevens worden lokaal opgeslagen in localStorage en IndexedDB. Als Firebase/Firestore is verbonden, kan de app synchroniseren tussen apparaten. De hoofdstate gebruikt schema v11 met een backwards-compatible migratie vanaf bestaande state, inclusief v9. Bestaande hoofdstatekeys en Firestore-paden blijven behouden. ImportStore gebruikt vanaf P5 dezelfde stores met lokale huishoudenisolatie. Vaste lasten, budgetten en geplande inkomsten gebruiken één historische tijdlijn. Zie [Pakket 2](docs/package-2-planning-timeline.md) voor de v11-migratie en [Pakket 1](docs/package-1-data-foundation.md) voor het datamodelfundament.
+Gegevens worden lokaal opgeslagen in localStorage en IndexedDB. Als Firebase/Firestore is verbonden, kan de app synchroniseren tussen apparaten. De hoofdstate gebruikt schema v11 met een backwards-compatible migratie vanaf bestaande state, inclusief v9. De bestaande accountkoppelingen blijven hun oorspronkelijke opslagpaden gebruiken totdat een gecontroleerde migratie is geactiveerd. Nieuwe persoonlijke boeken krijgen Firestore-opslag onder `accounts/{uid}`. Gezamenlijke boeken gebruiken `householdBooks/{householdId}`. De lokale opslag is per persoonlijk account of huishouden gescheiden. ImportStore gebruikt vanaf P5 dezelfde stores met lokale huishoudenisolatie. Vaste lasten, budgetten en geplande inkomsten gebruiken één historische tijdlijn. Zie [Pakket 2](docs/package-2-planning-timeline.md) voor de v11-migratie en [Pakket 1](docs/package-1-data-foundation.md) voor het datamodelfundament.
 
 De transactiesemantiek en source-verwerking gebruiken één gedeelde pure engine. Zie [Pakket 3](docs/package-3-transaction-engine.md) voor approval, splits, actuals, compatibility en testresultaten.
 

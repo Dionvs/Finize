@@ -115,7 +115,7 @@ test('CSV-controle toont vier hoofdvelden en alleen relevante vervolgkeuzes',asy
   expect(await page.evaluate(()=>({type:window.__reviewDraft.rows[0].processing.transactionType,fixed:window.__reviewDraft.rows[0].processing.fixedExpenseId}))).toEqual({type:'vaste-last',fixed:'fixed-energy'});
 
   await row.locator('[data-u4-family]').selectOption('zakgeld');
-  await expect(row.locator('[data-u4-field="budgetOwner"] option')).toHaveText(['Kies Dion of Dara','Dion','Dara']);
+  await expect(row.locator('[data-u4-field="budgetOwner"] option')).toHaveText(['Kies de persoon','Dion','Dara']);
   await row.locator('[data-u4-field="budgetOwner"]').selectOption('dion');
   expect(await page.evaluate(()=>window.__reviewDraft.rows[0].processing.transactionType)).toBe('maandelijkse-bijdrage');
 

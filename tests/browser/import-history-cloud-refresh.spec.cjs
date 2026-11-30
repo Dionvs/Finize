@@ -28,7 +28,7 @@ for(const width of [390,1440])for(const changed of [false,true])test(`legacy his
       if(ref==='imports/'+local.id){window.__historyFetching=true;await gate;return {exists:()=>true,data:()=>copy(envelope.header)};}
       const chunk=envelope.chunks.find(item=>ref.endsWith('/'+envelope.header.generation+'-'+String(item.index).padStart(4,'0')));
       const sourceIndex=Number(ref.split('-source-')[1]);
-      const data=Number.isInteger(sourceIndex)&&envelope.sourceChunks[sourceIndex]!==undefined?{generation:envelope.header.generation,text:envelope.sourceChunks[sourceIndex]}:chunk;
+      const data=Number.isInteger(sourceIndex)&&envelope.sourceChunks[sourceIndex]!==undefined?{generation:envelope.header.generation,index:sourceIndex,text:envelope.sourceChunks[sourceIndex]}:chunk;
       return {exists:()=>Boolean(data),data:()=>copy(data)};
     }}};
     openBankImportForOwner('dion');

@@ -176,7 +176,7 @@ export async function promoteJointBootstrap({config,store,verifyIdentity,readAss
   const entry=registry?.accounts.find(x=>x.accountProfileId===JOINT_PROFILE_ID);
   if(!target||!entry||!entry.enabled||!entry.providerLinked||entry.owner!=='gezamenlijk'||entry.actorRole!=='dion'||
       !sameScope(entry,target)||entry.email!==target.email.toLowerCase()||normalizeIban(entry.iban)!==target.iban)fail('bootstrap-promotion-not-configured');
-  const assignment=await readAssignment(entry.email),profile=await readProfile(entry.householdId,entry.accountProfileId);
+  const assignment=await readAssignment(entry.email),profile=await readProfile(entry.householdId,entry.accountProfileId,{bookUid:assignment?.bookUid,owner:entry.owner});
   if(!await verifyIdentity(entry.uid,entry.email)||assignment?.householdId!==entry.householdId||assignment?.role!=='dion'||
       !profile||profile.status==='archived'||profile.accountOwner!=='gezamenlijk'||normalizeIban(profile.identifier||profile.iban)!==target.iban)fail('authorization-changed');
   const key=n=>metadataKey(JOINT_PROFILE_ID,n,config.accountProfileId);

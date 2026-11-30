@@ -23,7 +23,7 @@ export function budgetBeforeIncome(profile, month) {
   return (profile?.liquidity?.budgetBeforeIncomeHistory || []).filter(row=>row.effectiveFrom<=month)
     .slice().sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom)).at(-1)?.amountCents ?? 0;
 }
-export function validateLiquiditySettings(profile, profiles) {
+export function validateLiquiditySettings(profile, profiles, book) {
   const value = profile.liquidity;
   if (value === undefined) return;
   const fail = message => { throw Object.assign(new Error(message), {code:'invalid-liquidity-settings'}); };
@@ -43,7 +43,7 @@ export function validateLiquiditySettings(profile, profiles) {
   }
   if(value.allowanceDays!==undefined&&(!value.allowanceDays||typeof value.allowanceDays!=='object'||Array.isArray(value.allowanceDays)))fail('Controleer de zakgeldbetaaldagen.');
   for (const [person,day] of Object.entries(value.allowanceDays || {})) {
-    if (!['dion','dara'].includes(person) || profile.accountOwner!==person || profile.accountType!=='payment' || !validPaymentDay(day)) fail('Koppel zakgeld aan de persoonlijke betaalrekening van de juiste eigenaar en kies een afschrijfdag.');
+    if (!['dion','dara'].includes(person) || (profile.accountOwner!==person && !(book==='household' && profile.accountOwner==='gezamenlijk')) || profile.accountType!=='payment' || !validPaymentDay(day)) fail('Koppel zakgeld aan de persoonlijke betaalrekening van de juiste eigenaar en kies een afschrijfdag.');
     if (profiles.some(p=>p.id!==profile.id && p.liquidity?.allowanceDays?.[person])) fail('Dit zakgeld is al aan een andere rekening gekoppeld. Verwijder die betaaldag daar eerst.');
   }
 }

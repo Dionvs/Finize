@@ -1,3 +1,4 @@
+import { CLOUD_STORAGE_VERSION, CLOUD_READ_CONCURRENCY, chunkRows, canonicalValue, rowsChecksum, buildCloudImportEnvelope, assembleCloudImport, cloudImportError, hashText, readImportChunks, mapWithConcurrency } from './cloud-import-codec.mjs';
 import { applyProviderObservations } from './enable-banking-adapter.mjs';
 import { assertProviderRestartState, assertProviderRestartParent } from './bank-import-generation.mjs';
 import { isSavingsIncomeSource, savingsContributionCapacity } from '../core/savings-contributions.mjs';
@@ -41,8 +42,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   const IMPORT_STORE='imports';
   const JOURNAL_STORE='journal';
   const SYNC_STORE='syncQueue';
-  const CLOUD_STORAGE_VERSION=2;
-  const CLOUD_READ_CONCURRENCY=4;
   const OWNERS=['gezamenlijk','dion','dara'];
   const IMPORT_STATUSES=['concept','verwerkt','teruggedraaid','correctie-nodig'];
 
@@ -188,48 +187,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     deleteJournal(id){return this.request(JOURNAL_STORE,'readwrite',store=>store.delete(String(id)));}
   };
 
-  function chunkRows(rows,maxBytes=700000){
-    const chunks=[];let current=[];let bytes=2;
-    (rows||[]).forEach(row=>{
-      const size=new TextEncoder().encode(JSON.stringify(row)).length+1;
-      if(current.length&&(bytes+size>maxBytes||current.length>=200)){chunks.push(current);current=[];bytes=2;}
-      current.push(row);bytes+=size;
-    });
-    if(current.length)chunks.push(current);
-    return chunks;
-  }
-
-  function canonicalValue(value){
-    if(Array.isArray(value))return value.map(canonicalValue);
-    if(plain(value))return Object.keys(value).sort().reduce((result,key)=>{result[key]=canonicalValue(value[key]);return result;},{});
-    return value;
-  }
-
-  function rowsChecksum(rows){
-    return hashText(JSON.stringify(canonicalValue(rows||[])));
-  }
-
-  function buildCloudImportEnvelope(record){
-    if(!plain(record)||!record.id)throw new Error('Importrecord mist een ID.');
-    const rows=Array.isArray(record.rows)?record.rows:[];
-    const chunks=chunkRows(rows);
-    const header=clone(record);
-    delete header.rows;
-    delete header.rawText;delete header.originalCsv;delete header.confirmedBatch;
-    header.storageVersion=CLOUD_STORAGE_VERSION;
-    header.rowCount=rows.length;
-    header.chunkCount=chunks.length;
-    header.rowsChecksum=rowsChecksum(rows);header.rowsSha256=csvFileDigest(JSON.stringify(canonicalValue(rows)));
-    header.syncedAt=new Date().toISOString();
-    header.generation=record.operationId||'';
-    const sourceText=typeof record.originalCsv==='string'?record.originalCsv:'';const sourceChunks=[];let sourcePart='';for(const char of sourceText){if(sourcePart.length>=100000){sourceChunks.push(sourcePart);sourcePart='';}sourcePart+=char;}if(sourcePart)sourceChunks.push(sourcePart);header.sourceChunkCount=sourceChunks.length;
-    return {header,chunks:chunks.map((chunk,index)=>({index,generation:header.generation,rows:clone(chunk)})),sourceChunks};
-  }
-
-  function cloudImportError(code,message){
-    const error=new Error(message);error.code=code;return error;
-  }
-
   function classifyCloudError(error,context='De import kon niet uit de cloud worden opgehaald.'){
     const code=String(error?.code||error?.name||'').toLocaleLowerCase();
     const message=String(error?.message||error||'').trim();
@@ -240,60 +197,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       return cloudImportError('cloud-offline',`${context} De cloudverbinding is tijdelijk niet beschikbaar.`);
     }
     return cloudImportError('cloud-error',`${context}${message?` ${message}`:''}`);
-  }
-
-  function assembleCloudImport(header,chunks,expectedId=''){
-    if(!plain(header)||!header.id)throw cloudImportError('cloud-invalid','De cloudkopie heeft geen geldig import-ID.');
-    if(expectedId&&String(header.id)!==String(expectedId))throw cloudImportError('cloud-invalid','De cloudkopie hoort bij een andere import.');
-    const chunkCount=Number(header.chunkCount);
-    const rowCount=Number(header.rowCount);
-    if(!Number.isInteger(chunkCount)||chunkCount<0||!Number.isInteger(rowCount)||rowCount<0){
-      throw cloudImportError('cloud-invalid','De cloudkopie bevat ongeldige aantallen.');
-    }
-    if(!Array.isArray(chunks)||chunks.length!==chunkCount){
-      throw cloudImportError('cloud-incomplete','Niet alle importdelen zijn in de cloud beschikbaar.');
-    }
-    const byIndex=new Map();
-    chunks.forEach(chunk=>{
-      if(header.generation&&chunk.generation!==header.generation)throw cloudImportError('cloud-incomplete','Importdelen horen bij verschillende versies.');
-      if(!plain(chunk)||!Number.isInteger(Number(chunk.index))||!Array.isArray(chunk.rows)){
-        throw cloudImportError('cloud-invalid','Een importdeel in de cloud is beschadigd.');
-      }
-      const index=Number(chunk.index);
-      if(index<0||index>=chunkCount||byIndex.has(index)){
-        throw cloudImportError('cloud-incomplete','De importdelen zijn dubbel of niet aaneengesloten.');
-      }
-      byIndex.set(index,chunk.rows);
-    });
-    const rows=[];
-    for(let index=0;index<chunkCount;index++){
-      if(!byIndex.has(index))throw cloudImportError('cloud-incomplete','Een importdeel ontbreekt in de cloud.');
-      rows.push(...clone(byIndex.get(index)));
-    }
-    if(rows.length!==rowCount)throw cloudImportError('cloud-incomplete','Het aantal bankregels in de cloudkopie klopt niet.');
-    if(Number(header.storageVersion)>=CLOUD_STORAGE_VERSION&&!header.rowsChecksum){
-      throw cloudImportError('cloud-invalid','De cloudkopie mist de vereiste controlecode.');
-    }
-    if(header.rowsChecksum&&rowsChecksum(rows)!==String(header.rowsChecksum)){
-      throw cloudImportError('cloud-checksum','De controlecode van de cloudkopie klopt niet.');
-    }
-    if(header.rowsSha256&&header.rowsSha256!==csvFileDigest(JSON.stringify(canonicalValue(rows))))throw cloudImportError('cloud-checksum','Importinhoud wijkt af van de SHA-256-controlecode.');
-    const record=clone(header);
-    delete record.rawText;delete record.rowCount;delete record.chunkCount;delete record.rowsChecksum;
-    record.rows=rows;
-    return record;
-  }
-
-  async function mapWithConcurrency(values,limit,mapper){
-    const result=new Array(values.length);let cursor=0;
-    async function worker(){
-      while(cursor<values.length){
-        const index=cursor++;
-        result[index]=await mapper(values[index],index);
-      }
-    }
-    await Promise.all(Array.from({length:Math.min(Math.max(1,limit),values.length||1)},worker));
-    return result;
   }
 
   async function fetchImportFromCloud(root,id){
@@ -315,19 +218,12 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     }
     const header=headerSnapshot.data();
     if(header?.lifecycle==='deleted')return clone(header);
-    const count=Number(header?.chunkCount);
-    if(!Number.isInteger(count)||count<0)throw cloudImportError('cloud-invalid','De cloudkopie bevat geen geldige importindeling.');
-    const indices=Array.from({length:count},(_,index)=>index);
-    const chunks=await mapWithConcurrency(indices,CLOUD_READ_CONCURRENCY,async index=>{
-      const chunkRef=cloudImportChunkRef(cloud,firestore,id,`${header.generation?header.generation+'-':''}${String(index).padStart(4,'0')}`);
-      let snapshot;
-      try{snapshot=await firestore.getDoc(chunkRef);}
-      catch(error){throw classifyCloudError(error,`Importdeel ${index+1} van ${count} kon niet worden opgehaald.`);}
-      if(!snapshot?.exists?.())throw cloudImportError('cloud-incomplete',`Importdeel ${index+1} van ${count} ontbreekt in de cloud.`);
-      return snapshot.data();
+    const record=await readImportChunks(header,id,async key=>{
+      try{
+        const snapshot=await firestore.getDoc(cloudImportChunkRef(cloud,firestore,id,key));
+        return snapshot?.exists?.()?snapshot.data():null;
+      }catch(error){throw classifyCloudError(error,'Een importdeel kon niet worden opgehaald.');}
     });
-    const record=assembleCloudImport(header,chunks,id);
-    if(header.sourceChunkCount){const textChunks=await mapWithConcurrency(Array.from({length:header.sourceChunkCount},(_,index)=>index),CLOUD_READ_CONCURRENCY,async index=>{const snap=await firestore.getDoc(cloudImportChunkRef(cloud,firestore,id,`${header.generation}-source-${index}`));if(!snap.exists()||snap.data().generation!==header.generation)throw cloudImportError('cloud-incomplete','Originele CSV ontbreekt in deze versie.');return snap.data().text;});record.originalCsv=textChunks.join('');if(header.fileDigest&&csvFileDigest(record.originalCsv)!==header.fileDigest)throw cloudImportError('cloud-checksum','Originele CSV-controlecode wijkt af.');}
     record.baseVersion=importVersion(header);return record;
   }
 
@@ -477,11 +373,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     return mapping;
   }
 
-  function hashText(value){
-    let hash=2166136261;
-    for(const char of String(value||'')){hash^=char.charCodeAt(0);hash=Math.imul(hash,16777619);}
-    return (hash>>>0).toString(16).padStart(8,'0');
-  }
   function fingerprint(original,profileId=''){
     const reference=normalizeText(original.reference);
     const basis=reference
@@ -664,7 +555,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     if(p.transactionType==='salaris'){
       if(knownSalary)evidence.reasons.push('De salarisomschrijving en eerder bevestigd salaris hebben voorrang op het laatst geleerde extra-inkomenstype van deze tegenrekening.');
       if(Number(original.amount)<=0){p.salaryPersonId='';uncertain('Een salarisontvangst vereist een bijschrijving.');}
-      else if(!p.salaryPersonId)uncertain('Werkgever en ontvangstrekening leveren geen eenduidige salarispersoon. Kies Dion of Dara.');
+      else if(!p.salaryPersonId)uncertain('Werkgever en ontvangstrekening leveren geen eenduidige salarispersoon. Kies de persoon.');
       else{evidence.status=evidence.status==='conflict'?'conflict':'supported';evidence.reasons.push('Werkgever en ontvangstrekening komen overeen met actief, handmatig goedgekeurd salaris.');}
     }
     if(p.fixedExpenseId){
@@ -792,7 +683,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   function esc(value){return String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));}
   function escAttr(value){return esc(value).replace(/`/g,'&#96;').replace(/[\u0000-\u001f\u007f]/g,'');}
   function euro(value){return new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(Number(value)||0);}
-  function ownerLabel(value){return value==='gezamenlijk'?'Gezamenlijk':value==='dara'?'Dara':'Dion';}
+  function ownerLabel(value){if(globalThis.FinizeAccountView)return globalThis.FinizeAccountView.ownerLabel(value);return value==='gezamenlijk'?'Gezamenlijk':value==='dara'?'Dara':'Dion';}
   function profileDisplayLabel(profile){
     const title=String(profile?.name||profile?.bank||'Rekening').trim();
     const identifier=String(profile?.identifier||'').trim();
@@ -1151,7 +1042,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       if(!parseDate(p.processingDate))errors.push({rowId:row.id,code:'date',message:'Ongeldige betaaldatum.'});
       if(!Number.isFinite(Number(p.processedAmount)))errors.push({rowId:row.id,code:'amount',message:'Verwerkt bedrag ontbreekt.'});
       if(!OWNERS.includes(p.budgetOwner))errors.push({rowId:row.id,code:'owner',message:'Budgeteigenaar ontbreekt.'});
-      if(p.transactionType==='maandelijkse-bijdrage'&&!['dion','dara'].includes(p.budgetOwner))errors.push({rowId:row.id,code:'owner',message:'Kies Dion of Dara als ontvanger van het zakgeld.'});
+      if(p.transactionType==='maandelijkse-bijdrage'&&!['dion','dara'].includes(p.budgetOwner))errors.push({rowId:row.id,code:'owner',message:'Kies de persoon als ontvanger van het zakgeld.'});
       if(p.transactionType==='vaste-last'&&!p.splits?.length&&!p.fixedExpenseId)errors.push({rowId:row.id,code:'fixed-choice',message:'Kies welke vaste last bij deze banktransactie hoort.'});
       if(['sparen','naar-spaarrekening','van-spaarrekening'].includes(p.transactionType)&&!p.savingsGoalId)errors.push({rowId:row.id,code:'goal-choice',message:'Kies het spaardoel voor deze inleg.'});
       if(transferType(p.transactionType)&&(!p.sourceAccountProfileId||!p.destinationAccountProfileId||p.sourceAccountProfileId===p.destinationAccountProfileId))errors.push({rowId:row.id,code:'transfer',message:'Kies twee verschillende rekeningen voor de interne overboeking.'});
@@ -1338,16 +1229,8 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       const found=findFixedItem(state,adjustment.fixedExpenseId);if(!found)return;
       applyFixedPlanningAdjustment(found.item,adjustment);
     });
-    state.monthRecords=state.monthRecords||{};
-    plan.affectedMonths.forEach(month=>{
-      const record=state.monthRecords[month];
-      if(['afgesloten','correctie-nodig'].includes(record?.status)){
-        record.status='correctie-nodig';
-        record.lateImportTransactionIds=[...new Set([...(record.lateImportTransactionIds||[]),...plan.transactions.filter(tx=>String(tx.date).slice(0,7)===month).map(tx=>tx.id)])];
-      }
-    });
     const summary=state.importSummaries.find(item=>item.id===plan.importId);
-    if(summary){summary.status=plan.affectedMonths.some(month=>state.monthRecords?.[month]?.status==='correctie-nodig')?'correctie-nodig':'verwerkt';summary.processedAt=new Date().toISOString();if(!plan.sourceCorrection)summary.counts=clone(plan.counts);}
+    if(summary){summary.status='verwerkt';summary.processedAt=new Date().toISOString();if(!plan.sourceCorrection)summary.counts=clone(plan.counts);}
     if(state.activeImportId===plan.importId)state.activeImportId='';
     return plan;
   }
@@ -1422,12 +1305,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     state.manualTransactionReplacements=state.manualTransactionReplacements.filter(item=>!replacementIds.has(item.id));
     state.transactions=(state.transactions||[]).filter(tx=>!transactionIds.has(tx.id));
 
-    (manifest.affectedMonths||[]).forEach(month=>{
-      const record=state.monthRecords?.[month];
-      if(!record)return;
-      record.lateImportTransactionIds=(record.lateImportTransactionIds||[]).filter(id=>!transactionIds.has(id));
-      if(record.status==='correctie-nodig'&&!record.lateImportTransactionIds.length)record.status='afgesloten';
-    });
     const summary=(state.importSummaries||[]).find(item=>item.id===draft.id);
     if(summary&&summary.status!=='teruggedraaid'){summary.status='teruggedraaid';summary.undoneAt=new Date().toISOString();summary.updatedAt=summary.undoneAt;}
     if(state.activeImportId===draft.id)state.activeImportId='';
@@ -1489,7 +1366,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     undoImportEffects(clone(root.state),draft);
     const journal={id:`undo-${draft.id}`,importId:draft.id,operation:'undo',status:'pending',createdAt:new Date().toISOString()};
     await ImportStore.putJournal(journal);
-    const ok=await root.commitChange(()=>undoImportEffects(root.state,draft),{render:false,mutationMode:'correction'});
+    const ok=await root.commitChange(()=>undoImportEffects(root.state,draft),{render:false});
     if(!ok){journal.status='rolled-back';journal.updatedAt=new Date().toISOString();await ImportStore.putJournal(journal);throw new Error('Ongedaan maken is afgebroken; er zijn geen halve wijzigingen bewaard.');}
     draft.status='teruggedraaid';draft.undoneAt=new Date().toISOString();
     await ImportStore.putImport(draft);await queueImportSync(draft);
@@ -1511,7 +1388,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     if(!plan.ok){showValidationErrors(root,draft,plan.errors,'Correctie kan nog niet worden verwerkt');return false;}
     const journal={id:`reconcile-${draft.id}-${Date.now()}`,importId:draft.id,operation:'reconcile',status:'pending',createdAt:new Date().toISOString()};
     await ImportStore.putJournal(journal);
-    const ok=await root.commitChange(()=>{undoImportEffects(root.state,draft);applyImportPlan(root.state,plan);rememberRecognitionRules(root.state,draft);},{render:false,mutationMode:'correction'});
+    const ok=await root.commitChange(()=>{undoImportEffects(root.state,draft);applyImportPlan(root.state,plan);rememberRecognitionRules(root.state,draft);},{render:false});
     if(!ok){journal.status='rolled-back';journal.updatedAt=new Date().toISOString();await ImportStore.putJournal(journal);throw new Error('De correctie is volledig afgebroken omdat opslaan mislukte.');}
     draft.status=root.state.importSummaries.find(item=>item.id===draft.id)?.status||'verwerkt';
     draft.correctedAt=new Date().toISOString();draft.effectManifest=effectManifest(plan);
@@ -1682,7 +1559,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   function ownerOptions(row){
     const family=transactionFamily(row.processing);
     const owners=family==='zakgeld'?['dion','dara']:OWNERS;
-    return `${family==='zakgeld'&&!owners.includes(row.processing.budgetOwner)?'<option value="" selected>Kies Dion of Dara</option>':''}${owners.map(owner=>option(owner,ownerLabel(owner),row.processing.budgetOwner)).join('')}`;
+    return `${family==='zakgeld'&&!owners.includes(row.processing.budgetOwner)?'<option value="" selected>Kies de persoon</option>':''}${owners.map(owner=>option(owner,ownerLabel(owner),row.processing.budgetOwner)).join('')}`;
   }
   function setProcessingType(line,type){
     const previous=transactionFamily(line),next=transactionFamily({transactionType:type,include:true});
@@ -1801,7 +1678,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     const relation=repaymentRelation(root,row);
     if(!relation)return '<div class="u4-repayment-list u4-error">De tegenrekening hoort nog niet bij een bekend rekeningprofiel.</div>';
     const allocations=row.processing.repaymentAllocations||[];
-    return `<div class="u4-repayment-list"><strong>${ownerLabel(relation.debtor)} → ${ownerLabel(relation.creditor)}</strong>${allocations.map((allocation,index)=>{
+    return `<div class="u4-repayment-list"><strong>${esc(ownerLabel(relation.debtor))} → ${esc(ownerLabel(relation.creditor))}</strong>${allocations.map((allocation,index)=>{
       const advance=(root.state.advanceLedger||[]).find(item=>item.id===allocation.advanceId);
       const tx=(root.state.transactions||[]).find(item=>item.id===advance?.transactionId);
       return `<div class="u4-repayment-row" data-u4-allocation="${index}"><span>${esc(tx?.description||advance?.transactionId||'Voorschot')} · open ${euro(advance?.outstandingAmount)}</span><input type="number" step="0.01" value="${Number(allocation.amount)||0}" data-u4-allocation-field="amount"></div>`;
@@ -1848,10 +1725,10 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       const category=p.fixedExpenseId||p.transactionType==='vaste-last'?'Vaste lasten':p.category;
       return `<div class="u4-dependent-grid"><label>Categorie<select data-u4-field="category">${categoryOptions(root,p.budgetOwner,category,String(p.processingDate||row.bankOriginal?.bankDate).slice(0,7))}</select></label>${category==='Vaste lasten'?`<label>Vaste last<select data-u4-field="fixedExpenseId">${fixedOptions(root,p.budgetOwner,p.fixedExpenseId,p.fixedOccurrenceMonth||String(row.bankOriginal?.bankDate).slice(0,7))}</select></label>${occurrenceFields(root,row,p)}`:''}</div>`;
     }
-    if(family==='inkomen')return `<div class="u4-dependent-grid"><label>Soort inkomen<select data-u4-field="transactionType">${INCOME_TYPES.map(type=>option(type,TYPE_GROUPS[1].items.find(item=>item[0]===type)?.[1]||type,p.transactionType)).join('')}</select></label>${p.transactionType!=='salaris'?`<label class="u2-checkbox"><input type="checkbox" data-u4-field="meetellenVoorVerdeling" ${p.meetellenVoorVerdeling!==false?'checked':''}> Meetellen voor zakgeldverdeling</label><span class="u4-muted">Uitgevinkt blijft dit inkomen bij gezamenlijk, bijvoorbeeld om te sparen. Een spaarinleg telt één keer mee.</span>`:''}${p.transactionType==='salaris'?`<label>Salaris van<select data-u4-field="salaryPersonId"><option value="">Kies Dion of Dara</option>${['dion','dara'].map(person=>option(person,ownerLabel(person),p.salaryPersonId||'')).join('')}</select></label><span class="u4-muted">Salarismaand ${esc(originalSalaryMonth(row))}. Na goedkeuring vervangt deze ontvangst de salarisplanning van de gekozen persoon. Een eerdere handmatige ontvangst vervang je apart via Meer opties.</span>`:''}</div>`;
+    if(family==='inkomen')return `<div class="u4-dependent-grid"><label>Soort inkomen<select data-u4-field="transactionType">${INCOME_TYPES.map(type=>option(type,TYPE_GROUPS[1].items.find(item=>item[0]===type)?.[1]||type,p.transactionType)).join('')}</select></label>${p.transactionType!=='salaris' && globalThis.FinizeAccountView?.book()!=='personal'?`<label class="u2-checkbox"><input type="checkbox" data-u4-field="meetellenVoorVerdeling" ${p.meetellenVoorVerdeling!==false?'checked':''}> Meetellen voor zakgeldverdeling</label><span class="u4-muted">Uitgevinkt blijft dit inkomen bij gezamenlijk, bijvoorbeeld om te sparen. Een spaarinleg telt één keer mee.</span>`:''}${p.transactionType==='salaris'?`<label>Salaris van<select data-u4-field="salaryPersonId"><option value="">Kies de persoon</option>${(globalThis.FinizeAccountView?.financialPeople() || ['dion','dara']).map(person=>option(person,ownerLabel(person),p.salaryPersonId||'')).join('')}</select></label><span class="u4-muted">Salarismaand ${esc(originalSalaryMonth(row))}. Na goedkeuring vervangt deze ontvangst de salarisplanning van de gekozen persoon. Een eerdere handmatige ontvangst vervang je apart via Meer opties.</span>`:''}</div>`;
     if(family==='sparen')return `<div class="u4-dependent-grid"><label>Spaarbeweging<select data-u4-field="transactionType">${option('sparen','Naar spaardoel',p.transactionType)}${option('naar-spaarrekening','Naar spaarrekening',p.transactionType)}${option('van-spaarrekening','Van spaarrekening',p.transactionType)}</select></label><label>Spaardoel<select data-u4-field="savingsGoalId">${goalOptions(root,p.savingsGoalId)}</select></label>${['sparen','naar-spaarrekening'].includes(p.transactionType)?savingsContributionFields(root,row):''}${p.transactionType==='van-spaarrekening'&&!p.splits?.length?`<label>Budgetcorrectie (optioneel)<select data-u4-field="withdrawalBudgetCategory"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root,p.budgetOwner,p.withdrawalBudgetCategory,getTransactionDate(row).slice(0,7))}</select></label>`:''}</div>`;
     if(family==='overboeking')return `${incomingContributionFields(root,row)}<div class="u4-dependent-grid"><label>Soort overboeking<select data-u4-field="transactionType">${TYPE_GROUPS[2].items.filter(item=>TRANSFER_TYPES.includes(item[0])).map(([type,label])=>option(type,label,p.transactionType)).join('')}</select></label></div>${transferFieldsHtml(root,row)}`;
-    if(family==='zakgeld')return '<p class="u4-dependent-hint">Kies Dion of Dara bij Budgeteigenaar.</p>';
+    if(family==='zakgeld')return '<p class="u4-dependent-hint">Kies de persoon bij Budgeteigenaar.</p>';
     if(family==='extra-bijdrage')return incomingContributionFields(root,row)+'<p class="u4-dependent-hint">De budgeteigenaar ontvangt deze extra bijdrage.</p>';
     if(family==='terugbetaling')return `<div class="u4-dependent-grid"><label>Soort terugbetaling<select data-u4-field="transactionType">${option('terugbetaling','Terugbetaling aankoop',p.transactionType)}${option('terugbetaling-voorschot','Terugbetaling voorschot',p.transactionType)}</select></label></div>${['terugbetaling','refund'].includes(p.transactionType)?refundFieldsHtml(root,row,p):repaymentHtml(root,row)}`;
     return '';
@@ -1988,7 +1865,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       <label class="wide">Bestaand profiel<select data-u4-profile-select><option value="">Nieuw profiel maken</option>${profiles.map(profile=>option(profile.id,profileDisplayLabel(profile),draft.accountProfileId)).join('')}</select></label>
       <label>Naam<input data-u4-profile-name value="${esc(draft.accountProfileId?'':`ING ${ownerLabel(draft.accountOwner||'gezamenlijk')}`)}"></label>
       <label>IBAN/rekeningkenmerk<input data-u4-profile-identifier value="${esc(detected)}"></label>
-      ${draft.entryOwner?`<label>Rekeninghouder<span class="u4-profile-owner-static">${esc(ownerLabel(profileOwner))}</span><input type="hidden" data-u4-profile-owner value="${esc(profileOwner)}"></label>`:`<label>Rekeninghouder<select data-u4-profile-owner>${OWNERS.map(owner=>option(owner,ownerLabel(owner),profileOwner)).join('')}</select></label>`}
+      ${draft.entryOwner?`<label>Rekeninghouder<span class="u4-profile-owner-static">${esc(ownerLabel(profileOwner))}</span><input type="hidden" data-u4-profile-owner value="${esc(profileOwner)}"></label>`:`<label>Rekeninghouder<select data-u4-profile-owner>${(globalThis.FinizeAccountView?.owners() || OWNERS).map(owner=>option(owner,ownerLabel(owner),profileOwner)).join('')}</select></label>`}
       <label>Bank<input data-u4-profile-bank value="${esc(draft.bank||'ING')}"></label>
       <label>Rekeningtype<select data-u4-profile-type><option value="payment">Betaalrekening</option><option value="savings">Spaarrekening</option></select></label>
     </div><button type="button" class="primary small" data-u4-apply-profile>Profiel gebruiken</button></div></details>`;
@@ -2423,7 +2300,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     const modal=ensureModalRoot();const person=filters.person||'';const month=filters.month||'';
     const advances=(root.state.advanceLedger||[]).filter(row=>Number(row.outstandingAmount)>0&&(!person||(row.debtor===person||row.creditor===person))&&(!month||row.month===month));
     const months=[...new Set((root.state.advanceLedger||[]).map(row=>row.month).filter(Boolean))].sort().reverse();
-    modal.innerHTML=`<div class="u4-import-modal"><header class="u4-modal-head"><div><h2>Onderling te verrekenen</h2><p>Directionele saldi worden niet automatisch tegen elkaar weggestreept.</p></div><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body"><div class="u4-profile-grid"><label>Persoon<select data-u4-settlement-person><option value="">Iedereen</option>${OWNERS.map(owner=>option(owner,ownerLabel(owner),person)).join('')}</select></label><label>Maand<select data-u4-settlement-month><option value="">Alle maanden</option>${months.map(value=>option(value,value,month)).join('')}</select></label></div><div class="u4-import-receipts">${advances.map(advance=>{const tx=(root.state.transactions||[]).find(item=>item.id===advance.transactionId);const paid=round2(Number(advance.originalAmount||0)-Number(advance.outstandingAmount||0));return `<article class="u4-receipt"><div class="u4-receipt-head"><div><strong>${esc(tx?.description||'Voorschot')}</strong><div class="u4-muted">${esc(tx?.date||advance.month)} · ${ownerLabel(advance.debtor)} → ${ownerLabel(advance.creditor)}</div></div><strong>${euro(advance.outstandingAmount)}</strong></div><div class="u4-muted">Oorspronkelijk ${euro(advance.originalAmount)} · afgelost ${euro(paid)}</div></article>`;}).join('')||'<div class="u4-empty">Geen openstaande voorschotten voor dit filter.</div>'}</div></main></div>`;
+    modal.innerHTML=`<div class="u4-import-modal"><header class="u4-modal-head"><div><h2>Onderling te verrekenen</h2><p>Directionele saldi worden niet automatisch tegen elkaar weggestreept.</p></div><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body"><div class="u4-profile-grid"><label>Persoon<select data-u4-settlement-person><option value="">Iedereen</option>${OWNERS.map(owner=>option(owner,ownerLabel(owner),person)).join('')}</select></label><label>Maand<select data-u4-settlement-month><option value="">Alle maanden</option>${months.map(value=>option(value,value,month)).join('')}</select></label></div><div class="u4-import-receipts">${advances.map(advance=>{const tx=(root.state.transactions||[]).find(item=>item.id===advance.transactionId);const paid=round2(Number(advance.originalAmount||0)-Number(advance.outstandingAmount||0));return `<article class="u4-receipt"><div class="u4-receipt-head"><div><strong>${esc(tx?.description||'Voorschot')}</strong><div class="u4-muted">${esc(tx?.date||advance.month)} · ${esc(ownerLabel(advance.debtor))} → ${esc(ownerLabel(advance.creditor))}</div></div><strong>${euro(advance.outstandingAmount)}</strong></div><div class="u4-muted">Oorspronkelijk ${euro(advance.originalAmount)} · afgelost ${euro(paid)}</div></article>`;}).join('')||'<div class="u4-empty">Geen openstaande voorschotten voor dit filter.</div>'}</div></main></div>`;
     modal.classList.add('open');modal.querySelector('[data-u4-close]').addEventListener('click',closeDraft);
     modal.querySelector('[data-u4-settlement-person]').addEventListener('change',event=>renderSettlementDetail(root,{person:event.target.value,month:modal.querySelector('[data-u4-settlement-month]').value}));
     modal.querySelector('[data-u4-settlement-month]').addEventListener('change',event=>renderSettlementDetail(root,{person:modal.querySelector('[data-u4-settlement-person]').value,month:event.target.value}));
@@ -2647,7 +2524,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       if(ImportStore.scope!==commandScope)throw new Error('Het huishouden is intussen gewijzigd. De oorspronkelijke verwerking blijft behouden.');
       if(JSON.stringify(root.state)!==baseSignature){await preserveImportConflict(root,planned.batch,stored||{id:draft.id,version:0},[{kind:'local-core-changed'}]);throw new Error('De state wijzigde tijdens de opslagcommit. De keuze blijft veilig bewaard; beoordeel de actuele stand.');}
       const importMutation=root.DataAdapter?.supportsAtomicImports?{batch:planned.batch,previousBatch:stored||null,journal,queue:{...pendingQueueReceipt(planned.batch),queuedAt:new Date().toISOString(),attempts:0}}:null;
-      const ok=await root.commitChange(()=>applyFinancialCandidate(root.state,planned.state),{render:false,mutationMode:'correction',throwOnError:true,operationId:intent.operationId,importMutation,payloadPreparation});
+      const ok=await root.commitChange(()=>applyFinancialCandidate(root.state,planned.state),{render:false,throwOnError:true,operationId:intent.operationId,importMutation,payloadPreparation});
       if(!ok)throw new Error('Financiële commit is afgebroken; oorspronkelijke effecten blijven behouden.');
       if(ImportStore.scope===commandScope)ImportStore.bankReadCache.set(String(planned.batch.id),clone(planned.batch));
     }catch(error){
@@ -2832,7 +2709,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       if(!root.DataAdapter?.supportsAtomicImports){await ImportStore.putImport(plan.batch);detailsWritten=true;await queueImportSync(plan.batch);}
       if(ImportStore.scope!==repairScope||JSON.stringify(root.state)!==signature)throw new Error('De financiële toestand wijzigde tijdens opslag van het herstel.');
       const importMutation=root.DataAdapter?.supportsAtomicImports?{batch:plan.batch,previousBatch:baseBatch||null,journal,queue:{...pendingQueueReceipt(plan.batch),queuedAt:new Date().toISOString(),attempts:0}}:null;
-      if(!await root.commitChange(()=>applyFinancialCandidate(root.state,plan.state),{render:false,mutationMode:'correction',throwOnError:true,operationId,importMutation}))throw new Error('Het herstel kon niet worden opgeslagen.');
+      if(!await root.commitChange(()=>applyFinancialCandidate(root.state,plan.state),{render:false,throwOnError:true,operationId,importMutation}))throw new Error('Het herstel kon niet worden opgeslagen.');
       if(ImportStore.scope===repairScope)ImportStore.bankReadCache.set(String(plan.batch.id),clone(plan.batch));
     }catch(error){await reconcileFailedImportCommit(root,journal,error,repairScope,detailsWritten);}
     plan.outcome='committed';plan.operationId=operationId;

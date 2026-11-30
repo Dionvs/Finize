@@ -44,7 +44,7 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
     if (assignment?.householdId !== config.householdId) throw failure('forbidden-household', 403);
     if (config.actorRole && assignment?.role !== config.actorRole) throw failure('forbidden-user', 403);
     if (profileId !== config.accountProfileId) throw failure('forbidden-account', 403);
-    const profile = await readProfile(config.householdId, config.accountProfileId);
+    const profile = await readProfile(config.householdId, config.accountProfileId,{bookUid:assignment.bookUid,owner:config.accountOwner});
     if (!profile || profile.status === 'archived' || config.accountOwner && profile.accountOwner !== config.accountOwner ||
         iban(profile.identifier || profile.iban) !== iban(config.iban)) throw failure('account-profile-mismatch', 403);
     return user;
@@ -276,7 +276,7 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
   };
   async function authorizeAfterCallback(pending) {
     const assignment = await readAssignment(config.email);
-    const profile = await readProfile(config.householdId, config.accountProfileId);
+    const profile = await readProfile(config.householdId, config.accountProfileId,{bookUid:assignment?.bookUid,owner:config.accountOwner});
     if (!await verifyIdentity(pending.uid, config.email) || pending.uid !== config.uid || assignment?.householdId !== config.householdId ||
         config.actorRole && assignment?.role !== config.actorRole || config.accountOwner && profile?.accountOwner !== config.accountOwner ||
         !profile || profile.status === 'archived' || iban(profile.identifier || profile.iban) !== iban(config.iban)) throw failure('authorization-changed', 403);

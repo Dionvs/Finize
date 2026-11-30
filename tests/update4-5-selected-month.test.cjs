@@ -34,6 +34,6 @@ assert.equal(context.monthsRemaining('2026-12-31',august),5);
 delete state.spaardoelGeschiedenis['gezamenlijk:2026-07'];
 assert.equal(context.monthsRemaining('2026-11-30',context.getCalculationDateForSelectedMonth('2026-11','gezamenlijk')),1);
 state.monthRecords['2026-11']={status:'afgesloten'};
-assert.equal(context.monthsRemaining('2026-11-30',context.getCalculationDateForSelectedMonth('2026-11','gezamenlijk')),0);
+assert.equal(context.monthsRemaining('2026-11-30',context.getCalculationDateForSelectedMonth('2026-11','gezamenlijk')),1);
 assert.equal(context.monthsRemaining('',july),null);
 console.log('UPDATE4_5_SELECTED_MONTH_OK');

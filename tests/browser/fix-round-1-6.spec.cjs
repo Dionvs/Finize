@@ -66,7 +66,7 @@ test('F6 slow own hydration cannot replace a newer completed approval or block t
   const gate=new Promise(resolve=>window.__releaseHydration=resolve);
   cloud.db={};cloud.docRef='core';cloud.importRef=id=>'imports/'+id;cloud.importChunkRef=(id,chunk)=>'imports/'+id+'/chunks/'+chunk;
   cloud.isConnected=()=>true;cloud.queueSave=()=>{};cloud.flushQueue=async()=>false;
-  cloud.modules={firestore:{doc:(_,path)=>path,getDoc:async ref=>{if(ref==='imports/'+record.id){window.__hydrationStarted=true;await gate;return {exists:()=>true,data:()=>envelope.header};}const chunk=envelope.chunks.find(c=>ref.endsWith('/'+envelope.header.generation+'-'+String(c.index).padStart(4,'0'))),sourceIndex=Number(ref.split('-source-')[1]),data=Number.isInteger(sourceIndex)&&envelope.sourceChunks[sourceIndex]!==undefined?{generation:envelope.header.generation,text:envelope.sourceChunks[sourceIndex]}:chunk;return {exists:()=>Boolean(data),data:()=>data};}}};
+  cloud.modules={firestore:{doc:(_,path)=>path,getDoc:async ref=>{if(ref==='imports/'+record.id){window.__hydrationStarted=true;await gate;return {exists:()=>true,data:()=>envelope.header};}const chunk=envelope.chunks.find(c=>ref.endsWith('/'+envelope.header.generation+'-'+String(c.index).padStart(4,'0'))),sourceIndex=Number(ref.split('-source-')[1]),data=Number.isInteger(sourceIndex)&&envelope.sourceChunks[sourceIndex]!==undefined?{generation:envelope.header.generation,index:sourceIndex,text:envelope.sourceChunks[sourceIndex]}:chunk;return {exists:()=>Boolean(data),data:()=>data};}}};
   window.__hydration=FinizeUpdate4.openImportDetails(record.id);
  });
  await page.waitForFunction(()=>window.__hydrationStarted);

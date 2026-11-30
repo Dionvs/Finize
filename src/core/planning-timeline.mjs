@@ -18,6 +18,24 @@ function latest(history,month) {
   return (history||[]).filter(entry=>String(entry.effectiveFrom).slice(0,7)<=month)
     .slice().sort((a,b)=>String(a.effectiveFrom).localeCompare(String(b.effectiveFrom))).pop();
 }
+export function usesLegacyPersonalPlanning(state,month){
+  return state.meta?.book==='personal' && state.meta.legacyThroughMonth && month<=state.meta.legacyThroughMonth;
+}
+export function allowanceDivision(state,month) {
+  assertPlanningMonth(month);
+  return latest(state.planning?.verdeling?.history,month) || {method:'standard'};
+}
+
+export function setAllowanceDivision(state,month,method,firstPercent) {
+  assertPlanningMonth(month);
+  if (!['standard','percent'].includes(method)) throw new Error('Kies een geldige verdeelmethode.');
+  if (method==='percent' && (!Number.isFinite(firstPercent) || firstPercent<0 || firstPercent>100 || Math.abs(firstPercent*100-Math.round(firstPercent*100))>1e-8)) throw new Error('Vul een percentage tussen 0 en 100 in.');
+  const division=state.planning.verdeling;
+  const entry=method==='percent' ? {effectiveFrom:month,method,firstPercent} : {effectiveFrom:month,method};
+  division.history=[...(division.history || []).filter(row=>row.effectiveFrom!==month),entry]
+    .sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom));
+}
+
 function snapshot(item) {
   const result=clone(item);
   ['amountHistory','monthOverrides','bedrag','verwachtBedrag'].forEach(key=>delete result[key]);
@@ -265,6 +283,10 @@ function migrateRecurring(item) {
 export function validateTimelineState(state) {
   const errors=[];
   if(!plain(state.planning)||!plain(state.planning.verdeling))errors.push('planning ontbreekt.');
+  const division=state.planning?.verdeling?.history;
+  if(division!==undefined && (!Array.isArray(division) || division.some(entry=>!entry ||
+    !/^\d{4}-(0[1-9]|1[0-2])$/.test(entry.effectiveFrom) || !['standard','percent'].includes(entry.method) ||
+    entry.method==='percent' && (!Number.isFinite(entry.firstPercent) || entry.firstPercent<0 || entry.firstPercent>100))))errors.push('Ongeldige historische zakgeldverdeling.');
   if(!Array.isArray(state.recurringFixedExpenses))errors.push('recurringFixedExpenses moet één lijst zijn.');
   const recurring=[...(Array.isArray(state.recurringFixedExpenses)?state.recurringFixedExpenses:[]),...(state.recurringIncomeSources||[])];
   const ids=new Set();

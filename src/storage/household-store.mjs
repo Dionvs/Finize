@@ -167,6 +167,7 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
         }
         if(!canReuse||(get.result?.sha256??null)!==expectedHash){abort(fail('storage-conflict','De duurzame financiële stand is intussen gewijzigd. Herlaad de actuele stand; je invoer blijft behouden.'));return;}
         if((get.result?.storageRevision??null)!==(durableBasis?.storageRevision??null)||JSON.stringify(get.result?.migration??null)!==JSON.stringify(durableBasis?.migration??null)){abort(fail('storage-conflict','De revisie of migratiebasis van de commitvoorbereiding is gewijzigd.'));return;}
+        let importBatch=importMutation?.batch, importQueue=importMutation?.queue;
         const publish=()=>{
           try{
             const records=tx.objectStore('financialRecords');
@@ -192,8 +193,8 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
               outbox.put({id:'current',operationId,status:'pending',storageRevision:next.storageRevision,sha256});finishOutbox();
             }
             if(importMutation){
-              tx.objectStore('imports').put(clone(importMutation.batch));
-              tx.objectStore('syncQueue').put(clone(importMutation.queue));
+              tx.objectStore('imports').put(clone(importBatch));
+              tx.objectStore('syncQueue').put(clone(importQueue));
               tx.objectStore('journal').put({...clone(importMutation.journal),status:'completed',candidate:undefined,previousBatch:undefined,baseSignature:undefined,durableBaseSignature:undefined});
             }
             if(cloudAcceptance){
@@ -220,6 +221,12 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
             if((Number(old?.version)||0)!==(Number(expected?.version)||0)||String(old?.operationId||'')!==String(expected?.operationId||''))throw fail('import-conflict','De importrevisie is intussen gewijzigd.');
             if(old?.lifecycle==='deleted'&&importMutation.batch.lifecycle!=='deleted')throw fail('import-conflict','De import is al verwijderd.');
             assertOriginalBankDataUnchanged(old?.rows,importMutation.batch.rows);
+            // An acknowledgment can advance the cloud base while an edit is prepared.
+            // The revision/operation comparison above still protects user edits.
+            if(Number(old?.baseVersion)>Number(importBatch.baseVersion || 0)){
+              importBatch={...importBatch,baseVersion:old.baseVersion,confirmedBatch:old.confirmedBatch};
+              importQueue={...importQueue,baseVersion:old.baseVersion};
+            }
             if(importMutation.batch.providerRestartFrom&&!old){
               if(importMutation.batch.householdId!==scope)throw fail('household-scope','De nieuwe bankimport hoort bij een ander huishouden.');
               const proof=importMutation.batch.providerRestartFrom;
@@ -272,6 +279,16 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     read.onsuccess=()=>{const current=read.result;if(current?.sha256!==hash)return;const all=store.getAll();all.onsuccess=()=>{for(const row of all.result)if(row.status==='pending'&&row.storageRevision<=current.storageRevision)store.delete(row.id);};};await done;
   }
   async function pendingCloud(){const db=await openHouseholdDatabase(scope),tx=db.transaction('financialOutbox','readonly'),done=completed(tx),[value]=await Promise.all([requestResult(tx.objectStore('financialOutbox').get('current')),done]);return value?.status==='pending'?value:null;}
+  async function hasUnsyncedChanges(){
+    const db=await openHouseholdDatabase(scope);
+    const tx=db.transaction(['financialOutbox','syncQueue','journal'],'readonly'),done=completed(tx);
+    const [financial,imports,journal]=await Promise.all([
+      requestResult(tx.objectStore('financialOutbox').getAll()),
+      requestResult(tx.objectStore('syncQueue').count()),
+      requestResult(tx.objectStore('journal').getAll()),done
+    ]);
+    return imports>0 || [...financial,...journal].some(row=>['pending','uncertain','conflict'].includes(row.status));
+  }
   async function markCloudConflict(){const db=await openHouseholdDatabase(scope),tx=db.transaction('financialOutbox','readwrite'),store=tx.objectStore('financialOutbox'),done=completed(tx),read=store.getAll();read.onsuccess=()=>{for(const row of read.result)if(row.status==='pending')store.put({...row,status:'conflict'});};await done;}
   async function inspectOperation(id){
     const db=await openHouseholdDatabase(scope),tx=db.transaction(['financialHead','financialRecords','operationReceipts'],'readonly'),done=completed(tx);
@@ -313,5 +330,5 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     read.onsuccess=()=>{if(!read.result||read.result.status!=='conflict'){tx.abort();return;}journal.put({...read.result,resolution:{...clone(resolution),outcome:'pending'}});};await done;
   }
   const cache=createPeriodCache({scope,openDatabase:()=>openHouseholdDatabase(scope)});
-  return {scope,cache,load,commit,migrate,verifyAndActivate,acknowledgeCloud,pendingCloud,markCloudConflict,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
+  return {scope,cache,load,commit,migrate,verifyAndActivate,acknowledgeCloud,pendingCloud,hasUnsyncedChanges,markCloudConflict,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
 }

@@ -21,7 +21,8 @@ import {
   textSafe,
   u2IsProcessed,
   u2OpenProcessModal,
-  visibleGoalOwnerKeys
+  visibleGoalOwnerKeys,
+  ownerLabel
 } from "../core/runtime.js";
 
 (function(){
@@ -55,8 +56,8 @@ import {
     const visibleOwners=visibleGoalOwnerKeys();
     return [
       {owner:'gezamenlijk',label:'Gezamenlijk',pot:result.spaarpotDezeMaand,goals:state.spaardoelen.gezamenlijk || []},
-      {owner:'dion',label:'Dion',pot:result.dion.beschikbaarVoorSparen,goals:state.spaardoelen.dion || []},
-      {owner:'dara',label:'Dara',pot:result.dara.beschikbaarVoorSparen,goals:state.spaardoelen.dara || []}
+      {owner:'dion',label:ownerLabel('dion'),pot:result.dion.beschikbaarVoorSparen,goals:state.spaardoelen.dion || []},
+      {owner:'dara',label:ownerLabel('dara'),pot:result.dara.beschikbaarVoorSparen,goals:state.spaardoelen.dara || []}
     ].filter(group=>visibleOwners.includes(group.owner));
   }
 
@@ -150,7 +151,7 @@ import {
   function goalTableView(groups){
     return `<div class="u5-goal-table-stack">
       ${groups.map(group=>`<section class="card">
-        <div class="card-head"><h2>${group.label}</h2><button type="button" class="ghost small" data-add-goal="${group.owner}">+ Spaardoel</button></div>
+        <div class="card-head"><h2>${textSafe(group.label)}</h2><button type="button" class="ghost small" data-add-goal="${group.owner}">+ Spaardoel</button></div>
         ${renderGoalGroup(`spaardoelen.${group.owner}`,group.goals,group.pot)}
       </section>`).join('')}
     </div>`;
@@ -214,7 +215,7 @@ import {
       </div>
       <div class="u5-goal-toolbar">
         <div class="u5-segmented" aria-label="Filter op eigenaar">
-          ${[['alle','Alle'],...groups.map(group=>[group.owner,group.label])].map(([value,label])=>`<button type="button" class="${goalOwnerFilter===value?'active':''}" data-u5-goal-filter="${value}">${label}</button>`).join('')}
+          ${[['alle','Alle'],...groups.map(group=>[group.owner,group.label])].map(([value,label])=>`<button type="button" class="${goalOwnerFilter===value?'active':''}" data-u5-goal-filter="${value}">${textSafe(label)}</button>`).join('')}
         </div>
         <div class="u5-segmented" aria-label="Spaardoelenweergave">
           <button type="button" class="${goalViewMode==='master'?'active':''}" data-u5-goal-view="master">Kaarten</button>

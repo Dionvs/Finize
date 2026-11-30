@@ -19,17 +19,20 @@ service cloud.firestore {
       return get(accountLinkPath()).data;
     }
 
+    function ownAccount() {
+      return /databases/$(database)/documents/accounts/$(request.auth.uid);
+    }
     function linkedTo(householdId) {
-      return hasAccountLink() && accountLink().householdId == householdId;
+      return verifiedAccount() && (exists(ownAccount())
+        ? get(ownAccount()).data.householdId == householdId
+          && exists(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid))
+        : hasAccountLink() && accountLink().householdId == householdId);
     }
-
-    // An existing migration contract fences every v116 writer, including import chunks.
-    function legacyWritable(householdId) {
-      return !exists(/databases/$(database)/documents/households/$(householdId)/financialStorage/current);
-    }
-
-    function legacyWriter(householdId) {
-      return linkedTo(householdId) && legacyWritable(householdId);
+    match /accounts/{uid} {
+      allow get: if verifiedAccount() && request.auth.uid == uid;
+      match /invitations/{id} {
+        allow read: if verifiedAccount() && request.auth.uid == uid;
+      }
     }
 
     // Een geverifieerd account kan uitsluitend zijn vooraf aangemaakte koppeling lezen.
@@ -45,7 +48,7 @@ service cloud.firestore {
 
       match /members/{uid} {
         allow read: if linkedTo(householdId);
-        allow create: if linkedTo(householdId)
+        allow create: if linkedTo(householdId) && !exists(ownAccount())
           && uid == request.auth.uid
           && request.resource.data.keys().hasOnly([
             'uid', 'email', 'householdId', 'role', 'displayName',
@@ -65,6 +68,9 @@ service cloud.firestore {
           && request.resource.data.email == resource.data.email
           && request.resource.data.householdId == resource.data.householdId
           && request.resource.data.role == resource.data.role
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() > 0
+          && request.resource.data.displayName.size() <= 80
           && request.resource.data.sharePersonalTab is bool
           && request.resource.data.hiddenKpis is list
           && request.resource.data.hiddenKpis.size() <= 4
@@ -75,10 +81,30 @@ service cloud.firestore {
       }
 
       // Current is the CAS-protected pointer. Legacy inline documents remain readable.
+    }
+
+    // Both financial books use the same version, integrity and commit rules.
+    match /{book}/{householdId} {
+      function migrationPath() {
+        return /databases/$(database)/documents/bookMigrations/$(householdId);
+      }
+      function bookAccess() {
+        return (book == 'accounts' && verifiedAccount() && request.auth.uid == householdId && exists(ownAccount()))
+          || (book == 'householdBooks' && verifiedAccount() && exists(ownAccount()) && linkedTo(householdId))
+          || (book == 'households' && hasAccountLink() && !exists(ownAccount()) && linkedTo(householdId)
+            && (!exists(migrationPath()) || get(migrationPath()).data.phase == 'rolled-back'));
+      }
+      function bookWrite() {
+        return bookAccess() && (book != 'households' || !exists(migrationPath()));
+      }
+      function legacyWriter() {
+        return bookWrite() && !exists(/databases/$(database)/documents/$(book)/$(householdId)/financialStorage/current);
+      }
+
       match /budgetState/current {
         function validStatePointer() {
           let data = request.resource.data;
-          let generation = get(/databases/$(database)/documents/households/$(householdId)/budgetState/current/generations/$(data.activeGeneration)).data;
+          let generation = get(/databases/$(database)/documents/$(book)/$(householdId)/budgetState/current/generations/$(data.activeGeneration)).data;
           return data.stateFormat == 'finize-json-chunks-v1'
             && data.schema == 11 && data.app == 'finize'
             && data.baseVersion == data.syncVersion - 1
@@ -92,12 +118,12 @@ service cloud.firestore {
             && generation.stateMeta == data.stateMeta
             && data.revision == data.stateMeta.revision;
         }
-        allow read: if linkedTo(householdId);
-        allow create: if legacyWriter(householdId)
+        allow read: if bookAccess();
+        allow create: if legacyWriter()
           && request.resource.data.syncVersion == 1
           && request.resource.data.commitId is string
           && (!('stateFormat' in request.resource.data) || validStatePointer());
-        allow update: if legacyWriter(householdId)
+        allow update: if legacyWriter()
           && request.resource.data.syncVersion is int
           && request.resource.data.commitId is string
           && ((!('stateFormat' in request.resource.data) && !('stateFormat' in resource.data)) || validStatePointer())
@@ -122,15 +148,15 @@ service cloud.firestore {
               && data.totalSha256 is string && data.totalSha256.size() == 64;
           }
           function completeChain() {
-            let last = get(/databases/$(database)/documents/households/$(householdId)/budgetState/current/generations/$(generationId)/chunks/$(string(resource.data.chunkCount - 1))).data;
+            let last = get(/databases/$(database)/documents/$(book)/$(householdId)/budgetState/current/generations/$(generationId)/chunks/$(string(resource.data.chunkCount - 1))).data;
             return last.generation == generationId
               && last.sequence == resource.data.chunkCount - 1
               && last.chunkCount == resource.data.chunkCount
               && last.cumulativeBytes == resource.data.totalByteLength;
           }
-          allow read: if linkedTo(householdId);
-          allow create: if legacyWriter(householdId) && validDescriptor() && request.resource.data.complete == false;
-          allow update: if legacyWriter(householdId)
+          allow read: if bookAccess();
+          allow create: if legacyWriter() && validDescriptor() && request.resource.data.complete == false;
+          allow update: if legacyWriter()
             && (request.resource.data == resource.data
               || (resource.data.complete == false && request.resource.data.complete == true
                 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['complete']) && completeChain()));
@@ -139,7 +165,7 @@ service cloud.firestore {
           match /chunks/{chunkId} {
             function validChunk() {
               let data = request.resource.data;
-              let generation = get(/databases/$(database)/documents/households/$(householdId)/budgetState/current/generations/$(generationId)).data;
+              let generation = get(/databases/$(database)/documents/$(book)/$(householdId)/budgetState/current/generations/$(generationId)).data;
               return generation.complete == false
                 && data.generation == generationId && data.chunkCount == generation.chunkCount
                 && data.sequence is int && data.sequence >= 0 && data.sequence < generation.chunkCount
@@ -150,23 +176,23 @@ service cloud.firestore {
                 && data.cumulativeBytes is int
                 && ((data.sequence == 0 && data.cumulativeBytes == data.byteLength)
                   || (data.sequence > 0 && data.cumulativeBytes == data.byteLength
-                    + get(/databases/$(database)/documents/households/$(householdId)/budgetState/current/generations/$(generationId)/chunks/$(string(data.sequence - 1))).data.cumulativeBytes));
+                    + get(/databases/$(database)/documents/$(book)/$(householdId)/budgetState/current/generations/$(generationId)/chunks/$(string(data.sequence - 1))).data.cumulativeBytes));
             }
-            allow read: if linkedTo(householdId);
-            allow create: if legacyWriter(householdId) && validChunk();
-            allow update: if legacyWriter(householdId) && request.resource.data == resource.data;
+            allow read: if bookAccess();
+            allow create: if legacyWriter() && validChunk();
+            allow update: if legacyWriter() && request.resource.data == resource.data;
             allow delete: if false;
           }
         }
       }
 
       match /imports/{importId} {
-        allow read: if linkedTo(householdId);
-        allow create: if legacyWriter(householdId)
+        allow read: if bookAccess();
+        allow create: if legacyWriter()
           && request.resource.data.version is int
           && request.resource.data.version > 0
           && request.resource.data.operationId is string;
-        allow update: if legacyWriter(householdId)
+        allow update: if legacyWriter()
           && (!('lifecycle' in resource.data) || resource.data.lifecycle != 'deleted')
           && request.resource.data.version is int
           && request.resource.data.operationId is string
@@ -180,26 +206,26 @@ service cloud.firestore {
         // A technical tombstone prevents stale clients from resurrecting a deleted batch.
         allow delete: if false;
         match /chunks/{chunkId} {
-          allow read: if linkedTo(householdId);
-          allow create: if legacyWriter(householdId)
-            && (!exists(/databases/$(database)/documents/households/$(householdId)/imports/$(importId))
-              || !('lifecycle' in get(/databases/$(database)/documents/households/$(householdId)/imports/$(importId)).data)
-              || get(/databases/$(database)/documents/households/$(householdId)/imports/$(importId)).data.lifecycle != 'deleted');
-          allow update: if legacyWriter(householdId) && request.resource.data == resource.data;
-          allow delete: if legacyWriter(householdId);
+          allow read: if bookAccess();
+          allow create: if legacyWriter()
+            && (!exists(/databases/$(database)/documents/$(book)/$(householdId)/imports/$(importId))
+              || !('lifecycle' in get(/databases/$(database)/documents/$(book)/$(householdId)/imports/$(importId)).data)
+              || get(/databases/$(database)/documents/$(book)/$(householdId)/imports/$(importId)).data.lifecycle != 'deleted');
+          allow update: if legacyWriter() && request.resource.data == resource.data;
+          allow delete: if legacyWriter();
         }
       }
 
       match /financialStorage/current {
-        allow read: if linkedTo(householdId);
-        allow create: if linkedTo(householdId)
+        allow read: if bookAccess();
+        allow create: if bookWrite()
           && request.resource.data.storageVersion == 2
           && request.resource.data.minClientVersion == 117
           && request.resource.data.epoch is string
           && request.resource.data.phase == 'preparing'
-          && request.resource.data.sourceVersion == (exists(/databases/$(database)/documents/households/$(householdId)/budgetState/current)
-            ? get(/databases/$(database)/documents/households/$(householdId)/budgetState/current).data.syncVersion : 0);
-        allow update: if linkedTo(householdId)
+          && request.resource.data.sourceVersion == (exists(/databases/$(database)/documents/$(book)/$(householdId)/budgetState/current)
+            ? get(/databases/$(database)/documents/$(book)/$(householdId)/budgetState/current).data.syncVersion : 0);
+        allow update: if bookWrite()
           && request.resource.data.storageVersion == resource.data.storageVersion
           && request.resource.data.minClientVersion == resource.data.minClientVersion
           && request.resource.data.epoch == resource.data.epoch
@@ -211,7 +237,7 @@ service cloud.firestore {
           && (request.resource.data == resource.data
             || (resource.data.phase == 'preparing' && request.resource.data.phase == 'verified'
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','verifiedStateHash','verifiedRecordCount','verifiedPeriodCount'])
-              && get(/databases/$(database)/documents/households/$(householdId)/financialEpochs/$(resource.data.epoch)/meta/head).data.stateHash == request.resource.data.verifiedStateHash)
+              && get(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(resource.data.epoch)/meta/head).data.stateHash == request.resource.data.verifiedStateHash)
             || (resource.data.phase == 'verified' && request.resource.data.phase == 'active'
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase'])));
         allow delete: if false;
@@ -219,16 +245,16 @@ service cloud.firestore {
 
       match /financialEpochs/{epoch} {
         function control() {
-          return get(/databases/$(database)/documents/households/$(householdId)/financialStorage/current).data;
+          return get(/databases/$(database)/documents/$(book)/$(householdId)/financialStorage/current).data;
         }
         function ownEpoch() {
-          return linkedTo(householdId) && control().storageVersion == 2 && control().epoch == epoch;
+          return bookWrite() && control().storageVersion == 2 && control().epoch == epoch;
         }
         function head() {
-          return get(/databases/$(database)/documents/households/$(householdId)/financialEpochs/$(epoch)/meta/head).data;
+          return get(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(epoch)/meta/head).data;
         }
         function opAfter(id) {
-          return getAfter(/databases/$(database)/documents/households/$(householdId)/financialEpochs/$(epoch)/operations/$(id)).data;
+          return getAfter(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(epoch)/operations/$(id)).data;
         }
         function preservesPeriodContract(data) {
           return !('integrityMode' in head()) || head().integrityMode != 'manifest'
@@ -239,8 +265,8 @@ service cloud.firestore {
         }
         match /meta/head {
           allow read: if ownEpoch();
-          allow create: if linkedTo(householdId)
-            && getAfter(/databases/$(database)/documents/households/$(householdId)/financialStorage/current).data.epoch == epoch
+          allow create: if bookWrite()
+            && getAfter(/databases/$(database)/documents/$(book)/$(householdId)/financialStorage/current).data.epoch == epoch
             && request.resource.data.storageVersion == 2 && request.resource.data.epoch == epoch
             && request.resource.data.revision == 0 && request.resource.data.phase == 'ready';
           allow update: if ownEpoch()
@@ -269,14 +295,14 @@ service cloud.firestore {
             && (request.resource.data == resource.data
               || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase'])
                 && ((resource.data.phase == 'prepared' && request.resource.data.phase == 'applying'
-                    && getAfter(/databases/$(database)/documents/households/$(householdId)/financialEpochs/$(epoch)/meta/head).data.pendingOperation == operationId)
+                    && getAfter(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(epoch)/meta/head).data.pendingOperation == operationId)
                   || (resource.data.phase == 'applying' && request.resource.data.phase == 'committed'
-                    && getAfter(/databases/$(database)/documents/households/$(householdId)/financialEpochs/$(epoch)/meta/head).data == resource.data.targetHead))));
+                    && getAfter(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(epoch)/meta/head).data == resource.data.targetHead))));
           allow delete: if false;
           match /changes/{changeId} {
             allow read: if ownEpoch();
             allow create: if ownEpoch()
-              && get(/databases/$(database)/documents/households/$(householdId)/financialEpochs/$(epoch)/operations/$(operationId)).data.phase == 'prepared'
+              && get(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(epoch)/operations/$(operationId)).data.phase == 'prepared'
               && request.resource.data.id == changeId;
             allow update: if ownEpoch() && request.resource.data == resource.data;
             allow delete: if false;
@@ -284,7 +310,7 @@ service cloud.firestore {
           match /members/{id} {
             allow read: if ownEpoch();
             allow create: if ownEpoch()
-              && get(/databases/$(database)/documents/households/$(householdId)/financialEpochs/$(epoch)/operations/$(operationId)).data.phase == 'prepared'
+              && get(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(epoch)/operations/$(operationId)).data.phase == 'prepared'
               && request.resource.data.id == id && request.resource.data.sha256 is string
               && request.resource.data.storageRevision is int;
             allow update: if ownEpoch() && request.resource.data == resource.data;
@@ -293,8 +319,8 @@ service cloud.firestore {
         }
         function applyingChange(kind,id) {
           let current = head();
-          let operation = get(/databases/$(database)/documents/households/$(householdId)/financialEpochs/$(epoch)/operations/$(current.pendingOperation)).data;
-          let change = get(/databases/$(database)/documents/households/$(householdId)/financialEpochs/$(epoch)/operations/$(current.pendingOperation)/changes/$(kind + '_' + id)).data;
+          let operation = get(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(epoch)/operations/$(current.pendingOperation)).data;
+          let change = get(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(epoch)/operations/$(current.pendingOperation)/changes/$(kind + '_' + id)).data;
           return current.phase == 'applying' && operation.phase == 'applying'
             && change.path == kind + '/' + id && request.resource.data == change.after;
         }
@@ -326,7 +352,7 @@ service cloud.firestore {
             && request.resource.data.storageVersion == 2 && request.resource.data.epoch == epoch
             && request.resource.data.outcome == 'prepared'
             && opAfter(request.resource.data.cloudOperation).phase == 'applying'
-            && get(/databases/$(database)/documents/households/$(householdId)/financialEpochs/$(epoch)/operations/$(request.resource.data.cloudOperation)/members/$(id)).data == {
+            && get(/databases/$(database)/documents/$(book)/$(householdId)/financialEpochs/$(epoch)/operations/$(request.resource.data.cloudOperation)/members/$(id)).data == {
               'id': id, 'sha256': request.resource.data.sha256,
               'storageRevision': request.resource.data.storageRevision
             }

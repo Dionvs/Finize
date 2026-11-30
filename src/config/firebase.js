@@ -10,6 +10,6 @@ export const DEFAULT_FIREBASE_CONFIG = Object.freeze({
   measurementId: 'G-X2EXXZDK7S'
 });
 
-// Update 6 gebruikt uitsluitend vooraf gekoppelde, geverifieerde accounts.
+// Financiële opslag wordt pas na de geverifieerde accountsessie geopend.
 // Lokale browsertests kunnen de laag daarnaast via window.__FINIZE_AUTH_ENABLED__ activeren.
 export const AUTH_RELEASE_ENABLED = true;

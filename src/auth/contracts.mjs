@@ -9,6 +9,10 @@ export function persistenceMode(staySignedIn){
 }
 
 export function normalizeAssignment(candidate){
+  if (candidate?.kind === 'account') {
+    if (!candidate.displayName || (candidate.householdId && !FINIZE_ROLES.includes(candidate.role))) return null;
+    return Object.freeze({...candidate, householdId:candidate.householdId || null, role:candidate.role || 'dion'});
+  }
   if (!candidate || !FINIZE_ROLES.includes(candidate.role)) return null;
   const householdId = String(candidate.householdId || '').trim();
   if (!householdId) return null;

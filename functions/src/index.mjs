@@ -1,3 +1,4 @@
+import { householdAction } from './household.mjs';
 import { onRequest } from 'firebase-functions/v2/https';
 import { onInit } from 'firebase-functions/v2/core';
 import { defineSecret, defineString, defineBoolean } from 'firebase-functions/params';
@@ -31,6 +32,7 @@ function bankConfiguration() {
     accountHash: values.ACCOUNT_HASH, aspspName: values.ASPSP_NAME, redirectUrl: values.REDIRECT_URL, registry: accounts.value(), bootstrap: bootstrap.value() };
 }
 onInit(async () => {
+  if(process.env.FUNCTION_TARGET==='finizeHousehold')return;
   const config = bankConfiguration();
   parseBankRegistry(config);
   parseBootstrap(config);
@@ -45,9 +47,23 @@ onInit(async () => {
   }
 });
 const store = createBankMetadataStore({ db, Timestamp, FieldPath });
-async function readProfile(householdId, profileId) {
-  return readBankProfile(db,householdId,profileId);
+async function readProfile(householdId, profileId, book) {
+  return readBankProfile(db,householdId,profileId,book);
 }
+
+export const finizeHousehold = onRequest({region:'europe-west1', invoker:'public', cors:[origin]}, async (req,res) => {
+  res.set('Cache-Control','no-store');
+  if (req.method !== 'POST' || !req.is('application/json')) return res.sendStatus(405);
+  const token = /^Bearer (.+)$/.exec(req.get('Authorization') || '')?.[1];
+  if (!token) return res.sendStatus(401);
+  try {
+    const user = await auth.verifyIdToken(token,true).catch(()=>null);
+    if (!user) return res.sendStatus(401);
+    return res.json(await householdAction(db,auth,user,req.body || {}));
+  } catch (error) {
+    return res.status(error.status || 500).json({error:error.status ? error.message : 'De huishoudactie is niet gelukt.'});
+  }
+});
 
 export const enableBanking = onRequest({
   invoker: 'public', serviceAccount, region: 'europe-west4', minInstances: 0, maxInstances: 1, concurrency: 8,
@@ -64,12 +80,22 @@ export const enableBanking = onRequest({
   } else if (req.method !== 'GET') return res.status(405).end();
   try {
     const config = bankConfiguration();
+    if(config.householdId){
+      const migration=(await db.collection('bookMigrations').doc(config.householdId).get()).data();
+      if(migration&&migration.phase!=='active')return res.status(503).json({error:'household-migration-paused'});
+    }
     if (JSON.stringify(req.body || {}).length > 16384) throw failure('request-too-large', 413);
     const provider = createProviderClient({ applicationId: config.applicationId, privateKey: () => privateKey.value() });
     const dependencies = { config, store, provider, readProfile,
       verifyToken: token => auth.verifyIdToken(token, true).catch(() => { throw failure('invalid-token', 401); }),
       verifyIdentity: async (uid, email) => { const user = await auth.getUser(uid); return !user.disabled && user.emailVerified && user.email?.toLowerCase() === email.toLowerCase(); },
-      readAssignment: async email => email ? (await db.doc('accountLinks/' + email.trim().toLowerCase()).get()).data() : null };
+      readAssignment: async email => {
+        if(!email)return null;
+        const link=(await db.doc('accountLinks/'+email.trim().toLowerCase()).get()).data();
+        if(!link?.bookUid)return link;
+        const profile=(await db.collection('accounts').doc(link.bookUid).get()).data();
+        return profile?.bankAccess && profile.householdId===link.householdId && profile.role===link.role ? link : null;
+      } };
     const service = createBankService(dependencies), jointBootstrap = createJointBootstrapService(dependencies);
     if (callback) {
       const state = req.query.state;

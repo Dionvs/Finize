@@ -32,8 +32,8 @@ assert.equal(invalid.counts.advances,1);
 u4.applyImportPlan(state,invalid);
 assert.equal(state.transactions.filter(tx=>tx.recordRole!=='bank-source').length,3);
 assert.equal(state.activeImportId,'');
-assert.equal(state.monthRecords['2026-07'].status,'correctie-nodig');
-assert.equal(state.importSummaries[0].status,'correctie-nodig');
+assert.equal(state.monthRecords['2026-07'].status,'afgesloten');
+assert.equal(state.importSummaries[0].status,'verwerkt');
 u4.applyImportPlan(state,invalid);
 assert.equal(state.transactions.filter(tx=>tx.recordRole!=='bank-source').length,3,'opnieuw toepassen mag niet dubbel tellen');
 

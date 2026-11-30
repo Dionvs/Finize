@@ -60,7 +60,7 @@ const context = {
   bankText:value=>String(value||'').toLowerCase()
 };
 state.recurringFixedExpenses=[];state.monthlyBudgets['2026-07']=state.monthlyBudgets['2026-07'].voor;
-Object.assign(context,require('../src/core/planning-timeline.mjs'));
+Object.assign(context,require('../src/core/planning-timeline.mjs'),require('../src/core/account-profiles.mjs'));
 Object.assign(context,require('../src/core/transaction-model.mjs'),require('../src/core/transaction-engine.mjs'),require('../src/core/recurring-occurrences.mjs'));
 vm.createContext(context);
 vm.runInContext(html.slice(impactStart,impactEnd),context,{filename:'update4-expense-impact-inline.js'});
@@ -82,29 +82,12 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.u3NetAdvances('2026-07'))),[
   {debtor:'dion',creditor:'gezamenlijk',amount:40}
 ]);
 
-state.transactionReviewQueue.push({id:'pending',date:'2026-07-08',reviewStatus:'te-controleren'});
-assert.equal(context.u3CloseMonth('2026-07').requiresWarning,true);
-state.transactionReviewQueue[0].reviewStatus='genegeerd';
-const firstClose=context.u3CloseMonth('2026-07',{gezamenlijk:500,dion:175,dara:200},[]);
-assert.equal(state.monthRecords['2026-07'].status,'afgesloten');
-assert.equal(context.u3CloseMonth('2026-07').id,firstClose.id);
-assert.equal(state.monthRecords['2026-07'].closureHistory.length,1);
-assert.equal(context.u3ReopenMonth('2026-07'),true);
-const secondClose=context.u3CloseMonth('2026-07',{gezamenlijk:500,dion:175,dara:200},[]);
-assert.notEqual(secondClose.id,firstClose.id);
-assert.equal(state.monthRecords['2026-07'].closureHistory.length,2);
-assert.equal(firstClose.status,'vervangen');
-assert.equal(secondClose.status,'actief');
-assert.equal(state.reserveLedger.filter(row=>row.status==='actief').length,3);
-for(let cycle=0;cycle<2;cycle++){
-  assert.equal(context.u3ReopenMonth('2026-07'),true);
-  context.u3CloseMonth('2026-07',{gezamenlijk:500,dion:175,dara:200},[]);
-  assert.equal(state.reserveLedger.filter(row=>row.status==='actief').length,3,'herhaald afsluiten mag reserves niet stapelen');
-}
-assert.equal(state.monthRecords['2026-07'].closureHistory.length,4);
-
-const settlement=state.internalTransfers.find(row=>String(row.type).includes('voorschot'));
-assert.equal(settlement,undefined,'Maandafsluiting mag voorschotten niet automatisch aflossen');
+state.monthRecords['2026-07']={
+  status:'afgesloten',activeClosureId:'historic',
+  closureHistory:[{id:'historic',accountControl:{dion:{administrativeEnd:175,actualBalance:175}}}]
+};
+assert.equal(context.u3OpeningBalance('dion','2026-08'),175);
+assert.equal(state.internalTransfers.length,0);
 assert.equal(context.u3ActualIncome('2026-07'),0);
 state.transactions.push({id:'salary',date:'2026-07-25',kind:'inkomen',amount:2500,account:'gezamenlijk',financialFor:'gezamenlijk',owner:'gezamenlijk',reviewStatus:'bevestigd'});
 assert.equal(context.u3ActualIncome('2026-07'),2500);

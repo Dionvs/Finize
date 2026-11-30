@@ -57,8 +57,16 @@ test('P7 P10/P11/P15 other income versions and month-only savings do not create 
 test('P7 M1-M3/M8/M9 approved edits preserve ID, original account and unknown fields',()=>{
  for(const account of ['dion','dara','gezamenlijk']){const s=state();s.budgetDefaultsHistory[account]=[{effectiveFrom:'0000-01',rows:[{id:'clothing',post:'Kleding',bedrag:100}]}];manual(s,'manual-'+account,{custom:{audit:'retained'}},account);commands.upsertManualFinancialTransaction(s,{id:'manual-'+account,amount:125,date:'2026-09-03',description:'Changed',note:'Memo'},account,{today});assert.equal(s.transactions.filter(tx=>tx.recordRole!=='bank-source').length,1);assert.equal(s.transactions[0].accountContext,account);assert.equal(s.transactions[0].financialFor,account);assert.equal(s.transactions[0].transactionDate,'2026-09-03');assert.equal(model.getTransactionProcessingStatus(s.transactions[0]),'goedgekeurd');assert.deepEqual(s.transactions[0].custom,{audit:'retained'});}
 });
-test('P7 M10/M11/X12 closed original and new month reject edit before mutation',()=>{
- for(const direction of ['into','out']){const s=state();s.monthRecords={};manual(s,'closed',{date:direction==='out'?'2026-09-03':'2026-10-03'});s.monthRecords['2026-09']={status:'afgesloten',snapshot:{immutable:123},closureHistory:[{id:'saved-closure'}]};const before=copy(s);assert.throws(()=>commands.upsertManualFinancialTransaction(s,{id:'closed',date:direction==='out'?'2026-10-03':'2026-09-03'},'gezamenlijk',{today}),/afgesloten/);assert.deepEqual(s,before);}
+test('P7 M10/M11 historische transacties blijven corrigeerbaar en bronevidentie blijft intact',()=>{
+ for(const direction of ['into','out']){
+  const s=state(); const date=direction==='out'?'2026-10-03':'2026-09-03';
+  manual(s,'historic',{date:direction==='out'?'2026-09-03':'2026-10-03'});
+  s.monthRecords={'2026-09':{status:'afgesloten',snapshot:{immutable:123},closureHistory:[{id:'saved-closure'}]}};
+  const archive=copy(s.monthRecords);
+  commands.upsertManualFinancialTransaction(s,{id:'historic',date},'gezamenlijk',{today});
+  assert.equal(s.transactions[0].transactionDate,date);
+  assert.deepEqual(s.monthRecords,archive);
+ }
 });
 test('P7 M14/M15 calendar, zero, negative and sub-cent values cannot partially mutate',()=>{
  const s=state();for(const changes of [{date:'2026-02-29'},{date:'2026-10-07'},{amount:0},{amount:-1},{amount:.001}]){const before=copy(s);assert.throws(()=>manual(s,'invalid',changes));assert.deepEqual(s,before);}manual(s,'leap',{date:'2024-02-29',amount:.01});assert.equal(engine.sumTransactionEffects(s,'realExpense',{month:'2024-02'}),.01);

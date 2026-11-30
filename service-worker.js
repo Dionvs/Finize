@@ -1,17 +1,18 @@
-const CACHE_NAME = "finize-v118-r48";
+const CACHE_NAME = "finize-v118-r49";
 const CACHE_PREFIX = "finize-";
 
 const CRITICAL_SHELL = [
   "./index.html",
-  "./app.js?v=118-r48",
-  "./app.css?v=118-r48",
+  "./app.js?v=118-r49",
+  "./app.css?v=118-r49",
   "./manifest.json"
 ];
 
 const OPTIONAL_SHELL = [
   "./dashboard-house.png",
   "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./icons/icon-512.png",
+  ...["app", "auth", "firestore"].map(module => "https://www.gstatic.com/firebasejs/11.10.0/firebase-" + module + ".js")
 ];
 
 self.addEventListener("install", event => {
@@ -44,7 +45,7 @@ self.addEventListener("activate", event => {
 });
 
 function isCurrentShellHtml(html) {
-  if (html.includes('<meta name="finize-inline-release" content="118-r48">')) return true;
+  if (html.includes('<meta name="finize-inline-release" content="118-r49">')) return true;
   const script = html.match(/<script\b[^>]*\bsrc=["']([^"']*app\.js\?v=[^"']+)["']/)?.[1];
   const style = html.match(/<link\b[^>]*\bhref=["']([^"']*app\.css\?v=[^"']+)["']/)?.[1];
   return CRITICAL_SHELL.includes(script) && CRITICAL_SHELL.includes(style);

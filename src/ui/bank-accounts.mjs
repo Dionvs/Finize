@@ -8,7 +8,7 @@ const euro = value => value === null ? 'Onbekend' : new Intl.NumberFormat('nl-NL
 const readableIban = value => String(value || '').replace(/\s/g,'').replace(/(.{4})/g,'$1 ').trim();
 const maskedIban = value => value ? `${String(value).replace(/\s/g,'').slice(0,4)} •••• ${String(value).replace(/\s/g,'').slice(-4)}` : 'Rekeningkenmerk ontbreekt';
 
-export function createBankAccountsUI({getState,getScope,getImports,balances,save,ownerLabel,onOpen,hasConflict,openConflicts}) {
+export function createBankAccountsUI({getState,getScope,getImports,balances,save,ownerLabel,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
   let selected = '', showArchived = false, editing = false;
   const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
   function open(id='') { selected=id;editing=false;onOpen(); }
@@ -71,7 +71,7 @@ export function createBankAccountsUI({getState,getScope,getImports,balances,save
       <label>Rekeningnaam<input name="name" maxlength="100" required value="${escape(profile?.name || '')}"></label>
       <label>Banknaam (optioneel)<input name="bank" maxlength="100" value="${escape(profile?.bank || '')}"></label>
       <label class="bank-account-iban-field">IBAN<input name="identifier" required autocomplete="off" spellcheck="false" value="${escape(profile?.identifier || '')}"></label>
-      <label>Eigenaar<select name="accountOwner" required>${!profile?'<option value="">Kies eigenaar</option>':''}${ACCOUNT_OWNERS.map(owner=>option(owner,ownerLabel(owner),profile?.accountOwner)).join('')}</select></label>
+      <label>Eigenaar<select name="accountOwner" required>${!profile?'<option value="">Kies eigenaar</option>':''}${ownerKeys().map(owner=>option(owner,ownerLabel(owner),profile?.accountOwner || (ownerKeys().length===1?ownerKeys()[0]:''))).join('')}</select></label>
       <label>Rekeningtype<select name="accountType" required>${!profile?.accountType?'<option value="">Kies rekeningtype</option>':''}${Object.entries(labels).map(([type,label])=>option(type,label,profile?.accountType)).join('')}</select></label></div>
       <p class="hint">Wijzig een IBAN alleen om een invoerfout te herstellen. Een andere fysieke bankrekening voeg je als nieuwe rekening toe. Bij bestaande historie kunnen IBAN en eigenaar niet worden gewijzigd.</p>
       <p role="alert" data-account-error></p><div class="bank-account-actions"><button type="submit" class="primary">Rekening opslaan</button><button type="button" class="ghost" data-account-cancel>Annuleren</button></div></form></section>`;

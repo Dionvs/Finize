@@ -9,7 +9,7 @@ const progress=fs.readFileSync(path.join(root,'UPDATE-4-PROGRESS.md'),'utf8');
 
 assert.match(html,/U3_SCHEMA_VERSION\s*=\s*CURRENT_SCHEMA_VERSION/);
 assert.match(html,/Werkelijk inkomen aanpassen/);
-assert.match(html,/Correctie nodig/);
+assert.doesNotMatch(html,/id="u3CloseMonth"/);
 assert.match(html,/window\.CloudAdapter\s*=\s*CloudAdapter/);
 assert.match(html,/finize:cloud-connected/);
 require('./helpers/release-shell.cjs').assertReleaseShell(fs.readFileSync(path.join(root,'index.html'),'utf8'),sw);
