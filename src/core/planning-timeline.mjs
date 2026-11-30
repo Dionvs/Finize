@@ -299,9 +299,13 @@ export function validateTimelineState(state) {
     });
     try{resolveRecurringConfig(item,item.validFrom||String(item.begindatum).slice(0,7),{includeInactive:true});}catch(error){errors.push(error.message);}
   });
+  const budgetOwner=state.meta?.book==='household'?'gezamenlijk':
+    state.meta?.book==='personal'?state.meta.personalRole:null;
   owners.forEach(owner=>{
-    if(!Array.isArray(state.budgetDefaultsHistory?.[owner]))errors.push(`Budgethistorie ontbreekt: ${owner}.`);
-    (state.budgetDefaultsHistory?.[owner]||[]).forEach(entry=>{
+    const history=state.budgetDefaultsHistory?.[owner];
+    if(history===undefined && owners.includes(budgetOwner) && owner!==budgetOwner)return;
+    if(!Array.isArray(history)){errors.push(`Budgethistorie ontbreekt: ${owner}.`);return;}
+    history.forEach(entry=>{
       try{assertPlanningMonth(entry.effectiveFrom);}catch(error){errors.push(error.message);}
       if(!Array.isArray(entry.rows))errors.push('Budgetregels ontbreken.');
     });

@@ -65,3 +65,5 @@ body.auth-pending>:not(#authRoot):not(script){visibility:hidden}
   .auth-panel,.auth-state-card{animation:auth-arrive .38s cubic-bezier(.16,1,.3,1) both}
   @keyframes auth-arrive{from{opacity:.35;transform:translateY(12px);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}
 }
+
+.finize-book-loading :is(.v4-sidebar,.v4-bottom-nav,.v4-main-topbar,.v4-main .wrap){visibility:hidden}

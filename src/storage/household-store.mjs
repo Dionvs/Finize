@@ -279,15 +279,17 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     read.onsuccess=()=>{const current=read.result;if(current?.sha256!==hash)return;const all=store.getAll();all.onsuccess=()=>{for(const row of all.result)if(row.status==='pending'&&row.storageRevision<=current.storageRevision)store.delete(row.id);};};await done;
   }
   async function pendingCloud(){const db=await openHouseholdDatabase(scope),tx=db.transaction('financialOutbox','readonly'),done=completed(tx),[value]=await Promise.all([requestResult(tx.objectStore('financialOutbox').get('current')),done]);return value?.status==='pending'?value:null;}
-  async function hasUnsyncedChanges(){
+  async function readLegacyPending(){
+    if(indexedDB.databases && !(await indexedDB.databases()).some(entry=>entry.name===`finize-imports-v1-${scope}`))return null;
     const db=await openHouseholdDatabase(scope);
     const tx=db.transaction(['financialOutbox','syncQueue','journal'],'readonly'),done=completed(tx);
     const [financial,imports,journal]=await Promise.all([
       requestResult(tx.objectStore('financialOutbox').getAll()),
-      requestResult(tx.objectStore('syncQueue').count()),
+      requestResult(tx.objectStore('syncQueue').getAll()),
       requestResult(tx.objectStore('journal').getAll()),done
     ]);
-    return imports>0 || [...financial,...journal].some(row=>['pending','uncertain','conflict'].includes(row.status));
+    const pending=row=>['pending','uncertain','conflict'].includes(row.status);
+    return {financial:financial.filter(pending),imports,journal:journal.filter(row=>pending(row)||row.status==='draft')};
   }
   async function markCloudConflict(){const db=await openHouseholdDatabase(scope),tx=db.transaction('financialOutbox','readwrite'),store=tx.objectStore('financialOutbox'),done=completed(tx),read=store.getAll();read.onsuccess=()=>{for(const row of read.result)if(row.status==='pending')store.put({...row,status:'conflict'});};await done;}
   async function inspectOperation(id){
@@ -330,5 +332,5 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     read.onsuccess=()=>{if(!read.result||read.result.status!=='conflict'){tx.abort();return;}journal.put({...read.result,resolution:{...clone(resolution),outcome:'pending'}});};await done;
   }
   const cache=createPeriodCache({scope,openDatabase:()=>openHouseholdDatabase(scope)});
-  return {scope,cache,load,commit,migrate,verifyAndActivate,acknowledgeCloud,pendingCloud,hasUnsyncedChanges,markCloudConflict,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
+  return {scope,cache,load,commit,migrate,verifyAndActivate,acknowledgeCloud,pendingCloud,readLegacyPending,markCloudConflict,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
 }
