@@ -7,7 +7,7 @@ function cleanSegment(value){
 }
 
 export function accountAssignmentForView(profile,preferredBook){
-  const book=profile.householdId && preferredBook==='household'?'household':'personal';
+  const book=profile.householdId && (preferredBook==='household' || preferredBook==null && profile.bankAccess===true)?'household':'personal';
   return {...profile,kind:'account',role:profile.role || 'dion',book};
 }
 

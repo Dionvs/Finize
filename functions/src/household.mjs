@@ -25,6 +25,31 @@ export async function householdAction(db, auth, user, input, now = new Date()) {
     const [accountDoc, oldLink] = await Promise.all([tx.get(account), tx.get(legacy)]);
     const profile = accountDoc.data() || {displayName:name, householdId:null};
     if (oldLink.exists && !accountDoc.exists) reject('Dit account heeft al een huishoudkoppeling.');
+    if (action === 'legacyLocalProof') {
+      const id=profile.householdId, link=oldLink.data();
+      if(!id||!profile.bankAccess||link?.householdId!==id||link.bookUid!==user.uid||link.role!==profile.role)
+        reject('De oude administratie is niet beschikbaar voor dit account.',403);
+      const requested=input.imports;
+      if(!Array.isArray(requested)||requested.length>40||requested.some(row=>
+        !row||typeof row.id!=='string'||!/^[\w-]{1,180}$/.test(row.id)))
+        reject('Ongeldig lokaal importbewijs.',400);
+      const migration=(await tx.get(db.collection('bookMigrations').doc(id))).data();
+      if(migration?.phase!=='active'||migration.uids?.[profile.role]!==user.uid)
+        reject('De boekovergang is niet actief.',409);
+      const home=db.collection('households').doc(id);
+      const source=(await tx.get(home.collection('budgetState').doc('current'))).data();
+      if(!source?.totalSha256)reject('De oude cloudstand kan niet worden bevestigd.',409);
+      const matches=await Promise.all(requested.map(async (row,index)=>{
+        const [personal,shared]=await Promise.all([
+          tx.get(account.collection('imports').doc(row.id)),
+          tx.get(db.collection('householdBooks').doc(id).collection('imports').doc(row.id))
+        ]);
+        const current=personal.data()||shared.data();
+        return current && (current.lifecycle==='deleted'||(Number.isSafeInteger(row.version)&&
+          current.version===row.version&&typeof row.operationId==='string'&&row.operationId&&current.operationId===row.operationId))?index:null;
+      }));
+      return {financialHash:source.totalSha256,matchedImports:matches.filter(index=>index!==null)};
+    }
     if (action === 'sharedMonth') {
       const month=input.month;
       if(typeof month!=='string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !profile.householdId)reject('Maand of huishouden ontbreekt.',400);

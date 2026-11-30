@@ -104,37 +104,111 @@ test('Twee accounts op hetzelfde apparaat houden hun eigen lokale administratie'
 });
 
 
-test('Oude importwachtrij blokkeert de overstap zonder lokaal bewijs te wijzigen',async({page})=>{
+for(const unique of [false,true])test('Gemigreerd bestaand account opent met '+(unique?'een unieke lokale wijziging':'een bevestigde oude wachtrij'),async({page})=>{
+  const errors=[];
+  page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text());});
+  const householdId='migration-old-local';
+  const uid='historical-account';
+  const path='householdBooks/'+householdId+'/budgetState/current';
+  await page.setViewportSize({width:390,height:900});
+  await page.clock.setFixedTime(new Date('2026-10-14T12:00:00Z'));
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
-  await page.goto('/terms.html');
-  const scope='migration-old-local';
-  const readQueue=()=>page.evaluate(async scope=>{
+  await page.goto('/?finize-auth=off');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+
+  const seed=require('../fixtures/v50-visual-state.json');
+  const source=await page.evaluate(seed=>{
+    const legacy=migrateBudgetState(seed);
+    legacy.meta.revision=5810;
+    legacy.meta.selectedMonth='2026-10';
+    legacy.accountProfiles=[{id:'p3-joint',name:'Samen betalen',identifier:'NL91ABNA0417164300',accountOwner:'gezamenlijk',accountType:'payment',
+      status:'active',liquidity:{version:1,primaryForOwner:true,bufferCents:20000,salaryDays:{dion:25,dara:27}}}];
+    legacy.spaardoelen.gezamenlijk=[{id:'favorite-joint',naam:'Samen op reis',doelbedrag:150,algespaard:25,eigenaar:'gezamenlijk',subdoelen:[],favoriet:true}];
+    return legacy;
+  },seed);
+  const {encodeCloudState,cloudStateManifest}=await import('../../src/storage/cloud-chunks.mjs');
+  const {splitHouseholdBooks}=await import('../../scripts/split-household-books.mjs');
+  const {gezamenlijk:joint}=splitHouseholdBooks(source,{householdId,uids:{dion:uid,dara:'other-account'},throughMonth:'2026-10'}).books;
+  joint.balanceCheckpoints=[{id:'opening',version:1,operationId:'opening',householdId:'household:'+householdId,accountProfileId:'p3-joint',
+    asOfDate:'2026-10-14',amountCents:310000,currency:'EUR',boundary:'end-of-bank-day',source:'manual-observation',
+    revision:1,createdAt:'2026-10-14T12:00:00Z',note:'',actor:null}];
+  const {descriptor,chunks}=await encodeCloudState(joint,'migrated-test');
+  const complete={...descriptor,complete:true};
+  const generation=path+'/generations/migrated-test';
+  const documents={
+    [path]:cloudStateManifest(complete,{syncVersion:1569,commitId:'migrated-test',updatedAt:'2026-10-14T12:00:00Z',updatedBy:'migration'}),
+    [generation]:complete,
+    ...Object.fromEntries(chunks.map(chunk=>[generation+'/chunks/'+chunk.sequence,chunk]))
+  };
+  const legacyQueue=async write=>page.evaluate(async ({householdId,write,unique})=>{
     const {openHouseholdDatabase}=await import('/src/storage/household-store.mjs');
-    const db=await openHouseholdDatabase(scope);
-    return new Promise((resolve,reject)=>{
-      const get=db.transaction('syncQueue','readonly').objectStore('syncQueue').get('kept');
-      get.onsuccess=()=>resolve(get.result);get.onerror=()=>reject(get.error);
-    });
-  },scope);
-  await page.evaluate(async scope=>{
-    const {openHouseholdDatabase}=await import('/src/storage/household-store.mjs');
-    const db=await openHouseholdDatabase(scope);
-    await new Promise((resolve,reject)=>{
-      const tx=db.transaction('syncQueue','readwrite');
-      tx.objectStore('syncQueue').put({id:'kept',importId:'pending-import',version:3});
-      tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
-    });
-  },scope);
-  const before=await readQueue();
-  await page.addInitScript(householdId=>{
-    const user={uid:'historical-account',email:'synthetic@example.invalid',emailVerified:true};
+    const db=await openHouseholdDatabase(householdId);
+    if(write)await new Promise((resolve,reject)=>{
+        const tx=db.transaction(['syncQueue','financialOutbox'],'readwrite');
+        tx.objectStore('syncQueue').put({id:'kept',importId:'previous-import',version:3,operationId:'synced-import'});
+        if(unique)tx.objectStore('financialOutbox').put({id:'local-edit',status:'pending',removed:[],changes:[
+          {record:{collection:'transactions',value:{id:'own',description:'Eigen lokale boeking',amount:42,accountContext:'dion'}}},
+          {record:{collection:'transactions',value:{id:'other',description:'Privéboek van de partner',amount:16,accountContext:'dara'}}}
+        ]});
+        tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+      });
+    const tx=db.transaction(['syncQueue','financialOutbox'],'readonly');
+    return Promise.all(['syncQueue','financialOutbox'].map(name=>new Promise((resolve,reject)=>{
+        const req=tx.objectStore(name).getAll();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+    })));
+  },{householdId,write,unique});
+  await legacyQueue(true);
+  const before=await legacyQueue(false);
+  await page.route('https://www.gstatic.com/**/firebase-app.js',route=>route.fulfill({
+    contentType:'application/javascript',body:'export const getApps=()=>[{}];export const initializeApp=()=>({});'
+  }));
+  await page.route('https://www.gstatic.com/**/firebase-firestore.js',route=>route.fulfill({
+    contentType:'application/javascript',body:`
+      const docs=${JSON.stringify(documents)};
+      const snapshot=ref=>({exists:()=>Object.hasOwn(docs,ref.path),data:()=>docs[ref.path],metadata:{fromCache:false}});
+      export const getFirestore=()=>({});
+      export const doc=(_,...parts)=>({path:parts.join('/')});
+      export const getDocFromServer=async ref=>snapshot(ref);
+      export const getDoc=getDocFromServer;
+      export const onSnapshot=(ref,next)=>{queueMicrotask(()=>next(snapshot(ref)));return ()=>{};};
+      export const setDoc=()=>{window.unexpectedCloudWrite=true;throw new Error('Onverwachte cloudschrijfactie');};
+    `
+  }));
+  await page.addInitScript(({uid,householdId})=>{
+    const user={uid,email:'synthetic@example.invalid',emailVerified:true};
     window.__FINIZE_AUTH_ENABLED__=true;
     window.__FINIZE_AUTH_TEST_DRIVER__={
-      initialize:cb=>cb(user),loadAssignment:()=>({kind:'account',householdId,role:'dion',displayName:'Test',book:'personal',bankAccess:true}),
-      getProfile:()=>({displayName:'Test'}),getHouseholdMembers:()=>[]
+      initialize:cb=>cb(user),loadAssignment:()=>({kind:'account',householdId,role:'dion',displayName:'Test',book:'household',bankAccess:true}),
+      getProfile:()=>({displayName:'Test'}),getHouseholdMembers:()=>[],
+      household:async(action,{imports})=>{
+        if(action!=='legacyLocalProof')throw new Error('Onverwachte huishoudactie');
+        window.proofRequested=true;
+        return {matchedImports:imports.flatMap((row,index)=>row.id==='previous-import'&&row.operationId==='synced-import'&&row.version===3?[index]:[])};
+      }
     };
-  },scope);
-  await page.goto('/');
-  await expect(page.locator('#finizeStorageError')).toContainText('lokale wijzigingen');
-  expect(await readQueue()).toEqual(before);
+  },{uid,householdId});
+  await page.goto('/?cloud-test=1');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered || window.__finizeInitError);
+  expect(await page.evaluate(()=>window.__finizeInitError?.message),errors.join('\n')).toBeUndefined();
+  expect(await page.evaluate(()=>[state.meta.book,state.meta.revision,state.accountProfiles[0].id])).toEqual(['household',5810,'p3-joint']);
+  await expect(page.locator('.v4-bottom-nav [data-tab="dara"]')).toBeHidden();
+  await expect(page.locator('.p3-savings-balance')).toContainText('3.100,00');
+  await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
+  await expect(page.locator('[data-p3-payments]')).not.toBeEmpty();
+  await expect(page.locator('.p3-goals')).toContainText('Samen op reis');
+  await expect(page.locator('.mobile-status-pill')).toContainText('Cloud opgeslagen');
+  await page.waitForFunction(()=>window.proofRequested);
+  const review=page.locator('#finizeLegacyReview');
+  if(unique){
+    await review.getByText('Oude lokale wijzigingen bekijken').click();
+    await expect(review).toContainText('Eigen lokale boeking');
+    await expect(review).not.toContainText('Privéboek van de partner');
+    await expect(review).not.toContainText('Importwachtrij');
+    await review.getByRole('button',{name:'Cloudstand behouden'}).click();
+    await page.reload();
+    await page.waitForFunction(()=>window.proofRequested);
+  }
+  await expect(review).toHaveCount(0);
+  expect(await legacyQueue(false)).toEqual(before);
+  expect(await page.evaluate(()=>window.unexpectedCloudWrite)).toBeUndefined();
 });

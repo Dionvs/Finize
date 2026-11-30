@@ -13,12 +13,19 @@ test('Offline herladen kiest actuele release ook wanneer oude cache eerder staat
   const sizes=await Promise.all(entries.map(async([key,value])=>({url:new URL(key.url).pathname+new URL(key.url).search,bytes:(await value.clone().arrayBuffer()).byteLength})));
   return {state:JSON.stringify(state),script:document.querySelector('meta[name="finize-inline-release"]').getAttribute('content'),sizes};
  });
- await context.setOffline(true);await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ const goOffline=async()=>{
+  await context.setOffline(true);
+  await page.waitForFunction(async release=>{
+    const cached=await caches.match('./index.html',{cacheName:'finize-v'+release});
+    return !navigator.onLine&&navigator.serviceWorker.controller&&!!cached;
+  },before.script);
+ };
+ await goOffline();await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
  expect(await page.locator('meta[name="finize-inline-release"]').getAttribute('content')).toBe(before.script);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before.state);await expect(page.locator('#tab-dashboard')).not.toBeEmpty();
  await context.setOffline(false);await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
  await page.evaluate(async()=>{const registration=await navigator.serviceWorker.getRegistration();await registration.update();});
  expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before.state);
- await context.setOffline(true);await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ await goOffline();await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
  expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before.state);
  if(process.env.FINIZE_P3_EVIDENCE)fs.writeFileSync(process.env.FINIZE_P3_EVIDENCE,JSON.stringify(before.sizes,null,2));
 });
