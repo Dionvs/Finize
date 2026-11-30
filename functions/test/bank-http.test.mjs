@@ -44,6 +44,7 @@ test('actual Functions HTTP entry enforces each configured identity and profile;
   assert.equal(manual.serviceAccount,'finize-bank@financien-7dd43.iam.gserviceaccount.com');
   assert.equal(manual.region,'europe-west4');assert.equal(manual.maxInstances,1);
   assert.deepEqual(scheduled.invoker,['finize-bank-scheduler@financien-7dd43.iam.gserviceaccount.com']);
+  assert.equal(BANK_SCHEDULER_JOB,'finize-bank-sync');
   assert.equal(scheduled.serviceAccount,manual.serviceAccount);
   async function scheduledCall(job,scheduleTime) {
     const output={};

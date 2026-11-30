@@ -1,6 +1,6 @@
 export const DAY = 86400000;
 export const BANK_SCHEDULE = '1 0 * * *';
-export const BANK_SCHEDULER_JOB = 'projects/financien-7dd43/locations/europe-west4/jobs/finize-bank-sync';
+export const BANK_SCHEDULER_JOB = 'finize-bank-sync';
 export const BANK_TIME_ZONE = 'Europe/Amsterdam';
 const clock = new Intl.DateTimeFormat('sv-SE', {
   timeZone: BANK_TIME_ZONE, dateStyle:'short', timeStyle:'short', hourCycle:'h23'
