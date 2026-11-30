@@ -6,6 +6,9 @@ import { installBankConnection } from '../ui/bank-connection.mjs';
 import { personalMonthRemaining } from './personal-month-summary.mjs';
 import { fixedPaymentDay, fixedCashDate } from './liquidity-settings.mjs';
 import { createDashboard } from '../ui/dashboard.mjs';
+import { recapMonths, selectMonthRecap } from './month-recap.mjs';
+import { balanceRequiredMonths } from './balance-checkpoints.mjs';
+import { providerBalanceAnchor } from './provider-balances.mjs';
 import { profileSync, profileStart } from '../storage/performance.mjs';
 import { salaryPerson } from './salary-assignment.mjs';
 import { budgetAssignmentMatches } from './budget-assignment.mjs';
@@ -13,7 +16,7 @@ import { budgetActual, bankText, unmatchedMonthlyRefundTotal, representedFixedRe
 import { selectBankTransactions, selectAdministrativeBankTransactions, isBankSource, sourceRecordKey } from './bank-sources.mjs';
 import { createAccountBalanceUI } from '../ui/account-balances.mjs';
 import { createBankAccountsUI } from '../ui/bank-accounts.mjs';
-import { selectDailyLiquidity, liquidityRequiredMonths } from './daily-liquidity.mjs';
+import { selectDailyLiquidity, liquidityRequiredMonths, monthEnd } from './daily-liquidity.mjs';
 import { applyAccountProfileCommand, assertAccountProfileMutation } from './account-profiles.mjs';
 import { createStateBackupStore, readLegacyStateBackup } from '../storage/state-backups.mjs';
 import { createHouseholdStore } from '../storage/household-store.mjs';
@@ -660,14 +663,14 @@ function sumTransactions(owner=null, category=null, month=getSelectedMonth(), bu
 function transactionsByCategory(owner,month=getSelectedMonth()){return categoryActuals(state,month,owner);}
 
 let jointBudgetForAllowance=null;
-function monthlyFinancialForecast(month=getSelectedMonth()){
+function monthlyFinancialForecast(month=getSelectedMonth(),candidate=state){
   const members=globalThis.FinizeAuth?.householdMembers || [];
   let personalAllowance=0;
   if(currentBook()==='personal' && jointBudgetForAllowance){
     const role=activeAuthSession.assignment.role;
     personalAllowance=financialForecastForMonth(jointBudgetForAllowance,month,{members}).owners[role].allowance;
   }
-  return financialForecastForMonth(state,month,{fixedOccurrences:u3FixedOccurrences(month),
+  return financialForecastForMonth(candidate,month,{fixedOccurrences:u3PlannedOccurrences(resolveFixedExpensesForMonth(candidate,month),month),
     members:currentBook()==='household'?members:null,personalAllowance});
 }
 function dashboardIncomeBreakdown(month=getSelectedMonth()){
@@ -3376,6 +3379,7 @@ function renderDashboard(){
     changeBook:context=>openBook(context==='gezamenlijk'?'household':'personal','dashboard'),
     today:localTransactionToday,month:getSelectedMonth,monthLabel:()=>monthLabel(getSelectedMonth()),ownerLabel,eur,
     project:options=>window.FinizeLiquidity.project(options),balance:openBankAccountDetails,
+    recap:loadDashboardRecap,categoryIconName,goalIconName,
     bankMarkup:profile=>window.FinizeBank?.render(profile,{compact:true})||'',
     bindBank:(panel,profile)=>window.FinizeBank?.bind(panel,profile),
     settings:id=>window.FinizeLiquidity.openSettings(id),getMonth:getMonthFinancialResult,
@@ -5634,13 +5638,12 @@ function u2AverageContribution(goal){
   },0);
   return round2(total / rows.length);
 }
-function u2ExpectedDate(goal, monthly){
+function u2ExpectedDate(goal, monthly, reference=getCalculationDateForSelectedMonth(getSelectedMonth(),goal.eigenaar||'gezamenlijk')){
   const target = u2GoalTarget(goal);
   let balance = u2GoalSaved(goal);
   if (target <= balance) return new Date();
   if (!(monthly > 0)) return null;
   const rate = monthlyRateFromGoal(goal);
-  const reference=getCalculationDateForSelectedMonth(getSelectedMonth(),goal.eigenaar||'gezamenlijk');
   const date = new Date(reference.getFullYear(), reference.getMonth(), 1);
   for (let month=1; month<=1200; month++){
     balance = balance * (1 + rate) + monthly;
@@ -6640,6 +6643,50 @@ async function saveBankAccount(command){
 window.FinizeAccountsSave=saveBankAccount;
 window.FinizeAccountView={ownerLabel,financialPeople,book:currentBook,owners:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS};
 window.openBankAccountDetails=openBankAccountDetails;
+async function loadDashboardRecap(profile,month,now){
+  const householdId=CloudAdapter.importScope();
+  const book=currentBook();
+  const ensureContext=()=>{
+    if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||
+      month!==getSelectedMonth()||!state.accountProfiles.some(row=>row.id===profile.id&&row.accountOwner===profile.accountOwner))
+      throw new Error('De maand of rekening is gewijzigd. Open de maandrecap opnieuw.');
+  };
+  ensureContext();
+  const scope=()=>({householdId,accountProfiles:state.accountProfiles||[]});
+  const asOfDate=monthEnd(month);
+  if(state.__finizePartialHistory && CloudAdapter.recordSession){
+    const months=[...recapMonths(month),...liquidityRequiredMonths(state,{
+      accountProfileId:profile.id,asOfDate,monthEndSavingsMonth:month,scope:scope()
+    })];
+    const bankAnchor=providerBalanceAnchor(state,profile.id,asOfDate,scope());
+    if(bankAnchor?.asOfDate<asOfDate)months.push(...balanceRequiredMonths(bankAnchor.asOfDate,asOfDate));
+    if(months.some(period=>!state.verifiedPeriods?.includes(period))){
+      try{await CloudAdapter.recordSession.openMonth(month,{additionalMonths:[...new Set(months)]});}
+      catch(error){if(!error.storageFailure&&!['cloud-conflict','cloud-offline','firestore-error','cloud-pending'].includes(error.code))throw error;}
+    }
+  }
+  let imports=[],importsAvailable=true;
+  try{imports=await window.FinizeUpdate4.importStore.listImports();}
+  catch{importsAvailable=false;}
+  ensureContext();
+  const owner=profile.accountOwner;
+  const knownGoals=new Map((state.spaardoelen?.[owner]||[]).map(goal=>[goal.id,goal]));
+  const historicalGoals=new Map();
+  for(const entry of state.spaardoelGeschiedenis?.[u2HistoryKey(owner,month)]?.transacties||[])
+    historicalGoals.set(entry.doelId,{id:entry.doelId,naam:entry.doelNaam});
+  for(const entry of state.savingsGoalLedger||[]){
+    if(entry.month===month&&entry.transactionId&&knownGoals.has(entry.goalId)&&!historicalGoals.has(entry.goalId))
+      historicalGoals.set(entry.goalId,knownGoals.get(entry.goalId));
+  }
+  const reference=new Date(month+'-01T12:00:00');
+  return selectMonthRecap(state,{month,now,accountProfileId:profile.id,scope:scope(),imports,importsAvailable,
+    primary:profile.liquidity?.primaryForOwner===true,
+    monthlyForecast:(candidate,period)=>monthlyFinancialForecast(period,candidate),
+    allocate:(goals,pot)=>calcGroep(goals,pot,reference),goalTarget:u2GoalTarget,goalSaved:u2GoalSaved,
+    expectedDate:(goal,monthly)=>u2ExpectedDate(goal,monthly,reference),
+    distribute:u2DistributeCents,historicalGoals:[...historicalGoals.values()]});
+}
+
 window.FinizeLiquidity=Object.freeze({
   select:options=>selectDailyLiquidity(state,{importsAvailable:Array.isArray(options.imports),...options,monthlyForecast:(_,month)=>monthlyFinancialForecast(month),scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}}),
   requiredMonths:options=>liquidityRequiredMonths(state,{...options,scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}}),

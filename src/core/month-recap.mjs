@@ -1,0 +1,123 @@
+import { selectAccountBalance } from './balance-checkpoints.mjs';
+import { selectCurrentAccountBalance } from './current-account-balance.mjs';
+import { contributionAmount } from './data-normalization.mjs';
+import { liquidityReasonMessage, monthEnd, selectRecapSavings, shiftLiquidityDay } from './daily-liquidity.mjs';
+import { resolveVariableBudgetsForMonth } from './planning-timeline.mjs';
+import { budgetActual, selectTransactionProjections, sumProjectionEffects } from './transaction-engine.mjs';
+
+const dutchClock = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Amsterdam', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23'
+});
+const cents = value => Math.round(value * 100);
+const total = values => values.reduce((sum, value) => sum + value, 0);
+export const recapDate = now => dutchClock.format(now).slice(0, 10);
+export function recapMonths(month) {
+  return Array.from({length: 3}, () => {
+    month = shiftLiquidityDay(month + '-01', -1).slice(0, 7);
+    return month;
+  });
+}
+
+export function recapAvailable(month, now = new Date()) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return false;
+  const local = dutchClock.format(now);
+  return local >= monthEnd(month) + ' 00:01';
+}
+
+export function selectMonthRecap(state, options) {
+  const { month, now, accountProfileId, allocate, goalTarget, goalSaved, expectedDate, distribute, historicalGoals = [] } = options;
+  if (!recapAvailable(month, now)) throw new Error('De maandrecap is nog niet beschikbaar.');
+  const profile = state.accountProfiles.find(row => row.id === accountProfileId);
+  if (!profile || profile.status === 'archived') throw new Error('De betaalrekening is niet beschikbaar.');
+  const owner = profile.accountOwner;
+  const current = month === recapDate(now).slice(0, 7);
+  const toDate = monthEnd(month);
+  const onAccount = row => row.transaction.accountProfileId
+    ? row.transaction.accountProfileId === accountProfileId
+    : row.accountContext === owner && options.primary;
+  const forMonth = period => {
+    if (state.__finizePartialHistory && (!state.verifiedPeriods?.includes(period) || !state.__finizePeriodContext?.periods?.some(item => item.month === period))) return null;
+    const rows = selectTransactionProjections(state, {month: period, includeInactive: true}).filter(onAccount);
+    const active = rows.filter(row => row.active);
+    // An empty generated period is not evidence of a real zero.
+    const known = active.length > 0 || rows.some(row => row.status === 'niet-meetellen');
+    const pending = rows.some(row => ['nakijken', 'onbekend'].includes(row.status));
+    if (!known && !pending) return null;
+    return {
+      income: known ? cents(sumProjectionEffects(active, 'incomeImpact')) : null,
+      expense: known ? cents(sumProjectionEffects(active, 'realExpense')) : null,
+      pending
+    };
+  };
+  const actual = forMonth(month);
+  const transactionIds = new Set(actual ? selectTransactionProjections(state, {month}).filter(onAccount)
+    .flatMap(row => [row.id, row.transaction.id]) : []);
+  const earlier = recapMonths(month).map(forMonth).filter(value => value && !value.pending);
+  const average = dimension => earlier.length ? Math.round(total(earlier.map(row => row[dimension])) / earlier.length) : null;
+  const budgets = resolveVariableBudgetsForMonth(state, month, owner)
+    .filter(row => row.accountProfileId ? row.accountProfileId === accountProfileId : options.primary).map(row => {
+    const name = row.post || row.categorie;
+    return { name, limit: cents(row.bedrag), used: actual?.expense != null ? cents(budgetActual(state, month, owner, name, row.id, {acceptProjection: onAccount})) : null };
+  });
+  const balance = current
+    ? selectCurrentAccountBalance(state, {...options, toDate})
+    : selectAccountBalance(state, {...options, toDate});
+  const reliable = Number.isSafeInteger(balance.balanceCents) && (current
+    ? (balance.source === 'external' ? balance.asOfDate === toDate : ['confirmed', 'provisional'].includes(balance.status))
+    : balance.quality.coverage === 'complete' && balance.quality.storage === 'verified' &&
+      ['confirmed', 'provisional'].includes(balance.status) &&
+      (balance.checkpoint?.boundary === 'end-of-bank-day'));
+  const view = selectRecapSavings(state, {...options, toDate, balance: reliable ? balance : null, historical: !current});
+  const sync = state.bankSyncStatus?.[accountProfileId];
+  const messages = [...new Set([
+    ...(!reliable ? ['Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar.'] : []),
+    ...(balance.source === 'external' && balance.balanceType === 'expected' ? ['De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt.'] : []),
+    ...(current && sync?.complete === false ? ['De laatste banksynchronisatie is onvolledig.'] : []),
+    ...(balance.reasons || []).map(liquidityReasonMessage),
+    ...view.reasons.map(liquidityReasonMessage)
+  ])];
+  const goalRows = current ? state.spaardoelen?.[owner] || [] : historicalGoals;
+  const recorded = state.savingsGoalLedger || [];
+  const goals = goalRows.map(goal => {
+    const paid = !state.__finizePartialHistory || state.verifiedPeriods?.includes(month) ? total(recorded
+      .filter(entry => entry.goalId === goal.id && entry.month === month && transactionIds.has(entry.transactionId) && entry.source !== 'manual-correction')
+      .map(entry => Math.max(0, cents(contributionAmount(entry))))) : null;
+    return {goal, paid, next: view.space === null || !current ? null : 0, impact: null};
+  });
+  if (current && view.space !== null && goals.length && goals.every(row => row.paid !== null)) {
+    const gross = view.space + total(goals.map(row => row.paid));
+    const before = goals.map(({goal, paid}) => ({
+      ...structuredClone(goal), algespaard: Math.max(0, cents(goalSaved(goal)) - paid) / 100,
+      subdoelen: (goal.subdoelen || []).map(child => ({...child, gespaard: 0}))
+    }));
+    const plan = allocate(before, gross / 100);
+    const remaining = goals.map(({goal, paid}, index) =>
+      Math.max(0, Math.min(cents(goalTarget(goal) - goalSaved(goal)), cents(plan[index].werkelijkeInleg) - paid)));
+    // Use the same cent distributor if actual deposits went to different goals than the proposal.
+    const amounts = total(remaining) <= view.space ? remaining :
+      [...distribute(view.space, remaining.map((weight, index) => ({index, weight})), remaining).output.values()];
+    goals.forEach((row, index) => { row.next = amounts[index]; });
+  }
+  if (current) for (const row of goals) {
+    const {goal, paid, next} = row;
+    const target = goalTarget(goal);
+    const saved = goalSaved(goal);
+    const monthly = paid === null || next === null ? null : paid + next;
+    if (target > 0 && saved >= target) row.impact = {reached: true};
+    else if (monthly > 0 && /^\d{4}-\d{2}-\d{2}$/.test(goal.doeldatum || '')) {
+      const after = {...goal, algespaard: saved + next / 100};
+      const expected = after.algespaard >= target ? new Date(toDate + 'T12:00:00') : expectedDate(after, monthly / 100);
+      if (expected && target > 0) {
+        const [year, goalMonth] = goal.doeldatum.split('-').map(Number);
+        const monthsEarlier = (year - expected.getFullYear()) * 12 + goalMonth - 1 - expected.getMonth();
+        const prediction = String(expected.getFullYear()).padStart(4, '0') + '-' + String(expected.getMonth() + 1).padStart(2, '0');
+        row.impact = {monthly, targetMonth: goal.doeldatum.slice(0, 7), prediction, monthsEarlier};
+      }
+    }
+  }
+  return {
+    month, owner, current, actual, averageIncome: average('income'), averageExpense: average('expense'),
+    comparisonCount: earlier.length, budgets, goals, savings: view, messages,
+    syncedAt: current ? sync?.fetchedAt || balance.fetchedAt || null : null
+  };
+}

@@ -1,0 +1,198 @@
+const {test,expect}=require('@playwright/test');
+const visual=require('../fixtures/v50-visual-state.json');
+const {fixture}=require('../helpers/month-end-savings.cjs');
+const {markManualTransaction}=require('../../src/core/transaction-model.mjs');
+
+const manual=(id,date,transactionType,amount,extra={})=>markManualTransaction({
+  id,date,transactionType,amount,accountProfileId:'joint',accountOwner:'gezamenlijk',
+  accountContext:'gezamenlijk',financialFor:'gezamenlijk',budgetOwner:'gezamenlijk',category:'Boodschappen',...extra
+}, extra.accountOwner || 'gezamenlijk');
+const goals=[
+  {id:'buffer',naam:'Buffer',eigenaar:'gezamenlijk',doelbedrag:5200,algespaard:2000,vasteInleg:250,ratoVerdeling:true,doeldatum:'2027-10-01'},
+  {id:'trip',naam:'Vakantie',eigenaar:'gezamenlijk',doelbedrag:4600,algespaard:1800,vasteInleg:235,ratoVerdeling:false,vastBedrag:true,doeldatum:'2027-12-01'},
+  {id:'other',naam:'Overig',eigenaar:'gezamenlijk',doelbedrag:3000,algespaard:1300,vasteInleg:100,ratoVerdeling:false,vastBedrag:true,doeldatum:'2027-06-01'}
+];
+const prior=['2026-07','2026-08','2026-09'];
+function seed(balance=284500) {
+  const books=fixture({asOf:'2026-10-31',balance,first:1960});
+  books.budgetDefaultsHistory.gezamenlijk=[{effectiveFrom:'2026-10',rows:[
+    {id:'food',post:'Boodschappen',bedrag:500},{id:'ride',post:'Vervoer',bedrag:150},{id:'fun',post:'Vrije tijd',bedrag:200}
+  ]},{effectiveFrom:'2026-11',rows:[]}];
+  books.spaardoelen={gezamenlijk:structuredClone(goals),dion:[],dara:[]};
+  books.transactions=[
+    manual('actual-income','2026-10-08','inkomen',5460,{meetellenVoorVerdeling:false}),
+    manual('actual-food','2026-10-09','uitgave',435),
+    manual('actual-ride','2026-10-09','uitgave',175,{category:'Vervoer'}),
+    manual('actual-fun','2026-10-09','uitgave',120,{category:'Vrije tijd'}),
+    manual('actual-fixed','2026-10-09','vaste-last',4045),
+    ...prior.flatMap((month,index)=>[
+      manual('income-'+index,month+'-04','inkomen',5250),
+      manual('expense-'+index,month+'-07','uitgave',4900)
+    ])
+  ];
+  return {...visual,...books};
+}
+async function boot(page,{width=390,height=844,time='2026-10-31T12:00:00Z',balance}={}) {
+  await page.setViewportSize({width,height});
+  await page.clock.setFixedTime(new Date(time));
+  await page.route('https://**',route=>route.abort());
+  await page.addInitScript(data=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(data)),seed(balance));
+  await page.goto('/');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await expect(page.getByRole('button',{name:'Huidig saldo'})).toBeVisible();
+}
+const recapLink = page=>page.getByRole('button',{name:'Bekijk maandrecap'});
+const dialog = page=>page.getByRole('dialog',{name:/Maandrecap/});
+const sceneTitles = ['Een terugblik op deze maand.','Deze maand ontvingen jullie','Deze maand uitgegeven','Budgetten','Daadwerkelijk beschikbaar om te sparen','Te verdelen over spaardoelen','Een blik vooruit · Buffer'];
+
+for(const [width,height] of [[320,568],[390,844],[768,1024],[1440,900]]) {
+  test(`alle zeven scènes en gesloten terugkeer op ${width}px`,async({page},info)=>{
+    const errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await boot(page,{width,height});
+    const before=await page.evaluate(()=>JSON.stringify(state));
+    await recapLink(page).click();
+    const panel=dialog(page);
+    const stage=panel.locator('.recap-stage');
+    await expect.poll(()=>page.evaluate(async()=>{await document.fonts.ready;return [...document.fonts].some(font=>font.family==='Inter'&&font.status==='loaded');})).toBe(true);
+    for(const [index,title] of sceneTitles.entries()){
+      const scene=panel.locator('[data-scene="'+index+'"]');
+      await expect(scene.getByRole('heading',{name:title,exact:true})).toBeVisible();
+      expect(await scene.evaluate(el=>getComputedStyle(el.querySelector('.recap-card')).animationName)).toBe('none');
+      expect(await stage.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+      if(width===390 || width===1440) await panel.screenshot({path:info.outputPath(`recap-${width}-${index+1}.png`)});
+      else await page.waitForTimeout(190);
+      if(width===390 && index===3) {
+        await expect(scene).toContainText('€ 25,00 overschreden');
+        await expect(scene).toContainText('€ 65,00 minder uitgegeven');
+      }
+      if(index===4) {
+        await expect(scene).toContainText('€ 685,00');
+        await expect(scene).toContainText('€ 2.160,00');
+      }
+      await page.waitForTimeout(190);
+      if(width===390 || width===1440) await stage.click({position:{x:10,y:10}});
+      else await stage.press('Enter');
+    }
+    await expect(panel).toBeHidden();
+    await expect(recapLink(page)).toBeFocused();
+    expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('00:01, terug, overslaan, scrollen en snelle tikken',async({page})=>{
+  await boot(page,{width:320,height:568,time:'2026-10-30T23:00:30Z'});
+  await expect(recapLink(page)).toBeHidden();
+  await page.clock.setFixedTime(new Date('2026-10-30T23:01:00Z'));
+  await page.evaluate(()=>renderActiveTab());
+  await recapLink(page).click();
+  const panel=dialog(page),stage=panel.locator('.recap-stage');
+  await expect(panel.locator('[data-scene="0"]')).toBeVisible();
+  await stage.dblclick({position:{x:100,y:90}});
+  await expect(panel.locator('[data-scene="1"]')).toBeVisible();
+  await page.waitForTimeout(600);
+  await panel.getByRole('button',{name:'Vorige scène'}).click();
+  await expect(panel.locator('[data-scene="0"]')).toBeVisible();
+  await page.waitForTimeout(600);
+  await panel.getByRole('button',{name:'Overslaan'}).click();
+  await expect(panel.locator('[data-scene="5"]')).toBeVisible();
+  await stage.hover();
+  await page.mouse.wheel(0,700);
+  await expect.poll(()=>stage.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  await expect(panel.locator('[data-scene="5"]')).toBeVisible();
+  await stage.press('Escape');
+  await expect(panel).toBeHidden();
+});
+
+test('heropenen verrekent uitgevoerde inleg, vaste doelen en saldo zonder dubbeltelling',async({page})=>{
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await boot(page);
+  const panel=dialog(page);
+  const open=async()=>{
+    await recapLink(page).click();
+    await panel.getByRole('button',{name:'Overslaan'}).click();
+    await expect(panel.locator('[data-scene="5"]')).toBeVisible();
+  };
+  await open();
+  await expect(panel.getByRole('article').filter({hasText:'Buffer'})).toContainText('€ 350,00');
+  await panel.getByRole('button',{name:'Sluiten'}).click();
+  await page.evaluate(async tx=>{
+    await commitChange(()=>{
+      state.transactions.push(tx);
+      state.balanceCheckpoints[0].amountCents-=25000;
+      state.savingsGoalLedger=[
+        {id:'synthetic-deposit-ledger',goalId:'buffer',month:'2026-10',source:'manual-transaction',
+          transactionId:tx.id,actualAmount:250,effectiveAmount:250,status:'uitgevoerd',active:true}
+      ];
+      state.spaardoelen.gezamenlijk[0].algespaard+=250;
+    },{render:true,throwOnError:true});
+  },manual('synthetic-deposit','2026-10-13','sparen',250,{savingsGoalId:'buffer'}));
+  await open();
+  const buffer=panel.getByRole('article').filter({hasText:'Buffer'});
+  await expect(buffer).toContainText('€ 100,00');
+  await expect(buffer).toContainText('€ 250,00');
+  await expect(panel.getByRole('article').filter({hasText:'Vakantie'})).toContainText('€ 235,00');
+});
+
+test('onvoldoende saldo voor vaste inleg en bereikt doel blijven feitelijk',async({page})=>{
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await boot(page,{balance:226000});
+  await page.evaluate(()=>{
+    const goal=state.spaardoelen.gezamenlijk[2];
+    goal.algespaard=goal.doelbedrag;
+    renderActiveTab();
+  });
+  await recapLink(page).click();
+  const panel=dialog(page);
+  await panel.getByRole('button',{name:'Overslaan'}).click();
+  await expect(panel.locator('[data-scene="5"] .recap-amount')).toHaveText('€ 0,00');
+  await page.waitForTimeout(190);
+  await panel.locator('.recap-stage').press('Enter');
+  await expect(panel.locator('[data-scene="6"]')).toContainText('Doel bereikt.');
+});
+test('prognosefilter houdt de recap bereikbaar bij ontbrekende of ongeldige einddatum',async({page})=>{
+  await boot(page);
+  await page.locator('[data-p3-filter]').selectOption('custom');
+  await expect(page.locator('[data-p3-outlook]')).toContainText('Kies een einddatum');
+  await recapLink(page).click();
+  await expect(dialog(page).getByRole('heading',{name:'Een terugblik op deze maand.'})).toBeVisible();
+  await dialog(page).getByRole('button',{name:'Sluiten'}).click();
+  await expect(page.locator('[data-p3-filter]')).toHaveValue('custom');
+});
+
+test.describe('aanraakbediening',()=>{
+  test.use({hasTouch:true});
+  test('historische recap houdt de gezamenlijke, Dion- en Dara-rekening uit elkaar',async({page})=>{
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await boot(page,{time:'2026-11-03T12:00:00Z'});
+    await page.evaluate(({profile, rows})=>{
+      state.accountProfiles.push(...['dion','dara'].map(owner=>({...structuredClone(profile),
+        id:owner+'-pay',name:owner+' betalen',accountOwner:owner,identifier:'synthetic-'+owner,
+        liquidity:{version:1,primaryForOwner:true,bufferCents:20000,salaryDays:{},allowanceDays:{[owner]:10}}
+      })));
+      state.transactions.push(...rows);
+      renderActiveTab();
+    },{profile:fixture().accountProfiles[0],rows:[
+      manual('dion-income','2026-10-11','inkomen',321,{accountProfileId:'dion-pay',accountOwner:'dion',financialFor:'dion'}),
+      manual('dara-income','2026-10-11','inkomen',654,{accountProfileId:'dara-pay',accountOwner:'dara',financialFor:'dara'})
+    ]});
+    const recap=async(name,amount)=>{
+      await recapLink(page).tap();
+      const panel=dialog(page);
+      await expect(panel.locator('.recap-context')).toContainText(name);
+      await expect(panel.locator('.recap-context')).toContainText('Oktober 2026');
+      await panel.locator('.recap-stage').tap({position:{x:12,y:12}});
+      await expect(panel.locator('[data-scene="1"] .recap-amount')).toHaveText(amount);
+      await panel.getByRole('button',{name:'Sluiten'}).tap();
+      await expect(panel).toBeHidden();
+    };
+    await recap('Gezamenlijke rekening','€ 5.460,00');
+    await page.locator('[data-p3-context="persoonlijk"]').tap();
+    await recap('Dion','€ 321,00');
+    await page.locator('[data-p3-person]').selectOption('dara');
+    await recap('Dara','€ 654,00');
+    await expect(page.locator('[data-p3-person]')).toHaveValue('dara');
+  });
+});

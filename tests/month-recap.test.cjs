@@ -1,0 +1,112 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { fixture, options } = require('./helpers/month-end-savings.cjs');
+const { applyBalanceCheckpoint, prepareBalanceCheckpoint } = require('../src/core/balance-checkpoints.mjs');
+const { markManualTransaction } = require('../src/core/transaction-model.mjs');
+const { selectMonthEndSavings } = require('../src/core/daily-liquidity.mjs');
+const { recapAvailable, recapMonths, selectMonthRecap } = require('../src/core/month-recap.mjs');
+
+const now = new Date('2026-10-31T12:00:00Z');
+const transaction = (id,date,transactionType,amount,scope={}) => markManualTransaction({
+  id,date,transactionType,amount,accountProfileId:'joint',accountOwner:'gezamenlijk',
+  accountContext:'gezamenlijk',financialFor:'gezamenlijk',budgetOwner:'gezamenlijk',category:'Boodschappen',
+  ...scope
+}, scope.accountOwner || 'gezamenlijk');
+const select = (state, extra={}) => selectMonthRecap({...state,spaardoelen:{}},{
+  ...options(state),month:'2026-10',now,primary:true,...extra
+});
+
+test('Nederlandse middernacht, schrikkeljaar, jaarwisseling en oudere maanden',()=>{
+  for (const [month,before,after] of [
+    ['2026-11','2026-11-29T23:00:59Z','2026-11-29T23:01:00Z'],
+    ['2026-04','2026-04-29T22:00:00Z','2026-04-29T22:01:00Z'],
+    ['2024-02','2024-02-28T23:00:59Z','2024-02-28T23:01:00Z'],
+    ['2026-12','2026-12-30T23:00:59Z','2026-12-30T23:01:00Z']
+  ]) {
+    assert.equal(recapAvailable(month,new Date(before)),false);
+    assert.equal(recapAvailable(month,new Date(after)),true);
+  }
+  assert.equal(recapAvailable('2026-12',new Date('2027-01-01T00:00:00Z')),true);
+  assert.deepEqual(recapMonths('2027-01'),['2026-12','2026-11','2026-10']);
+});
+
+for (const [balance, space, shortage] of [[268500,68500,0],[200000,0,0],[199999,0,1]]) {
+  test(`spaarruimte bij saldo ${balance} cent`,()=>{
+    const state=fixture({asOf:'2026-10-31',balance});
+    const result=select(state);
+    assert.equal(result.savings.balance,balance);
+    assert.equal(result.savings.required,200000);
+    assert.equal(result.savings.space,space);
+    assert.equal(result.savings.shortage,shortage);
+    assert.equal(selectMonthEndSavings(state,options(state)).requiredOpeningCents,200000);
+  });
+}
+
+test('lopende maand reserveert in de recap geen ongebruikt budget en blijft alleen-lezen',()=>{
+  const state=fixture({balance:268500});
+  state.budgetDefaultsHistory.gezamenlijk=[{effectiveFrom:'2026-10',rows:[{id:'food',post:'Boodschappen',bedrag:100}]},{effectiveFrom:'2026-11',rows:[]}];
+  const previous=structuredClone(state);
+  assert.equal(select(state).savings.space,68500);
+  assert.equal(selectMonthEndSavings(state,options(state)).indicativeCents,58500);
+  assert.deepEqual(state,previous);
+});
+
+test('reële transacties, fysieke rekening, drie vergelijkingsmaanden en historische budgetten',()=>{
+  const state=fixture({asOf:'2026-10-31'});
+  const budgets=([price,extra])=>[{id:'food',post:'Boodschappen',bedrag:price},{id:'leisure',post:'Vrije tijd',bedrag:extra}];
+  state.budgetDefaultsHistory.gezamenlijk=[
+    {effectiveFrom:'2026-10',rows:budgets([100,30])},{effectiveFrom:'2026-11',rows:budgets([500,200])}
+  ];
+  state.transactions=[
+    transaction('salary','2026-10-03','inkomen',1200),
+    transaction('food','2026-10-04','uitgave',125),
+    transaction('leisure','2026-10-04','uitgave',30,{category:'Vrije tijd'}),
+    transaction('not-regular','2026-10-05','interne-overboeking',500),
+    transaction('save','2026-10-06','sparen',400),
+    transaction('other','2026-10-05','uitgave',1500,{accountProfileId:'other'}),
+    transaction('july','2026-07-10','inkomen',900),
+    transaction('august','2026-08-10','inkomen',600),
+    transaction('september','2026-09-10','uitgave',600)
+  ];
+  const recap=select(state);
+  assert.deepEqual(recap.actual,{income:120000,expense:15500,pending:false});
+  assert.equal(recap.comparisonCount,3);
+  assert.equal(recap.averageIncome,50000);
+  assert.equal(recap.averageExpense,20000);
+  assert.deepEqual(recap.budgets,[{name:'Boodschappen',limit:10000,used:12500},{name:'Vrije tijd',limit:3000,used:3000}]);
+  for(const count of [2,1,0]){
+    state.transactions.pop();
+    assert.equal(select(state).comparisonCount,count);
+  }
+  assert.equal(select(state).averageIncome,null);
+});
+
+test('latere rekeningstand of een onbewezen reconstructie vult een historische maand niet',()=>{
+  const state=fixture({asOf:'2026-10-31',balance:268500});
+  const scope=options(state).scope;
+  const command={operationId:'later',createdAt:'2026-11-30T12:00:00Z',accountProfileId:'joint',amountCents:999900,asOfDate:'2026-11-30',note:''};
+  const context={scope,today:'2026-12-31'};
+  const preview=prepareBalanceCheckpoint(state,command,context);
+  applyBalanceCheckpoint(state,{...command,confirmed:true,previewSignature:preview.previewSignature},context);
+  const later={now:new Date('2026-12-03T12:00:00Z')};
+  assert.equal(select(state,later).savings.balance,268500);
+  assert.equal(select(state,later).savings.space,68500);
+  state.balanceCheckpoints=state.balanceCheckpoints.filter(row=>row.asOfDate!=='2026-10-31');
+  assert.equal(select(state,later).savings.balance,null);
+  assert.equal(select(fixture({asOf:'2026-10-26'}),later).savings.space,null);
+});
+
+test('december houdt alleen het benodigde beginsaldo voor januari aan',()=>{
+  const state=fixture({asOf:'2026-12-31',balance:268500});
+  const recap=select(state,{month:'2026-12',now:new Date('2026-12-31T12:00:00Z')});
+  assert.equal(recap.savings.space,68500);
+  assert.equal(recap.savings.required,200000);
+});
+
+test('ontbrekende geplande betaaldatum geeft geen schijnbare spaarruimte',()=>{
+  const state=fixture({asOf:'2026-10-31'});
+  delete state.recurringFixedExpenses[0].afschrijfdag;
+  const recap=select(state);
+  assert.equal(recap.savings.space,null);
+  assert(recap.messages.some(value=>value.includes('kasdatum')));
+});

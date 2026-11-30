@@ -17,6 +17,7 @@ const styleSources = [
   ["styles", "desktop.css"],
   ["styles", "iphone.css"],
   ["styles", "dashboard-p3.css"],
+  ["styles", "month-recap.css"],
   ["styles", "ux-minimal.css"],
   ["styles", "responsive-fit.css"],
   ["styles", "mobile-tabs.css"]

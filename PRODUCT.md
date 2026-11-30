@@ -25,6 +25,7 @@ Finize is een Nederlandstalige statische PWA voor telefoon, tablet en desktop. G
 ## Capabilities and Constraints
 
 - **Dashboard:** overzicht van de financiële situatie, saldoverloop, komende betalingen en Veilig te sparen. Prognoseperioden zijn instelbaar; de rekeningcontext kan gezamenlijk of persoonlijk zijn. Favoriete spaardoelen zijn zichtbaar op het dashboard.
+- **Maandrecap:** terugblik per geselecteerde maand en betaalrekening vanaf 00:01 Nederlandse tijd op de laatste kalenderdag. Toont verwerkte inkomsten, uitgaven, budgetten en spaarruimte op basis van het saldo en de benodigde stand voor de volgende maand. De actuele recap kan een verdeling en doelprognose tonen. Eerdere maanden blijven raadpleegbaar voor zover de bronnen beschikbaar zijn.
 - **Gezamenlijk:** gezamenlijke inkomsten, vaste lasten, budgetten, transacties, onderlinge verdelingen en spaardoelen, inclusief de bestaande namen en inkomensinformatie.
 - **Persoonlijk:** de eigen financiële administratie. Het persoonlijke boek is privé. Een huishoudlid kan een alleen-lezen maandoverzicht delen en afzonderlijke KPI-kaarten verborgen houden.
 - **Inkomsten:** inkomensuitsplitsing met inzage in onderliggende brontransacties, binnen de bestaande toegangsrechten.
