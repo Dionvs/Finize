@@ -129,7 +129,7 @@ function balanceHtml(balance,iconSvg,bankMarkup='',hasRecap=false){
 }
 function outlookHtml(p,profile,label,iconSvg,bankMarkup='',hasRecap=false){
   if(!profile)return `<p class="p3-empty">Kies de primaire betaalrekening voor deze context. Er wordt geen willekeurige rekening gebruikt.</p>${action('accounts','Rekening instellen')}`;
-  if(!p)return `<section class="p3-savings-card"><p class="p3-empty" role="status">Vooruitblik laden…</p>${balanceHtml(null,iconSvg,'',hasRecap)}</section>`;
+  if(!p)return `<section class="p3-savings-card"><div class="p3-savings-main"><p class="p3-empty" role="status">Vooruitblik laden…</p></div>${balanceHtml(null,iconSvg,'',hasRecap)}</section>`;
   const saving=p.monthEndSavings,amount=saving?.safeCents??saving?.indicativeCents??null;
   const balance=p.externalCurrentBalance || p.currentBalance || p.opening;
   const reasons=explainLiquidityReasons({reasons:(saving?.reasons||[]).filter(r=>r.severity==='incomplete')});
@@ -216,7 +216,26 @@ export function createDashboard(deps){
     }
     updateRecapLink(root);
   }
-  async function load(root,retry=0){
+  function updateOutlook(outlook,html){
+    const template=document.createElement('template');
+    template.innerHTML=html;
+    const card=outlook.firstElementChild,next=template.content.firstElementChild;
+    const balance=card?.querySelector('.p3-savings-balance'),nextBalance=next?.querySelector('.p3-savings-balance');
+    if(!balance||!nextBalance){outlook.replaceChildren(template.content);return;}
+    const main=card.querySelector('.p3-savings-main'),nextMain=next.querySelector('.p3-savings-main');
+    if(main?.outerHTML!==nextMain?.outerHTML){
+      main?.remove();
+      if(nextMain)card.prepend(nextMain);
+    }
+    const focused=balance.contains(document.activeElement);
+    if(balance.innerHTML!==nextBalance.innerHTML){
+      balance.replaceChildren(...nextBalance.childNodes);
+      if(focused)balance.querySelector('[data-p3-action="balance"]')?.focus({preventScroll:true});
+    }
+    while(card.nextSibling)card.nextSibling.remove();
+    card.after(...Array.from(template.content.childNodes).slice(1));
+  }
+  async function load(root,retry=0,refresh=false){
     const token=++generation;
     projection=null;
     const profile=primaryAccount(deps.profiles(),owner());
@@ -226,12 +245,13 @@ export function createDashboard(deps){
     const stats=root.querySelector('[data-p3-chart-stats]');
     const payments=root.querySelector('[data-p3-payments]');
     const periodLabel=root.querySelector('[data-p3-period]');
-    const asOfDate=deps.today(),month=deps.month(),candidate=deps.state(),balanceBasis=deps.balanceBasis();
+    const asOfDate=deps.today(),month=deps.month(),candidate=deps.state(),scope=deps.scope(),balanceBasis=deps.balanceBasis();
     const retain=profile&&outlookBasis?.state===candidate&&outlookBasis?.accountProfileId===profile.id
-      &&outlookBasis.month===month&&outlookBasis.asOfDate===asOfDate&&outlookBasis.balanceBasis===balanceBasis;
+      &&outlookBasis.scope===scope&&outlookBasis.month===month&&outlookBasis.asOfDate===asOfDate&&outlookBasis.balanceBasis===balanceBasis;
     if(!retain){
       outlookBasis=null;
-      outlook.innerHTML=outlookHtml(null,profile,deps.eventLabel,deps.iconSvg,'',!!deps.recap);
+      updateOutlook(outlook,outlookHtml(null,profile,deps.eventLabel,deps.iconSvg,'',!!deps.recap));
+      updateRecapLink(root);
       stats.innerHTML='';
     }
     error.textContent='';
@@ -239,7 +259,7 @@ export function createDashboard(deps){
     payments.innerHTML='';
     periodLabel.textContent='Prognoseperiode laden…';
     lastChartWidth=0;
-    const current=()=>token===generation&&root.isConnected;
+    const current=()=>token===generation&&root.isConnected&&deps.scope()===scope;
     if(!profile){
       periodLabel.textContent=forecastPeriod(null);
       chart.innerHTML=chartHtml(null);
@@ -249,7 +269,7 @@ export function createDashboard(deps){
     try{
       const period=dashboardPeriod({month,today:asOfDate,filter,custom});
       const accountProfileId=profile.id;
-      let basis=retain?outlookBasis:null;
+      let basis=retain&&!refresh?outlookBasis:null;
       if(!basis){
         const imports=await deps.readImports();
         if(!current())return;
@@ -261,7 +281,13 @@ export function createDashboard(deps){
         const dashboardImports={state:candidate,imports,accountProfileId,asOfDate,balance,forecasts:new Map()};
         if(balance){
           const host=outlook.querySelector('.p3-savings-balance');
-          host.outerHTML=balanceHtml(balance,deps.iconSvg,'',!!deps.recap);
+          const next=document.createElement('template');
+          next.innerHTML=balanceHtml(balance,deps.iconSvg,'',!!deps.recap);
+          if(host.innerHTML!==next.content.firstElementChild.innerHTML){
+            const focused=host.contains(document.activeElement);
+            host.replaceChildren(...next.content.firstElementChild.childNodes);
+            if(focused)host.querySelector('[data-p3-action="balance"]')?.focus({preventScroll:true});
+          }
           updateRecapLink(root);
           await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
           if(!current())return;
@@ -272,12 +298,9 @@ export function createDashboard(deps){
           if(retry<1)return load(root,retry+1);
           throw new Error('De gegevens wijzigden tijdens het berekenen.');
         }
-        basis={state:deps.state(),accountProfileId,month,asOfDate,balanceBasis:deps.balanceBasis(),kpis,dashboardImports};
+        basis={state:deps.state(),scope,accountProfileId,month,asOfDate,balanceBasis:deps.balanceBasis(),kpis,dashboardImports};
         outlookBasis=basis;
-        const previousBalance=outlook.querySelector('.p3-savings-balance');
-        const balanceFocused=previousBalance?.contains(document.activeElement);
-        outlook.innerHTML=outlookHtml(kpis,profile,deps.eventLabel,deps.iconSvg,deps.bankMarkup?.(profile)||'',!!deps.recap);
-        if(balanceFocused)outlook.querySelector('[data-p3-action="balance"]')?.focus({preventScroll:true});
+        updateOutlook(outlook,outlookHtml(kpis,profile,deps.eventLabel,deps.iconSvg,deps.bankMarkup?.(profile)||'',!!deps.recap));
         updateRecapLink(root);
         stats.innerHTML=chartStatsHtml(kpis,deps.iconSvg);
         deps.bindBank?.(outlook,profile);
@@ -307,7 +330,12 @@ export function createDashboard(deps){
       payments.innerHTML='<li class="p3-empty">Betalingen konden niet worden geladen.</li>';
     }
   }
-  return {unmount,mount(root){
+  return {unmount,refresh(root){
+    if(!controller||controller.signal.aborted||selectedMonth!==deps.month()||!root?.querySelector('[data-p3-outlook-content]'))return false;
+    renderLower(root);
+    void load(root,0,true);
+    return true;
+  },mount(root){
     unmount();controller=new AbortController();const signal=controller.signal;
     bindBufferWarning(root,signal);
     if(deps.book?.())context=deps.book()==='personal'?'persoonlijk':'gezamenlijk';

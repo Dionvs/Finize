@@ -36,7 +36,7 @@ const messages = {
   'bootstrap-review-required': 'De uitkomst van de toestemmingsaanvraag moet eerst door de beheerder worden gecontroleerd. Start nog geen nieuwe aanvraag.'
 };
 
-export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUrl = BANK_BACKEND_URL } = {}) {
+export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUrl = BANK_BACKEND_URL, refresh = () => root.renderActiveTab?.() } = {}) {
   const production = new URL(BANK_BACKEND_URL), target = new URL(baseUrl);
   const local = ['127.0.0.1', 'localhost'].includes(root.location?.hostname) && target.hostname === '127.0.0.1' && target.protocol === 'http:';
   if (!local && (target.origin !== production.origin || target.pathname !== production.pathname || target.protocol !== 'https:')) throw new Error('Ongeldige bankbackend.');
@@ -179,7 +179,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
       if (root.CloudAdapter.importScope() !== scope) return;
       if (await catchUp(profile)) changed = true;
     }
-    if (changed && root.CloudAdapter.importScope() === scope) root.renderActiveTab?.();
+    if (changed && root.CloudAdapter.importScope() === scope) refresh();
   }
   function automaticStatus(result) {
     const attempt = result.lastAutomaticAttempt;
@@ -288,7 +288,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
           sameScope();
           await ingest(snapshot, householdId, profile.id, { confirmRestart: () => root.confirm('De eerdere bankimport is bewust verwijderd. Wil je een nieuwe importbundel starten? Het oude verwijderbewijs blijft bewaard. Nieuwe transacties staan opnieuw bij Nakijken en zijn niet goedgekeurd.') });
           status.textContent = snapshot.complete ? 'Bank bijgewerkt. Financiële verwerking staat klaar bij Nakijken.' : 'Gedeeltelijk opgehaald. Eerdere transacties blijven behouden; probeer later opnieuw.';
-          root.renderActiveTab?.();
+          refresh();
         }
       } catch (error) {
         if (error.code === 'reauthorization-required' || button.hasAttribute('data-bank-disconnect')) connected = false;

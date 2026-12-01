@@ -751,6 +751,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     const scope=ImportStore.scope,saved=await ImportStore.getJournal(`editor-draft-${record.id}`);
     if(ImportStore.scope!==scope)throw new Error('Het huishouden is intussen gewijzigd. Heropen de import.');
     const draft=clone(record);delete draft.confirmedBatch;
+    const finishIndex=profileStart('import.editor.sourceIndex');
     const sources=new Map();
     for(const source of root.state.transactions||[]){
       if(!isBankSource(source))continue;
@@ -759,6 +760,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       }
     }
     for(const row of draft.rows){const source=sources.get(row.id);if(source&&row.duplicate){row.duplicate=false;row.sharedBankSource=true;}if(source?.approvedProcessing){row.processing=clone(source.approvedProcessing);row.processingStatus=source.processingStatus;row.certainty=source.processingStatus==='goedgekeurd'||source.processingStatus==='niet-meetellen'?'goedgekeurd':'nakijken';row.approvalSource=source.approvalSource;row.approvedAt=source.approvedAt;}row.bankSourceRevision=source?.processingRevision||0;row.processing.editorVersion=113;}
+    finishIndex();
     const session=editorSession(draft);
     if(saved?.status==='draft'){
       if(sameEditorBase(saved.base,record)){
@@ -1962,7 +1964,9 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       if(resolved.record.lifecycle==='deleted'){closeDraft();return resolved.record;}
       resolved.record.syncConflict=(await ImportStore.getJournal(`conflict-${id}`))?.status==='conflict';
       if(request!==UI.openSequence)return null;
+      const finishEditor=profileStart('import.editor.prepare.wall');
       const opened=await beginImportEditor(root,resolved.record);
+      finishEditor();
       if(request!==UI.openSequence)return null;
       UI.draft=opened;UI.focusRow=rowId?String(rowId):'';UI.focusFromOverview=!!returnToOverview;UI.trigger=trigger;UI.returnToList=returnToList;
       editorSession(opened).requiresStoredSource=returnToOverview;
@@ -2754,14 +2758,18 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     const trigger=document.activeElement;
     const request=UI.openSequence=(UI.openSequence||0)+1;
     const scope=ImportStore.scope;
+    const finishLookup=profileStart('import.editor.lookup');
     const tx=(root.state.transactions||[]).find(row=>row.id===txId);if(!tx)throw new Error('De oorspronkelijke banktransactie ontbreekt.');
     const source=tx.bankSourceId?(root.state.transactions||[]).find(row=>isBankSource(row)&&row.bankSourceId===tx.bankSourceId):tx;
     const live=source?.importReferences?.find(ref=>(root.state.importSummaries||[]).some(batch=>batch.id===ref.batchId&&batch.lifecycle!=='withdrawn'));
     const batchId=live?.batchId||tx.importBatchId,rowId=live?.rowId||tx.importTransactionId;
     const summary=(root.state.importSummaries||[]).find(item=>item.id===batchId);
     const cached=ImportStore.bankReadCache.get(String(batchId));
+    finishLookup();
+    const finishLocal=profileStart('import.editor.localBatch.wall');
     let batch=sameImportOperation(summary,cached)&&batchLifecycle(summary)===batchLifecycle(cached)
       ?cached:batchId?await ImportStore.getImport(batchId):null;
+    finishLocal();
     if(request!==UI.openSequence||ImportStore.scope!==scope)return null;
     if(!batch&&batchId){
       try{

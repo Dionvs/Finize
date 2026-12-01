@@ -126,8 +126,8 @@ for(const unique of [false,true])test('Gemigreerd bestaand account opent met '+(
     legacy.spaardoelen.gezamenlijk=[{id:'favorite-joint',naam:'Samen op reis',doelbedrag:150,algespaard:25,eigenaar:'gezamenlijk',subdoelen:[],favoriet:true}];
     return legacy;
   },seed);
-  const {encodeCloudState,cloudStateManifest}=await import('../../src/storage/cloud-chunks.mjs');
-  const {splitHouseholdBooks}=await import('../../scripts/split-household-books.mjs');
+  const {encodeCloudState,cloudStateManifest}=require('../../src/storage/cloud-chunks.mjs');
+  const {splitHouseholdBooks}=require('../../scripts/split-household-books.mjs');
   const {gezamenlijk:joint}=splitHouseholdBooks(source,{householdId,uids:{dion:uid,dara:'other-account'},throughMonth:'2026-10'}).books;
   joint.balanceCheckpoints=[{id:'opening',version:1,operationId:'opening',householdId:'household:'+householdId,accountProfileId:'p3-joint',
     asOfDate:'2026-10-14',amountCents:310000,currency:'EUR',boundary:'end-of-bank-day',source:'manual-observation',

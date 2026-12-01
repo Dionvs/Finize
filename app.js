@@ -3506,7 +3506,10 @@
     "bootstrap-provider-session-invalid": "De nieuwe banktoestemming kon niet worden bevestigd. Laat de beheerder dit controleren.",
     "bootstrap-review-required": "De uitkomst van de toestemmingsaanvraag moet eerst door de beheerder worden gecontroleerd. Start nog geen nieuwe aanvraag."
   };
-  function installBankConnection(root2, { enabled: enabled2 = BANK_API_ENABLED, baseUrl = BANK_BACKEND_URL } = {}) {
+  function installBankConnection(root2, { enabled: enabled2 = BANK_API_ENABLED, baseUrl = BANK_BACKEND_URL, refresh = () => {
+    var _a2;
+    return (_a2 = root2.renderActiveTab) == null ? void 0 : _a2.call(root2);
+  } } = {}) {
     var _a2;
     const production = new URL(BANK_BACKEND_URL), target = new URL(baseUrl);
     const local = ["127.0.0.1", "localhost"].includes((_a2 = root2.location) == null ? void 0 : _a2.hostname) && target.hostname === "127.0.0.1" && target.protocol === "http:";
@@ -3652,7 +3655,7 @@
       return operation;
     }
     async function catchUpBook() {
-      var _a3, _b, _c, _d;
+      var _a3, _b, _c;
       let changed = false;
       const scope = root2.CloudAdapter.importScope();
       if (((_b = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b.bankAccess) !== true) return;
@@ -3660,7 +3663,7 @@
         if (root2.CloudAdapter.importScope() !== scope) return;
         if (await catchUp(profile)) changed = true;
       }
-      if (changed && root2.CloudAdapter.importScope() === scope) (_d = root2.renderActiveTab) == null ? void 0 : _d.call(root2);
+      if (changed && root2.CloudAdapter.importScope() === scope) refresh();
     }
     function automaticStatus(result2) {
       var _a3;
@@ -3733,7 +3736,6 @@
       }
       void checkConnection();
       element.addEventListener("click", async (event2) => {
-        var _a3;
         const button = event2.target.closest("button");
         if (!button || button.disabled || busyAccounts.has(actionKey) || checking && !button.hasAttribute("data-bank-review")) return;
         busyAccounts.add(actionKey);
@@ -3775,7 +3777,7 @@
             sameScope();
             await ingest(snapshot2, householdId, profile.id, { confirmRestart: () => root2.confirm("De eerdere bankimport is bewust verwijderd. Wil je een nieuwe importbundel starten? Het oude verwijderbewijs blijft bewaard. Nieuwe transacties staan opnieuw bij Nakijken en zijn niet goedgekeurd.") });
             status2.textContent = snapshot2.complete ? "Bank bijgewerkt. Financiële verwerking staat klaar bij Nakijken." : "Gedeeltelijk opgehaald. Eerdere transacties blijven behouden; probeer later opnieuw.";
-            (_a3 = root2.renderActiveTab) == null ? void 0 : _a3.call(root2);
+            refresh();
           }
         } catch (error2) {
           if (error2.code === "reauthorization-required" || button.hasAttribute("data-bank-disconnect")) connected = false;
@@ -5470,7 +5472,7 @@
   function outlookHtml(p, profile, label, iconSvg2, bankMarkup = "", hasRecap = false) {
     var _a2, _b;
     if (!profile) return `<p class="p3-empty">Kies de primaire betaalrekening voor deze context. Er wordt geen willekeurige rekening gebruikt.</p>${action("accounts", "Rekening instellen")}`;
-    if (!p) return `<section class="p3-savings-card"><p class="p3-empty" role="status">Vooruitblik laden…</p>${balanceHtml(null, iconSvg2, "", hasRecap)}</section>`;
+    if (!p) return `<section class="p3-savings-card"><div class="p3-savings-main"><p class="p3-empty" role="status">Vooruitblik laden…</p></div>${balanceHtml(null, iconSvg2, "", hasRecap)}</section>`;
     const saving = p.monthEndSavings, amount = (_b = (_a2 = saving == null ? void 0 : saving.safeCents) != null ? _a2 : saving == null ? void 0 : saving.indicativeCents) != null ? _b : null;
     const balance = p.externalCurrentBalance || p.currentBalance || p.opening;
     const reasons2 = explainLiquidityReasons({ reasons: ((saving == null ? void 0 : saving.reasons) || []).filter((r) => r.severity === "incomplete") });
@@ -5619,7 +5621,30 @@
       }
       updateRecapLink(root2);
     }
-    async function load(root2, retry = 0) {
+    function updateOutlook(outlook, html) {
+      var _a2;
+      const template = document.createElement("template");
+      template.innerHTML = html;
+      const card = outlook.firstElementChild, next = template.content.firstElementChild;
+      const balance = card == null ? void 0 : card.querySelector(".p3-savings-balance"), nextBalance = next == null ? void 0 : next.querySelector(".p3-savings-balance");
+      if (!balance || !nextBalance) {
+        outlook.replaceChildren(template.content);
+        return;
+      }
+      const main = card.querySelector(".p3-savings-main"), nextMain = next.querySelector(".p3-savings-main");
+      if ((main == null ? void 0 : main.outerHTML) !== (nextMain == null ? void 0 : nextMain.outerHTML)) {
+        main == null ? void 0 : main.remove();
+        if (nextMain) card.prepend(nextMain);
+      }
+      const focused = balance.contains(document.activeElement);
+      if (balance.innerHTML !== nextBalance.innerHTML) {
+        balance.replaceChildren(...nextBalance.childNodes);
+        if (focused) (_a2 = balance.querySelector('[data-p3-action="balance"]')) == null ? void 0 : _a2.focus({ preventScroll: true });
+      }
+      while (card.nextSibling) card.nextSibling.remove();
+      card.after(...Array.from(template.content.childNodes).slice(1));
+    }
+    async function load(root2, retry = 0, refresh = false) {
       var _a2, _b, _c;
       const token = ++generation;
       projection = null;
@@ -5630,11 +5655,12 @@
       const stats = root2.querySelector("[data-p3-chart-stats]");
       const payments = root2.querySelector("[data-p3-payments]");
       const periodLabel = root2.querySelector("[data-p3-period]");
-      const asOfDate = deps.today(), month = deps.month(), candidate = deps.state(), balanceBasis = deps.balanceBasis();
-      const retain = profile && (outlookBasis == null ? void 0 : outlookBasis.state) === candidate && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate && outlookBasis.balanceBasis === balanceBasis;
+      const asOfDate = deps.today(), month = deps.month(), candidate = deps.state(), scope = deps.scope(), balanceBasis = deps.balanceBasis();
+      const retain = profile && (outlookBasis == null ? void 0 : outlookBasis.state) === candidate && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.scope === scope && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate && outlookBasis.balanceBasis === balanceBasis;
       if (!retain) {
         outlookBasis = null;
-        outlook.innerHTML = outlookHtml(null, profile, deps.eventLabel, deps.iconSvg, "", !!deps.recap);
+        updateOutlook(outlook, outlookHtml(null, profile, deps.eventLabel, deps.iconSvg, "", !!deps.recap));
+        updateRecapLink(root2);
         stats.innerHTML = "";
       }
       error2.textContent = "";
@@ -5642,7 +5668,7 @@
       payments.innerHTML = "";
       periodLabel.textContent = "Prognoseperiode laden…";
       lastChartWidth = 0;
-      const current = () => token === generation && root2.isConnected;
+      const current = () => token === generation && root2.isConnected && deps.scope() === scope;
       if (!profile) {
         periodLabel.textContent = forecastPeriod(null);
         chart.innerHTML = chartHtml(null);
@@ -5652,7 +5678,7 @@
       try {
         const period = dashboardPeriod({ month, today: asOfDate, filter, custom });
         const accountProfileId = profile.id;
-        let basis = retain ? outlookBasis : null;
+        let basis = retain && !refresh ? outlookBasis : null;
         if (!basis) {
           const imports = await deps.readImports();
           if (!current()) return;
@@ -5664,7 +5690,13 @@
           const dashboardImports = { state: candidate, imports, accountProfileId, asOfDate, balance, forecasts: /* @__PURE__ */ new Map() };
           if (balance) {
             const host = outlook.querySelector(".p3-savings-balance");
-            host.outerHTML = balanceHtml(balance, deps.iconSvg, "", !!deps.recap);
+            const next = document.createElement("template");
+            next.innerHTML = balanceHtml(balance, deps.iconSvg, "", !!deps.recap);
+            if (host.innerHTML !== next.content.firstElementChild.innerHTML) {
+              const focused = host.contains(document.activeElement);
+              host.replaceChildren(...next.content.firstElementChild.childNodes);
+              if (focused) (_a2 = host.querySelector('[data-p3-action="balance"]')) == null ? void 0 : _a2.focus({ preventScroll: true });
+            }
             updateRecapLink(root2);
             await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
             if (!current()) return;
@@ -5675,12 +5707,9 @@
             if (retry < 1) return load(root2, retry + 1);
             throw new Error("De gegevens wijzigden tijdens het berekenen.");
           }
-          basis = { state: deps.state(), accountProfileId, month, asOfDate, balanceBasis: deps.balanceBasis(), kpis, dashboardImports };
+          basis = { state: deps.state(), scope, accountProfileId, month, asOfDate, balanceBasis: deps.balanceBasis(), kpis, dashboardImports };
           outlookBasis = basis;
-          const previousBalance = outlook.querySelector(".p3-savings-balance");
-          const balanceFocused = previousBalance == null ? void 0 : previousBalance.contains(document.activeElement);
-          outlook.innerHTML = outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_a2 = deps.bankMarkup) == null ? void 0 : _a2.call(deps, profile)) || "", !!deps.recap);
-          if (balanceFocused) (_b = outlook.querySelector('[data-p3-action="balance"]')) == null ? void 0 : _b.focus({ preventScroll: true });
+          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_b = deps.bankMarkup) == null ? void 0 : _b.call(deps, profile)) || "", !!deps.recap));
           updateRecapLink(root2);
           stats.innerHTML = chartStatsHtml(kpis, deps.iconSvg);
           (_c = deps.bindBank) == null ? void 0 : _c.call(deps, outlook, profile);
@@ -5709,7 +5738,12 @@
         payments.innerHTML = '<li class="p3-empty">Betalingen konden niet worden geladen.</li>';
       }
     }
-    return { unmount, mount(root2) {
+    return { unmount, refresh(root2) {
+      if (!controller || controller.signal.aborted || selectedMonth !== deps.month() || !(root2 == null ? void 0 : root2.querySelector("[data-p3-outlook-content]"))) return false;
+      renderLower(root2);
+      void load(root2, 0, true);
+      return true;
+    }, mount(root2) {
       var _a2, _b, _c;
       unmount();
       controller = new AbortController();
@@ -12644,7 +12678,7 @@
               const hydrated = snap.exists() ? await chunks.hydrate(snap.data()) : null;
               if (request2 !== sequence2) return;
               jointBudgetForAllowance = (hydrated == null ? void 0 : hydrated.state) || null;
-              if (window.__finizeBootstrap.rendered) renderActiveTab();
+              if (window.__finizeBootstrap.rendered) refreshFinancialView();
             } catch (error2) {
               console.error("Huishoudzakgeld laden mislukt", error2);
             }
@@ -12748,7 +12782,7 @@
             console.warn("De cloudstand is bevestigd; lokale outboxbevestiging wordt later herhaald.", error2);
           }
         }
-        if (!initialBook || window.__finizeBootstrap.rendered) renderActiveTab();
+        if (!initialBook || window.__finizeBootstrap.rendered) refreshFinancialView();
         if (pendingImportConflict) {
           this.conflict = true;
           this.status = "Synchronisatieconflict — lokale keuze bewaard";
@@ -12764,7 +12798,9 @@
     },
     async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot = this.pendingState, backupReason = "lokale wijzigingen voor cloudherstel") {
       var _a2, _b, _c;
+      localSnapshot = this.pendingState || localSnapshot;
       if (!localSnapshot) return false;
+      const localBase = committedStateSnapshot;
       const base = this.confirmedState || normalizedRemote;
       const conflicts = findImportConflicts(base, localSnapshot, normalizedRemote);
       if (conflicts.length) {
@@ -12797,7 +12833,13 @@
       if (!validation.ok) throw new Error(validation.errors.join(" "));
       if (backupReason && !await DataAdapter.backup(state, backupReason)) throw new Error("Noodback-up niet bevestigd; state is niet vervangen.");
       if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
-      await DataAdapter.save(merged, { throwOnError: true });
+      if (committedStateSnapshot !== localBase) return false;
+      try {
+        await DataAdapter.save(merged, { throwOnError: true });
+      } catch (error2) {
+        if (error2.code === "storage-conflict" && committedStateSnapshot !== localBase) return false;
+        throw error2;
+      }
       clearTimeout(this.saveTimer);
       this.cloudVersion = cloudDocumentVersion(documentData);
       this.lastCloudSignature = cloudStateSignature(normalizedRemote);
@@ -12811,7 +12853,7 @@
       committedStateSnapshot = cloneState(state);
       this.pendingState = cloneState(state);
       this.status = "Opslaan…";
-      renderActiveTab();
+      refreshFinancialView();
       return true;
     },
     async preserveAccountProfileConflict(local, remote, documentData) {
@@ -13908,6 +13950,16 @@
     });
   }
   var p3Dashboard;
+  function refreshFinancialView() {
+    if (activeTab === "dashboard") {
+      try {
+        if (p3Dashboard == null ? void 0 : p3Dashboard.refresh(document.getElementById("tab-dashboard"))) return;
+      } catch (error2) {
+        if (error2.code !== "salary-person-required") throw error2;
+      }
+    }
+    renderActiveTab();
+  }
   function renderDashboard() {
     rescueMonthControl();
     const root2 = document.getElementById("tab-dashboard");
@@ -13945,6 +13997,7 @@
       project: (options) => window.FinizeLiquidity.project(options),
       balance: openBankAccountDetails,
       state: () => state,
+      scope: () => CloudAdapter.importScope(),
       balanceBasis: () => JSON.stringify([state.balanceCheckpoints, state.bankBalanceObservations]),
       readImports: async () => {
         const finish = profileStart("dashboard.importRead.wall");
@@ -17756,7 +17809,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     var _a2, _b;
     return ((_b = (_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.user) == null ? void 0 : _b.uid) || null;
   } });
-  window.FinizeBank = installBankConnection(window);
+  window.FinizeBank = installBankConnection(window, { refresh: refreshFinancialView });
   window.addEventListener("finize:cloud-connected", () => {
     void window.FinizeBank.catchUpBook();
   });
@@ -17965,7 +18018,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   window.addEventListener("finize:members-changed", () => {
     if (window.__finizeBootstrap.rendered) {
       configureUpdate6Navigation();
-      renderActiveTab();
+      refreshFinancialView();
     }
   });
   window.addEventListener("finize:auth-session", (event2) => {
@@ -19626,6 +19679,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       if (ImportStore.scope !== scope) throw new Error("Het huishouden is intussen gewijzigd. Heropen de import.");
       const draft = cloneState(record);
       delete draft.confirmedBatch;
+      const finishIndex = profileStart("import.editor.sourceIndex");
       const sources = /* @__PURE__ */ new Map();
       for (const source of root2.state.transactions || []) {
         if (!isBankSource(source)) continue;
@@ -19649,6 +19703,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         row.bankSourceRevision = (source == null ? void 0 : source.processingRevision) || 0;
         row.processing.editorVersion = 113;
       }
+      finishIndex();
       const session = editorSession(draft);
       if ((saved == null ? void 0 : saved.status) === "draft") {
         if (sameEditorBase(saved.base, record)) {
@@ -21362,7 +21417,9 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         }
         resolved.record.syncConflict = ((_e = await ImportStore.getJournal(`conflict-${id}`)) == null ? void 0 : _e.status) === "conflict";
         if (request2 !== UI.openSequence) return null;
+        const finishEditor = profileStart("import.editor.prepare.wall");
         const opened = await beginImportEditor(root2, resolved.record);
+        finishEditor();
         if (request2 !== UI.openSequence) return null;
         UI.draft = opened;
         UI.focusRow = rowId ? String(rowId) : "";
@@ -22791,6 +22848,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       const trigger = document.activeElement;
       const request2 = UI.openSequence = (UI.openSequence || 0) + 1;
       const scope = ImportStore.scope;
+      const finishLookup = profileStart("import.editor.lookup");
       const tx = (root2.state.transactions || []).find((row) => row.id === txId);
       if (!tx) throw new Error("De oorspronkelijke banktransactie ontbreekt.");
       const source = tx.bankSourceId ? (root2.state.transactions || []).find((row) => isBankSource(row) && row.bankSourceId === tx.bankSourceId) : tx;
@@ -22798,7 +22856,10 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       const batchId = (live == null ? void 0 : live.batchId) || tx.importBatchId, rowId = (live == null ? void 0 : live.rowId) || tx.importTransactionId;
       const summary = (root2.state.importSummaries || []).find((item) => item.id === batchId);
       const cached = ImportStore.bankReadCache.get(String(batchId));
+      finishLookup();
+      const finishLocal = profileStart("import.editor.localBatch.wall");
       let batch = sameImportOperation(summary, cached) && batchLifecycle(summary) === batchLifecycle(cached) ? cached : batchId ? await ImportStore.getImport(batchId) : null;
+      finishLocal();
       if (request2 !== UI.openSequence || ImportStore.scope !== scope) return null;
       if (!batch && batchId) {
         try {

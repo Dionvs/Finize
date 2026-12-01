@@ -103,3 +103,43 @@ test('grafiekfilter behoudt de zichtbare saldokaart terwijl de projectie wacht',
   await page.evaluate(()=>window.__continueProjection());
   await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-27');
 });
+
+test('opeenvolgende cloudstanden behouden dezelfde dashboardkaart tijdens vertraagde prognose',async({page},info)=>{
+  await boot(page,390);
+  await page.context().tracing.start({screenshots:true,snapshots:true});
+  try{
+    await page.evaluate(()=>{
+      window.r54Card=document.querySelector('.p3-savings-card');
+      window.r54Balance=document.querySelector('.p3-savings-balance');
+      const original=FinizeLiquidity;
+      window.r54Gates=[];
+      window.FinizeLiquidity={...original,project:async options=>{
+        if(!options.incomeKpis)await new Promise(resolve=>r54Gates.push(resolve));
+        return original.project(options);
+      }};
+      window.r54Adopt=async syncVersion=>{
+        const next=structuredClone(state);
+        next.meta.revision++;
+        next.meta.updatedAt='2026-10-14T12:00:00.000Z';
+        next.meta.updatedBy='r54-cloud-fixture';
+        next.r54Signal=syncVersion;
+        return CloudAdapter.acceptRemote({state:next,syncVersion,commitId:'r54-'+syncVersion},next,null);
+      };
+    });
+    for(const version of [9,10]){
+      expect(await page.evaluate(version=>r54Adopt(version),version)).toBe(true);
+      await page.waitForFunction(count=>r54Gates.length===count,version-8);
+      expect(await page.evaluate(()=>({
+        sameCard:r54Card===document.querySelector('.p3-savings-card'),
+        sameBalance:r54Balance===document.querySelector('.p3-savings-balance')
+      }))).toEqual({sameCard:true,sameBalance:true});
+      await expect(page.locator('.p3-savings-balance')).toContainText('3.100');
+    }
+    await page.screenshot({path:info.outputPath('saldo-tijdens-cloudadoptie.png')});
+    await page.evaluate(()=>r54Gates[1]());
+    await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
+    await page.evaluate(()=>r54Gates[0]());
+    expect(await page.evaluate(()=>state.r54Signal)).toBe(10);
+    await expect(page.locator('.p3-savings-balance')).toContainText('3.100');
+  }finally{await page.context().tracing.stop({path:info.outputPath('dashboard-cloud-trace.zip')});}
+});

@@ -2258,7 +2258,7 @@ const CloudAdapter = {
             const hydrated=snap.exists()?await chunks.hydrate(snap.data()):null;
             if(request!==sequence)return;
             jointBudgetForAllowance=hydrated?.state || null;
-            if(window.__finizeBootstrap.rendered)renderActiveTab();
+            if(window.__finizeBootstrap.rendered)refreshFinancialView();
           }catch(error){console.error('Huishoudzakgeld laden mislukt',error);}
         });
       }
@@ -2349,7 +2349,7 @@ const CloudAdapter = {
       this.status = 'Cloud opgeslagen';
       try{await DataAdapter.confirmCloudSnapshot(candidate);}catch(error){console.warn('De cloudstand is bevestigd; lokale outboxbevestiging wordt later herhaald.',error);}
     }
-    if(!initialBook || window.__finizeBootstrap.rendered)renderActiveTab();
+    if(!initialBook || window.__finizeBootstrap.rendered)refreshFinancialView();
     if(pendingImportConflict){this.conflict=true;this.status='Synchronisatieconflict — lokale keuze bewaard';renderCloudStatus();}
     window.FinizeImportSync?.refresh?.();
     window.FinizeImportSync?.onCloudAccepted?.();
@@ -2358,7 +2358,9 @@ const CloudAdapter = {
     }finally{releaseAcceptance();}
   },
   async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot=this.pendingState, backupReason='lokale wijzigingen voor cloudherstel'){
+    localSnapshot=this.pendingState||localSnapshot;
     if (!localSnapshot) return false;
+    const localBase=committedStateSnapshot;
     const base = this.confirmedState || normalizedRemote;
     const conflicts=findImportConflicts(base,localSnapshot,normalizedRemote);
     if(conflicts.length){await this.preserveImportStateConflict(localSnapshot,normalizedRemote,conflicts);await this.acceptRemote(documentData,normalizedRemote,backupReason);this.conflict=true;this.lastFailureRetryable=false;this.status='Synchronisatieconflict — lokale keuze bewaard';renderCloudStatus();return false;}
@@ -2378,7 +2380,12 @@ const CloudAdapter = {
     if (!validation.ok) throw new Error(validation.errors.join(' '));
     if (backupReason && !await DataAdapter.backup(state, backupReason)) throw new Error('Noodback-up niet bevestigd; state is niet vervangen.');
     if(this.initialSyncComplete && isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
-    await DataAdapter.save(merged,{throwOnError:true});
+    if(committedStateSnapshot!==localBase)return false;
+    try{await DataAdapter.save(merged,{throwOnError:true});}
+    catch(error){
+      if(error.code==='storage-conflict'&&committedStateSnapshot!==localBase)return false;
+      throw error;
+    }
     clearTimeout(this.saveTimer);
     this.cloudVersion = cloudDocumentVersion(documentData);
     this.lastCloudSignature = cloudStateSignature(normalizedRemote);
@@ -2392,7 +2399,7 @@ const CloudAdapter = {
     committedStateSnapshot = clone(state);
     this.pendingState = clone(state);
     this.status = 'Opslaan…';
-    renderActiveTab();
+    refreshFinancialView();
     return true;
   },
   async preserveAccountProfileConflict(local,remote,documentData){
@@ -3393,6 +3400,16 @@ function handleGoalClicks(root){
 
 /* ---------- dashboard ---------- */
 let p3Dashboard;
+function refreshFinancialView(){
+  if(activeTab==='dashboard'){
+    try{
+      if(p3Dashboard?.refresh(document.getElementById('tab-dashboard')))return;
+    }catch(error){
+      if(error.code!=='salary-person-required')throw error;
+    }
+  }
+  renderActiveTab();
+}
 function renderDashboard(){
   rescueMonthControl();
   const root=document.getElementById('tab-dashboard');
@@ -3419,7 +3436,7 @@ function renderDashboard(){
     changeBook:context=>openBook(context==='gezamenlijk'?'household':'personal','dashboard'),
     today:localTransactionToday,month:getSelectedMonth,monthLabel:()=>monthLabel(getSelectedMonth()),ownerLabel,eur,
     project:options=>window.FinizeLiquidity.project(options),balance:openBankAccountDetails,
-    state:()=>state,
+    state:()=>state,scope:()=>CloudAdapter.importScope(),
     balanceBasis:()=>JSON.stringify([state.balanceCheckpoints,state.bankBalanceObservations]),
     readImports:async()=>{
       const finish=profileStart('dashboard.importRead.wall');
@@ -6713,7 +6730,7 @@ window.FinizePlanning=Object.freeze({
 });
 window.FinizeManual=Object.freeze({open:(owner,id='')=>openContextTransactionModal(owner,id),categories:(owner,month)=>expenseCategoriesForMonth(state,month,owner),save:async (tx,account)=>{upsertManualFinancialTransaction(clone(state),tx,account);return await commitChange(()=>upsertManualFinancialTransaction(state,tx,account),{render:false});}});
 window.FinizeBalances=createAccountBalanceUI({getState:()=>state,getScope:()=>({householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}),getImports:()=>window.FinizeUpdate4.importStore.listImports(),commit:(change,options)=>commitChange(change,options),today:localTransactionToday,actor:()=>globalThis.FinizeAuth?.user?.uid||null});
-window.FinizeBank=installBankConnection(window);
+window.FinizeBank=installBankConnection(window,{refresh:refreshFinancialView});
 window.addEventListener('finize:cloud-connected',()=>{ void window.FinizeBank.catchUpBook(); });
 window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getScope:()=>CloudAdapter.importScope(),getImports:()=>window.FinizeUpdate4.importStore.listImports(),balances:window.FinizeBalances,
   ownerLabel,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings')bankAccountsSettingsOpen=false;activeTab='settings';renderActiveTab();},
@@ -6871,7 +6888,7 @@ window.__finizeBootstrap={
 let resolveDataReady;
 window.__finizeDataReady=new Promise(resolve=>{resolveDataReady=resolve;});
 window.addEventListener('finize:members-changed',()=>{
-  if(window.__finizeBootstrap.rendered){configureUpdate6Navigation();renderActiveTab();}
+  if(window.__finizeBootstrap.rendered){configureUpdate6Navigation();refreshFinancialView();}
 });
 window.addEventListener('finize:auth-session',event=>{
   if(!window.__finizeBootstrap.authReady)return;
