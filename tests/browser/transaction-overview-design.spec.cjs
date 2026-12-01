@@ -14,3 +14,21 @@ for(const source of ['csv','bank-api'])test(`banktransactie tikken opent de bron
  await page.setViewportSize({width:390,height:900});await page.clock.setFixedTime(new Date('2026-10-26T12:00:00Z'));await page.route('https://**',r=>r.abort());const s=fixture();s.transactions=s.transactions.map(tx=>({...tx,source,importBatchId:'bank-test',importTransactionId:tx.id,bankOriginal:{provider:source==='bank-api'?'enablebanking':'csv',bankDate:tx.date,amount:-tx.amount,description:tx.description,accountIdentifier:'NL01'+tx.accountContext.toUpperCase()}}));s.importSummaries=[{id:'bank-test',lifecycle:'active'}];await page.addInitScript(s=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s)),s);await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
  await page.evaluate(()=>{window.__openedBank=[];window.FinizeUpdate4={...window.FinizeUpdate4,openTransactionSource:async id=>{window.__openedBank.push(id);}};});await page.locator('[data-tab="dion"]:visible').first().click();const row=page.locator('#tab-dion .transaction-overview-row');await row.locator('button').click();await expect.poll(()=>page.evaluate(()=>window.__openedBank)).toEqual(['example-dion']);await expect(page.locator('#transactionModal')).not.toHaveClass(/open/);
 });
+
+for(const width of [390,1440])test(`volledige lijst opent in één klik en sluit terug naar de transacties ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height:900});await page.route('https://**',r=>r.abort());
+ await page.addInitScript(s=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s)),fixture());
+ await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ await page.locator('[data-tab="dion"]:visible').first().click();
+ const button=page.getByRole('button',{name:'Alle transacties bekijken'}).first();
+ await button.click();
+ const list=page.getByRole('dialog',{name:'Alle transacties'});
+ await expect(list).toContainText('Voorbeeld dion');
+ const row=list.getByRole('button',{name:/Voorbeeld dion/});
+ await row.click();
+ await page.getByRole('button',{name:'Annuleren'}).click();
+ await expect(list).toBeVisible();
+ await expect(row).toBeFocused();
+ await list.getByRole('button',{name:'Sluiten'}).click();
+ await expect(button).toBeFocused();
+});

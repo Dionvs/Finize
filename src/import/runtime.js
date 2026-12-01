@@ -751,7 +751,14 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     const scope=ImportStore.scope,saved=await ImportStore.getJournal(`editor-draft-${record.id}`);
     if(ImportStore.scope!==scope)throw new Error('Het huishouden is intussen gewijzigd. Heropen de import.');
     const draft=clone(record);delete draft.confirmedBatch;
-    for(const row of draft.rows){const source=bankSourceForImport(root.state,record.id,row.id);if(source&&row.duplicate){row.duplicate=false;row.sharedBankSource=true;}if(source?.approvedProcessing){row.processing=clone(source.approvedProcessing);row.processingStatus=source.processingStatus;row.certainty=source.processingStatus==='goedgekeurd'||source.processingStatus==='niet-meetellen'?'goedgekeurd':'nakijken';row.approvalSource=source.approvalSource;row.approvedAt=source.approvedAt;}row.bankSourceRevision=source?.processingRevision||0;row.processing.editorVersion=113;}
+    const sources=new Map();
+    for(const source of root.state.transactions||[]){
+      if(!isBankSource(source))continue;
+      for(const ref of source.importReferences||[]){
+        if(ref.batchId===record.id&&!sources.has(ref.rowId))sources.set(ref.rowId,source);
+      }
+    }
+    for(const row of draft.rows){const source=sources.get(row.id);if(source&&row.duplicate){row.duplicate=false;row.sharedBankSource=true;}if(source?.approvedProcessing){row.processing=clone(source.approvedProcessing);row.processingStatus=source.processingStatus;row.certainty=source.processingStatus==='goedgekeurd'||source.processingStatus==='niet-meetellen'?'goedgekeurd':'nakijken';row.approvalSource=source.approvalSource;row.approvedAt=source.approvedAt;}row.bankSourceRevision=source?.processingRevision||0;row.processing.editorVersion=113;}
     const session=editorSession(draft);
     if(saved?.status==='draft'){
       if(sameEditorBase(saved.base,record)){
@@ -791,7 +798,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       const base=clone(session.base);
       const requested=new Map(rows.map(row=>[row.id,row])),originals=new Map(requestedBase.rows.map(row=>[row.id,row]));
       const mergedRows=base.rows.map(current=>{const desired=requested.get(current.id),original=originals.get(current.id);return desired&&original&&(approveIds.includes(current.id)||reopenIds.includes(current.id))&&(JSON.stringify(desired.processing)!==JSON.stringify(original.processing)||desired.accountProfileId!==original.accountProfileId||desired.accountOwner!==original.accountOwner||getTransactionProcessingStatus({...desired,source:'csv'})!==getTransactionProcessingStatus({...original,source:'csv'})||approveIds.includes(current.id)||reopenIds.includes(current.id))?desired:clone(current);});
-      const result=await commitImportCommand(root,base,{type:'editor-commit',operationId,rows:mergedRows,profile:JSON.stringify(profile)!==JSON.stringify({accountProfileId:requestedBase.accountProfileId,accountOwner:requestedBase.accountOwner})?profile:null,editorRevision:revision,editorBaseVersion:importVersion(base),editorBaseOperation:base.operationId||'',approveIds:[...new Set(approveIds)],reopenIds:[...new Set(reopenIds)]},groupPreparation);
+      const result=await commitImportCommand(root,base,{type:'editor-commit',requiresStoredSource:session.requiresStoredSource,operationId,rows:mergedRows,profile:JSON.stringify(profile)!==JSON.stringify({accountProfileId:requestedBase.accountProfileId,accountOwner:requestedBase.accountOwner})?profile:null,editorRevision:revision,editorBaseVersion:importVersion(base),editorBaseOperation:base.operationId||'',approveIds:[...new Set(approveIds)],reopenIds:[...new Set(reopenIds)]},groupPreparation);
       // The durable core receipt is the commit boundary; later journal cleanup is recoverable.
       if(ImportStore.scope!==session.scope)return result;
       session.base=clone(result.batch);delete session.base.confirmedBatch;
@@ -1874,10 +1881,12 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   function renderDraftModalMeasured(root,draft){
     editorSession(draft);
     if(!importViewMonths.has(draft))importViewMonths.set(draft,selectedImportMonth(root));
-    updateDraftSummary(draft,{touch:false});
+    if(!UI.focusFromOverview)updateDraftSummary(draft,{touch:false});
     const isConcept=draft.status==='concept';
     const canCorrect=draft.status==='verwerkt'||draft.status==='correctie-nodig';
-    const month=importViewMonths.get(draft),viewRows=importViewRows(draft),summary=importViewSummary(draft,month);
+    const month=importViewMonths.get(draft);
+    const viewRows=UI.focusFromOverview?draft.rows.filter(row=>String(row.id)===UI.focusRow):importViewRows(draft);
+    const summary=UI.focusFromOverview?updateDraftSummary({rows:viewRows},{touch:false}):importViewSummary(draft,month);
     const undated=(draft.rows||[]).filter(row=>!parseDate(row.bankOriginal?.bankDate)).length;
     const active=viewRows.filter(row=>row.bankOriginal.valid&&!row.importError&&!row.duplicate);
     const unknown=active.filter(row=>importReviewState(row)==='onbekend').slice(0,UI.visibleRows);
@@ -1894,7 +1903,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
         <details class="u4-section u4-section-review" ${summary.unknownCount?'':'open'}><summary><span>Nakijken</span><span>${summary.reviewCount}</span></summary><div class="u4-section-list">${review.map(row=>rowHtml(root,row)).join('')||'<div class="u4-empty">Geen herkende transacties om na te kijken.</div>'}</div></details>
         <details class="u4-section u4-section-approved"><summary><span>Goedgekeurd</span><span>${summary.approvedCount}</span></summary><div class="u4-section-list">${approved.map(row=>rowHtml(root,row)).join('')||'<div class="u4-empty">Nog geen transacties expliciet goedgekeurd.</div>'}</div></details>
         ${summary.duplicateCount?`<details class="u4-section"><summary><span>Eerder geïmporteerd — overgeslagen</span><span>${summary.duplicateCount}</span></summary><div class="u4-section-list">${viewRows.filter(row=>row.duplicate).map(row=>`<div class="u4-original">${esc(displayDate(row.bankOriginal.bankDate))} · ${esc(row.bankOriginal.description)} · ${euro(row.bankOriginal.amount)}</div>`).join('')}</div></details>`:''}
-      ${viewRows.some(row=>row.importError)?`<details class="u4-section" open><summary>Importfouten</summary>${viewRows.filter(row=>row.importError).map(row=>`<div class="u4-original">${esc(row.importError.message)} · bronregel ${row.bankOriginal.lineNumber}</div>`).join('')}</details>`:''}${viewRows.some(row=>row.possibleDuplicate)?'<p class="u4-muted">Gelijke bankvelden gevonden: mogelijke duplicaten zijn niet automatisch overgeslagen.</p>':''}${pairConfirmationFields(root,{...draft,rows:viewRows})}</main>
+      ${viewRows.some(row=>row.importError)?`<details class="u4-section" open><summary>Importfouten</summary>${viewRows.filter(row=>row.importError).map(row=>`<div class="u4-original">${esc(row.importError.message)} · bronregel ${row.bankOriginal.lineNumber}</div>`).join('')}</details>`:''}${viewRows.some(row=>row.possibleDuplicate)?'<p class="u4-muted">Gelijke bankvelden gevonden: mogelijke duplicaten zijn niet automatisch overgeslagen.</p>':''}${UI.focusFromOverview?'':pairConfirmationFields(root,{...draft,rows:viewRows})}</main>
       <a class="u4-actions-shortcut" href="#u4-import-actions">Naar acties ↓</a><footer class="u4-modal-actions" id="u4-import-actions" tabindex="-1"><span class="u4-muted" data-u4-save-status>Goedkeuring vraagt altijd een expliciete keuze per bron of geselecteerde groep. ${batchLifecycle(draft)==='withdrawn'?'Deze batch is teruggetrokken.':''}</span><button type="button" class="ghost" data-u4-cancel-concept>Annuleren</button><button type="button" class="ghost" data-u4-save-concept>Concept opslaan</button>${batchLifecycle(draft)==='withdrawn'?'<button type="button" class="primary" data-u4-restore>Herstellen</button>':'<button type="button" class="danger-ghost" data-u4-withdraw>Terugtrekken</button>'}<button type="button" class="danger-ghost" data-u4-delete-batch>Verwijderen</button>${batchLifecycle(draft)==='active'?'<button type="button" class="primary" data-u4-process>Goedgekeurde verwerken</button>':''}</footer>
     </div>`;
     modal.classList.add('open');
@@ -1932,18 +1941,22 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       }
     });
   }
-  async function openDraft(root,id,{month=selectedImportMonth(root),rowId='',returnToOverview=false}={}){
+  async function openDraft(root,id,{month=selectedImportMonth(root),rowId='',returnToOverview=false,sourceBatch,trigger=document.activeElement,returnToList}={}){
     const request=UI.openSequence=(UI.openSequence||0)+1,sessionAtStart=ImportEditors.get(String(id)),revisionAtStart=sessionAtStart?.revision,baseAtStart=sessionAtStart?clone(sessionAtStart.base):null;
+    const scope=ImportStore.scope;
     let local;
-    try{await recoverJournal(root,{importId:id});local=await ImportStore.getImport(id);}
+    try{
+      const recovered=await recoverJournal(root,{importId:id});
+      local=sourceBatch&&!recovered?sourceBatch:await ImportStore.getImport(id);
+    }
     catch(error){if(request===UI.openSequence)renderCloudImportState(root,id,error,month);return null;}
-    if(request!==UI.openSequence)return null;
+    if(request!==UI.openSequence||ImportStore.scope!==scope)return null;
     if(!local)renderCloudImportState(root,id,null,month);
     try{
       const resolved=await resolveImportDetails(id,{
         localRead:async()=>local,
         cloudRead:importId=>fetchImportFromCloud(root,importId),
-        localWrite:async record=>{const latest=await ImportStore.getImport(id);if(local&&latest&&!sameEditorBase(local,latest))throw cloudImportError('import-conflict','Een nieuwere lokale importkeuze blijft behouden.');return ImportStore.putImport(record);},refresh:root.CloudAdapter?.isConnected?.()===true,pendingRead:async id=>(await ImportStore.listSync()).some(row=>row.importId===id),pendingBaseMatches:root.CloudAdapter?.recordSession?.pendingImportBaseMatches,onConflict:(local,remote)=>preserveImportConflict(root,local,remote)
+        localWrite:async record=>{const latest=await ImportStore.getImport(id);if(local&&latest&&!sameEditorBase(local,latest))throw cloudImportError('import-conflict','Een nieuwere lokale importkeuze blijft behouden.');return ImportStore.putImport(record);},refresh:!returnToOverview&&root.CloudAdapter?.isConnected?.()===true,pendingRead:async id=>(await ImportStore.listSync()).some(row=>row.importId===id),pendingBaseMatches:root.CloudAdapter?.recordSession?.pendingImportBaseMatches,onConflict:(local,remote)=>preserveImportConflict(root,local,remote)
       });
       if(request!==UI.openSequence||sessionAtStart&&(sessionAtStart.revision!==revisionAtStart||sessionAtStart.committing||!sameEditorBase(sessionAtStart.base,baseAtStart)))return sessionAtStart?.draft||UI.draft;
       if(resolved.record.lifecycle==='deleted'){closeDraft();return resolved.record;}
@@ -1951,7 +1964,8 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       if(request!==UI.openSequence)return null;
       const opened=await beginImportEditor(root,resolved.record);
       if(request!==UI.openSequence)return null;
-      UI.draft=opened;UI.focusRow=rowId?String(rowId):'';UI.focusFromOverview=!!returnToOverview;
+      UI.draft=opened;UI.focusRow=rowId?String(rowId):'';UI.focusFromOverview=!!returnToOverview;UI.trigger=trigger;UI.returnToList=returnToList;
+      editorSession(opened).requiresStoredSource=returnToOverview;
       const focusRow=rowId&&UI.draft.rows.find(row=>row.id===rowId);
       importViewMonths.set(UI.draft,focusRow?String(focusRow.bankOriginal?.bankDate||'').slice(0,7):month);renderDraftModal(root,UI.draft);
       return UI.draft;
@@ -1960,7 +1974,17 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       return null;
     }
   }
-  function closeDraft(){UI.openSequence=(UI.openSequence||0)+1;UI.focusRow='';UI.focusFromOverview=false;const modal=document.getElementById('u4ImportModalRoot');modal?.classList.remove('open');}
+  function closeDraft(){
+    UI.openSequence=(UI.openSequence||0)+1;
+    UI.focusRow='';
+    UI.focusFromOverview=false;
+    document.getElementById('u4ImportModalRoot')?.classList.remove('open');
+    const {trigger,returnToList}=UI;
+    UI.trigger=null;
+    UI.returnToList=null;
+    if(returnToList)returnToList();
+    else trigger?.focus?.({preventScroll:true});
+  }
   function applyImportFocus(modal){
     const panel=modal.querySelector('.u4-import-modal'),rows=[...modal.querySelectorAll('[data-u4-row]')];
     let active=false;
@@ -2128,7 +2152,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       root=UI.root;draft=UI.draft;modal=ensureModalRoot();
       const container=event.target.closest('[data-u4-row]');const row=container?draft.rows.find(item=>item.id===container.dataset.u4Row):null;
       if(row&&(event.target.closest('[data-u4-focus-open]')||!container.classList.contains('u4-focus-row')&&!event.target.closest('button,input,select,textarea,a,summary'))){UI.focusRow=String(row.id);applyImportFocus(modal);modal.querySelector('.u4-import-modal')?.scrollTo(0,0);return;}
-      if(event.target.closest('[data-u4-focus-back]')){if(UI.focusFromOverview){try{await persistLocalImportEditor(root,draft);closeDraft();root.renderActiveTab?.();}catch(error){updateImportSaveStatus(`Teruggaan uitgesteld: ${error?.message||error}`,true);alert('Het concept kon niet worden bewaard. Probeer opnieuw.');}}else{UI.focusRow='';applyImportFocus(modal);}return;}
+      if(event.target.closest('[data-u4-focus-back]')){if(UI.focusFromOverview){try{await persistLocalImportEditor(root,draft);closeDraft();}catch(error){updateImportSaveStatus(`Teruggaan uitgesteld: ${error?.message||error}`,true);alert('Het concept kon niet worden bewaard. Probeer opnieuw.');}}else{UI.focusRow='';applyImportFocus(modal);}return;}
       const dismissSaving=event.target.closest('[data-u4-dismiss-saving]');
       if(dismissSaving&&row){dismissedSavingsProposals.add(row);renderDraftRowCard(root,draft,modal,row.id);return;}
       const linkSaving=event.target.closest('[data-u4-link-saving]');
@@ -2174,7 +2198,13 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
         return;
       }
       if(event.target.closest('[data-u4-approve]')&&row){event.preventDefault();event.stopPropagation();await showMatchDialog(root,draft,row,modal);return;}
-      if(event.target.closest('[data-u4-reopen]')&&row){try{reopenForReview(row);await persistLocalImportEditor(root,draft);}catch(error){alert(error.message);return;}renderDraftModalPreservingView(root,draft,modal,row.id);persistLocalImportEditor(root,draft).catch(error=>console.warn('Opnieuw nakijken opslaan mislukt.',error));return;}
+      if(event.target.closest('[data-u4-reopen]')&&row){
+        reopenForReview(row);
+        renderDraftModalPreservingView(root,draft,modal,row.id);
+        try{await persistLocalImportEditor(root,draft);}
+        catch(error){updateImportSaveStatus('Concept kon niet worden bewaard.',true);alert(error.message);}
+        return;
+      }
       if(event.target.closest('[data-u4-apply-bulk]')){
         const scope=modal.querySelector('[data-u4-bulk-scope]')?.value||'review';const owner=modal.querySelector('[data-u4-bulk-owner]')?.value||'';const category=modal.querySelector('[data-u4-bulk-category]')?.value||'';const type=modal.querySelector('[data-u4-bulk-type]')?.value||'';
         if(!owner&&!category&&!type){alert('Kies minimaal één veld om aan te passen.');return;}
@@ -2412,11 +2442,12 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     throw commitOutcomeError(error,outcome,journal.id);
   }
   function commitImportCommand(root,draft,command,groupPreparation=null){const id=String(draft.id),previous=ImportPerformance.chains.get(id)||Promise.resolve();const operation=previous.catch(()=>{}).then(()=>commitImportCommandUnlocked(root,draft,command,groupPreparation));ImportPerformance.chains.set(id,operation);operation.finally(()=>{if(ImportPerformance.chains.get(id)===operation)ImportPerformance.chains.delete(id);}).catch(()=>{});return operation;}
-  async function commitImportCommandUnlocked(root,draft,command,groupPreparation=null){
+  async function commitImportCommandUnlocked(root,draft,{requiresStoredSource,...command},groupPreparation=null){
     const finishRevisionCheck=profileStart('commit.importRevisionCheck.wall');
     const commandScope=ImportStore.scope,sourceToken=JSON.stringify(draft.rows?.find(row=>row.id===command.rowId));
     const stored=await ImportStore.getImport(draft.id);
     if(ImportStore.scope!==commandScope)throw new Error('Het huishouden is intussen gewijzigd. Heropen de import in het oorspronkelijke huishouden.');
+    if(requiresStoredSource&&!stored)throw cloudImportError('import-conflict','De lokale bron ontbreekt. Heropen de transactie voordat je de verwerking bevestigt.');
     const archivedProfile=(root.state.accountProfiles||[]).find(profile=>profile.id===draft.accountProfileId && accountIsArchived(profile));
     const approveIds=command.approveIds||(['approve-source','approve','source-approve'].includes(command.type)?[command.rowId]:[]);
     if(archivedProfile && approveIds.some(id=>!isExplicitlyApproved(bankSourceForImport(root.state,draft.id,id)||{})))throw new Error('Heractiveer de rekening voordat je nieuwe bankmutaties goedkeurt.');
@@ -2639,7 +2670,8 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     const assertScope=()=>{if(ImportStore.scope!==scope)throw new Error('Het huishouden is tijdens herstel gewijzigd.');};
     const entries=await ImportStore.listJournal({status:['pending','uncertain']});
     assertScope();
-    for(const entry of entries.filter(item=>(!importId||item.importId===importId)&&['pending','uncertain'].includes(item.status))){
+    const pending=entries.filter(item=>(!importId||item.importId===importId)&&['pending','uncertain'].includes(item.status));
+    for(const entry of pending){
       assertScope();
       if(entry.operation==='import-command'){
         const actual=await readImportCommit(root,entry);
@@ -2690,6 +2722,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       entry.recoveredAt=new Date().toISOString();
       await ImportStore.putJournal(entry);
     }
+    return pending.length>0;
   }
 
   async function commitSourceRepair(root,txId,baseBatch,bank,options={}){
@@ -2717,20 +2750,41 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     try{await ImportStore.putJournal(journal);}catch{/* Readback proof finalizes the receipt at restart. */}
     flushImportSync(root).catch(()=>{});return plan;
   }
-  async function openTransactionSource(root,txId){
+  async function openTransactionSource(root,txId,returnToList){
+    const trigger=document.activeElement;
+    const request=UI.openSequence=(UI.openSequence||0)+1;
+    const scope=ImportStore.scope;
     const tx=(root.state.transactions||[]).find(row=>row.id===txId);if(!tx)throw new Error('De oorspronkelijke banktransactie ontbreekt.');
     const source=tx.bankSourceId?(root.state.transactions||[]).find(row=>isBankSource(row)&&row.bankSourceId===tx.bankSourceId):tx;
     const live=source?.importReferences?.find(ref=>(root.state.importSummaries||[]).some(batch=>batch.id===ref.batchId&&batch.lifecycle!=='withdrawn'));
     const batchId=live?.batchId||tx.importBatchId,rowId=live?.rowId||tx.importTransactionId;
-    let batch=batchId?await ImportStore.getImport(batchId):null;
-    if(!batch&&batchId){try{batch=await fetchImportFromCloud(root,batchId);}catch{}}
+    const summary=(root.state.importSummaries||[]).find(item=>item.id===batchId);
+    const cached=ImportStore.bankReadCache.get(String(batchId));
+    let batch=sameImportOperation(summary,cached)&&batchLifecycle(summary)===batchLifecycle(cached)
+      ?cached:batchId?await ImportStore.getImport(batchId):null;
+    if(request!==UI.openSequence||ImportStore.scope!==scope)return null;
+    if(!batch&&batchId){
+      try{
+        const remote=await fetchImportFromCloud(root,batchId);
+        if(request!==UI.openSequence||ImportStore.scope!==scope)return null;
+        batch=await ImportStore.getImport(batchId);
+        if(request!==UI.openSequence||ImportStore.scope!==scope)return null;
+        if(!batch&&inspectSourceAvailability(root.state,{...tx,importBatchId:batchId,importTransactionId:rowId},remote).ok){
+          await ImportStore.putImport(remote);
+          batch=remote;
+        }
+      }catch{}
+    }
+    if(request!==UI.openSequence||ImportStore.scope!==scope)return null;
     const check=inspectSourceAvailability(root.state,{...tx,importBatchId:batchId,importTransactionId:rowId},batch);
     if(check.ok){
-      const draft=await openDraft(root,batchId,{rowId,returnToOverview:true}),modal=ensureModalRoot();
+      const draft=await openDraft(root,batchId,{rowId,returnToOverview:true,sourceBatch:batch,trigger,returnToList}),modal=ensureModalRoot();
       const row=findDraftRowElement(modal,rowId);
       if(row){const section=row.closest('details.u4-section');if(section)section.open=true;const details=row.querySelector('details');if(details)details.open=true;row.scrollIntoView({block:'nearest'});}
       return draft;
     }
+    UI.trigger=trigger;
+    UI.returnToList=returnToList;
     if(getTransactionSource(tx)==='bank-api'){
       const modal=ensureModalRoot();modal.innerHTML=`<div class="u4-import-modal"><header class="u4-modal-head"><h2>Banktransactie niet beschikbaar</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body"><p>${check.issues.map(esc).join(' ')}</p><p>De oorspronkelijke gegevens van de bankkoppeling konden niet volledig worden opgehaald. Probeer opnieuw met internetverbinding. Je opgeslagen verwerking blijft behouden.</p></main></div>`;modal.classList.add('open');modal.querySelector('[data-u4-close]').onclick=closeDraft;return null;
     }
@@ -2752,7 +2806,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   function install(root){
     if(!root?.state)return;
     ImportStore.setScope(root.CloudAdapter?.importScope?.()||'legacy');ImportStore.legacyReferences=new Set((root.state.importSummaries||[]).map(row=>String(row.id)));
-    root.FinizeImportSync={get pendingDiagnostics(){return clone(ImportPerformance.syncDiagnostics);},onCloudAccepted:async()=>{if(root.CloudAdapter?.conflict)return;const queued=await ImportStore.listSync();if(queued.length)flushImportSync(root);},beforeInitialRemote:remote=>preservePendingImportsBeforeRemote(root,remote),prepareCloudSnapshot:snapshot=>stageImportCloudWrites(root,snapshot),setScope:()=>{ImportStore.setScope(root.CloudAdapter?.importScope?.()||'legacy');ImportStore.legacyReferences=new Set((root.state.importSummaries||[]).map(row=>String(row.id)));},findConflicts:findImportConflicts,preserveConflict:(local,remote,conflicts)=>preserveImportConflict(root,local,remote,conflicts),refresh:()=>{const session=UI.draft&&ImportEditors.get(String(UI.draft.id));if(UI.draft&&!session?.revision&&!session?.committing&&!ImportPerformance.pending.has(UI.draft.id)&&!ImportPerformance.chains.has(UI.draft.id))openDraft(root,UI.draft.id,{month:importViewMonths.get(UI.draft)??selectedImportMonth(root)});}};
+    root.FinizeImportSync={get pendingDiagnostics(){return clone(ImportPerformance.syncDiagnostics);},onCloudAccepted:async()=>{if(root.CloudAdapter?.conflict)return;const queued=await ImportStore.listSync();if(queued.length)flushImportSync(root);},beforeInitialRemote:remote=>preservePendingImportsBeforeRemote(root,remote),prepareCloudSnapshot:snapshot=>stageImportCloudWrites(root,snapshot),setScope:()=>{ImportStore.setScope(root.CloudAdapter?.importScope?.()||'legacy');ImportStore.legacyReferences=new Set((root.state.importSummaries||[]).map(row=>String(row.id)));},findConflicts:findImportConflicts,preserveConflict:(local,remote,conflicts)=>preserveImportConflict(root,local,remote,conflicts),refresh:()=>{const session=UI.draft&&ImportEditors.get(String(UI.draft.id));if(UI.draft&&ensureModalRoot().classList.contains('open')&&!session?.revision&&!session?.committing&&!ImportPerformance.pending.has(UI.draft.id)&&!ImportPerformance.chains.has(UI.draft.id))openDraft(root,UI.draft.id,{month:importViewMonths.get(UI.draft)??selectedImportMonth(root),rowId:UI.focusRow,returnToOverview:UI.focusFromOverview,trigger:UI.trigger,returnToList:UI.returnToList});}};
     // The core load route has already migrated and validated the complete state.
     const validation=validateCore(root.state);
     if(!validation.ok){console.error('Update 4 migratie ongeldig',validation.errors);return;}
@@ -2772,7 +2826,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       resolveImportDetails,
       reconcileActiveImportReference,
       discardImportConcept,
-      openTransactionSource:id=>openTransactionSource(root,id),
+      openTransactionSource:(id,returnToList)=>openTransactionSource(root,id,returnToList),
       openImportDetails:async(id,rowId='',options={})=>{const draft=await openDraft(root,id,{...options,rowId});if(rowId){const modal=ensureModalRoot(),row=[...modal.querySelectorAll('[data-u4-row]')].find(node=>node.dataset.u4Row===rowId);if(row){row.closest('.u4-section')?.setAttribute('open','');row.scrollIntoView({block:'center'});}}return draft;},
       openConflicts:()=>renderImportConflicts(root),
       parseBankCsv,

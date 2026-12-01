@@ -13,8 +13,6 @@ const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');
 
 require('./helpers/release-shell.cjs').assertReleaseShell(markup,sw);
 assert.match(js, /createDashboard/);
-assert.match(sw, /\.\/app\.css/);
-assert.match(sw, /\.\/app\.js/);
 assert.doesNotMatch(html, /data-month-copy-previous|Kopieer vorige maand/);
 assert.match(html, /data-variable-scope/);
 assert.match(html, /setBudgetForMonth\(state,owner,month,cleaned,\{scope:saveScope\}\)/);

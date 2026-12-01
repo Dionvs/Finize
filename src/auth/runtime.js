@@ -84,7 +84,7 @@ function signInMarkup(){
   return `
     <section class="auth-layout" aria-labelledby="authTitle">
       <div class="auth-intro">
-        <img src="finize-logo.png" alt="Finize" class="auth-logo">
+        <img src="finize-logo.webp" alt="Finize" class="auth-logo">
         <div>
           <p class="auth-kicker">Jullie financiën, vertrouwd bij elkaar</p>
           <h1 id="authTitle">${creating ? 'Maak je persoonlijke account' : 'Welkom terug'}</h1>

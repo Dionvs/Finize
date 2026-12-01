@@ -85,3 +85,21 @@ for(const width of [390,320])test(`P3 herstel ${width}px markeringen minimum per
  for(const [filter,end]of [['7','20 okt 2026'],['14','27 okt 2026'],['month','31 okt 2026']]){await page.locator('[data-p3-filter]').selectOption(filter);await expect(page.locator('[data-p3-period]')).toContainText(end);await expect(page.locator('[data-p3-period]')).toContainText('Einddatum inbegrepen');}await page.locator('[data-p3-filter]').selectOption('custom');await page.locator('[data-p3-custom]').fill('2026-10-30');await page.locator('[data-p3-custom]').dispatchEvent('change');await expect(page.locator('[data-p3-period]')).toContainText('30 okt 2026');
  await page.evaluate(()=>{state.accountProfiles[0].liquidity.salaryDays={};document.querySelector('#tabs [data-tab="dashboard"]').click();});await page.locator('[data-p3-filter]').selectOption('salary');await expect(page.locator('[data-p3-period]')).toContainText('onbekend');await page.evaluate(()=>localStorage.removeItem('finize-dashboard-context'));
 });
+
+test('grafiekfilter behoudt de zichtbare saldokaart terwijl de projectie wacht',async({page})=>{
+  await boot(page,390);
+  await page.evaluate(()=>{
+    const api=FinizeLiquidity;
+    window.__balanceBefore=document.querySelector('.p3-savings-balance');
+    window.FinizeLiquidity={...api,project:async options=>{
+      if(!options.incomeKpis)await new Promise(resolve=>{window.__continueProjection=resolve;});
+      return api.project(options);
+    }};
+  });
+  await page.locator('[data-p3-filter]').selectOption('14');
+  await page.waitForFunction(()=>window.__continueProjection);
+  expect(await page.evaluate(()=>window.__balanceBefore===document.querySelector('.p3-savings-balance'))).toBe(true);
+  await expect(page.locator('.p3-savings-balance')).toContainText('3.100');
+  await page.evaluate(()=>window.__continueProjection());
+  await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-27');
+});

@@ -90,3 +90,73 @@ test('S9/S13 already atomically published import receipt retries without another
   return {current,after:x.current(),writes,afterWrites:x.metrics.coreWrites,queue:await u.ImportStore.listSync(),retained:!!await u.ImportStore.getImport(record.id)};
  });expect(result.after).toEqual(result.current);expect(result.afterWrites).toBe(result.writes);expect(result.queue).toEqual([]);expect(result.retained).toBe(true);
 });
+
+test('een tweede fout tijdens importconflictherstel geeft de wachtrij vrij',async({page})=>{
+  await boot(page);
+  await cloudFixture(page,{delay:false,orphan:false});
+  const result=await page.evaluate(async()=>{
+    const cloud=CloudAdapter;
+    const sync=window.FinizeImportSync;
+    const firestore=cloud.modules.firestore;
+    const originalRead=firestore.getDoc;
+    let attempts=0,journals=0;
+    window.FinizeImportSync={...sync,
+      prepareCloudSnapshot:async snapshot=>{
+        if(++attempts>1)return sync.prepareCloudSnapshot(snapshot);
+        throw Object.assign(new Error('Versieconflict'),{importConflict:{local:{},remote:{}}});
+      },
+      preserveConflict:async()=>{journals++;},
+    };
+    firestore.getDoc=async()=>{throw new Error('Tijdelijke leesfout');};
+    const first=await FinizeManual.save({id:'stability-before',date:'2026-07-10',description:'Voor conflict',amount:10,transactionType:'uitgave',category:'Overig'},'gezamenlijk');
+    clearTimeout(cloud.saveTimer);
+    const failed=await cloud.flushQueue();
+    const afterFailure={locked:cloud.writeInFlight,pending:!!cloud.pendingState,durable:!!await DataAdapter.store().pendingCloud()};
+    const second=await FinizeManual.save({id:'stability-after',date:'2026-07-11',description:'Na conflict',amount:11,transactionType:'uitgave',category:'Overig'},'gezamenlijk');
+    clearTimeout(cloud.saveTimer);
+    firestore.getDoc=originalRead;
+    const deadline=performance.now()+8000;
+    while((cloud.pendingState||cloud.writeInFlight)&&performance.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25));
+    const saved=await __sync3.originalHydrate(__sync3.current());
+    return {first,second,failed,afterFailure,attempts,journals,pending:!!cloud.pendingState,
+      ids:saved.state.transactions.filter(row=>row.id.startsWith('stability-')).map(row=>row.id).sort()};
+  });
+  expect(result).toEqual({first:true,second:true,failed:false,afterFailure:{locked:false,pending:true,durable:true},
+    attempts:2,journals:1,pending:false,ids:['stability-after','stability-before']});
+});
+
+test('definitief importconflict bewaart de bron en laat lokale verwerking toe',async({page})=>{
+  await boot(page);
+  await cloudFixture(page,{delay:false,orphan:false});
+  const result=await page.evaluate(async()=>{
+    const cloud=CloudAdapter;
+    const sync=window.FinizeImportSync;
+    const bankOriginal={bankDate:'2026-07-10',amount:-100,description:'Synthetische bron'};
+    const local={id:'stability-conflict',version:2,rows:[{id:'bank-row',bankOriginal}]};
+    const remote={...local,version:3};
+    window.FinizeImportSync={...sync,prepareCloudSnapshot:async()=>{
+      throw Object.assign(new Error('Versieconflict'),{importConflict:{local,remote}});
+    }};
+    const add=async id=>FinizeManual.save({
+      id,date:'2026-07-10',description:id,amount:10,transactionType:'uitgave',category:'Overig'
+    },'gezamenlijk');
+    await add('stability-conflict-before');
+    clearTimeout(cloud.saveTimer);
+    const flushed=await cloud.flushQueue();
+    const locallySaved=await add('stability-conflict-after');
+    const importJournal=await FinizeUpdate4Runtime.ImportStore.getJournal('conflict-stability-conflict');
+    const coreJournal=await FinizeUpdate4Runtime.ImportStore.getJournal('conflict-compact-state');
+    return {flushed,locallySaved,locked:cloud.writeInFlight,conflict:cloud.conflict,
+      writes:__sync3.metrics.coreWrites,original:importJournal.localChoice.rows[0].bankOriginal,
+      oldChoice:coreJournal.localChoice.state.transactions.some(row=>row.id==='stability-conflict-before'),
+      newChoice:state.transactions.some(row=>row.id==='stability-conflict-after')};
+  });
+  expect(result).toEqual({flushed:false,locallySaved:true,locked:false,conflict:true,writes:0,
+    original:{bankDate:'2026-07-10',amount:-100,description:'Synthetische bron'},oldChoice:true,newChoice:true});
+  await page.reload();
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  expect(await page.evaluate(async()=>{
+    const journal=await FinizeUpdate4Runtime.ImportStore.getJournal('conflict-stability-conflict');
+    return {journal:journal.status,count:state.transactions.filter(row=>row.id==='stability-conflict-after').length};
+  })).toEqual({journal:'conflict',count:1});
+});

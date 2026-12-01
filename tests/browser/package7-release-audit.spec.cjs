@@ -66,7 +66,7 @@ test.describe('P7 W1-W8 PWA/cache/reconnect',{tag:'@pwa'},()=>{
   const source=fs.readFileSync(path.join(__dirname,'../../service-worker.js'),'utf8');const evicted=await page.evaluate(async source=>{let activate;const self={addEventListener:(type,fn)=>{if(type==='activate')activate=fn;},skipWaiting:()=>{},clients:{claim:()=>{}}};new Function('self','caches',source)(self,caches);let promise;activate({waitUntil:p=>{promise=p;}});await promise;return caches.keys();},source);
   expect(evicted).not.toContain('finize-obsolete-p7');expect(evicted).toContain('other-app-p7');expect(evicted).toContain(result.marker);
   const cached=await page.evaluate(async({assets,release})=>{const cache=await caches.open('finize-v'+release);return Promise.all(assets.map(async asset=>{const response=await cache.match(asset);return {ok:!!response,text:response?await response.text():''};}));},{assets:result.assets,release});
-  expect(cached.every(item=>item.ok)).toBe(true);expect(cached[0].text).toBe(fs.readFileSync(path.join(__dirname,'../../app.js'),'utf8'));expect(cached[1].text).toBe(fs.readFileSync(path.join(__dirname,'../../app.css'),'utf8'));
+  expect(cached.every(item=>!item.ok)).toBe(true);const shell=await page.evaluate(async release=>{const cache=await caches.open('finize-v'+release);return (await cache.match('./index.html')).text();},release);assertReleaseShell(shell);
  });
  test('P7 W4/W6/W8 offline/reconnect retains persisted state, journal and source details',async({page,context})=>{
   await boot(page,390);await page.evaluate(()=>navigator.serviceWorker.ready);await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);

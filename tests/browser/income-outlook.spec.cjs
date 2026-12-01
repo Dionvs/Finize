@@ -5,7 +5,7 @@ async function boot(page,width=390,asOf='2026-10-10',received=false){
  await page.setViewportSize({width,height:1000});await page.clock.setFixedTime(new Date(asOf+'T12:00:00Z'));
  await page.route('https://**',r=>r.abort());const seed={...visual,...setup(asOf)};if(received)receivedAllowance(seed);
  await page.addInitScript(value=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(value));},seed);
- await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await expect(page.locator('.p3-savings-card')).toBeVisible();
+ await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await expect(page.locator('.p3-savings-amount')).toBeVisible();
 }
 const values=page=>page.locator('.p3-savings-amount,.p3-savings-balance [data-p3-action="balance"] strong,.p3-chart-stat:first-child > span > strong').allTextContents();
 for(const width of [320,390,430])test('income KPI values remain fixed through five filters in both contexts '+width,async({page},info)=>{
@@ -19,7 +19,7 @@ for(const width of [320,390,430])test('income KPI values remain fixed through fi
   if(filter==='custom'){await page.locator('[data-p3-custom]').fill('2026-10-12');await page.locator('[data-p3-custom]').dispatchEvent('change');}
   await expect(page.locator('.p3-savings-card')).toBeVisible();expect(await values(page)).toEqual(joint);
  }
- await page.locator('[data-p3-context="persoonlijk"]').click();await expect(page.locator('.p3-savings-card')).toContainText('1.000,00');
+ await page.locator('[data-p3-context="persoonlijk"]').click();await expect(page.locator('.p3-savings-balance')).toContainText('1.000,00');await expect(page.locator('.p3-savings-amount')).toContainText('3.680,00');
  // Savings uses the requested fixed 200 buffer: 3880 end - 200 required = 3680.
  // The independent personal graph/minimum keeps its existing 100 setting.
  const personal=await values(page);expect(personal[0]).toContain('3.680,00');expect(personal[2]).toContain('1.000,00');
@@ -38,16 +38,16 @@ test('received October 31 allowance makes salary filter include November income 
  // End cash 1000, no negative next-month flow: 1000 - 200 = 800 to save.
  await expect(page.locator('[data-p3-payments]')).toContainText('Zakgeld Dion ontvangen');await expect(page.locator('.p3-savings-card')).toContainText('800,00');
 });
-test('a late previous KPI projection cannot overwrite a newer graph filter or account context',async({page})=>{
+test('a late previous graph projection cannot overwrite a newer graph filter or account context',async({page})=>{
  await boot(page);const before=await page.evaluate(()=>JSON.stringify(state));
- await page.evaluate(()=>{const original=FinizeLiquidity;let once=true;window.FinizeLiquidity={...original,project:async options=>{if(once&&options.incomeKpis){once=false;window.incomeGateStarted=true;await new Promise(resolve=>window.releaseIncomeGate=resolve);}return original.project(options);}};});
+ await page.evaluate(()=>{const original=FinizeLiquidity;let once=true;window.FinizeLiquidity={...original,project:async options=>{if(once&&!options.incomeKpis){once=false;window.incomeGateStarted=true;await new Promise(resolve=>window.releaseIncomeGate=resolve);}return original.project(options);}};});
  await page.locator('[data-p3-filter]').selectOption('7');await page.waitForFunction(()=>window.incomeGateStarted);await page.locator('[data-p3-context="persoonlijk"]').click();await page.locator('[data-p3-filter]').selectOption('salary');
  await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-31');await page.evaluate(()=>releaseIncomeGate());await expect(page.locator('.p3-savings-card')).toContainText('3.680,00');
  await expect(page.locator('[data-p3-context="persoonlijk"]')).toHaveAttribute('aria-pressed','true');await expect(page.locator('[data-p3-filter]')).toHaveValue('salary');expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
 });
-test('financial change between KPI and graph retries both against the same committed snapshot and date',async({page})=>{
- await boot(page);await page.evaluate(()=>{const original=FinizeLiquidity;let once=true;window.incomeCalculationDates=[];window.FinizeLiquidity={...original,project:async options=>{incomeCalculationDates.push(options.asOfDate);const result=await original.project(options);if(once&&options.incomeKpis){once=false;await commitChange(s=>{s.recurringFixedExpenses[0].bedrag=250;s.recurringFixedExpenses[0].amountHistory[0].amount=250;},{render:false,throwOnError:true});}return result;}};});
+test('financial change during the graph refresh retries both against the same committed snapshot and date',async({page})=>{
+ await boot(page);await page.evaluate(()=>{const original=FinizeLiquidity;let once=true;window.incomeCalculationDates=[];window.FinizeLiquidity={...original,project:async options=>{incomeCalculationDates.push(options.asOfDate);const result=await original.project(options);if(once&&!options.incomeKpis){once=false;await commitChange(s=>{s.recurringFixedExpenses[0].bedrag=250;s.recurringFixedExpenses[0].amountHistory[0].amount=250;},{render:false,throwOnError:true});}return result;}};});
  // End cash 2900 - future dip 250 - permanent joint buffer 200 = 2450.
  await page.locator('[data-p3-filter]').selectOption('7');await expect(page.locator('.p3-savings-card')).toBeVisible();await expect(page.locator('.p3-savings-amount')).toContainText('2.450,00');await expect(page.locator('.p3-chart-stat').first().locator(':scope > span > strong')).toContainText('750,00');
- const dates=await page.evaluate(()=>incomeCalculationDates);expect(dates).toHaveLength(4);expect(new Set(dates)).toEqual(new Set(['2026-10-10']));
+ const dates=await page.evaluate(()=>incomeCalculationDates);expect(dates).toHaveLength(3);expect(new Set(dates)).toEqual(new Set(['2026-10-10']));
 });

@@ -85,12 +85,12 @@ export function updateSourceApproval(state,batch,row){
 
 // Administrative list over the loaded dependency window. Physical selectors stay bank-dated.
 export function selectAdministrativeBankTransactions(state,{month,account,imports=[]}){
-  if(state.__finizePartialHistory&&!state.verifiedPeriods?.includes(month))throw Object.assign(new Error('De financiële periode is niet volledig geladen.'),{code:'period-incomplete'});
+  if(month&&state.__finizePartialHistory&&!state.verifiedPeriods?.includes(month))throw Object.assign(new Error('De financiële periode is niet volledig geladen.'),{code:'period-incomplete'});
   const windows=state.__finizePartialHistory?state.verifiedPeriods:[null];
   const rows=new Map();
   for(const bankMonth of windows)for(const tx of selectBankTransactions(state,{month:bankMonth,account,imports})){
     const date=getTransactionDate(tx);
-    if(date.slice(0,7)===month)rows.set(sourceRecordKey(tx),{...tx,date,transactionDate:date});
+    if(!month||date.slice(0,7)===month)rows.set(sourceRecordKey(tx),{...tx,date,transactionDate:date});
   }
   return [...rows.values()];
 }

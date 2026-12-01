@@ -159,12 +159,14 @@ export function liquidityRequiredMonths(state,{accountProfileId,asOfDate,endDate
 }
 
 /** Adds physical cash timing to the existing financial selectors. Never persists or changes state. */
-export function buildLiquidityInput(state,{accountProfileId,asOfDate,endDate,scope,imports=[],importsAvailable=true,coverage=[],monthlyForecast=financialForecastForMonth,salaryOnly=false,planningBasis=false,incomeOnly=false,includeReceipt=false,recapOpening=null}={}) {
+export function buildLiquidityInput(state,{accountProfileId,asOfDate,endDate,scope,imports=[],importsAvailable=true,coverage=[],monthlyForecast=financialForecastForMonth,salaryOnly=false,planningBasis=false,incomeOnly=false,includeReceipt=false,recapOpening=null,currentObservation=null}={}) {
   if (!validCalendarDate(asOfDate) || endDate !== undefined && (!validCalendarDate(endDate) || endDate < asOfDate)) throw new Error('Kies geldige prognosedatums; de einddatum mag niet vóór de berekendatum liggen.');
   if (!planningBasis && endDate && balanceRequiredMonths(asOfDate,endDate).length > 24) throw new Error('Kies een prognose van maximaal 24 kalendermaanden.');
   const reasons=[],events=[],reservations=[],savingsPlans=[];
   const profile = (state.accountProfiles || []).find(p => p.id === accountProfileId);
-  const current = planningBasis || recapOpening ? null : selectCurrentAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage});
+  const current = planningBasis || recapOpening ? null : currentObservation?.date===asOfDate
+    ? currentObservation.balance
+    : selectCurrentAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage});
   const opening = recapOpening || (current?.source==='external' ? {...current,toDate:asOfDate,openingCents:current.balanceCents,
     checkpoint:null,confirmedCents:0,provisionalCents:0,mutations:[],reasons:[],status:'observed',
     quality:{bankSources:'not-applied',coverage:'unknown',storage:'verified'}}

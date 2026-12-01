@@ -14,6 +14,7 @@ const mime = new Map([
   [".css", "text/css; charset=utf-8"],
   [".json", "application/json; charset=utf-8"],
   [".png", "image/png"],
+  [".webp", "image/webp"],
   [".svg", "image/svg+xml"]
 ]);
 

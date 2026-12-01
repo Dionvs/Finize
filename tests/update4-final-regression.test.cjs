@@ -13,8 +13,6 @@ assert.doesNotMatch(html,/id="u3CloseMonth"/);
 assert.match(html,/window\.CloudAdapter\s*=\s*CloudAdapter/);
 assert.match(html,/finize:cloud-connected/);
 require('./helpers/release-shell.cjs').assertReleaseShell(fs.readFileSync(path.join(root,'index.html'),'utf8'),sw);
-assert.match(sw,/\.\/app\.js/);
-assert.match(sw,/\.\/app\.css/);
 for(const file of ['update-4-datamodel.md','update-4-changelog.md','update-4-handmatig-testverslag.md']){
   assert.equal(fs.existsSync(path.join(root,'docs',file)),true,`${file} ontbreekt`);
 }

@@ -34,9 +34,9 @@ export function selectCurrentAccountBalance(state, options) {
   return {...selectAccountBalance(state,options),source:'reconstruction',externalConflict:!!conflict};
 }
 
-export function attachCurrentBalance(state, options, projection){
+export function attachCurrentBalance(state, options, projection, balance=null){
   if(projection.horizon?.endDate<options.asOfDate)return projection;
-  const current=selectCurrentAccountBalance(state,{...options,toDate:options.asOfDate});
+  const current=balance??selectCurrentAccountBalance(state,{...options,toDate:options.asOfDate});
   return {...projection,externalCurrentBalance:current,
     forecastNotice:current.source==='external'&&['expected','available'].includes(current.balanceType)
       ? 'De prognose begint bij de laatst ontvangen ING-stand. Een betaling kan hierin al verwerkt zijn terwijl de vaste last nog gepland staat. Totdat de transactie verwerkt en gekoppeld is, kan de prognose tijdelijk te voorzichtig zijn.' : null};

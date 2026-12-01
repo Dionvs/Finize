@@ -30,7 +30,7 @@ Finize is een Nederlandstalige statische PWA voor telefoon, tablet en desktop. G
 - **Persoonlijk:** de eigen financiële administratie. Het persoonlijke boek is privé. Een huishoudlid kan een alleen-lezen maandoverzicht delen en afzonderlijke KPI-kaarten verborgen houden.
 - **Inkomsten:** inkomensuitsplitsing met inzage in onderliggende brontransacties, binnen de bestaande toegangsrechten.
 - **Spaardoelen:** beheer van doelen, subdoelen, favoriete doelen, voortgang, inleg en bestaande verdelingen en berekeningen.
-- **Transacties:** handmatige invoer, CSV-import, bankimport, categorisatie en beoordeling van transacties. CSV-importbeheer ondersteunt duplicaatcontrole en het terugtrekken, herstellen en verwijderen van importbatches.
+- **Transacties:** handmatige invoer, CSV-import, bankimport, categorisatie en beoordeling van transacties. Vanaf de transactiekaart in Gezamenlijk en Persoonlijk is de volledige lijst direct bereikbaar. Een bestaande bankregel opent gericht op de betreffende transactie. CSV-importbeheer ondersteunt duplicaatcontrole en het terugtrekken, herstellen en verwijderen van importbatches.
 - **Synchronisatie:** lokale en cloudgegevens worden bij conflicten beschermd tegen overschrijven.
 - **Offlinegebruik:** de geïnstalleerde PWA kan zonder internetverbinding opnieuw worden geopend.
 - **Maandadministratie:** geselecteerde maand, historische gegevens, geplande inkomsten, vaste lasten en budgetten. Wijzigingen aan budgetten en vaste lasten gelden vanaf de geselecteerde maand; eerdere maanden behouden hun historische waarden. Maanden blijven corrigeerbaar. Financiële correcties en historische maandinstellingen blijven bewaard.
