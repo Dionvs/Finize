@@ -31,7 +31,7 @@ Finize is een Nederlandstalige statische PWA voor telefoon, tablet en desktop. G
 - **Inkomsten:** inkomensuitsplitsing met inzage in onderliggende brontransacties, binnen de bestaande toegangsrechten.
 - **Spaardoelen:** beheer van doelen, subdoelen, favoriete doelen, voortgang, inleg en bestaande verdelingen en berekeningen.
 - **Transacties:** handmatige invoer, CSV-import, bankimport, categorisatie en beoordeling van transacties. Vanaf de transactiekaart in Gezamenlijk en Persoonlijk is de volledige lijst direct bereikbaar. Een bestaande bankregel opent gericht op de betreffende transactie. CSV-importbeheer ondersteunt duplicaatcontrole en het terugtrekken, herstellen en verwijderen van importbatches.
-- **Synchronisatie:** lokale en cloudgegevens worden bij conflicten beschermd tegen overschrijven.
+- **Synchronisatie:** een openstaande lokale wijziging blijft na heropening zichtbaar. Bij een bewezen cloudbasis kan Finize de synchronisatie hervatten. Bij een conflict blijven beide versies beschikbaar voor herstel en is de lokale stand voorlopig.
 - **Offlinegebruik:** de geïnstalleerde PWA kan zonder internetverbinding opnieuw worden geopend.
 - **Maandadministratie:** geselecteerde maand, historische gegevens, geplande inkomsten, vaste lasten en budgetten. Wijzigingen aan budgetten en vaste lasten gelden vanaf de geselecteerde maand; eerdere maanden behouden hun historische waarden. Maanden blijven corrigeerbaar. Financiële correcties en historische maandinstellingen blijven bewaard.
 - **Financiële planning:** buffer, reserveringen, voorschotten, geplande betalingen en ruimte om veilig te sparen. Budget vóór inkomen is een maandgebonden instelling voor Veilig te sparen.

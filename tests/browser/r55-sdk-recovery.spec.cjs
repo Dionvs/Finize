@@ -310,6 +310,26 @@ for(const source of ['CSV','bank-API'])test(source+'-importconflict houdt oorspr
     expect(evidence.durable).toEqual(fixture.original);
     expect(evidence.queued.operationId).toBeTruthy();
     expect(await snapshot(f.other,true)).toEqual(cloud);
+    const rejected=await next.evaluate(async id=>{
+      try{await FinizeUpdate4.resolveConflict(id,'local');}
+      catch(error){return error.message;}
+      return '';
+    },fixture.id);
+    expect(rejected).toContain('Download beide versies');
+    expect(await snapshot(next)).toMatchObject({pending:true,conflict:true});
+    await next.evaluate(async id=>{
+      await FinizeUpdate4.resolveConflict(id,'cloud');
+      await FinizeUpdate4.resolveConflict('compact-state','cloud');
+    },fixture.id);
+    await synced(next);
+    const result=await next.evaluate(async id=>{
+      const store=FinizeUpdate4Runtime.ImportStore;
+      return {queue:await store.listSync(),batch:(await store.getImport(id)).rows[0],
+        original:(await store.getJournal('conflict-'+id)).localChoice.rows[0]};
+    },fixture.id);
+    expect(result.queue).toEqual([]);
+    expect(result.batch).toMatchObject({bankOriginal:fixture.original,processing:{category:'Boodschappen'}});
+    expect(result.original).toMatchObject({bankOriginal:fixture.original,processing:{category:'Kleding'}});
   }finally{await f.close();}
 });
 test('een oudere SDK-snapshot start de duurzame outbox niet op een verouderde revisie',async({browser})=>{

@@ -2297,7 +2297,8 @@ const CloudAdapter = {
     this.status=status;
     this.remoteStateWaiting={documentData,normalizedRemote:remote,recovery:true};
     renderCloudStatus();
-    if(importIds.length)await window.FinizeImportSync?.beforeInitialRemote?.(remote,importIds);
+    if(remote&&kind==='unverified-cloud-base')await window.FinizeImportSync?.beforeInitialRemote?.(remote);
+    else if(importIds.length)await window.FinizeImportSync?.beforeInitialRemote?.(remote,importIds);
     const proof={syncVersion:cloudDocumentVersion(documentData),commitId:String(documentData.commitId||'')};
     await this.preserveImportStateConflict(local,remote,[{kind}],{documentData:proof,recovery:true});
     this.pendingState=this.pendingState||clone(local);

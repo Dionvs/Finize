@@ -20495,7 +20495,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       this.initialSyncComplete = true;
     },
     async holdRecovery(documentData, remote, kind, importIds = []) {
-      var _a2, _b;
+      var _a2, _b, _c, _d;
       const local = committedStateSnapshot || this.pendingState;
       this.conflict = true;
       this.lastFailureRetryable = false;
@@ -20503,7 +20503,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       this.status = status2;
       this.remoteStateWaiting = { documentData, normalizedRemote: remote, recovery: true };
       renderCloudStatus();
-      if (importIds.length) await ((_b = (_a2 = window.FinizeImportSync) == null ? void 0 : _a2.beforeInitialRemote) == null ? void 0 : _b.call(_a2, remote, importIds));
+      if (remote && kind === "unverified-cloud-base") await ((_b = (_a2 = window.FinizeImportSync) == null ? void 0 : _a2.beforeInitialRemote) == null ? void 0 : _b.call(_a2, remote));
+      else if (importIds.length) await ((_d = (_c = window.FinizeImportSync) == null ? void 0 : _c.beforeInitialRemote) == null ? void 0 : _d.call(_c, remote, importIds));
       const proof = { syncVersion: cloudDocumentVersion(documentData), commitId: String(documentData.commitId || "") };
       await this.preserveImportStateConflict(local, remote, [{ kind }], { documentData: proof, recovery: true });
       this.pendingState = this.pendingState || cloneState(local);
@@ -30099,14 +30100,16 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       (_c = root2.dispatchEvent) == null ? void 0 : _c.call(root2, new CustomEvent("finize:import-conflict", { detail: { id: local.id } }));
     }
     function renderImportConflicts(root2) {
+      var _a2, _b;
+      const recovery = (_b = (_a2 = UI.conflicts.get("compact-state")) == null ? void 0 : _a2.cloudChoice) == null ? void 0 : _b.recovery;
       const accountPreview = (choice) => {
-        var _a2;
-        return (((_a2 = choice == null ? void 0 : choice.state) == null ? void 0 : _a2.accountProfiles) || []).map((profile) => `<li>${esc(profile.name || "Bankrekening")} · ${esc(profile.identifier || "")} · ${esc(ownerLabel2(profile.accountOwner))} · ${profile.status === "archived" ? "Gearchiveerd" : "Actief"} · ${esc(profile.bank || "Bank onbekend")}</li>`).join("");
+        var _a3;
+        return (((_a3 = choice == null ? void 0 : choice.state) == null ? void 0 : _a3.accountProfiles) || []).map((profile) => `<li>${esc(profile.name || "Bankrekening")} · ${esc(profile.identifier || "")} · ${esc(ownerLabel2(profile.accountOwner))} · ${profile.status === "archived" ? "Gearchiveerd" : "Actief"} · ${esc(profile.bank || "Bank onbekend")}</li>`).join("");
       };
       const modal = ensureModalRoot();
       modal.innerHTML = `<div class="u4-import-modal"><header class="u4-modal-head"><h2>Synchronisatieconflicten</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${[...UI.conflicts.values()].map((conflict) => {
-        var _a2, _b, _c, _d, _e;
-        return `<div class="u4-receipt"><strong>${esc(((_a2 = conflict.localChoice) == null ? void 0 : _a2.fileName) || conflict.importId)}</strong>${conflict.importId === "account-profiles" ? `<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>` : ((_b = conflict.cloudChoice) == null ? void 0 : _b.recovery) ? "<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>" : "<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>"}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId === "account-profiles" ? "Cloudrekeninggegevens gebruiken" : ((_c = conflict.cloudChoice) == null ? void 0 : _c.recovery) ? "Cloudstand gebruiken" : "Cloudstand behouden"}</button>${conflict.importId === "account-profiles" || ((_d = conflict.localChoice) == null ? void 0 : _d.rows) || ((_e = conflict.localChoice) == null ? void 0 : _e.lifecycle) === "deleted" ? `<button class="primary small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>` : '<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`;
+        var _a3, _b2, _c, _d, _e;
+        return `<div class="u4-receipt"><strong>${esc(((_a3 = conflict.localChoice) == null ? void 0 : _a3.fileName) || conflict.importId)}</strong>${conflict.importId === "account-profiles" ? `<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>` : ((_b2 = conflict.cloudChoice) == null ? void 0 : _b2.recovery) ? "<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>" : "<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>"}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId === "account-profiles" ? "Cloudrekeninggegevens gebruiken" : ((_c = conflict.cloudChoice) == null ? void 0 : _c.recovery) ? "Cloudstand gebruiken" : "Cloudstand behouden"}</button>${conflict.importId === "account-profiles" || !recovery && (((_d = conflict.localChoice) == null ? void 0 : _d.rows) || ((_e = conflict.localChoice) == null ? void 0 : _e.lifecycle) === "deleted") ? `<button class="primary small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>` : '<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`;
       }).join("") || "<p>Geen openstaande synchronisatieconflicten.</p>"}</main></div>`;
       modal.classList.add("open");
       modal.querySelector("[data-u4-close]").onclick = closeDraft;
@@ -30153,7 +30156,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       return preserved;
     }
     async function resolveImportConflict(root2, id, choice) {
-      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
       const conflict = await ImportStore.getJournal(`conflict-${id}`);
       if (!conflict || conflict.status !== "conflict") return false;
       if (id === "account-profiles") {
@@ -30203,6 +30206,8 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         root2.CloudAdapter.conflict = UI.conflicts.size > 0;
         return true;
       }
+      if (choice === "local" && ((_h = (_g = await ImportStore.getJournal("conflict-compact-state")) == null ? void 0 : _g.cloudChoice) == null ? void 0 : _h.recovery) && ((_i = root2.CloudAdapter.remoteStateWaiting) == null ? void 0 : _i.recovery))
+        throw new Error("Gebruik eerst de bevestigde cloudstand om de synchronisatie te hervatten. Download beide versies om de oorspronkelijke importkeuze opnieuw te beoordelen.");
       const local = conflict.localChoice;
       let remote;
       try {
@@ -30226,16 +30231,18 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         await commitImportCommand(root2, remote, { type: "source-choices", rows: cloneState(local.rows || []) });
       }
       conflict.status = "resolved";
-      delete conflict.localChoice;
-      delete conflict.cloudChoice;
+      if (!((_k = (_j = root2.CloudAdapter) == null ? void 0 : _j.remoteStateWaiting) == null ? void 0 : _k.recovery)) {
+        delete conflict.localChoice;
+        delete conflict.cloudChoice;
+      }
       await ImportStore.putJournal(conflict);
       await ImportStore.deleteJournal(`editor-draft-${id}`);
       ImportEditors.delete(String(id));
       UI.conflicts.delete(id);
       if (root2.CloudAdapter) {
         root2.CloudAdapter.conflict = UI.conflicts.size > 0;
-        (_h = (_g = root2.CloudAdapter).queueSave) == null ? void 0 : _h.call(_g, root2.state);
-        (_j = (_i = root2.CloudAdapter).flushQueue) == null ? void 0 : _j.call(_i);
+        (_m = (_l = root2.CloudAdapter).queueSave) == null ? void 0 : _m.call(_l, root2.state);
+        (_o = (_n = root2.CloudAdapter).flushQueue) == null ? void 0 : _o.call(_n);
       }
       return true;
     }
