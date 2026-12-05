@@ -2360,14 +2360,22 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   async function preserveImportConflict(root,local,remote,conflicts=[]){
     const id=`conflict-${local.id}`;
     const existing=await ImportStore.getJournal(id);
-    const conflict={...existing,id,operation:'conflict',status:'conflict',importId:local.id,localChoice:clone(local),cloudChoice:clone(remote),conflicts,createdAt:existing?.createdAt||new Date().toISOString()};await ImportStore.putJournal(conflict);UI.conflicts.set(local.id,conflict);
+    const priorRecovery=remote.recovery&&existing?.status==='conflict'&&existing.cloudChoice?.recovery;
+    if(priorRecovery&&existing.cloudChoice.documentData.commitId!==remote.documentData.commitId){
+      await ImportStore.putJournal({...existing,id:uid('previous-cloud-conflict'),status:'superseded'});
+    }
+    const conflict={...existing,id,operation:'conflict',status:'conflict',importId:local.id,
+      localChoice:clone(priorRecovery?existing.localChoice:local),cloudChoice:clone(remote),conflicts,
+      createdAt:existing?.createdAt||new Date().toISOString()};await ImportStore.putJournal(conflict);UI.conflicts.set(local.id,conflict);
     if(UI.draft?.id===local.id)UI.draft.syncConflict=true;
-    updateImportSaveStatus('Synchronisatieconflict: de cloudstand blijft behouden; je lokale keuze is veilig bewaard.',true);
+    updateImportSaveStatus(remote.recovery
+      ? 'Beide versies zijn bewaard. De lokale stand blijft voorlopig.'
+      : 'Synchronisatieconflict: de cloudstand blijft behouden; je lokale keuze is veilig bewaard.',true);
     root.dispatchEvent?.(new CustomEvent('finize:import-conflict',{detail:{id:local.id}}));
   }
   function renderImportConflicts(root){
     const accountPreview=choice=>(choice?.state?.accountProfiles||[]).map(profile=>`<li>${esc(profile.name||'Bankrekening')} · ${esc(profile.identifier||'')} · ${esc(ownerLabel(profile.accountOwner))} · ${profile.status==='archived'?'Gearchiveerd':'Actief'} · ${esc(profile.bank||'Bank onbekend')}</li>`).join('');
-    const modal=ensureModalRoot();modal.innerHTML=`<div class="u4-import-modal"><header class="u4-modal-head"><h2>Synchronisatieconflicten</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${[...UI.conflicts.values()].map(conflict=>`<div class="u4-receipt"><strong>${esc(conflict.localChoice?.fileName||conflict.importId)}</strong>${conflict.importId==='account-profiles'?`<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>`:'<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>'}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId==='account-profiles'?'Cloudrekeninggegevens gebruiken':'Cloudstand behouden'}</button>${conflict.importId==='account-profiles'||conflict.localChoice?.rows||conflict.localChoice?.lifecycle==='deleted'?`<button class="primary small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>`:'<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`).join('')||'<p>Geen openstaande synchronisatieconflicten.</p>'}</main></div>`;modal.classList.add('open');modal.querySelector('[data-u4-close]').onclick=closeDraft;
+    const modal=ensureModalRoot();modal.innerHTML=`<div class="u4-import-modal"><header class="u4-modal-head"><h2>Synchronisatieconflicten</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${[...UI.conflicts.values()].map(conflict=>`<div class="u4-receipt"><strong>${esc(conflict.localChoice?.fileName||conflict.importId)}</strong>${conflict.importId==='account-profiles'?`<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>`:conflict.cloudChoice?.recovery?'<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>':'<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>'}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId==='account-profiles'?'Cloudrekeninggegevens gebruiken':conflict.cloudChoice?.recovery?'Cloudstand gebruiken':'Cloudstand behouden'}</button>${conflict.importId==='account-profiles'||conflict.localChoice?.rows||conflict.localChoice?.lifecycle==='deleted'?`<button class="primary small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>`:'<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`).join('')||'<p>Geen openstaande synchronisatieconflicten.</p>'}</main></div>`;modal.classList.add('open');modal.querySelector('[data-u4-close]').onclick=closeDraft;
     modal.querySelectorAll('[data-u4-resolve]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await resolveImportConflict(root,button.dataset.u4Resolve,button.dataset.choice);renderImportConflicts(root);root.renderActiveTab();}catch(error){button.disabled=false;alert(error.message);}});
     modal.querySelectorAll('[data-u4-export-conflict]').forEach(button=>button.onclick=async()=>{
       button.disabled=true;
@@ -2380,11 +2388,12 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       finally{button.disabled=false;}
     });
   }
-  async function preservePendingImportsBeforeRemote(root,remote){
+  async function preservePendingImportsBeforeRemote(root,remote,ids=null){
     let preserved=false;
     for(const queued of await ImportStore.listSync()){
+      if(ids&&!ids.includes(queued.importId))continue;
       const summary=(remote.importSummaries||[]).find(row=>row.id===queued.importId)||(remote.importDeletionProofs||[]).find(row=>row.id===queued.importId);
-      if(summary?.operationId===queued.operationId){const local=await ImportStore.getImport(queued.importId);if(local)await ImportStore.confirmCloudReceipt(pendingQueueReceipt(local),local);continue;}
+      if(sameImportOperation(summary,queued)){const local=await ImportStore.getImport(queued.importId);if(local)await ImportStore.confirmCloudReceipt(pendingQueueReceipt(local),local);continue;}
       const local=await ImportStore.getImport(queued.importId);if(!local)continue;
       await preserveImportConflict(root,local,summary||{id:queued.importId,version:0},[{kind:'initial-pending-import'}]);preserved=true;
     }
@@ -2407,6 +2416,15 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       adapter.confirmedState={...clone(adapter.confirmedState||remote),accountProfiles:clone(remote.accountProfiles||[])};
       conflict.status='resolved';conflict.resolvedChoice=choice;conflict.resolvedAt=new Date().toISOString();await ImportStore.putJournal(conflict);UI.conflicts.delete(id);
       adapter.conflict=UI.conflicts.size>0;adapter.lastFailureRetryable=true;adapter.queueSave?.(root.state);return true;
+    }
+    if(id==='compact-state'&&conflict.cloudChoice?.recovery){
+      if(choice!=='cloud'||!conflict.cloudChoice.state)throw new Error('Download beide versies voor herstel. Er is geen bevestigde cloudstand om te gebruiken.');
+      if(!await root.CloudAdapter.resolveGenerationRecovery(conflict))return false;
+      UI.conflicts.delete(id);
+      root.CloudAdapter.conflict=UI.conflicts.size>0;
+      root.CloudAdapter.queueSave?.(root.state);
+      root.CloudAdapter.flushQueue?.();
+      return true;
     }
     if(id==='compact-state'){if(choice!=='cloud')throw new Error('Deze keuze omvat meerdere imports. Heropen en beoordeel de veilig bewaarde imports afzonderlijk.');conflict.status='resolved';delete conflict.localChoice;delete conflict.cloudChoice;await ImportStore.putJournal(conflict);UI.conflicts.delete(id);root.CloudAdapter.conflict=UI.conflicts.size>0;return true;}
     const local=conflict.localChoice;let remote;try{remote=await fetchImportFromCloud(root,id);}catch(error){if(error.code!=='cloud-missing')throw error;remote={...clone(local),rows:[],version:0,baseVersion:0,operationId:'',lifecycle:'active'};}
@@ -2814,7 +2832,10 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   function install(root){
     if(!root?.state)return;
     ImportStore.setScope(root.CloudAdapter?.importScope?.()||'legacy');ImportStore.legacyReferences=new Set((root.state.importSummaries||[]).map(row=>String(row.id)));
-    root.FinizeImportSync={get pendingDiagnostics(){return clone(ImportPerformance.syncDiagnostics);},onCloudAccepted:async()=>{if(root.CloudAdapter?.conflict)return;const queued=await ImportStore.listSync();if(queued.length)flushImportSync(root);},beforeInitialRemote:remote=>preservePendingImportsBeforeRemote(root,remote),prepareCloudSnapshot:snapshot=>stageImportCloudWrites(root,snapshot),setScope:()=>{ImportStore.setScope(root.CloudAdapter?.importScope?.()||'legacy');ImportStore.legacyReferences=new Set((root.state.importSummaries||[]).map(row=>String(row.id)));},findConflicts:findImportConflicts,preserveConflict:(local,remote,conflicts)=>preserveImportConflict(root,local,remote,conflicts),refresh:()=>{const session=UI.draft&&ImportEditors.get(String(UI.draft.id));if(UI.draft&&ensureModalRoot().classList.contains('open')&&!session?.revision&&!session?.committing&&!ImportPerformance.pending.has(UI.draft.id)&&!ImportPerformance.chains.has(UI.draft.id))openDraft(root,UI.draft.id,{month:importViewMonths.get(UI.draft)??selectedImportMonth(root),rowId:UI.focusRow,returnToOverview:UI.focusFromOverview,trigger:UI.trigger,returnToList:UI.returnToList});}};
+    root.FinizeImportSync={get pendingDiagnostics(){return clone(ImportPerformance.syncDiagnostics);},onCloudAccepted:async()=>{if(root.CloudAdapter?.conflict)return;const queued=await ImportStore.listSync();if(queued.length)flushImportSync(root);},beforeInitialRemote:(remote,ids)=>preservePendingImportsBeforeRemote(root,remote,ids),assertRecoveryImports:async snapshot=>{
+      if((await collectImportCloudIntents(snapshot)).length!==(await ImportStore.listSync()).length)
+        throw new Error('Beoordeel openstaande imports eerst afzonderlijk.');
+    },prepareCloudSnapshot:snapshot=>stageImportCloudWrites(root,snapshot),setScope:()=>{ImportStore.setScope(root.CloudAdapter?.importScope?.()||'legacy');ImportStore.legacyReferences=new Set((root.state.importSummaries||[]).map(row=>String(row.id)));},findConflicts:findImportConflicts,preserveConflict:(local,remote,conflicts)=>preserveImportConflict(root,local,remote,conflicts),refresh:()=>{const session=UI.draft&&ImportEditors.get(String(UI.draft.id));if(UI.draft&&ensureModalRoot().classList.contains('open')&&!session?.revision&&!session?.committing&&!ImportPerformance.pending.has(UI.draft.id)&&!ImportPerformance.chains.has(UI.draft.id))openDraft(root,UI.draft.id,{month:importViewMonths.get(UI.draft)??selectedImportMonth(root),rowId:UI.focusRow,returnToOverview:UI.focusFromOverview,trigger:UI.trigger,returnToList:UI.returnToList});}};
     // The core load route has already migrated and validated the complete state.
     const validation=validateCore(root.state);
     if(!validation.ok){console.error('Update 4 migratie ongeldig',validation.errors);return;}

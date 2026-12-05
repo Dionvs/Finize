@@ -33,7 +33,7 @@ Gegevens worden lokaal opgeslagen in localStorage en IndexedDB. Als Firebase/Fir
 
 De transactiesemantiek en source-verwerking gebruiken één gedeelde pure engine. Zie [Pakket 3](docs/package-3-transaction-engine.md) voor approval, splits, actuals, compatibility en testresultaten.
 
-Importbatches ondersteunen individuele beoordeling, meerdere open batches, Terugtrekken, Herstellen en permanent Verwijderen. Cloudheaders en de financiële snapshot worden samen versiegecontroleerd gepubliceerd. Conflicterende lokale keuzes blijven bewaard; de cloudstand blijft actief tot een expliciete keuze. Zie [Pakket 5](docs/package-5-import-lifecycle.md) voor het protocol, tests en resterende legacygrenzen. P4-actuals, prognose en volledig planningsgedreven zakgeld blijven dezelfde centrale engine gebruiken.
+Importbatches ondersteunen individuele beoordeling, meerdere open batches, Terugtrekken, Herstellen en permanent Verwijderen. Cloudheaders en de financiële snapshot worden samen versiegecontroleerd gepubliceerd. Bij koude heropening vergelijkt Finize een openstaande lokale wijziging met de laatst bevestigde cloudbasis van dat boek. Een bewezen ongewijzigde basis laat Finize de synchronisatie hervatten. Bij een conflict of een ontbrekende basis blijven beide versies beschikbaar voor herstel en wordt de lokale stand als voorlopig getoond. Zie [Pakket 5](docs/package-5-import-lifecycle.md) voor het protocol, tests en resterende legacygrenzen. P4-actuals, prognose en volledig planningsgedreven zakgeld blijven dezelfde centrale engine gebruiken.
 
 ## Belangrijke bestanden
 

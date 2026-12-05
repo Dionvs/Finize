@@ -39,6 +39,16 @@ const { pathToFileURL } = require('node:url');
   assert.equal(rebased.incomeDefaultsHistory.dara[0].salary,3250,'onaangeraakte waarden blijven uit de cloud komen');
   assert.equal(rebased.voorkeur.thema,'donker','een gelijktijdige wijziging op een ander cloudveld blijft behouden');
 
+  const financialBase={meta:{revision:1,updatedBy:'basis'},transactions:[{id:'one',amount:10}]};
+  const financialLocal={meta:{revision:2,updatedBy:'lokaal'},transactions:[{id:'one',amount:20},{id:'two',amount:35}]};
+  const financialRemote={meta:{revision:2,updatedBy:'cloud'},transactions:[...financialBase.transactions,{id:'three',amount:45}]};
+  assert.deepEqual(protocol.rebaseLocalChanges(financialBase,financialLocal,financialRemote,true).transactions,
+    [{id:'one',amount:20},{id:'three',amount:45},{id:'two',amount:35}]);
+  for(const transactions of [[{id:'one',amount:30}],[],[{id:'one',amount:10},{id:'two',amount:50}]]){
+    assert.throws(()=>protocol.rebaseLocalChanges(financialBase,financialLocal,{...financialRemote,transactions},true),
+      {code:protocol.CLOUD_CONFLICT_CODE});
+  }
+
   const fixedBase = {
     recurringFixedExpenses:{voor:[{id:'huur',distributionMode:'income-ratio',amountHistory:[{id:'huur-2026',effectiveFrom:'2026-01-01',amount:900}],monthOverrides:{}}]}
   };
@@ -94,7 +104,7 @@ const { pathToFileURL } = require('node:url');
   assert.doesNotMatch(runtime,/btnUploadCloud|Lokale stand naar cloud zetten/,'een lokale stand mag niet handmatig over de cloud worden gezet');
   assert.match(runtime,/Cloudstand opnieuw laden/);
   assert.match(runtime,/rebasePendingOntoRemote\(documentData, normalizedRemote\)/);
-  assert.match(runtime,/rebaseLocalChanges\(base, localSnapshot, normalizedRemote\)/);
+  assert.match(runtime,/rebaseLocalChanges\(base,localSnapshot,normalizedRemote,recovery\)/);
   assert.match(runtime,/async restoreBackup\(restoredState, backupReason\)/);
   assert.match(runtime,/const saved = await this\.saveNow\(restored\)/,'een back-up moet eerst door Firestore worden bevestigd');
   assert.match(runtime,/this\.writeInFlight = true;[\s\S]*const saved = await this\.saveNow\(restored\)/,'tijdens herstel mag een tussentijdse snapshot de schermstand niet vervangen');

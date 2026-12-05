@@ -2275,6 +2275,97 @@ const CloudAdapter = {
       return false;
     }
   },
+  async generationBase(documentData,remote){
+    return {id:'generation-base',path:this.docRef?.path||'',project:this.app?.options.projectId||'',version:cloudDocumentVersion(documentData),
+      commitId:String(documentData.commitId||''),sha256:await backupDigest(JSON.stringify(remote)),state:remote};
+  },
+  useGenerationBase(documentData,remote){
+    this.cloudVersion=cloudDocumentVersion(documentData);
+    this.lastCloudSignature=cloudStateSignature(remote);
+    this.lastConfirmedCommitId=String(documentData.commitId||'');
+    this.lastConfirmedRevision=Number(remote.meta?.revision)||0;
+    this.confirmedState=clone(remote);
+    this.initialSyncComplete=true;
+  },
+  async holdRecovery(documentData,remote,kind,importIds=[]){
+    const local=committedStateSnapshot||this.pendingState;
+    this.conflict=true;
+    this.lastFailureRetryable=false;
+    const status=kind==='unverified-cloud-base'
+      ? 'Cloudbasis niet bevestigd — lokale stand voorlopig'
+      : 'Synchronisatieconflict — lokale stand voorlopig';
+    this.status=status;
+    this.remoteStateWaiting={documentData,normalizedRemote:remote,recovery:true};
+    renderCloudStatus();
+    if(importIds.length)await window.FinizeImportSync?.beforeInitialRemote?.(remote,importIds);
+    const proof={syncVersion:cloudDocumentVersion(documentData),commitId:String(documentData.commitId||'')};
+    await this.preserveImportStateConflict(local,remote,[{kind}],{documentData:proof,recovery:true});
+    this.pendingState=this.pendingState||clone(local);
+  },
+  async resolveGenerationRecovery(conflict){
+    const ref=this.docRef;
+    if(!ref||this.writeInFlight)throw new Error('Wacht op de cloudverbinding en probeer opnieuw.');
+    const snap=await this.modules.firestore.getDocFromServer(ref);
+    if(this.docRef!==ref||!snap.exists())throw new Error('De cloudstand kon niet worden bevestigd.');
+    const documentData=await this.cloudStore().hydrate(snap.data());
+    const remote=migrateBudgetState(documentData.state);
+    const proof=conflict.cloudChoice;
+    if(cloudDocumentVersion(documentData)!==cloudDocumentVersion(proof.documentData)
+      ||String(documentData.commitId||'')!==proof.documentData.commitId
+      ||JSON.stringify(remote)!==JSON.stringify(proof.state))
+      throw new Error('De cloudstand is gewijzigd. Open Finize opnieuw en beoordeel de nieuwste stand.');
+    if(this.docRef!==ref||!validateScopedBudgetState(remote).ok)throw new Error('De cloudstand is ongeldig voor dit boek.');
+    const snapshot=committedStateSnapshot;
+    const base=conflict.localChoice.state;
+    const merged=rebaseLocalChanges(base,snapshot,remote,true);
+    assertNoDuplicateSources(remote,merged);
+    assertFinancialMutationSafe(remote,merged);
+    assertCheckpointHistoryPreserved(snapshot,merged);
+    assertAccountProfilesPreserved(snapshot,merged);
+    merged.meta.revision=Math.max(Number(snapshot.meta?.revision)||0,Number(remote.meta?.revision)||0)+1;
+    merged.meta.updatedAt=new Date().toISOString();
+    merged.meta.updatedBy=getDeviceId();
+    await window.FinizeImportSync?.assertRecoveryImports?.(merged);
+    const validation=validateScopedBudgetState(merged);
+    if(!validation.ok)throw new Error(validation.errors.join(' '));
+    if(!await DataAdapter.backup(snapshot,'lokale stand vóór conflictkeuze'))throw new Error('De lokale herstelback-up kon niet worden bevestigd.');
+    const generationBase=await this.generationBase(documentData,remote);
+    if(this.docRef!==ref||committedStateSnapshot!==snapshot)throw new Error('De lokale stand is gewijzigd. Beoordeel het conflict opnieuw.');
+    await DataAdapter.save(merged,{throwOnError:true,generationBase,generationResolution:{id:conflict.id,createdAt:conflict.createdAt}});
+    if(this.docRef!==ref)return false;
+    this.useGenerationBase(documentData,remote);
+    this.remoteStateWaiting=null;
+    this.recoveringPending=true;
+    DataAdapter.adoptDurableState(merged);
+    refreshFinancialView();
+    return true;
+  },
+  async recoverPendingGeneration(documentData,remote){
+    const store=DataAdapter.store(),ref=this.docRef;
+    const base=await store.readGenerationBase();
+    const incoming=await this.generationBase(documentData,remote);
+    const trusted=base?.path===incoming.path&&base.project===incoming.project&&base.state&&base.sha256===await backupDigest(JSON.stringify(base.state))
+      &&validateScopedBudgetState(base.state).ok;
+    if(this.docRef!==ref||this.conflict)return;
+    if(trusted&&incoming.version<base.version)return;
+    const unchanged=trusted&&incoming.version===base.version&&incoming.commitId===base.commitId&&incoming.sha256===base.sha256;
+    // The server can finish publishing while the browser is closing, before the local acknowledgement.
+    const matchesLocal=!unchanged&&(!trusted||incoming.version>base.version)&&await store.hasPendingCloudReceipt(incoming.sha256);
+    if(this.docRef!==ref||this.conflict)return;
+    if(unchanged||matchesLocal){
+      await store.acknowledgeCloud('',incoming);
+      if(this.docRef!==ref)return;
+      this.useGenerationBase(documentData,remote);
+      this.recoveringPending=true;
+    }else if(trusted&&incoming.version>base.version){
+      if(!await this.rebasePendingOntoRemote(documentData,remote,this.pendingState,undefined,{base:base.state,recovery:true}))return;
+      this.recoveringPending=true;
+    }else{
+      await this.holdRecovery(documentData,remote,'unverified-cloud-base');
+      return;
+    }
+    void this.flushQueue();
+  },
   async acceptRemote(documentData, normalizedRemote, backupReason='voor Firestore-sync',{initialBook=false}={}){
     const acceptanceScope=activeStorageKeys()?.state, acceptanceRef=this.docRef;
     const acceptanceSnapshot=committedStateSnapshot;
@@ -2319,19 +2410,16 @@ const CloudAdapter = {
     if(this.initialSyncComplete && isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
     if(retainNewLocalCommit())return false;
     if(normalizedCloudData){candidate.meta.revision=Math.max(Number(candidate.meta.revision)||0,Number(normalizedRemote.meta?.revision)||0)+1;candidate.meta.updatedAt=new Date().toISOString();candidate.meta.updatedBy=getDeviceId();}
-    await localSave(candidate,{preserveBackup:normalizedCloudData});
+    const generationBase=await this.generationBase(documentData,normalizedRemote);
+    if(activeStorageKeys()?.state!==acceptanceScope || this.docRef!==acceptanceRef || retainNewLocalCommit())return false;
+    await localSave(candidate,{preserveBackup:normalizedCloudData,generationBase});
     if(activeStorageKeys()?.state!==acceptanceScope || this.docRef!==acceptanceRef)return false;
     if(this.initialSyncComplete && isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
     clearTimeout(this.saveTimer);
     this.pendingState = null;
     this.remoteStateWaiting = null;
     const firstCloudAcceptance = !this.initialSyncComplete;
-    this.initialSyncComplete = true;
-    this.cloudVersion = cloudDocumentVersion(documentData);
-    this.lastCloudSignature = cloudStateSignature(normalizedRemote);
-    this.lastConfirmedCommitId = String(documentData.commitId || '');
-    this.lastConfirmedRevision = Number(normalizedRemote.meta?.revision) || 0;
-    this.confirmedState = clone(normalizedRemote);
+    this.useGenerationBase(documentData,normalizedRemote);
     this.conflict = false;
     this.lastFailureRetryable = true;
     this.applyingRemote = true;
@@ -2357,17 +2445,33 @@ const CloudAdapter = {
     return true;
     }finally{releaseAcceptance();}
   },
-  async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot=this.pendingState, backupReason='lokale wijzigingen voor cloudherstel'){
+  async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot=this.pendingState, backupReason='lokale wijzigingen voor cloudherstel',{base=this.confirmedState,recovery=!!this.recoveringPending}={}){
     localSnapshot=this.pendingState||localSnapshot;
     if (!localSnapshot) return false;
     const localBase=committedStateSnapshot;
-    const base = this.confirmedState || normalizedRemote;
+    const scope=activeStorageKeys()?.state,ref=this.docRef;
+    base=base||normalizedRemote;
     const conflicts=findImportConflicts(base,localSnapshot,normalizedRemote);
+    if(recovery&&conflicts.length){
+      const ids=conflicts.filter(item=>['importSummaries','importDeletionProofs'].includes(item.kind)).map(item=>item.id);
+      for(const row of localSnapshot.transactions||[]){
+        const key=row.bankSourceId||(row.importBatchId&&row.importTransactionId?row.importBatchId+':'+row.importTransactionId:null);
+        if(row.importBatchId&&conflicts.some(item=>item.kind==='source'&&item.sourceKey===key))ids.push(row.importBatchId);
+      }
+      await this.holdRecovery(documentData,normalizedRemote,'import-recovery-conflict',ids);
+      return false;
+    }
     if(conflicts.length){await this.preserveImportStateConflict(localSnapshot,normalizedRemote,conflicts);await this.acceptRemote(documentData,normalizedRemote,backupReason);this.conflict=true;this.lastFailureRetryable=false;this.status='Synchronisatieconflict — lokale keuze bewaard';renderCloudStatus();return false;}
     let merged;
-    try{merged=rebaseLocalChanges(base, localSnapshot, normalizedRemote);}
-    catch(error){if(error.accountProfileConflict)await this.preserveAccountProfileConflict(localSnapshot,normalizedRemote,documentData);throw error;}
-    assertNoDuplicateSources(normalizedRemote,merged);assertFinancialMutationSafe(normalizedRemote,merged);
+    try{
+      merged=rebaseLocalChanges(base,localSnapshot,normalizedRemote,recovery);
+      assertNoDuplicateSources(normalizedRemote,merged);
+      assertFinancialMutationSafe(normalizedRemote,merged);
+    }catch(error){
+      if(recovery){await this.holdRecovery(documentData,normalizedRemote,'financial-recovery-conflict');return false;}
+      if(error.accountProfileConflict)await this.preserveAccountProfileConflict(localSnapshot,normalizedRemote,documentData);
+      throw error;
+    }
     merged.meta = isPlainObject(merged.meta) ? merged.meta : {};
     merged.meta.schemaVersion = U3_SCHEMA_VERSION;
     merged.meta.revision = Math.max(
@@ -2377,23 +2481,31 @@ const CloudAdapter = {
     merged.meta.updatedAt = new Date().toISOString();
     merged.meta.updatedBy = getDeviceId();
     const validation = validateScopedBudgetState(merged);
-    if (!validation.ok) throw new Error(validation.errors.join(' '));
+    if (!validation.ok){
+      if(recovery){await this.holdRecovery(documentData,normalizedRemote,'financial-recovery-conflict');return false;}
+      throw new Error(validation.errors.join(' '));
+    }
     if (backupReason && !await DataAdapter.backup(state, backupReason)) throw new Error('Noodback-up niet bevestigd; state is niet vervangen.');
     if(this.initialSyncComplete && isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
-    if(committedStateSnapshot!==localBase)return false;
-    try{await DataAdapter.save(merged,{throwOnError:true});}
+    const generationBase=await this.generationBase(documentData,normalizedRemote);
+    if(activeStorageKeys()?.state!==scope||this.docRef!==ref||this.conflict)return false;
+    if(committedStateSnapshot!==localBase){
+      if(recovery&&!this.initialSyncComplete)return this.recoverPendingGeneration(documentData,normalizedRemote).then(()=>false);
+      return false;
+    }
+    if(this.initialSyncComplete&&isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
+    try{await DataAdapter.save(merged,{throwOnError:true,generationBase});}
     catch(error){
-      if(error.code==='storage-conflict'&&committedStateSnapshot!==localBase)return false;
+      if(error.code==='storage-conflict'&&committedStateSnapshot!==localBase&&activeStorageKeys()?.state===scope&&this.docRef===ref){
+        if(recovery&&!this.initialSyncComplete)return this.recoverPendingGeneration(documentData,normalizedRemote).then(()=>false);
+        return false;
+      }
       throw error;
     }
     clearTimeout(this.saveTimer);
-    this.cloudVersion = cloudDocumentVersion(documentData);
-    this.lastCloudSignature = cloudStateSignature(normalizedRemote);
-    this.lastConfirmedCommitId = String(documentData.commitId || '');
-    this.lastConfirmedRevision = Number(normalizedRemote.meta?.revision) || 0;
-    this.confirmedState = clone(normalizedRemote);
+    if(activeStorageKeys()?.state!==scope||this.docRef!==ref)return false;
+    this.useGenerationBase(documentData,normalizedRemote);
     this.remoteStateWaiting = null;
-    this.initialSyncComplete = true;
     state = merged;
     window.state = state;
     committedStateSnapshot = clone(state);
@@ -2407,16 +2519,24 @@ const CloudAdapter = {
     await window.FinizeImportSync.preserveConflict({id:'account-profiles',fileName:'Bankrekeningen',state:clone(local)},{id:'account-profiles',fileName:'Bankrekeningen',state:clone(remote),documentData:clone(documentData)},[{kind:'account-profile-conflict'}]);
     this.remoteStateWaiting={documentData:clone(documentData),normalizedRemote:clone(remote)};this.conflict=true;this.lastFailureRetryable=false;this.status='Rekeningconflict — beide versies bewaard';renderCloudStatus();
   },
-  async preserveImportStateConflict(local,remote,conflicts){const id='compact-state';if(!window.FinizeImportSync?.preserveConflict)throw new Error('Importconflict kan nog niet veilig worden opgeslagen.');await window.FinizeImportSync.preserveConflict({id,state:clone(local)},{id,state:clone(remote)},conflicts);},
+  async preserveImportStateConflict(local,remote,conflicts,proof){const id='compact-state';if(!window.FinizeImportSync?.preserveConflict)throw new Error('Importconflict kan nog niet veilig worden opgeslagen.');await window.FinizeImportSync.preserveConflict({id,state:clone(local)},{id,state:clone(remote),...proof},conflicts);},
   attachSnapshot(){
     if (this.unsubscribe || !this.docRef) return;
     const {firestore} = this.modules;
     const subscriptionRef=this.docRef;
-    this.unsubscribe = firestore.onSnapshot(this.docRef, async snap=>{
+    this.unsubscribe = firestore.onSnapshot(this.docRef, {includeMetadataChanges:true}, async snap=>{
       try{
-      if(this.docRef!==subscriptionRef)return;
+      if(this.docRef!==subscriptionRef||snap.metadata?.fromCache||snap.metadata?.hasPendingWrites||this.conflict)return;
+      if(this.generationRecovery)await this.generationRecovery;
+      if(this.docRef!==subscriptionRef||this.conflict)return;
       if (!snap.exists()){
-        if(activeAuthSession?.assignment?.bankAccess && snap.metadata?.fromCache)return;
+        if(this.initialSyncComplete&&this.cloudVersion>0)return;
+        const base=await DataAdapter.store().readGenerationBase();
+        if(this.docRef!==subscriptionRef||this.initialSyncComplete)return;
+        if(base?.path===subscriptionRef.path&&base.project===(this.app?.options.projectId||'')&&base.version>0){
+          await this.holdRecovery({syncVersion:0},null,'unverified-cloud-base');
+          return;
+        }
         this.initialSyncComplete = true;
         this.cloudVersion = 0;
         this.lastCloudSignature = '';
@@ -2431,7 +2551,8 @@ const CloudAdapter = {
       // Capture in-flight identity before hydration yields; confirmed identity survives saveNow's finally.
       const ownCommitAtArrival=!!this.activeCommitId&&String(rawDocumentData.commitId||'')===this.activeCommitId;
       const documentData = await this.cloudStore().hydrate(rawDocumentData);
-      if(this.docRef!==subscriptionRef)return;
+      if(this.generationRecovery)await this.generationRecovery;
+      if(this.docRef!==subscriptionRef||this.conflict)return;
       const remote = documentData.state;
       let normalizedRemote;
       try{ normalizedRemote = migrateBudgetState(remote); }
@@ -2445,11 +2566,6 @@ const CloudAdapter = {
       if (!validation.ok){
         console.error('Firestore-data ongeldig', validation.errors);
         this.status = 'Synchronisatie mislukt';
-        renderCloudStatus();
-        return;
-      }
-      if (snap.metadata?.hasPendingWrites){
-        this.status = 'Opslaan…';
         renderCloudStatus();
         return;
       }
@@ -2488,17 +2604,15 @@ const CloudAdapter = {
         return;
       }
 
-      if (this.pendingState && (!this.initialSyncComplete || cloudChanged)){
-        if (!this.initialSyncComplete){
-          const localSnapshot=clone(this.pendingState);const conflicts=findImportConflicts(normalizedRemote,localSnapshot,normalizedRemote);
-          const imported=JSON.stringify(localSnapshot.importSummaries||[])!==JSON.stringify(normalizedRemote.importSummaries||[])||JSON.stringify(localSnapshot.transactions?.filter(tx=>tx.importBatchId)||[])!==JSON.stringify(normalizedRemote.transactions?.filter(tx=>tx.importBatchId)||[]);
-          const offline=Boolean(await DataAdapter.store().pendingCloud())&&JSON.stringify(localSnapshot)!==JSON.stringify(normalizedRemote);
-          if(imported||offline){await this.preserveImportStateConflict(localSnapshot,normalizedRemote,[{kind:imported?'initial-import-state':'initial-financial-outbox'}]);await DataAdapter.store().markCloudConflict();}
-          console.warn('Lokale wijzigingen zijn als nood-back-up bewaard; de eerste cloudstand blijft leidend.');
-          await this.acceptRemote(documentData, normalizedRemote, 'lokale wijzigingen voor cloudherstel');
-          if(imported||offline){this.conflict=true;this.status='Synchronisatieconflict — lokale keuze bewaard';renderCloudStatus();}
-          return;
+      if (this.pendingState && !this.initialSyncComplete){
+        if(!this.generationRecovery){
+          const recovery=this.recoverPendingGeneration(documentData,normalizedRemote);
+          this.generationRecovery=recovery;
+          try{await recovery;}finally{if(this.generationRecovery===recovery)this.generationRecovery=null;}
         }
+        return;
+      }
+      if (this.pendingState && cloudChanged){
         console.warn('Lokale wijziging opnieuw toegepast op de nieuwste cloudstand.');
         await this.rebasePendingOntoRemote(documentData, normalizedRemote);
         this.flushQueue();
@@ -2524,7 +2638,7 @@ const CloudAdapter = {
     if (this.applyingRemote) return;
     this.pendingState = clone(state);
     this.status = this.conflict
-      ? 'Synchronisatieconflict'
+      ? this.status
       : (this.isConnected() ? 'Opslaan…' : 'Offline — lokaal bewaard');
     renderCloudStatus();
     if (!this.isConnected() || !this.initialSyncComplete || this.conflict || this.recordSession && !this.recordAutomatic) return;
@@ -2551,6 +2665,7 @@ const CloudAdapter = {
       this.retryAttempt = 0;
       clearTimeout(this.retryTimer);
       if (this.pendingState) return this.flushQueue();
+      this.recoveringPending=false;
       return true;
     }
     if (!this.lastFailureRetryable) return false;
@@ -2572,6 +2687,8 @@ const CloudAdapter = {
     }
     if (!this.isConnected() || !this.initialSyncComplete || this.cloudVersion === null || this.conflict) return false;
     this.lastFailureRetryable = true;
+    const targetStore=DataAdapter.store(),targetRef=this.docRef,targetDb=this.db;
+    const cloudStore=this.cloudStore();
     const expectedVersion = this.cloudVersion;
     const expectedSignature = this.lastCloudSignature;
     const commitId = uid();
@@ -2587,34 +2704,39 @@ const CloudAdapter = {
         return false;
       }
       const {firestore} = this.modules;
+      if(this.docRef!==targetRef)return false;
       const importStage=await window.FinizeImportSync?.prepareCloudSnapshot(cloudSnapshot);
+      if(this.docRef!==targetRef)return false;
       // Full state equality, not the metadata-only signature. Pending import publications still commit.
       if(Array.isArray(importStage?.stages)&&this.confirmedState&&JSON.stringify(cloudSnapshot)===JSON.stringify(this.confirmedState)){
-        const echoOnly=await firestore.runTransaction(this.db,async transaction=>{
-          const current=await transaction.get(this.docRef);
+        const echoOnly=await firestore.runTransaction(targetDb,async transaction=>{
+          const current=await transaction.get(targetRef);
           assertCloudBase(current.exists()?current.data():null,expectedVersion,expectedSignature);
           await importStage.readAndValidate(transaction);
           return importStage.stages.every(stage=>stage.echo);
         });
         if(echoOnly){
+          if(this.docRef!==targetRef)return false;
           await importStage.acknowledge();
-          await DataAdapter.confirmCloudSnapshot(snapshot);
+          await DataAdapter.confirmCloudSnapshot(snapshot,null,targetStore);
           this.status=this.pendingState?'Opslaan…':'Cloud opgeslagen';renderCloudStatus();
           return true;
         }
       }
-      const descriptor=await this.cloudStore().prepare(cloudSnapshot,commitId);
+      const descriptor=await cloudStore.prepare(cloudSnapshot,commitId);
       console.info('Finize cloudgeneration bevestigd: '+JSON.stringify({schema:descriptor.schema,generation:commitId,chunkCount:descriptor.chunkCount,totalByteLength:descriptor.totalByteLength,totalSha256:descriptor.totalSha256,integrity:'readback-sha256-ok',components:Object.entries(cloudSnapshot).map(([field,value])=>({field,byteLength:new TextEncoder().encode(JSON.stringify(value)).length})).sort((a,b)=>b.byteLength-a.byteLength)}));
-      const nextVersion = await firestore.runTransaction(this.db, async transaction=>{
-        const currentSnapshot = await transaction.get(this.docRef);
+      const nextVersion = await firestore.runTransaction(targetDb, async transaction=>{
+        if(this.docRef!==targetRef)throw new Error('De administratie is intussen gewisseld.');
+        const currentSnapshot = await transaction.get(targetRef);
         const currentData = currentSnapshot.exists() ? currentSnapshot.data() : null;
         const currentVersion = assertCloudBase(currentData, expectedVersion, expectedSignature);
-        const sealed=await transaction.get(this.cloudStore().generationRef(commitId));
+        const sealed=await transaction.get(cloudStore.generationRef(commitId));
         if(!sealed.exists() || !sealed.data().complete || sealed.data().totalSha256!==descriptor.totalSha256)throw new Error('Cloudgeneration is niet volledig bevestigd.');
         await importStage?.readAndValidate(transaction);
         importStage?.publish(transaction);
         const version = currentVersion + 1;
-        transaction.set(this.docRef, cloudStateManifest(descriptor, {
+        if(this.docRef!==targetRef)throw new Error('De administratie is intussen gewisseld.');
+        transaction.set(targetRef, cloudStateManifest(descriptor, {
           updatedAt: firestore.serverTimestamp(),
           updatedBy:cloudSnapshot.meta?.updatedBy || getDeviceId(),
           syncVersion:version,
@@ -2622,23 +2744,29 @@ const CloudAdapter = {
         }));
         return version;
       });
+      if(this.docRef!==targetRef)return false;
       await importStage?.acknowledge();
-      try{await DataAdapter.confirmCloudSnapshot(snapshot);}catch(error){console.warn('Cloud bevestigd; lokale outboxbevestiging wordt later herhaald.',error);}
-      this.cloudVersion = nextVersion;
-      this.lastCloudSignature = cloudStateSignature(cloudSnapshot);
-      this.lastConfirmedCommitId = commitId;
-      this.lastConfirmedRevision = Number(cloudSnapshot.meta?.revision)||0;
-      this.confirmedState = clone(cloudSnapshot);
+      const generationBase=await this.generationBase({syncVersion:nextVersion,commitId},cloudSnapshot);
+      if(this.docRef!==targetRef)return false;
+      try{await DataAdapter.confirmCloudSnapshot(snapshot,generationBase,targetStore);}catch(error){console.warn('Cloud bevestigd; lokale outboxbevestiging wordt later herhaald.',error);}
+      if(this.docRef!==targetRef)return false;
+      this.useGenerationBase({syncVersion:nextVersion,commitId},cloudSnapshot);
       this.status = this.pendingState ? 'Opslaan…' : 'Cloud opgeslagen';
       renderCloudStatus();
       return true;
     }catch(e){
+      if(this.docRef!==targetRef)return false;
       if(e?.importConflict){
         await window.FinizeImportSync.preserveConflict(e.importConflict.local,e.importConflict.remote);
-        const fresh=await this.modules.firestore.getDoc(this.docRef);
+        const firestore=this.modules.firestore;
+        const fresh=await (this.recoveringPending?firestore.getDocFromServer:firestore.getDoc)(this.docRef);
         if(fresh.exists()){
           const data=await this.cloudStore().hydrate(fresh.data());
           const remote=migrateBudgetState(data.state);
+          if(this.recoveringPending){
+            await this.holdRecovery(data,remote,'import-recovery-conflict');
+            return false;
+          }
           await this.preserveImportStateConflict(this.pendingState||snapshot,remote,[{kind:'import-publication-conflict',importId:e.importConflict.local.id}]);
           await this.acceptRemote(data,remote,'lokale importkeuze bij conflict');
         }
@@ -2654,7 +2782,8 @@ const CloudAdapter = {
         try{
           let latest = this.remoteStateWaiting;
           if (!latest){
-            const freshSnapshot = await this.modules.firestore.getDoc(this.docRef);
+            const firestore=this.modules.firestore;
+            const freshSnapshot=await (firestore.getDocFromServer||firestore.getDoc)(this.docRef);
             if (!freshSnapshot.exists()) throw new Error('Het cloud-document ontbreekt.');
             const documentData = await this.cloudStore().hydrate(freshSnapshot.data());
             const normalizedRemote = migrateBudgetState(documentData.state);
@@ -2665,8 +2794,8 @@ const CloudAdapter = {
           await this.rebasePendingOntoRemote(latest.documentData, latest.normalizedRemote, snapshot, 'lokale wijzigingen bij cloudconflict');
           return false;
         }catch(remoteError){
-          this.conflict = true;
-          this.status = 'Synchronisatieconflict';
+          if(!this.recoveringPending)this.conflict=true;
+          this.status=this.conflict?'Synchronisatieconflict':'Cloud tijdelijk niet bereikbaar — wijzigingen wachten';
           console.error('Nieuwste cloudstand kon na het conflict niet worden geladen.', remoteError);
         }
       }else{
@@ -2676,7 +2805,7 @@ const CloudAdapter = {
       renderCloudStatus();
       return false;
     }finally{
-      this.activeCommitId = '';
+      if(this.activeCommitId===commitId)this.activeCommitId='';
     }
   },
   async restoreBackup(restoredState, backupReason){
@@ -2725,7 +2854,7 @@ const CloudAdapter = {
   },
   async signOut(){
     this.stopHousehold?.();this.stopHousehold=null;jointBudgetForAllowance=null;
-    this.recordSession=null;this.recordAutomatic=false;clearTimeout(this.saveTimer);clearTimeout(this.retryTimer);
+    this.recordSession=null;this.recordAutomatic=false;this.recoveringPending=false;this.generationRecovery=null;this.pendingState=null;this.confirmedState=null;clearTimeout(this.saveTimer);clearTimeout(this.retryTimer);
     if (this.unsubscribe){ this.unsubscribe(); this.unsubscribe = null; }
     this.app = null;
     this.db = null;
@@ -2787,7 +2916,7 @@ const DataAdapter = {
     };
     try{
       const expectedHash=await backupDigest(JSON.stringify(base));
-      await store.commit(snapshot,{expectedHash,operationId,importMutation:options.importMutation,queueCloud:options.queueCloud!==false,payloadPreparation:options.payloadPreparation});
+      await store.commit(snapshot,{expectedHash,operationId,importMutation:options.importMutation,queueCloud:options.queueCloud!==false,payloadPreparation:options.payloadPreparation,generationBase:options.generationBase,generationResolution:options.generationResolution});
       enqueue(snapshot);
       return true;
     }catch(e){
@@ -2839,7 +2968,7 @@ const DataAdapter = {
       this.loadedFromStorage=true;return loaded;
     }catch(e){ console.error('laden mislukt; oorspronkelijke opslag behouden', e); throw e; }
   },
-  async confirmCloudSnapshot(snapshot){await this.store().acknowledgeCloud(await backupDigest(JSON.stringify(snapshot)));},
+  async confirmCloudSnapshot(snapshot,generationBase=null,store=this.store()){await store.acknowledgeCloud(await backupDigest(JSON.stringify(snapshot)),generationBase);},
   async backup(state, reason){
     try{
       const keys = activeStorageKeys();
@@ -2992,7 +3121,7 @@ function renderCloudStatus(){
   const status = CloudAdapter.statusText();
   const online = CloudAdapter.isConnected()
     && status !== 'Synchronisatie mislukt'
-    && status !== 'Synchronisatieconflict';
+    && !CloudAdapter.conflict;
   if (save){
     save.textContent = status;
     save.title = status + ' · klik voor back-up en cloud';
@@ -4165,6 +4294,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       const normalizedRemote = migrateBudgetState(documentData.state);
       const validation = validateScopedBudgetState(normalizedRemote);
       if (!validation.ok) throw new Error(validation.errors.join(' '));
+      if(CloudAdapter.conflict && CloudAdapter.remoteStateWaiting?.recovery)throw new Error('Open Synchronisatieconflicten om beide versies te beoordelen.');
       await CloudAdapter.acceptRemote(documentData, normalizedRemote, 'voor handmatig cloudherstel');
     }catch(error){
       CloudAdapter.status = 'Synchronisatie mislukt';

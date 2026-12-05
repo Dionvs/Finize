@@ -124,7 +124,7 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     adoptBasis(head,records);
     return state;
   }
-  async function commit(state,{expectedHash=cachedHead?.sha256??null,operationId=crypto.randomUUID(),importMutation=null,migration=null,queueCloud=true,cloudAcceptance=null,periodAcceptance=null,resolutionAcceptance=null,payloadPreparation=null}={}){
+  async function commit(state,{expectedHash=cachedHead?.sha256??null,operationId=crypto.randomUUID(),importMutation=null,migration=null,queueCloud=true,cloudAcceptance=null,periodAcceptance=null,resolutionAcceptance=null,generationBase=null,generationResolution=null,payloadPreparation=null}={}){
     await verifySource(migration||cachedHead?.migration);
     if(cloudAcceptance&&(importMutation||queueCloud))throw fail('storage-contract','Een cloudontvangst accepteert geen parallelle lokale importbewerking.');
     if(periodAcceptance&&(!state.__finizePartialHistory||queueCloud||importMutation||cloudAcceptance))throw fail('storage-contract','Periodeontvangst gebruikt één gecontroleerde lokale commit zonder financiële heruitvoering.');
@@ -179,6 +179,19 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
             next.payloadStateHash=tx.seedStatePayload(state);
             heads.put(next);tx.objectStore('operationReceipts').put(receipt);
             if(state.__finizePartialHistory&&!get.result?.partialHistory)tx.objectStore('journal').put({id:'pre-period-head-'+next.storageRevision,operation:'preserved-full-history-head',head:clone(get.result),scope});
+            if(generationBase)tx.objectStore('financialOutbox').put(generationBase);
+            if(generationResolution){
+              const journal=tx.objectStore('journal'),read=journal.get(generationResolution.id);
+              read.onsuccess=()=>{
+                const current=read.result;
+                if(current?.status!=='conflict'||current.createdAt!==generationResolution.createdAt
+                  ||current.cloudChoice?.documentData?.commitId!==generationBase.commitId){
+                  abort(fail('storage-conflict','Het synchronisatieconflict is gewijzigd. Beoordeel eerst de actuele stand.'));
+                  return;
+                }
+                journal.put({...current,status:'resolved',resolvedAt:receipt.committedAt});
+              };
+            }
             if(periodAcceptance)tx.objectStore('financialOutbox').put({...clone(periodAcceptance),id:'cloud-base',localSha256:sha256});
             if(resolutionAcceptance){
               const journal=tx.objectStore('journal'),read=journal.get(resolutionAcceptance.id),outbox=tx.objectStore('financialOutbox'),all=outbox.getAll();
@@ -274,9 +287,41 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     await commit(state,{expectedHash:null,migration,queueCloud:Boolean(metadata?.sourceSha256),operationId:'migration-'+crypto.randomUUID()});
     return verifyAndActivate(options);
   }
-  async function acknowledgeCloud(hash){
-    const db=await openHouseholdDatabase(scope),tx=db.transaction('financialOutbox','readwrite'),store=tx.objectStore('financialOutbox'),done=completed(tx),read=store.get('current');
-    read.onsuccess=()=>{const current=read.result;if(current?.sha256!==hash)return;const all=store.getAll();all.onsuccess=()=>{for(const row of all.result)if(row.status==='pending'&&row.storageRevision<=current.storageRevision)store.delete(row.id);};};await done;
+  async function acknowledgeCloud(hash,generationBase=null){
+    const db=await openHouseholdDatabase(scope);
+    const tx=db.transaction('financialOutbox','readwrite',{durability:'strict'});
+    const store=tx.objectStore('financialOutbox'),done=completed(tx);
+    if(generationBase){
+      const previous=store.get(generationBase.id);
+      previous.onsuccess=()=>{
+        if(!previous.result||previous.result.path!==generationBase.path||previous.result.project!==generationBase.project||previous.result.version<=generationBase.version)store.put(generationBase);
+      };
+    }
+    if(hash){
+      const read=store.getAllMatching({status:'pending'});
+      read.onsuccess=()=>{
+        const rows=read.result;
+        const confirmed=rows.filter(row=>row.sha256===hash)
+          .reduce((revision,row)=>Math.max(revision,row.storageRevision),0);
+        for(const row of rows)if(row.storageRevision<=confirmed)store.delete(row.id);
+      };
+    }
+    await done;
+  }
+  async function readGenerationBase(){
+    const db=await openHouseholdDatabase(scope);
+    const tx=db.transaction('financialOutbox','readonly'),done=completed(tx);
+    const [base]=await Promise.all([requestResult(tx.objectStore('financialOutbox').get('generation-base')),done]);
+    return base||null;
+  }
+  async function hasPendingCloudReceipt(hash){
+    const db=await openHouseholdDatabase(scope);
+    const tx=db.transaction(['financialOutbox','operationReceipts'],'readonly'),done=completed(tx);
+    const rows=await requestResult(tx.objectStore('financialOutbox').getAllMatching({status:'pending'}));
+    const row=rows.find(item=>item.operationId===item.id&&item.status==='pending'&&item.sha256===hash);
+    const receipt=row&&await requestResult(tx.objectStore('operationReceipts').get(row.id));
+    await done;
+    return !!receipt&&receipt.sha256===hash&&receipt.storageRevision===row.storageRevision;
   }
   async function pendingCloud(){const db=await openHouseholdDatabase(scope),tx=db.transaction('financialOutbox','readonly'),done=completed(tx),[value]=await Promise.all([requestResult(tx.objectStore('financialOutbox').get('current')),done]);return value?.status==='pending'?value:null;}
   async function readLegacyPending(){
@@ -291,7 +336,6 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     const pending=row=>['pending','uncertain','conflict'].includes(row.status);
     return {financial:financial.filter(pending),imports,journal:journal.filter(row=>pending(row)||row.status==='draft')};
   }
-  async function markCloudConflict(){const db=await openHouseholdDatabase(scope),tx=db.transaction('financialOutbox','readwrite'),store=tx.objectStore('financialOutbox'),done=completed(tx),read=store.getAll();read.onsuccess=()=>{for(const row of read.result)if(row.status==='pending')store.put({...row,status:'conflict'});};await done;}
   async function inspectOperation(id){
     const db=await openHouseholdDatabase(scope),tx=db.transaction(['financialHead','financialRecords','operationReceipts'],'readonly'),done=completed(tx);
     const [{head,records},receipt]=await Promise.all([financialSnapshot(tx),requestResult(tx.objectStore('operationReceipts').get(id)),done]);
@@ -332,5 +376,5 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     read.onsuccess=()=>{if(!read.result||read.result.status!=='conflict'){tx.abort();return;}journal.put({...read.result,resolution:{...clone(resolution),outcome:'pending'}});};await done;
   }
   const cache=createPeriodCache({scope,openDatabase:()=>openHouseholdDatabase(scope)});
-  return {scope,cache,load,commit,migrate,verifyAndActivate,acknowledgeCloud,pendingCloud,readLegacyPending,markCloudConflict,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
+  return {scope,cache,load,commit,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,hasPendingCloudReceipt,pendingCloud,readLegacyPending,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
 }
