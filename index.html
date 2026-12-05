@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finize</title>
-<meta name="finize-inline-release" content="118-r54">
+<meta name="finize-inline-release" content="118-r55">
 <link rel="manifest" href="./manifest.json">
 <meta name="theme-color" content="#6f8a55">
 <meta name="mobile-web-app-capable" content="yes">
@@ -15710,7 +15710,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       adoptBasis(head2, records);
       return state2;
     }
-    async function commit(state2, { expectedHash = ((_a2) => (_a2 = cachedHead == null ? void 0 : cachedHead.sha256) != null ? _a2 : null)(), operationId = crypto.randomUUID(), importMutation = null, migration = null, queueCloud = true, cloudAcceptance = null, periodAcceptance = null, resolutionAcceptance = null, payloadPreparation = null } = {}) {
+    async function commit(state2, { expectedHash = ((_a2) => (_a2 = cachedHead == null ? void 0 : cachedHead.sha256) != null ? _a2 : null)(), operationId = crypto.randomUUID(), importMutation = null, migration = null, queueCloud = true, cloudAcceptance = null, periodAcceptance = null, resolutionAcceptance = null, generationBase = null, generationResolution = null, payloadPreparation = null } = {}) {
       var _a3, _b, _c, _d, _e, _f;
       await verifySource(migration || (cachedHead == null ? void 0 : cachedHead.migration));
       if (cloudAcceptance && (importMutation || queueCloud)) throw fail5("storage-contract", "Een cloudontvangst accepteert geen parallelle lokale importbewerking.");
@@ -15795,6 +15795,19 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
               heads.put(next);
               tx.objectStore("operationReceipts").put(receipt);
               if (state2.__finizePartialHistory && !((_a5 = get.result) == null ? void 0 : _a5.partialHistory)) tx.objectStore("journal").put({ id: "pre-period-head-" + next.storageRevision, operation: "preserved-full-history-head", head: clone6(get.result), scope });
+              if (generationBase) tx.objectStore("financialOutbox").put(generationBase);
+              if (generationResolution) {
+                const journal = tx.objectStore("journal"), read2 = journal.get(generationResolution.id);
+                read2.onsuccess = () => {
+                  var _a6, _b3;
+                  const current = read2.result;
+                  if ((current == null ? void 0 : current.status) !== "conflict" || current.createdAt !== generationResolution.createdAt || ((_b3 = (_a6 = current.cloudChoice) == null ? void 0 : _a6.documentData) == null ? void 0 : _b3.commitId) !== generationBase.commitId) {
+                    abort(fail5("storage-conflict", "Het synchronisatieconflict is gewijzigd. Beoordeel eerst de actuele stand."));
+                    return;
+                  }
+                  journal.put({ ...current, status: "resolved", resolvedAt: receipt.committedAt });
+                };
+              }
               if (periodAcceptance) tx.objectStore("financialOutbox").put({ ...clone6(periodAcceptance), id: "cloud-base", localSha256: sha256 });
               if (resolutionAcceptance) {
                 const journal = tx.objectStore("journal"), read2 = journal.get(resolutionAcceptance.id), outbox = tx.objectStore("financialOutbox"), all = outbox.getAll();
@@ -15932,17 +15945,40 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       await commit(state2, { expectedHash: null, migration, queueCloud: Boolean(metadata == null ? void 0 : metadata.sourceSha256), operationId: "migration-" + crypto.randomUUID() });
       return verifyAndActivate(options);
     }
-    async function acknowledgeCloud(hash) {
-      const db = await openHouseholdDatabase(scope), tx = db.transaction("financialOutbox", "readwrite"), store = tx.objectStore("financialOutbox"), done = completed(tx), read = store.get("current");
-      read.onsuccess = () => {
-        const current = read.result;
-        if ((current == null ? void 0 : current.sha256) !== hash) return;
-        const all = store.getAll();
-        all.onsuccess = () => {
-          for (const row of all.result) if (row.status === "pending" && row.storageRevision <= current.storageRevision) store.delete(row.id);
+    async function acknowledgeCloud(hash, generationBase = null) {
+      const db = await openHouseholdDatabase(scope);
+      const tx = db.transaction("financialOutbox", "readwrite", { durability: "strict" });
+      const store = tx.objectStore("financialOutbox"), done = completed(tx);
+      if (generationBase) {
+        const previous = store.get(generationBase.id);
+        previous.onsuccess = () => {
+          if (!previous.result || previous.result.path !== generationBase.path || previous.result.project !== generationBase.project || previous.result.version <= generationBase.version) store.put(generationBase);
         };
-      };
+      }
+      if (hash) {
+        const read = store.getAllMatching({ status: "pending" });
+        read.onsuccess = () => {
+          const rows = read.result;
+          const confirmed = rows.filter((row) => row.sha256 === hash).reduce((revision, row) => Math.max(revision, row.storageRevision), 0);
+          for (const row of rows) if (row.storageRevision <= confirmed) store.delete(row.id);
+        };
+      }
       await done;
+    }
+    async function readGenerationBase() {
+      const db = await openHouseholdDatabase(scope);
+      const tx = db.transaction("financialOutbox", "readonly"), done = completed(tx);
+      const [base] = await Promise.all([requestResult(tx.objectStore("financialOutbox").get("generation-base")), done]);
+      return base || null;
+    }
+    async function hasPendingCloudReceipt(hash) {
+      const db = await openHouseholdDatabase(scope);
+      const tx = db.transaction(["financialOutbox", "operationReceipts"], "readonly"), done = completed(tx);
+      const rows = await requestResult(tx.objectStore("financialOutbox").getAllMatching({ status: "pending" }));
+      const row = rows.find((item) => item.operationId === item.id && item.status === "pending" && item.sha256 === hash);
+      const receipt = row && await requestResult(tx.objectStore("operationReceipts").get(row.id));
+      await done;
+      return !!receipt && receipt.sha256 === hash && receipt.storageRevision === row.storageRevision;
     }
     async function pendingCloud() {
       const db = await openHouseholdDatabase(scope), tx = db.transaction("financialOutbox", "readonly"), done = completed(tx), [value] = await Promise.all([requestResult(tx.objectStore("financialOutbox").get("current")), done]);
@@ -15960,13 +15996,6 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       ]);
       const pending = (row) => ["pending", "uncertain", "conflict"].includes(row.status);
       return { financial: financial.filter(pending), imports, journal: journal.filter((row) => pending(row) || row.status === "draft") };
-    }
-    async function markCloudConflict() {
-      const db = await openHouseholdDatabase(scope), tx = db.transaction("financialOutbox", "readwrite"), store = tx.objectStore("financialOutbox"), done = completed(tx), read = store.getAll();
-      read.onsuccess = () => {
-        for (const row of read.result) if (row.status === "pending") store.put({ ...row, status: "conflict" });
-      };
-      await done;
     }
     async function inspectOperation(id) {
       const db = await openHouseholdDatabase(scope), tx = db.transaction(["financialHead", "financialRecords", "operationReceipts"], "readonly"), done = completed(tx);
@@ -16053,7 +16082,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       await done;
     }
     const cache = createPeriodCache({ scope, openDatabase: () => openHouseholdDatabase(scope) });
-    return { scope, cache, load, commit, migrate, verifyAndActivate, acknowledgeCloud, pendingCloud, readLegacyPending, markCloudConflict, inspectOperation, readCloudSnapshot, acknowledgeRecordCloud, preserveRecordConflict, markRecordResolution, get head() {
+    return { scope, cache, load, commit, migrate, verifyAndActivate, acknowledgeCloud, readGenerationBase, hasPendingCloudReceipt, pendingCloud, readLegacyPending, inspectOperation, readCloudSnapshot, acknowledgeRecordCloud, preserveRecordConflict, markRecordResolution, get head() {
       return cachedHead && clone6(cachedHead);
     } };
   }
@@ -17751,13 +17780,31 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const rows = values.flat().filter((value) => value !== void 0);
     return rows.length > 0 && rows.every((value) => isPlainObject(value) && typeof value.id === "string" && value.id);
   }
-  function rebaseIdArray(base, local, remote) {
+  function financialMeta(meta) {
+    const copy11 = { ...meta };
+    delete copy11.revision;
+    delete copy11.updatedAt;
+    delete copy11.updatedBy;
+    delete copy11.selectedMonth;
+    return copy11;
+  }
+  function rebaseIdArray(base, local, remote, requireAgreement) {
     const baseById = new Map(base.map((item) => [item.id, item]));
     const localById = new Map(local.map((item) => [item.id, item]));
+    if (requireAgreement) {
+      const remoteById = new Map(remote.map((item) => [item.id, item]));
+      for (const id of /* @__PURE__ */ new Set([...baseById.keys(), ...localById.keys(), ...remoteById.keys()])) {
+        const previous2 = baseById.get(id), left2 = localById.get(id), right2 = remoteById.get(id);
+        if (!sameValue(left2, previous2) && !sameValue(right2, previous2) && !sameValue(left2, right2) && (!previous2 || !left2 || !right2)) throw financialConflict();
+      }
+      const sharedOrder = (rows) => rows.map((row) => row.id).filter((id) => baseById.has(id) && localById.has(id) && remoteById.has(id));
+      const previous = sharedOrder(base), left = sharedOrder(local), right = sharedOrder(remote);
+      if (!sameValue(left, previous) && !sameValue(right, previous) && !sameValue(left, right)) throw financialConflict();
+    }
     const locallyDeleted = new Set(base.filter((item) => !localById.has(item.id)).map((item) => item.id));
     let result2 = remote.filter((item) => !locallyDeleted.has(item.id)).map((item) => {
       if (!localById.has(item.id)) return copyValue(item);
-      return rebaseLocalChanges(baseById.get(item.id), localById.get(item.id), item);
+      return rebaseLocalChanges(baseById.get(item.id), localById.get(item.id), item, requireAgreement);
     });
     const resultIds = new Set(result2.map((item) => item.id));
     local.forEach((item) => {
@@ -17775,7 +17822,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     }
     return result2;
   }
-  function rebaseLocalChanges(base, local, remote) {
+  function financialConflict() {
+    return Object.assign(new Error("Dezelfde financiële gegevens zijn lokaal en in de cloud gewijzigd."), { code: CLOUD_CONFLICT_CODE });
+  }
+  function rebaseLocalChanges(base, local, remote, requireAgreement = false) {
     var _a2;
     const providerKey = ["bankBalanceObservations", "bankCoverage"].find((key) => [base, local, remote].some((value) => isPlainObject(value) && Object.hasOwn(value, key)));
     if (providerKey) {
@@ -17793,7 +17843,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         delete next[providerKey];
         return next;
       };
-      const result2 = rebaseLocalChanges(without(base), without(local), without(remote));
+      const result2 = rebaseLocalChanges(without(base), without(local), without(remote), requireAgreement);
       result2[providerKey] = [...rows.values()];
       return result2;
     }
@@ -17805,7 +17855,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         delete copy11.accountProfiles;
         return copy11;
       };
-      const result2 = rebaseLocalChanges(without(base), without(local), without(remote));
+      const result2 = rebaseLocalChanges(without(base), without(local), without(remote), requireAgreement);
       result2.accountProfiles = profiles;
       return result2;
     }
@@ -17824,15 +17874,16 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         delete result3.balanceCheckpoints;
         return result3;
       };
-      const result2 = rebaseLocalChanges(without(base), without(local), without(remote));
+      const result2 = rebaseLocalChanges(without(base), without(local), without(remote), requireAgreement);
       if (!isPlainObject(result2)) throw Object.assign(new Error("De huishoudstand ontbreekt bij saldo-synchronisatie."), { code: CLOUD_CONFLICT_CODE });
       result2.balanceCheckpoints = [...rows.values()];
       return result2;
     }
     if (sameValue(local, base)) return copyValue(remote);
     if (sameValue(remote, base)) return copyValue(local);
+    if (requireAgreement && sameValue(local, remote)) return copyValue(local);
     if (Array.isArray(base) && Array.isArray(local) && Array.isArray(remote)) {
-      return isIdArray(base, local, remote) ? rebaseIdArray(base, local, remote) : copyValue(local);
+      if (isIdArray(base, local, remote)) return rebaseIdArray(base, local, remote, requireAgreement);
     }
     if (isPlainObject(base) && isPlainObject(local) && isPlainObject(remote)) {
       const result2 = {};
@@ -17841,6 +17892,15 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         const baseHas = Object.prototype.hasOwnProperty.call(base, key);
         const localHas = Object.prototype.hasOwnProperty.call(local, key);
         const remoteHas = Object.prototype.hasOwnProperty.call(remote, key);
+        if (requireAgreement && key === "meta" && [base.meta, local.meta, remote.meta].every(isPlainObject)) {
+          result2.meta = rebaseLocalChanges(financialMeta(base.meta), financialMeta(local.meta), financialMeta(remote.meta), true);
+          const month = local.meta.selectedMonth === base.meta.selectedMonth ? remote.meta.selectedMonth : local.meta.selectedMonth;
+          if (month !== void 0) result2.meta.selectedMonth = month;
+          return;
+        }
+        if (requireAgreement && (!baseHas || !localHas || !remoteHas)) {
+          if (!sameValue(local[key], base[key]) && !sameValue(remote[key], base[key]) && !sameValue(local[key], remote[key])) throw financialConflict();
+        }
         if (baseHas && !localHas) return;
         if (!baseHas && localHas) {
           result2[key] = copyValue(local[key]);
@@ -17850,10 +17910,11 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           if (remoteHas) result2[key] = copyValue(remote[key]);
           return;
         }
-        result2[key] = rebaseLocalChanges(base[key], local[key], remoteHas ? remote[key] : void 0);
+        result2[key] = rebaseLocalChanges(base[key], local[key], remoteHas ? remote[key] : void 0, requireAgreement);
       });
       return result2;
     }
+    if (requireAgreement) throw financialConflict();
     return copyValue(local);
   }
 
@@ -20412,6 +20473,103 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         return false;
       }
     },
+    async generationBase(documentData, remote) {
+      var _a2, _b;
+      return {
+        id: "generation-base",
+        path: ((_a2 = this.docRef) == null ? void 0 : _a2.path) || "",
+        project: ((_b = this.app) == null ? void 0 : _b.options.projectId) || "",
+        version: cloudDocumentVersion(documentData),
+        commitId: String(documentData.commitId || ""),
+        sha256: await backupDigest(JSON.stringify(remote)),
+        state: remote
+      };
+    },
+    useGenerationBase(documentData, remote) {
+      var _a2;
+      this.cloudVersion = cloudDocumentVersion(documentData);
+      this.lastCloudSignature = cloudStateSignature(remote);
+      this.lastConfirmedCommitId = String(documentData.commitId || "");
+      this.lastConfirmedRevision = Number((_a2 = remote.meta) == null ? void 0 : _a2.revision) || 0;
+      this.confirmedState = cloneState(remote);
+      this.initialSyncComplete = true;
+    },
+    async holdRecovery(documentData, remote, kind, importIds = []) {
+      var _a2, _b, _c, _d;
+      const local = committedStateSnapshot || this.pendingState;
+      this.conflict = true;
+      this.lastFailureRetryable = false;
+      const status2 = kind === "unverified-cloud-base" ? "Cloudbasis niet bevestigd — lokale stand voorlopig" : "Synchronisatieconflict — lokale stand voorlopig";
+      this.status = status2;
+      this.remoteStateWaiting = { documentData, normalizedRemote: remote, recovery: true };
+      renderCloudStatus();
+      if (remote && kind === "unverified-cloud-base") await ((_b = (_a2 = window.FinizeImportSync) == null ? void 0 : _a2.beforeInitialRemote) == null ? void 0 : _b.call(_a2, remote));
+      else if (importIds.length) await ((_d = (_c = window.FinizeImportSync) == null ? void 0 : _c.beforeInitialRemote) == null ? void 0 : _d.call(_c, remote, importIds));
+      const proof = { syncVersion: cloudDocumentVersion(documentData), commitId: String(documentData.commitId || "") };
+      await this.preserveImportStateConflict(local, remote, [{ kind }], { documentData: proof, recovery: true });
+      this.pendingState = this.pendingState || cloneState(local);
+    },
+    async resolveGenerationRecovery(conflict) {
+      var _a2, _b, _c, _d;
+      const ref = this.docRef;
+      if (!ref || this.writeInFlight) throw new Error("Wacht op de cloudverbinding en probeer opnieuw.");
+      const snap = await this.modules.firestore.getDocFromServer(ref);
+      if (this.docRef !== ref || !snap.exists()) throw new Error("De cloudstand kon niet worden bevestigd.");
+      const documentData = await this.cloudStore().hydrate(snap.data());
+      const remote = migrateBudgetState(documentData.state);
+      const proof = conflict.cloudChoice;
+      if (cloudDocumentVersion(documentData) !== cloudDocumentVersion(proof.documentData) || String(documentData.commitId || "") !== proof.documentData.commitId || JSON.stringify(remote) !== JSON.stringify(proof.state))
+        throw new Error("De cloudstand is gewijzigd. Open Finize opnieuw en beoordeel de nieuwste stand.");
+      if (this.docRef !== ref || !validateScopedBudgetState(remote).ok) throw new Error("De cloudstand is ongeldig voor dit boek.");
+      const snapshot2 = committedStateSnapshot;
+      const base = conflict.localChoice.state;
+      const merged = rebaseLocalChanges(base, snapshot2, remote, true);
+      assertNoDuplicateSources(remote, merged);
+      assertFinancialMutationSafe(remote, merged);
+      assertCheckpointHistoryPreserved(snapshot2, merged);
+      assertAccountProfilesPreserved(snapshot2, merged);
+      merged.meta.revision = Math.max(Number((_a2 = snapshot2.meta) == null ? void 0 : _a2.revision) || 0, Number((_b = remote.meta) == null ? void 0 : _b.revision) || 0) + 1;
+      merged.meta.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      merged.meta.updatedBy = getDeviceId();
+      await ((_d = (_c = window.FinizeImportSync) == null ? void 0 : _c.assertRecoveryImports) == null ? void 0 : _d.call(_c, merged));
+      const validation = validateScopedBudgetState(merged);
+      if (!validation.ok) throw new Error(validation.errors.join(" "));
+      if (!await DataAdapter.backup(snapshot2, "lokale stand vóór conflictkeuze")) throw new Error("De lokale herstelback-up kon niet worden bevestigd.");
+      const generationBase = await this.generationBase(documentData, remote);
+      if (this.docRef !== ref || committedStateSnapshot !== snapshot2) throw new Error("De lokale stand is gewijzigd. Beoordeel het conflict opnieuw.");
+      await DataAdapter.save(merged, { throwOnError: true, generationBase, generationResolution: { id: conflict.id, createdAt: conflict.createdAt } });
+      if (this.docRef !== ref) return false;
+      this.useGenerationBase(documentData, remote);
+      this.remoteStateWaiting = null;
+      this.recoveringPending = true;
+      DataAdapter.adoptDurableState(merged);
+      refreshFinancialView();
+      return true;
+    },
+    async recoverPendingGeneration(documentData, remote) {
+      const store = DataAdapter.store(), ref = this.docRef;
+      const base = await store.readGenerationBase();
+      const incoming = await this.generationBase(documentData, remote);
+      const trusted = (base == null ? void 0 : base.path) === incoming.path && base.project === incoming.project && base.state && base.sha256 === await backupDigest(JSON.stringify(base.state)) && validateScopedBudgetState(base.state).ok;
+      if (this.docRef !== ref || this.conflict) return;
+      if (trusted && incoming.version < base.version) return;
+      const unchanged = trusted && incoming.version === base.version && incoming.commitId === base.commitId && incoming.sha256 === base.sha256;
+      const matchesLocal = !unchanged && (!trusted || incoming.version > base.version) && await store.hasPendingCloudReceipt(incoming.sha256);
+      if (this.docRef !== ref || this.conflict) return;
+      if (unchanged || matchesLocal) {
+        await store.acknowledgeCloud("", incoming);
+        if (this.docRef !== ref) return;
+        this.useGenerationBase(documentData, remote);
+        this.recoveringPending = true;
+      } else if (trusted && incoming.version > base.version) {
+        if (!await this.rebasePendingOntoRemote(documentData, remote, this.pendingState, void 0, { base: base.state, recovery: true })) return;
+        this.recoveringPending = true;
+      } else {
+        await this.holdRecovery(documentData, remote, "unverified-cloud-base");
+        return;
+      }
+      void this.flushQueue();
+    },
     async acceptRemote(documentData, normalizedRemote, backupReason = "voor Firestore-sync", { initialBook = false } = {}) {
       var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
       const acceptanceScope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state, acceptanceRef = this.docRef;
@@ -20463,19 +20621,16 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           candidate.meta.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
           candidate.meta.updatedBy = getDeviceId();
         }
-        await localSave(candidate, { preserveBackup: normalizedCloudData });
-        if (((_g = activeStorageKeys()) == null ? void 0 : _g.state) !== acceptanceScope || this.docRef !== acceptanceRef) return false;
+        const generationBase = await this.generationBase(documentData, normalizedRemote);
+        if (((_g = activeStorageKeys()) == null ? void 0 : _g.state) !== acceptanceScope || this.docRef !== acceptanceRef || retainNewLocalCommit()) return false;
+        await localSave(candidate, { preserveBackup: normalizedCloudData, generationBase });
+        if (((_h = activeStorageKeys()) == null ? void 0 : _h.state) !== acceptanceScope || this.docRef !== acceptanceRef) return false;
         if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
         clearTimeout(this.saveTimer);
         this.pendingState = null;
         this.remoteStateWaiting = null;
         const firstCloudAcceptance = !this.initialSyncComplete;
-        this.initialSyncComplete = true;
-        this.cloudVersion = cloudDocumentVersion(documentData);
-        this.lastCloudSignature = cloudStateSignature(normalizedRemote);
-        this.lastConfirmedCommitId = String(documentData.commitId || "");
-        this.lastConfirmedRevision = Number((_h = normalizedRemote.meta) == null ? void 0 : _h.revision) || 0;
-        this.confirmedState = cloneState(normalizedRemote);
+        this.useGenerationBase(documentData, normalizedRemote);
         this.conflict = false;
         this.lastFailureRetryable = true;
         this.applyingRemote = true;
@@ -20511,13 +20666,23 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         releaseAcceptance();
       }
     },
-    async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot = this.pendingState, backupReason = "lokale wijzigingen voor cloudherstel") {
-      var _a2, _b, _c;
+    async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot = this.pendingState, backupReason = "lokale wijzigingen voor cloudherstel", { base = this.confirmedState, recovery = !!this.recoveringPending } = {}) {
+      var _a2, _b, _c, _d, _e, _f;
       localSnapshot = this.pendingState || localSnapshot;
       if (!localSnapshot) return false;
       const localBase = committedStateSnapshot;
-      const base = this.confirmedState || normalizedRemote;
+      const scope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state, ref = this.docRef;
+      base = base || normalizedRemote;
       const conflicts = findImportConflicts(base, localSnapshot, normalizedRemote);
+      if (recovery && conflicts.length) {
+        const ids = conflicts.filter((item) => ["importSummaries", "importDeletionProofs"].includes(item.kind)).map((item) => item.id);
+        for (const row of localSnapshot.transactions || []) {
+          const key = row.bankSourceId || (row.importBatchId && row.importTransactionId ? row.importBatchId + ":" + row.importTransactionId : null);
+          if (row.importBatchId && conflicts.some((item) => item.kind === "source" && item.sourceKey === key)) ids.push(row.importBatchId);
+        }
+        await this.holdRecovery(documentData, normalizedRemote, "import-recovery-conflict", ids);
+        return false;
+      }
       if (conflicts.length) {
         await this.preserveImportStateConflict(localSnapshot, normalizedRemote, conflicts);
         await this.acceptRemote(documentData, normalizedRemote, backupReason);
@@ -20529,40 +20694,55 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       }
       let merged;
       try {
-        merged = rebaseLocalChanges(base, localSnapshot, normalizedRemote);
+        merged = rebaseLocalChanges(base, localSnapshot, normalizedRemote, recovery);
+        assertNoDuplicateSources(normalizedRemote, merged);
+        assertFinancialMutationSafe(normalizedRemote, merged);
       } catch (error2) {
+        if (recovery) {
+          await this.holdRecovery(documentData, normalizedRemote, "financial-recovery-conflict");
+          return false;
+        }
         if (error2.accountProfileConflict) await this.preserveAccountProfileConflict(localSnapshot, normalizedRemote, documentData);
         throw error2;
       }
-      assertNoDuplicateSources(normalizedRemote, merged);
-      assertFinancialMutationSafe(normalizedRemote, merged);
       merged.meta = isPlainObject2(merged.meta) ? merged.meta : {};
       merged.meta.schemaVersion = U3_SCHEMA_VERSION;
       merged.meta.revision = Math.max(
-        Number((_a2 = normalizedRemote.meta) == null ? void 0 : _a2.revision) || 0,
-        Number((_b = localSnapshot.meta) == null ? void 0 : _b.revision) || 0
+        Number((_b = normalizedRemote.meta) == null ? void 0 : _b.revision) || 0,
+        Number((_c = localSnapshot.meta) == null ? void 0 : _c.revision) || 0
       ) + 1;
       merged.meta.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       merged.meta.updatedBy = getDeviceId();
       const validation = validateScopedBudgetState(merged);
-      if (!validation.ok) throw new Error(validation.errors.join(" "));
+      if (!validation.ok) {
+        if (recovery) {
+          await this.holdRecovery(documentData, normalizedRemote, "financial-recovery-conflict");
+          return false;
+        }
+        throw new Error(validation.errors.join(" "));
+      }
       if (backupReason && !await DataAdapter.backup(state, backupReason)) throw new Error("Noodback-up niet bevestigd; state is niet vervangen.");
       if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
-      if (committedStateSnapshot !== localBase) return false;
+      const generationBase = await this.generationBase(documentData, normalizedRemote);
+      if (((_d = activeStorageKeys()) == null ? void 0 : _d.state) !== scope || this.docRef !== ref || this.conflict) return false;
+      if (committedStateSnapshot !== localBase) {
+        if (recovery && !this.initialSyncComplete) return this.recoverPendingGeneration(documentData, normalizedRemote).then(() => false);
+        return false;
+      }
+      if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
       try {
-        await DataAdapter.save(merged, { throwOnError: true });
+        await DataAdapter.save(merged, { throwOnError: true, generationBase });
       } catch (error2) {
-        if (error2.code === "storage-conflict" && committedStateSnapshot !== localBase) return false;
+        if (error2.code === "storage-conflict" && committedStateSnapshot !== localBase && ((_e = activeStorageKeys()) == null ? void 0 : _e.state) === scope && this.docRef === ref) {
+          if (recovery && !this.initialSyncComplete) return this.recoverPendingGeneration(documentData, normalizedRemote).then(() => false);
+          return false;
+        }
         throw error2;
       }
       clearTimeout(this.saveTimer);
-      this.cloudVersion = cloudDocumentVersion(documentData);
-      this.lastCloudSignature = cloudStateSignature(normalizedRemote);
-      this.lastConfirmedCommitId = String(documentData.commitId || "");
-      this.lastConfirmedRevision = Number((_c = normalizedRemote.meta) == null ? void 0 : _c.revision) || 0;
-      this.confirmedState = cloneState(normalizedRemote);
+      if (((_f = activeStorageKeys()) == null ? void 0 : _f.state) !== scope || this.docRef !== ref) return false;
+      this.useGenerationBase(documentData, normalizedRemote);
       this.remoteStateWaiting = null;
-      this.initialSyncComplete = true;
       state = merged;
       window.state = state;
       committedStateSnapshot = cloneState(state);
@@ -20581,22 +20761,30 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       this.status = "Rekeningconflict — beide versies bewaard";
       renderCloudStatus();
     },
-    async preserveImportStateConflict(local, remote, conflicts) {
+    async preserveImportStateConflict(local, remote, conflicts, proof) {
       var _a2;
       const id = "compact-state";
       if (!((_a2 = window.FinizeImportSync) == null ? void 0 : _a2.preserveConflict)) throw new Error("Importconflict kan nog niet veilig worden opgeslagen.");
-      await window.FinizeImportSync.preserveConflict({ id, state: cloneState(local) }, { id, state: cloneState(remote) }, conflicts);
+      await window.FinizeImportSync.preserveConflict({ id, state: cloneState(local) }, { id, state: cloneState(remote), ...proof }, conflicts);
     },
     attachSnapshot() {
       if (this.unsubscribe || !this.docRef) return;
       const { firestore } = this.modules;
       const subscriptionRef = this.docRef;
-      this.unsubscribe = firestore.onSnapshot(this.docRef, async (snap) => {
-        var _a2, _b, _c, _d, _e, _f, _g, _h;
+      this.unsubscribe = firestore.onSnapshot(this.docRef, { includeMetadataChanges: true }, async (snap) => {
+        var _a2, _b, _c, _d, _e, _f;
         try {
-          if (this.docRef !== subscriptionRef) return;
+          if (this.docRef !== subscriptionRef || ((_a2 = snap.metadata) == null ? void 0 : _a2.fromCache) || ((_b = snap.metadata) == null ? void 0 : _b.hasPendingWrites) || this.conflict) return;
+          if (this.generationRecovery) await this.generationRecovery;
+          if (this.docRef !== subscriptionRef || this.conflict) return;
           if (!snap.exists()) {
-            if (((_a2 = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _a2.bankAccess) && ((_b = snap.metadata) == null ? void 0 : _b.fromCache)) return;
+            if (this.initialSyncComplete && this.cloudVersion > 0) return;
+            const base = await DataAdapter.store().readGenerationBase();
+            if (this.docRef !== subscriptionRef || this.initialSyncComplete) return;
+            if ((base == null ? void 0 : base.path) === subscriptionRef.path && base.project === (((_c = this.app) == null ? void 0 : _c.options.projectId) || "") && base.version > 0) {
+              await this.holdRecovery({ syncVersion: 0 }, null, "unverified-cloud-base");
+              return;
+            }
             this.initialSyncComplete = true;
             this.cloudVersion = 0;
             this.lastCloudSignature = "";
@@ -20604,13 +20792,14 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             this.status = this.pendingState ? "Opslaan…" : "Lokaal opgeslagen";
             renderCloudStatus();
             if (this.pendingState) this.flushQueue();
-            (_d = (_c = window.FinizeImportSync) == null ? void 0 : _c.onCloudAccepted) == null ? void 0 : _d.call(_c);
+            (_e = (_d = window.FinizeImportSync) == null ? void 0 : _d.onCloudAccepted) == null ? void 0 : _e.call(_d);
             return;
           }
           const rawDocumentData = snap.data();
           const ownCommitAtArrival = !!this.activeCommitId && String(rawDocumentData.commitId || "") === this.activeCommitId;
           const documentData = await this.cloudStore().hydrate(rawDocumentData);
-          if (this.docRef !== subscriptionRef) return;
+          if (this.generationRecovery) await this.generationRecovery;
+          if (this.docRef !== subscriptionRef || this.conflict) return;
           const remote = documentData.state;
           let normalizedRemote;
           try {
@@ -20625,11 +20814,6 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           if (!validation.ok) {
             console.error("Firestore-data ongeldig", validation.errors);
             this.status = "Synchronisatie mislukt";
-            renderCloudStatus();
-            return;
-          }
-          if ((_e = snap.metadata) == null ? void 0 : _e.hasPendingWrites) {
-            this.status = "Opslaan…";
             renderCloudStatus();
             return;
           }
@@ -20667,25 +20851,19 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             renderCloudStatus();
             return;
           }
-          if (this.pendingState && (!this.initialSyncComplete || cloudChanged)) {
-            if (!this.initialSyncComplete) {
-              const localSnapshot = cloneState(this.pendingState);
-              const conflicts = findImportConflicts(normalizedRemote, localSnapshot, normalizedRemote);
-              const imported = JSON.stringify(localSnapshot.importSummaries || []) !== JSON.stringify(normalizedRemote.importSummaries || []) || JSON.stringify(((_g = localSnapshot.transactions) == null ? void 0 : _g.filter((tx) => tx.importBatchId)) || []) !== JSON.stringify(((_h = normalizedRemote.transactions) == null ? void 0 : _h.filter((tx) => tx.importBatchId)) || []);
-              const offline = Boolean(await DataAdapter.store().pendingCloud()) && JSON.stringify(localSnapshot) !== JSON.stringify(normalizedRemote);
-              if (imported || offline) {
-                await this.preserveImportStateConflict(localSnapshot, normalizedRemote, [{ kind: imported ? "initial-import-state" : "initial-financial-outbox" }]);
-                await DataAdapter.store().markCloudConflict();
+          if (this.pendingState && !this.initialSyncComplete) {
+            if (!this.generationRecovery) {
+              const recovery = this.recoverPendingGeneration(documentData, normalizedRemote);
+              this.generationRecovery = recovery;
+              try {
+                await recovery;
+              } finally {
+                if (this.generationRecovery === recovery) this.generationRecovery = null;
               }
-              console.warn("Lokale wijzigingen zijn als nood-back-up bewaard; de eerste cloudstand blijft leidend.");
-              await this.acceptRemote(documentData, normalizedRemote, "lokale wijzigingen voor cloudherstel");
-              if (imported || offline) {
-                this.conflict = true;
-                this.status = "Synchronisatieconflict — lokale keuze bewaard";
-                renderCloudStatus();
-              }
-              return;
             }
+            return;
+          }
+          if (this.pendingState && cloudChanged) {
             console.warn("Lokale wijziging opnieuw toegepast op de nieuwste cloudstand.");
             await this.rebasePendingOntoRemote(documentData, normalizedRemote);
             this.flushQueue();
@@ -20715,7 +20893,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       }
       if (this.applyingRemote) return;
       this.pendingState = cloneState(state2);
-      this.status = this.conflict ? "Synchronisatieconflict" : this.isConnected() ? "Opslaan…" : "Offline — lokaal bewaard";
+      this.status = this.conflict ? this.status : this.isConnected() ? "Opslaan…" : "Offline — lokaal bewaard";
       renderCloudStatus();
       if (!this.isConnected() || !this.initialSyncComplete || this.conflict || this.recordSession && !this.recordAutomatic) return;
       clearTimeout(this.saveTimer);
@@ -20741,6 +20919,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         this.retryAttempt = 0;
         clearTimeout(this.retryTimer);
         if (this.pendingState) return this.flushQueue();
+        this.recoveringPending = false;
         return true;
       }
       if (!this.lastFailureRetryable) return false;
@@ -20754,7 +20933,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       this.retryTimer = setTimeout(() => this.flushQueue(), delay);
     },
     async saveNow(snapshot2) {
-      var _a2, _b;
+      var _a2;
       if (this.recordSession) {
         try {
           const result2 = await this.recordSession.sync();
@@ -20770,6 +20949,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       }
       if (!this.isConnected() || !this.initialSyncComplete || this.cloudVersion === null || this.conflict) return false;
       this.lastFailureRetryable = true;
+      const targetStore = DataAdapter.store(), targetRef = this.docRef, targetDb = this.db;
+      const cloudStore = this.cloudStore();
       const expectedVersion = this.cloudVersion;
       const expectedSignature = this.lastCloudSignature;
       const commitId = uid();
@@ -20785,35 +20966,40 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           return false;
         }
         const { firestore } = this.modules;
+        if (this.docRef !== targetRef) return false;
         const importStage = await ((_a2 = window.FinizeImportSync) == null ? void 0 : _a2.prepareCloudSnapshot(cloudSnapshot));
+        if (this.docRef !== targetRef) return false;
         if (Array.isArray(importStage == null ? void 0 : importStage.stages) && this.confirmedState && JSON.stringify(cloudSnapshot) === JSON.stringify(this.confirmedState)) {
-          const echoOnly = await firestore.runTransaction(this.db, async (transaction) => {
-            const current = await transaction.get(this.docRef);
+          const echoOnly = await firestore.runTransaction(targetDb, async (transaction) => {
+            const current = await transaction.get(targetRef);
             assertCloudBase(current.exists() ? current.data() : null, expectedVersion, expectedSignature);
             await importStage.readAndValidate(transaction);
             return importStage.stages.every((stage) => stage.echo);
           });
           if (echoOnly) {
+            if (this.docRef !== targetRef) return false;
             await importStage.acknowledge();
-            await DataAdapter.confirmCloudSnapshot(snapshot2);
+            await DataAdapter.confirmCloudSnapshot(snapshot2, null, targetStore);
             this.status = this.pendingState ? "Opslaan…" : "Cloud opgeslagen";
             renderCloudStatus();
             return true;
           }
         }
-        const descriptor = await this.cloudStore().prepare(cloudSnapshot, commitId);
+        const descriptor = await cloudStore.prepare(cloudSnapshot, commitId);
         console.info("Finize cloudgeneration bevestigd: " + JSON.stringify({ schema: descriptor.schema, generation: commitId, chunkCount: descriptor.chunkCount, totalByteLength: descriptor.totalByteLength, totalSha256: descriptor.totalSha256, integrity: "readback-sha256-ok", components: Object.entries(cloudSnapshot).map(([field, value]) => ({ field, byteLength: new TextEncoder().encode(JSON.stringify(value)).length })).sort((a, b) => b.byteLength - a.byteLength) }));
-        const nextVersion = await firestore.runTransaction(this.db, async (transaction) => {
+        const nextVersion = await firestore.runTransaction(targetDb, async (transaction) => {
           var _a3;
-          const currentSnapshot = await transaction.get(this.docRef);
+          if (this.docRef !== targetRef) throw new Error("De administratie is intussen gewisseld.");
+          const currentSnapshot = await transaction.get(targetRef);
           const currentData = currentSnapshot.exists() ? currentSnapshot.data() : null;
           const currentVersion = assertCloudBase(currentData, expectedVersion, expectedSignature);
-          const sealed = await transaction.get(this.cloudStore().generationRef(commitId));
+          const sealed = await transaction.get(cloudStore.generationRef(commitId));
           if (!sealed.exists() || !sealed.data().complete || sealed.data().totalSha256 !== descriptor.totalSha256) throw new Error("Cloudgeneration is niet volledig bevestigd.");
           await (importStage == null ? void 0 : importStage.readAndValidate(transaction));
           importStage == null ? void 0 : importStage.publish(transaction);
           const version = currentVersion + 1;
-          transaction.set(this.docRef, cloudStateManifest(descriptor, {
+          if (this.docRef !== targetRef) throw new Error("De administratie is intussen gewisseld.");
+          transaction.set(targetRef, cloudStateManifest(descriptor, {
             updatedAt: firestore.serverTimestamp(),
             updatedBy: ((_a3 = cloudSnapshot.meta) == null ? void 0 : _a3.updatedBy) || getDeviceId(),
             syncVersion: version,
@@ -20821,27 +21007,33 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           }));
           return version;
         });
+        if (this.docRef !== targetRef) return false;
         await (importStage == null ? void 0 : importStage.acknowledge());
+        const generationBase = await this.generationBase({ syncVersion: nextVersion, commitId }, cloudSnapshot);
+        if (this.docRef !== targetRef) return false;
         try {
-          await DataAdapter.confirmCloudSnapshot(snapshot2);
+          await DataAdapter.confirmCloudSnapshot(snapshot2, generationBase, targetStore);
         } catch (error2) {
           console.warn("Cloud bevestigd; lokale outboxbevestiging wordt later herhaald.", error2);
         }
-        this.cloudVersion = nextVersion;
-        this.lastCloudSignature = cloudStateSignature(cloudSnapshot);
-        this.lastConfirmedCommitId = commitId;
-        this.lastConfirmedRevision = Number((_b = cloudSnapshot.meta) == null ? void 0 : _b.revision) || 0;
-        this.confirmedState = cloneState(cloudSnapshot);
+        if (this.docRef !== targetRef) return false;
+        this.useGenerationBase({ syncVersion: nextVersion, commitId }, cloudSnapshot);
         this.status = this.pendingState ? "Opslaan…" : "Cloud opgeslagen";
         renderCloudStatus();
         return true;
       } catch (e) {
+        if (this.docRef !== targetRef) return false;
         if (e == null ? void 0 : e.importConflict) {
           await window.FinizeImportSync.preserveConflict(e.importConflict.local, e.importConflict.remote);
-          const fresh = await this.modules.firestore.getDoc(this.docRef);
+          const firestore = this.modules.firestore;
+          const fresh = await (this.recoveringPending ? firestore.getDocFromServer : firestore.getDoc)(this.docRef);
           if (fresh.exists()) {
             const data = await this.cloudStore().hydrate(fresh.data());
             const remote = migrateBudgetState(data.state);
+            if (this.recoveringPending) {
+              await this.holdRecovery(data, remote, "import-recovery-conflict");
+              return false;
+            }
             await this.preserveImportStateConflict(this.pendingState || snapshot2, remote, [{ kind: "import-publication-conflict", importId: e.importConflict.local.id }]);
             await this.acceptRemote(data, remote, "lokale importkeuze bij conflict");
           }
@@ -20857,7 +21049,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           try {
             let latest2 = this.remoteStateWaiting;
             if (!latest2) {
-              const freshSnapshot = await this.modules.firestore.getDoc(this.docRef);
+              const firestore = this.modules.firestore;
+              const freshSnapshot = await (firestore.getDocFromServer || firestore.getDoc)(this.docRef);
               if (!freshSnapshot.exists()) throw new Error("Het cloud-document ontbreekt.");
               const documentData = await this.cloudStore().hydrate(freshSnapshot.data());
               const normalizedRemote = migrateBudgetState(documentData.state);
@@ -20868,8 +21061,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             await this.rebasePendingOntoRemote(latest2.documentData, latest2.normalizedRemote, snapshot2, "lokale wijzigingen bij cloudconflict");
             return false;
           } catch (remoteError) {
-            this.conflict = true;
-            this.status = "Synchronisatieconflict";
+            if (!this.recoveringPending) this.conflict = true;
+            this.status = this.conflict ? "Synchronisatieconflict" : "Cloud tijdelijk niet bereikbaar — wijzigingen wachten";
             console.error("Nieuwste cloudstand kon na het conflict niet worden geladen.", remoteError);
           }
         } else {
@@ -20879,7 +21072,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         renderCloudStatus();
         return false;
       } finally {
-        this.activeCommitId = "";
+        if (this.activeCommitId === commitId) this.activeCommitId = "";
       }
     },
     async restoreBackup(restoredState, backupReason) {
@@ -20932,6 +21125,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       jointBudgetForAllowance = null;
       this.recordSession = null;
       this.recordAutomatic = false;
+      this.recoveringPending = false;
+      this.generationRecovery = null;
+      this.pendingState = null;
+      this.confirmedState = null;
       clearTimeout(this.saveTimer);
       clearTimeout(this.retryTimer);
       if (this.unsubscribe) {
@@ -21011,7 +21208,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       };
       try {
         const expectedHash = await backupDigest(JSON.stringify(base));
-        await store.commit(snapshot2, { expectedHash, operationId, importMutation: options.importMutation, queueCloud: options.queueCloud !== false, payloadPreparation: options.payloadPreparation });
+        await store.commit(snapshot2, { expectedHash, operationId, importMutation: options.importMutation, queueCloud: options.queueCloud !== false, payloadPreparation: options.payloadPreparation, generationBase: options.generationBase, generationResolution: options.generationResolution });
         enqueue(snapshot2);
         return true;
       } catch (e) {
@@ -21075,8 +21272,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         throw e;
       }
     },
-    async confirmCloudSnapshot(snapshot2) {
-      await this.store().acknowledgeCloud(await backupDigest(JSON.stringify(snapshot2)));
+    async confirmCloudSnapshot(snapshot2, generationBase = null, store = this.store()) {
+      await store.acknowledgeCloud(await backupDigest(JSON.stringify(snapshot2)), generationBase);
     },
     async backup(state2, reason) {
       try {
@@ -21242,7 +21439,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     if (cloud) cloud.textContent = CloudAdapter.statusText();
     const save = document.getElementById("saveStatus");
     const status2 = CloudAdapter.statusText();
-    const online = CloudAdapter.isConnected() && status2 !== "Synchronisatie mislukt" && status2 !== "Synchronisatieconflict";
+    const online = CloudAdapter.isConnected() && status2 !== "Synchronisatie mislukt" && !CloudAdapter.conflict;
     if (save) {
       save.textContent = status2;
       save.title = status2 + " · klik voor back-up en cloud";
@@ -22540,6 +22737,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       await CloudAdapter.connect();
     });
     document.getElementById("btnReloadCloud").addEventListener("click", async () => {
+      var _a3;
       if (!CloudAdapter.isConnected()) {
         const connected = await CloudAdapter.connect();
         if (!connected) return;
@@ -22552,6 +22750,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         const normalizedRemote = migrateBudgetState(documentData.state);
         const validation = validateScopedBudgetState(normalizedRemote);
         if (!validation.ok) throw new Error(validation.errors.join(" "));
+        if (CloudAdapter.conflict && ((_a3 = CloudAdapter.remoteStateWaiting) == null ? void 0 : _a3.recovery)) throw new Error("Open Synchronisatieconflicten om beide versies te beoordelen.");
         await CloudAdapter.acceptRemote(documentData, normalizedRemote, "voor handmatig cloudherstel");
       } catch (error2) {
         CloudAdapter.status = "Synchronisatie mislukt";
@@ -29876,25 +30075,41 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       });
     }
     async function preserveImportConflict(root2, local, remote, conflicts = []) {
-      var _a2, _b;
+      var _a2, _b, _c;
       const id = `conflict-${local.id}`;
       const existing = await ImportStore.getJournal(id);
-      const conflict = { ...existing, id, operation: "conflict", status: "conflict", importId: local.id, localChoice: cloneState(local), cloudChoice: cloneState(remote), conflicts, createdAt: (existing == null ? void 0 : existing.createdAt) || (/* @__PURE__ */ new Date()).toISOString() };
+      const priorRecovery = remote.recovery && (existing == null ? void 0 : existing.status) === "conflict" && ((_a2 = existing.cloudChoice) == null ? void 0 : _a2.recovery);
+      if (priorRecovery && existing.cloudChoice.documentData.commitId !== remote.documentData.commitId) {
+        await ImportStore.putJournal({ ...existing, id: uid2("previous-cloud-conflict"), status: "superseded" });
+      }
+      const conflict = {
+        ...existing,
+        id,
+        operation: "conflict",
+        status: "conflict",
+        importId: local.id,
+        localChoice: cloneState(priorRecovery ? existing.localChoice : local),
+        cloudChoice: cloneState(remote),
+        conflicts,
+        createdAt: (existing == null ? void 0 : existing.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
+      };
       await ImportStore.putJournal(conflict);
       UI.conflicts.set(local.id, conflict);
-      if (((_a2 = UI.draft) == null ? void 0 : _a2.id) === local.id) UI.draft.syncConflict = true;
-      updateImportSaveStatus("Synchronisatieconflict: de cloudstand blijft behouden; je lokale keuze is veilig bewaard.", true);
-      (_b = root2.dispatchEvent) == null ? void 0 : _b.call(root2, new CustomEvent("finize:import-conflict", { detail: { id: local.id } }));
+      if (((_b = UI.draft) == null ? void 0 : _b.id) === local.id) UI.draft.syncConflict = true;
+      updateImportSaveStatus(remote.recovery ? "Beide versies zijn bewaard. De lokale stand blijft voorlopig." : "Synchronisatieconflict: de cloudstand blijft behouden; je lokale keuze is veilig bewaard.", true);
+      (_c = root2.dispatchEvent) == null ? void 0 : _c.call(root2, new CustomEvent("finize:import-conflict", { detail: { id: local.id } }));
     }
     function renderImportConflicts(root2) {
+      var _a2, _b;
+      const recovery = (_b = (_a2 = UI.conflicts.get("compact-state")) == null ? void 0 : _a2.cloudChoice) == null ? void 0 : _b.recovery;
       const accountPreview = (choice) => {
-        var _a2;
-        return (((_a2 = choice == null ? void 0 : choice.state) == null ? void 0 : _a2.accountProfiles) || []).map((profile) => `<li>${esc(profile.name || "Bankrekening")} · ${esc(profile.identifier || "")} · ${esc(ownerLabel2(profile.accountOwner))} · ${profile.status === "archived" ? "Gearchiveerd" : "Actief"} · ${esc(profile.bank || "Bank onbekend")}</li>`).join("");
+        var _a3;
+        return (((_a3 = choice == null ? void 0 : choice.state) == null ? void 0 : _a3.accountProfiles) || []).map((profile) => `<li>${esc(profile.name || "Bankrekening")} · ${esc(profile.identifier || "")} · ${esc(ownerLabel2(profile.accountOwner))} · ${profile.status === "archived" ? "Gearchiveerd" : "Actief"} · ${esc(profile.bank || "Bank onbekend")}</li>`).join("");
       };
       const modal = ensureModalRoot();
       modal.innerHTML = `<div class="u4-import-modal"><header class="u4-modal-head"><h2>Synchronisatieconflicten</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${[...UI.conflicts.values()].map((conflict) => {
-        var _a2, _b, _c;
-        return `<div class="u4-receipt"><strong>${esc(((_a2 = conflict.localChoice) == null ? void 0 : _a2.fileName) || conflict.importId)}</strong>${conflict.importId === "account-profiles" ? `<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>` : "<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>"}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId === "account-profiles" ? "Cloudrekeninggegevens gebruiken" : "Cloudstand behouden"}</button>${conflict.importId === "account-profiles" || ((_b = conflict.localChoice) == null ? void 0 : _b.rows) || ((_c = conflict.localChoice) == null ? void 0 : _c.lifecycle) === "deleted" ? `<button class="primary small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>` : '<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`;
+        var _a3, _b2, _c, _d, _e;
+        return `<div class="u4-receipt"><strong>${esc(((_a3 = conflict.localChoice) == null ? void 0 : _a3.fileName) || conflict.importId)}</strong>${conflict.importId === "account-profiles" ? `<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>` : ((_b2 = conflict.cloudChoice) == null ? void 0 : _b2.recovery) ? "<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>" : "<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>"}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId === "account-profiles" ? "Cloudrekeninggegevens gebruiken" : ((_c = conflict.cloudChoice) == null ? void 0 : _c.recovery) ? "Cloudstand gebruiken" : "Cloudstand behouden"}</button>${conflict.importId === "account-profiles" || !recovery && (((_d = conflict.localChoice) == null ? void 0 : _d.rows) || ((_e = conflict.localChoice) == null ? void 0 : _e.lifecycle) === "deleted") ? `<button class="primary small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>` : '<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`;
       }).join("") || "<p>Geen openstaande synchronisatieconflicten.</p>"}</main></div>`;
       modal.classList.add("open");
       modal.querySelector("[data-u4-close]").onclick = closeDraft;
@@ -29923,11 +30138,12 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         }
       });
     }
-    async function preservePendingImportsBeforeRemote(root2, remote) {
+    async function preservePendingImportsBeforeRemote(root2, remote, ids = null) {
       let preserved = false;
       for (const queued of await ImportStore.listSync()) {
+        if (ids && !ids.includes(queued.importId)) continue;
         const summary = (remote.importSummaries || []).find((row) => row.id === queued.importId) || (remote.importDeletionProofs || []).find((row) => row.id === queued.importId);
-        if ((summary == null ? void 0 : summary.operationId) === queued.operationId) {
+        if (sameImportOperation(summary, queued)) {
           const local2 = await ImportStore.getImport(queued.importId);
           if (local2) await ImportStore.confirmCloudReceipt(pendingQueueReceipt(local2), local2);
           continue;
@@ -29940,7 +30156,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       return preserved;
     }
     async function resolveImportConflict(root2, id, choice) {
-      var _a2, _b, _c, _d, _e;
+      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
       const conflict = await ImportStore.getJournal(`conflict-${id}`);
       if (!conflict || conflict.status !== "conflict") return false;
       if (id === "account-profiles") {
@@ -29971,6 +30187,15 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         (_a2 = adapter.queueSave) == null ? void 0 : _a2.call(adapter, root2.state);
         return true;
       }
+      if (id === "compact-state" && ((_b = conflict.cloudChoice) == null ? void 0 : _b.recovery)) {
+        if (choice !== "cloud" || !conflict.cloudChoice.state) throw new Error("Download beide versies voor herstel. Er is geen bevestigde cloudstand om te gebruiken.");
+        if (!await root2.CloudAdapter.resolveGenerationRecovery(conflict)) return false;
+        UI.conflicts.delete(id);
+        root2.CloudAdapter.conflict = UI.conflicts.size > 0;
+        (_d = (_c = root2.CloudAdapter).queueSave) == null ? void 0 : _d.call(_c, root2.state);
+        (_f = (_e = root2.CloudAdapter).flushQueue) == null ? void 0 : _f.call(_e);
+        return true;
+      }
       if (id === "compact-state") {
         if (choice !== "cloud") throw new Error("Deze keuze omvat meerdere imports. Heropen en beoordeel de veilig bewaarde imports afzonderlijk.");
         conflict.status = "resolved";
@@ -29981,6 +30206,8 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         root2.CloudAdapter.conflict = UI.conflicts.size > 0;
         return true;
       }
+      if (choice === "local" && ((_h = (_g = await ImportStore.getJournal("conflict-compact-state")) == null ? void 0 : _g.cloudChoice) == null ? void 0 : _h.recovery) && ((_i = root2.CloudAdapter.remoteStateWaiting) == null ? void 0 : _i.recovery))
+        throw new Error("Gebruik eerst de bevestigde cloudstand om de synchronisatie te hervatten. Download beide versies om de oorspronkelijke importkeuze opnieuw te beoordelen.");
       const local = conflict.localChoice;
       let remote;
       try {
@@ -30004,16 +30231,18 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         await commitImportCommand(root2, remote, { type: "source-choices", rows: cloneState(local.rows || []) });
       }
       conflict.status = "resolved";
-      delete conflict.localChoice;
-      delete conflict.cloudChoice;
+      if (!((_k = (_j = root2.CloudAdapter) == null ? void 0 : _j.remoteStateWaiting) == null ? void 0 : _k.recovery)) {
+        delete conflict.localChoice;
+        delete conflict.cloudChoice;
+      }
       await ImportStore.putJournal(conflict);
       await ImportStore.deleteJournal(`editor-draft-${id}`);
       ImportEditors.delete(String(id));
       UI.conflicts.delete(id);
       if (root2.CloudAdapter) {
         root2.CloudAdapter.conflict = UI.conflicts.size > 0;
-        (_c = (_b = root2.CloudAdapter).queueSave) == null ? void 0 : _c.call(_b, root2.state);
-        (_e = (_d = root2.CloudAdapter).flushQueue) == null ? void 0 : _e.call(_d);
+        (_m = (_l = root2.CloudAdapter).queueSave) == null ? void 0 : _m.call(_l, root2.state);
+        (_o = (_n = root2.CloudAdapter).flushQueue) == null ? void 0 : _o.call(_n);
       }
       return true;
     }
@@ -30654,7 +30883,10 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         if ((_a3 = root2.CloudAdapter) == null ? void 0 : _a3.conflict) return;
         const queued = await ImportStore.listSync();
         if (queued.length) flushImportSync(root2);
-      }, beforeInitialRemote: (remote) => preservePendingImportsBeforeRemote(root2, remote), prepareCloudSnapshot: (snapshot2) => stageImportCloudWrites(root2, snapshot2), setScope: () => {
+      }, beforeInitialRemote: (remote, ids) => preservePendingImportsBeforeRemote(root2, remote, ids), assertRecoveryImports: async (snapshot2) => {
+        if ((await collectImportCloudIntents(snapshot2)).length !== (await ImportStore.listSync()).length)
+          throw new Error("Beoordeel openstaande imports eerst afzonderlijk.");
+      }, prepareCloudSnapshot: (snapshot2) => stageImportCloudWrites(root2, snapshot2), setScope: () => {
         var _a3, _b2;
         ImportStore.setScope(((_b2 = (_a3 = root2.CloudAdapter) == null ? void 0 : _a3.importScope) == null ? void 0 : _b2.call(_a3)) || "legacy");
         ImportStore.legacyReferences = new Set((root2.state.importSummaries || []).map((row) => String(row.id)));

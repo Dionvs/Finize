@@ -14,7 +14,7 @@ async function cloudFixture(page,{delay=true,orphan=true,initialDocs=null}={}){
   const snap=(reference,value=docs.get(reference.path))=>({exists:()=>value!==undefined,data:()=>copy(value),metadata:{hasPendingWrites:false}});
   let listener;
   const f={doc:(_,path)=>({path}),getDoc:async r=>snap(r),setDoc:async(r,data)=>docs.set(r.path,copy(data)),updateDoc:async(r,data)=>docs.set(r.path,{...docs.get(r.path),...copy(data)}),serverTimestamp:()=> 'isolated-time',
-   onSnapshot:(_,callback)=>{listener=callback;return()=>listener=null;},
+   onSnapshot:(_,_options,callback)=>{listener=callback;return()=>listener=null;},
    runTransaction:async(_,work)=>{const writes=[];const result=await work({get:async r=>snap(r),set:(r,data)=>writes.push([r.path,copy(data)])});for(const[path,data]of writes){docs.set(path,data);if(path===ref.path){metrics.coreWrites++;metrics.events.push('current:'+data.syncVersion);if(listener){const echo={data:copy(data)};echoes.push(echo);echo.promise=listener(snap(ref,data));}}}return result;}
   };
   Object.assign(cloud,{modules:{firestore:f},db:{},docRef:ref,initialSyncComplete:true,cloudVersion:1,lastCloudSignature:[state.meta.revision||0,state.meta.updatedAt||'',state.meta.updatedBy||''].join('|'),pendingState:null,confirmedState:null,conflict:false});

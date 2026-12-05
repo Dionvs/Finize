@@ -52,6 +52,18 @@ De eerste opdracht start uitsluitend `demo-finize-v117` op `127.0.0.1:8181` en g
 
 De volledige browserinventaris bevat daarnaast tests die de lokale records-emulator gebruiken. Laat daarvoor dezelfde CLI `emulators:exec --only firestore --project demo-finize-v117 --config firebase.emulator.json` uitvoeren met `pnpm exec playwright test` als script, zoals in de workflow. Start geen tweede emulator op een bezette poort. Voor reeds gecontroleerd lokaal hergebruik biedt de records-runner `--reuse`.
 
+## Synchronisatieherstel met Firebase Auth en Firestore
+
+Zet de onveranderde Firebase-browserversie 11.10.0 uit `https://www.gstatic.com/firebasejs/11.10.0/` in een lokale map met `firebase-app.js`, `firebase-auth.js` en `firebase-firestore.js`. De browserfixture gebruikt de normale Finize-aanmeldroute met geverifieerde synthetische accounts en de gedeelde huishoudadministratie. De SDK wijst naar de Auth-emulator op poort 9198 en de Firestore-emulator op 8181. De fixture blokkeert externe HTTPS-verzoeken.
+
+```powershell
+$env:FINIZE_R54_SDK = (Resolve-Path '.cache/r55-sdk').Path
+$env:FINIZE_R55_AUTH = '1'
+node $env:FINIZE_FIREBASE_CLI emulators:exec --only firestore,auth --project demo-finize-v117 --config firebase.emulator.json 'pnpm exec playwright test r54-sdk-sync.spec.cjs r55-sdk-recovery.spec.cjs'
+```
+
+Stel `FINIZE_FIREBASE_CLI` in volgens de emulatorinstructies hierboven en pas het SDK-pad zo nodig aan. De proeven gebruiken fictieve bankgegevens voor de CSV- en bank-API-route.
+
 ## GitHub Actions
 
 `.github/workflows/verify.yml` heeft snelle controles bij pushes naar `main` en PR's naar `main`. Die omvatten syntax, CSS, build, alle normale Node-tests, backend-HTTP en browser-smoke. Een handmatige start en de wekelijkse planning voeren ook de echte emulators en volledige browserinventaris uit. Mislukkingen blijven een mislukte workflowstatus; browserresultaten worden als artifact bewaard.

@@ -153,15 +153,34 @@ function isIdArray(...values) {
   return rows.length > 0 && rows.every(value => isPlainObject(value) && typeof value.id === "string" && value.id);
 }
 
-function rebaseIdArray(base, local, remote) {
+function financialMeta(meta){
+  const copy={...meta};
+  delete copy.revision;
+  delete copy.updatedAt;
+  delete copy.updatedBy;
+  delete copy.selectedMonth;
+  return copy;
+}
+
+function rebaseIdArray(base, local, remote, requireAgreement) {
   const baseById = new Map(base.map(item => [item.id, item]));
   const localById = new Map(local.map(item => [item.id, item]));
+  if(requireAgreement){
+    const remoteById=new Map(remote.map(item=>[item.id,item]));
+    for(const id of new Set([...baseById.keys(),...localById.keys(),...remoteById.keys()])){
+      const previous=baseById.get(id),left=localById.get(id),right=remoteById.get(id);
+      if(!sameValue(left,previous)&&!sameValue(right,previous)&&!sameValue(left,right)&&(!previous||!left||!right))throw financialConflict();
+    }
+    const sharedOrder=rows=>rows.map(row=>row.id).filter(id=>baseById.has(id)&&localById.has(id)&&remoteById.has(id));
+    const previous=sharedOrder(base),left=sharedOrder(local),right=sharedOrder(remote);
+    if(!sameValue(left,previous)&&!sameValue(right,previous)&&!sameValue(left,right))throw financialConflict();
+  }
   const locallyDeleted = new Set(base.filter(item => !localById.has(item.id)).map(item => item.id));
   let result = remote
     .filter(item => !locallyDeleted.has(item.id))
     .map(item => {
       if (!localById.has(item.id)) return copyValue(item);
-      return rebaseLocalChanges(baseById.get(item.id), localById.get(item.id), item);
+      return rebaseLocalChanges(baseById.get(item.id), localById.get(item.id), item, requireAgreement);
     });
   const resultIds = new Set(result.map(item => item.id));
   local.forEach(item => {
@@ -183,7 +202,11 @@ function rebaseIdArray(base, local, remote) {
 // Neem de nieuwste cloudstand als basis en leg uitsluitend lokale verschillen
 // daar opnieuw bovenop. Zo kan een vertraagde snapshot nooit een zojuist
 // ingevoerde wijziging terugdraaien en worden onaangeraakte cloudvelden behouden.
-export function rebaseLocalChanges(base, local, remote) {
+function financialConflict(){
+  return Object.assign(new Error('Dezelfde financiële gegevens zijn lokaal en in de cloud gewijzigd.'),{code:CLOUD_CONFLICT_CODE});
+}
+
+export function rebaseLocalChanges(base, local, remote, requireAgreement=false) {
   // Provider evidence is optional and append-only, also across older clients.
   const providerKey = ['bankBalanceObservations','bankCoverage'].find(key =>
     [base,local,remote].some(value=>isPlainObject(value)&&Object.hasOwn(value,key)));
@@ -197,13 +220,13 @@ export function rebaseLocalChanges(base, local, remote) {
       }
     }
     const without=value=>{if(!isPlainObject(value))return value;const next={...value};delete next[providerKey];return next;};
-    const result=rebaseLocalChanges(without(base),without(local),without(remote));
+    const result=rebaseLocalChanges(without(base),without(local),without(remote),requireAgreement);
     result[providerKey]=[...rows.values()];return result;
   }
   if([base,local,remote].some(value=>isPlainObject(value)&&Object.hasOwn(value,'accountProfiles'))){
     const profiles=mergeAccountProfiles(base?.accountProfiles||[],local?.accountProfiles||[],remote?.accountProfiles||[],local?.meta?.book);
     const without=value=>{if(!isPlainObject(value))return value;const copy={...value};delete copy.accountProfiles;return copy;};
-    const result=rebaseLocalChanges(without(base),without(local),without(remote));
+    const result=rebaseLocalChanges(without(base),without(local),without(remote),requireAgreement);
     result.accountProfiles=profiles;return result;
   }
   // Checkpoint history is append-only, including the first optional field from two
@@ -218,15 +241,16 @@ export function rebaseLocalChanges(base, local, remote) {
       }
     }
     const without=value=>{if(!isPlainObject(value))return value;const result={...value};delete result.balanceCheckpoints;return result;};
-    const result=rebaseLocalChanges(without(base),without(local),without(remote));
+    const result=rebaseLocalChanges(without(base),without(local),without(remote),requireAgreement);
     if(!isPlainObject(result))throw Object.assign(new Error('De huishoudstand ontbreekt bij saldo-synchronisatie.'),{code:CLOUD_CONFLICT_CODE});
     result.balanceCheckpoints=[...rows.values()];
     return result;
   }
   if (sameValue(local, base)) return copyValue(remote);
   if (sameValue(remote, base)) return copyValue(local);
+  if (requireAgreement && sameValue(local,remote)) return copyValue(local);
   if (Array.isArray(base) && Array.isArray(local) && Array.isArray(remote)) {
-    return isIdArray(base, local, remote) ? rebaseIdArray(base, local, remote) : copyValue(local);
+    if (isIdArray(base, local, remote)) return rebaseIdArray(base, local, remote, requireAgreement);
   }
   if (isPlainObject(base) && isPlainObject(local) && isPlainObject(remote)) {
     const result = {};
@@ -235,6 +259,15 @@ export function rebaseLocalChanges(base, local, remote) {
       const baseHas = Object.prototype.hasOwnProperty.call(base, key);
       const localHas = Object.prototype.hasOwnProperty.call(local, key);
       const remoteHas = Object.prototype.hasOwnProperty.call(remote, key);
+      if(requireAgreement&&key==='meta'&&[base.meta,local.meta,remote.meta].every(isPlainObject)){
+        result.meta=rebaseLocalChanges(financialMeta(base.meta),financialMeta(local.meta),financialMeta(remote.meta),true);
+        const month=local.meta.selectedMonth===base.meta.selectedMonth?remote.meta.selectedMonth:local.meta.selectedMonth;
+        if(month!==undefined)result.meta.selectedMonth=month;
+        return;
+      }
+      if(requireAgreement&&(!baseHas||!localHas||!remoteHas)){
+        if(!sameValue(local[key],base[key])&&!sameValue(remote[key],base[key])&&!sameValue(local[key],remote[key]))throw financialConflict();
+      }
       if (baseHas && !localHas) return;
       if (!baseHas && localHas) {
         result[key] = copyValue(local[key]);
@@ -244,9 +277,10 @@ export function rebaseLocalChanges(base, local, remote) {
         if (remoteHas) result[key] = copyValue(remote[key]);
         return;
       }
-      result[key] = rebaseLocalChanges(base[key], local[key], remoteHas ? remote[key] : undefined);
+      result[key] = rebaseLocalChanges(base[key], local[key], remoteHas ? remote[key] : undefined, requireAgreement);
     });
     return result;
   }
+  if(requireAgreement)throw financialConflict();
   return copyValue(local);
 }

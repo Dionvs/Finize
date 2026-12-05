@@ -160,7 +160,7 @@ for(const unique of [false,true])test('Gemigreerd bestaand account opent met '+(
   await legacyQueue(true);
   const before=await legacyQueue(false);
   await page.route('https://www.gstatic.com/**/firebase-app.js',route=>route.fulfill({
-    contentType:'application/javascript',body:'export const getApps=()=>[{}];export const initializeApp=()=>({});'
+    contentType:'application/javascript',body:'const app={options:{projectId:"demo-finize-personal-household"}};export const getApps=()=>[app];export const initializeApp=()=>app;'
   }));
   await page.route('https://www.gstatic.com/**/firebase-firestore.js',route=>route.fulfill({
     contentType:'application/javascript',body:`
@@ -170,7 +170,7 @@ for(const unique of [false,true])test('Gemigreerd bestaand account opent met '+(
       export const doc=(_,...parts)=>({path:parts.join('/')});
       export const getDocFromServer=async ref=>snapshot(ref);
       export const getDoc=getDocFromServer;
-      export const onSnapshot=(ref,next)=>{queueMicrotask(()=>next(snapshot(ref)));return ()=>{};};
+      export const onSnapshot=(ref,options,next)=>{const listener=typeof options==="function"?options:next;queueMicrotask(()=>listener(snapshot(ref)));return ()=>{};};
       export const setDoc=()=>{window.unexpectedCloudWrite=true;throw new Error('Onverwachte cloudschrijfactie');};
     `
   }));
