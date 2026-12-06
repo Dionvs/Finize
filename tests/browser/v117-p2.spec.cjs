@@ -75,20 +75,24 @@ test('V117 P2 candidate remains unpublished until durable transaction completion
   expect(result).toEqual({unpublished:true,ok:true,value:'confirmed only',durable:'confirmed only'});
 });
 
-test('V117 P2 month picker waits for the year commit before accepting a month',async({page})=>{
+test('V117 P2 bewaart maandkeuze na heropening zonder financiële commit',async({page})=>{
   await boot(page);
-  await page.evaluate(()=>{
+  const previous=await page.evaluate(()=>{
     const store=DataAdapter.store(),original=store.commit;
-    store.commit=async function(...args){await new Promise(resolve=>window.__p2ReleaseMonth=resolve);store.commit=original;return original.apply(this,args);};
+    window.__p2MonthCommits=0;
+    store.commit=function(...args){window.__p2MonthCommits++;return original.apply(this,args);};
+    return {sha256:store.head.sha256,month:getSelectedMonth()};
   });
-  await page.locator('#monthPickerButton').click();await page.locator('[data-month-year="2027"]').click();
-  await page.waitForFunction(()=>window.__p2ReleaseMonth);
-  expect(await page.evaluate(()=>getSelectedMonth())).toBe('2026-10');
-  await expect(page.locator('#monthPickerPanel button:enabled')).toHaveCount(0);
-  await page.evaluate(()=>window.__p2ReleaseMonth());await expect.poll(()=>page.evaluate(()=>getSelectedMonth())).toBe('2027-10');
-  await page.locator('[data-month-value="2027-09"]').click();await expect.poll(()=>page.evaluate(()=>getSelectedMonth())).toBe('2027-09');
-  expect(await page.evaluate(async()=>(await DataAdapter.readDurableState()).meta.selectedMonth)).toBe('2027-09');
-  await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);expect(await page.evaluate(()=>getSelectedMonth())).toBe('2027-09');
+  await page.locator('#monthPickerButton').click();
+  await page.locator('[data-month-year="2027"]').click();
+  await expect.poll(()=>page.evaluate(()=>getSelectedMonth())).toBe('2027-'+previous.month.slice(5));
+  await page.locator('[data-month-value="2027-09"]').click();
+  await expect.poll(()=>page.evaluate(()=>getSelectedMonth())).toBe('2027-09');
+  expect(await page.evaluate(()=>({hash:DataAdapter.store().head.sha256,commits:window.__p2MonthCommits})))
+    .toEqual({hash:previous.sha256,commits:0});
+  await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  expect(await page.evaluate(()=>getSelectedMonth())).toBe('2027-09');
+  expect(await page.evaluate(()=>DataAdapter.store().head.sha256)).toBe(previous.sha256);
 });
 
 test('V117 P2 browser close with pending approval never executes it during restart',async({page,context})=>{

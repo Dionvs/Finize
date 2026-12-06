@@ -6,10 +6,10 @@ async function boot(page,width){
  const errors=[];page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>dialog.accept());
  await page.setViewportSize({width,height:900});await page.clock.setFixedTime(new Date('2026-10-06T12:00:00Z'));
  await page.route('https://www.gstatic.com/**',route=>route.abort());await page.route('https://firestore.googleapis.com/**',route=>route.abort());
- await page.addInitScript(s=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s));},fixture);
+ await page.addInitScript(s=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify({...s,meta:{...s.meta,selectedMonth:'2026-10'}}));},fixture);
  await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
  await page.evaluate(()=>commitChange(()=>{
-  state.meta.selectedMonth='2026-10';state.transactions=[];state.importSummaries=[];state.activeImportId='';state.monthRecords={};state.recognitionRules=[];state.recurringFixedExpenses=[];state.manualTransactionReplacements=[];state.internalTransferPairs=[];state.savingsCoverageAllocations=[];state.advanceLedger=[];state.advanceRepayments=[];
+  state.transactions=[];state.importSummaries=[];state.activeImportId='';state.monthRecords={};state.recognitionRules=[];state.recurringFixedExpenses=[];state.manualTransactionReplacements=[];state.internalTransferPairs=[];state.savingsCoverageAllocations=[];state.advanceLedger=[];state.advanceRepayments=[];
 
   state.budgetDefaultsHistory={gezamenlijk:[{effectiveFrom:'0000-01',rows:[{id:'clothing',post:'Kleding',bedrag:100},{id:'food',post:'Boodschappen',bedrag:100}]}],dion:[],dara:[]};
   state.spaardoelen={gezamenlijk:[{id:'v113-goal',naam:'Vakantie',doelbedrag:3000,algespaard:2000}],dion:[],dara:[]};state.savingsGoalLedger=[{id:'v113-opening',goalId:'v113-goal',source:'legacy-opening',effectiveAmount:2000,active:true}];
