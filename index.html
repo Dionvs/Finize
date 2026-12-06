@@ -15999,7 +15999,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
               const records = tx.objectStore("financialRecords");
               if (!state2.__finizePartialHistory) for (const record of removed) records.delete(record.id);
               for (const change of changes) records.put(change.record);
-              if (payloadPreparation) next.payloadStateHash = tx.seedStatePayload(state2);
+              if (payloadPreparation || periodAcceptance) next.payloadStateHash = tx.seedStatePayload(state2);
               tx.objectStore("operationReceipts").put(receipt);
               if (state2.__finizePartialHistory && !((_a6 = get.result) == null ? void 0 : _a6.partialHistory)) {
                 const previous = heads.get("current");

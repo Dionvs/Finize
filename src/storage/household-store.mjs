@@ -184,9 +184,10 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
             const records=tx.objectStore('financialRecords');
             if(!state.__finizePartialHistory)for(const record of removed)records.delete(record.id);
             for(const change of changes)records.put(change.record);
-            // Import journals can share their prepared payload with the commit.
-            // Ordinary writes need only the changed records and canonical SHA.
-            if(payloadPreparation)next.payloadStateHash=tx.seedStatePayload(state);
+            // Import journals share the prepared payload. A period acceptance
+            // also seeds its newly verified graph before the first import edit.
+            // Ordinary writes need only changed records and the canonical SHA.
+            if(payloadPreparation||periodAcceptance)next.payloadStateHash=tx.seedStatePayload(state);
             tx.objectStore('operationReceipts').put(receipt);
             if(state.__finizePartialHistory&&!get.result?.partialHistory){
               const previous=heads.get('current');
