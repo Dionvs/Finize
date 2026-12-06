@@ -236,6 +236,7 @@ test('P2 overlapping server notifications hydrate and adopt a new pointer once',
 test('P2 stale second tab cannot overwrite the first durable receipt',async({page,context})=>{
  await boot(page);
  const second=await context.newPage();await boot(second);
+ const initial=await page.evaluate(async()=>(await DataAdapter.store().readCloudSnapshot()).operations.map(row=>row.receipt.id));
  const save=(tab,name)=>tab.evaluate(operationId=>commitChange(target=>{
   target.tabProof={...target.tabProof,[operationId]:true};
  },{operationId}),name);
@@ -246,5 +247,5 @@ test('P2 stale second tab cannot overwrite the first durable receipt',async({pag
  expect(await second.evaluate(async()=>{
   const upload=await DataAdapter.store().readCloudSnapshot();
   return {stand:upload.state.tabProof,operaties:upload.operations.map(row=>row.receipt.id)};
- })).toMatchObject({stand:{'p2-first-tab':true,'p2-second-tab':true},operaties:['p2-first-tab','p2-second-tab']});
+ })).toMatchObject({stand:{'p2-first-tab':true,'p2-second-tab':true},operaties:[...initial,'p2-first-tab','p2-second-tab']});
 });
