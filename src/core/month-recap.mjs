@@ -1,5 +1,5 @@
 import { selectAccountBalance } from './balance-checkpoints.mjs';
-import { selectCurrentAccountBalance } from './current-account-balance.mjs';
+import { selectCurrentAccountBalance, selectMonthBoundaryBalance } from './current-account-balance.mjs';
 import { contributionAmount } from './data-normalization.mjs';
 import { liquidityReasonMessage, monthEnd, selectRecapSavings, shiftLiquidityDay } from './daily-liquidity.mjs';
 import { resolveVariableBudgetsForMonth } from './planning-timeline.mjs';
@@ -59,31 +59,31 @@ export function selectMonthRecap(state, options) {
     const name = row.post || row.categorie;
     return { name, limit: cents(row.bedrag), used: actual?.expense != null ? cents(budgetActual(state, month, owner, name, row.id, {acceptProjection: onAccount})) : null };
   });
-  const balance = current
-    ? selectCurrentAccountBalance(state, {...options, toDate})
-    : selectAccountBalance(state, {...options, toDate, historicalClosing:true});
-  const reliable = Number.isSafeInteger(balance.balanceCents) && (current
-    ? (balance.source === 'external' ? balance.asOfDate === toDate : ['confirmed', 'provisional'].includes(balance.status))
-    : balance.quality.coverage === 'complete' && balance.quality.storage === 'verified' &&
-      ['confirmed', 'provisional'].includes(balance.status) &&
-      (balance.checkpoint?.boundary === 'end-of-bank-day'));
-  const view = selectRecapSavings(state, {...options, toDate, balance: reliable ? balance : null, historical: !current});
   const sync = state.bankSyncStatus?.[accountProfileId];
-  const nextDate=shiftLiquidityDay(toDate,1);
-  const expectedAtClose=!current&&(state.bankBalanceObservations||[]).some(row=>{
-    if(row.accountProfileId!==accountProfileId||row.householdId!==options.scope?.householdId||
-       row.authority!=='enablebanking:ING:NL'||row.provenance?.providerType!=='XPCD')return false;
-    const fetched=new Date(row.provenance.fetchedAt);
-    return row.facts?.asOfDate===toDate||Number.isFinite(fetched.getTime())&&dutchClock.format(fetched).startsWith(nextDate+' 00:01');
+  const nextDate = shiftLiquidityDay(toDate,1);
+  const monthlyObservation = current ? null : selectMonthBoundaryBalance(state, {
+    accountProfileId,scope:options.scope,toDate,scheduledSlot:nextDate + 'T0001'
   });
+  const linkedHistory = !current && (sync || (state.bankBalanceObservations || []).some(row =>
+    row.accountProfileId === accountProfileId && row.householdId === options.scope?.householdId &&
+    row.authority === 'enablebanking:ING:NL'));
+  const balance = current
+    ? selectCurrentAccountBalance(state, {...options,toDate})
+    : monthlyObservation || selectAccountBalance(state, {...options,toDate,historicalClosing:true});
+  const reliable = Number.isSafeInteger(balance.balanceCents) && (current
+    ? (balance.source === 'external' ? balance.asOfDate === toDate : ['confirmed','provisional'].includes(balance.status))
+    : !!monthlyObservation || !linkedHistory && balance.quality.coverage === 'complete' && balance.quality.storage === 'verified' &&
+      ['confirmed','provisional'].includes(balance.status) && balance.checkpoint?.boundary === 'end-of-bank-day');
+  const view = selectRecapSavings(state, {...options,toDate,balance:reliable ? balance : null,historical:!current});
   const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) ||
-    expectedAtClose || (state.bankBalanceObservations || []).some(row => row.accountProfileId === accountProfileId &&
-      row.householdId===options.scope?.householdId && row.facts?.asOfDate === toDate));
-  const balanceStatus = reliable ? 'confirmed' : provisionalClose ? 'provisional' : 'unknown';
+    (state.bankBalanceObservations || []).some(row => row.accountProfileId === accountProfileId &&
+      row.householdId === options.scope?.householdId && row.facts?.asOfDate === toDate));
+  const balanceStatus = monthlyObservation && monthlyObservation.boundary !== 'end-of-bank-day' ? 'planning'
+    : reliable ? 'confirmed' : provisionalClose ? 'provisional' : 'unknown';
   const messages = [...new Set([
-    ...(provisionalClose ? ['Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs.'] :
+    ...(linkedHistory && !monthlyObservation ? ['Maandgrensstand ontbreekt. De bankstand van de geplande ophaling om 00:01 is niet beschikbaar.'] :
+      provisionalClose ? ['Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs.'] :
       !reliable ? ['Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar.'] : []),
-    ...(expectedAtClose&&!reliable?['ING leverde rond de maandgrens een verwacht saldo (XPCD). Een geboekt eindsaldo of volledig bewijs van geboekte mutaties ontbreekt.']:[]),
     ...(balance.source === 'external' && balance.balanceType === 'expected' ? ['De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt.'] : []),
     ...(current && sync?.complete === false ? ['De laatste banksynchronisatie is onvolledig.'] : []),
     ...(balance.reasons || []).map(liquidityReasonMessage),
@@ -131,6 +131,7 @@ export function selectMonthRecap(state, options) {
   return {
     month, owner, current, actual, averageIncome: average('income'), averageExpense: average('expense'),
     comparisonCount: earlier.length, budgets, goals, savings: view, balanceStatus, messages,
-    syncedAt: current ? sync?.fetchedAt || balance.fetchedAt || null : null
+    balanceObservation: monthlyObservation,
+    syncedAt: current ? balance.fetchedAt || sync?.fetchedAt || null : null
   };
 }

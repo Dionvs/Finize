@@ -1,5 +1,6 @@
 import { normalizeBankInput } from '../import/bank-input-contract.mjs';
-import { normalizeProviderBalances, providerBankDay } from '../import/enable-banking-adapter.mjs';
+import { validCalendarDate } from '../import/import-identity.mjs';
+import { isUsableProviderBalance, normalizeProviderBalances, providerBalanceTime, providerBankDay } from '../import/enable-banking-adapter.mjs';
 import { selectAccountBalance } from './balance-checkpoints.mjs';
 
 // Latest external current balance; never reclassify an expected balance as booked.
@@ -21,7 +22,23 @@ export function selectCurrentAccountBalance(state, options) {
 }
 
 export function selectStoredProviderBalance(state,options){
-  return selectProviderBalance(state,options,state.bankBalanceObservations||[]).balance;
+  const values = state.bankBalanceObservations || [];
+  return selectProviderBalance(state,options,options.additionalObservations?.length
+    ? [...values,...options.additionalObservations] : values).balance;
+}
+
+export function selectMonthBoundaryBalance(state, {accountProfileId,scope,toDate,scheduledSlot}) {
+  if (!validCalendarDate(toDate)) return null;
+  const nextDay = new Date(Date.parse(toDate + 'T00:00:00Z') + 86400000).toISOString().slice(0,10);
+  if (!nextDay.endsWith('-01') || scheduledSlot !== nextDay + 'T0001') return null;
+  const values = (state.bankBalanceObservations || []).filter(row => row.accountProfileId === accountProfileId &&
+    row.provenance?.scheduledSlot === scheduledSlot &&
+    (row.provenance?.providerType === 'CLBD' ? row.facts?.asOfDate === toDate : row.facts?.asOfDate >= toDate));
+  const options = {accountProfileId,scope,toDate:nextDay};
+  const booked = selectProviderBalance(state,options,values.filter(row => row.provenance.providerType === 'CLBD'));
+  if (booked.conflict) return null;
+  const balance = booked.balance || selectProviderBalance(state,options,values.filter(row => row.provenance.providerType !== 'CLBD')).balance;
+  return balance ? {...balance,scheduledSlot} : null;
 }
 
 function selectProviderBalance(state,{accountProfileId,scope,toDate},values){
@@ -31,13 +48,12 @@ function selectProviderBalance(state,{accountProfileId,scope,toDate},values){
   for(const value of values){
     const result=normalizeBankInput(value,scope);if(!result.ok)continue;
     const r=result.record,{facts:f,provenance:p}=r;
-    if(r.accountProfileId!==accountProfileId||r.channel!=='bank-api'||r.authority!=='enablebanking:ING:NL'||!p.accountHash||f.currency!=='EUR'||!['XPCD','ITAV','ITBD','CLBD'].includes(p.providerType))continue;
-    if(({XPCD:'expected',ITAV:'available',ITBD:'booked',CLBD:'booked'})[p.providerType]!==f.balanceType)continue;
-    const observed=f.observedAt||f.asOfDate+'T12:00:00Z';
-    if(!Number.isFinite(Date.parse(p.fetchedAt))||!Number.isFinite(Date.parse(observed))||f.observedAt&&Date.parse(observed)>Date.parse(p.fetchedAt)||f.asOfDate>toDate||providerBankDay(p.fetchedAt)>toDate)continue;
-    candidates.push({source:'external',accountProfileId,accountHash:p.accountHash,balanceCents:f.amountCents,balanceType:f.balanceType,boundary:f.boundary,providerType:p.providerType,observedAt:f.observedAt,asOfDate:f.asOfDate,fetchedAt:p.fetchedAt,authority:r.authority,observationId:r.identity.id,sortAt:observed});
+    if(r.accountProfileId!==accountProfileId||r.channel!=='bank-api'||r.authority!=='enablebanking:ING:NL'||!isUsableProviderBalance(r))continue;
+    const sortAt=providerBalanceTime(r);
+    if(f.asOfDate>toDate||providerBankDay(p.fetchedAt)>toDate)continue;
+    candidates.push({source:'external',accountProfileId,accountHash:p.accountHash,balanceCents:f.amountCents,balanceType:f.balanceType,boundary:f.boundary,providerType:p.providerType,observedAt:f.observedAt,asOfDate:f.asOfDate,fetchedAt:p.fetchedAt,authority:r.authority,observationId:r.identity.id,observationTimeBasis:p.observationTimeBasis,sortAt});
   }
-  candidates.sort((a,b)=>Date.parse(b.sortAt)-Date.parse(a.sortAt)||Date.parse(b.fetchedAt)-Date.parse(a.fetchedAt)||(['XPCD','ITAV','ITBD','CLBD'].indexOf(a.providerType)-['XPCD','ITAV','ITBD','CLBD'].indexOf(b.providerType)));
+  candidates.sort((a,b)=>b.sortAt-a.sortAt||Date.parse(b.fetchedAt)-Date.parse(a.fetchedAt)||(['XPCD','ITAV','ITBD','CLBD'].indexOf(a.providerType)-['XPCD','ITAV','ITBD','CLBD'].indexOf(b.providerType)));
   const selected=candidates[0];
   const conflict=selected&&candidates.some(c=>c.sortAt===selected.sortAt&&c.fetchedAt===selected.fetchedAt&&c.providerType===selected.providerType&&c.balanceCents!==selected.balanceCents);
   return {balance:conflict?null:selected||null,conflict:!!conflict};

@@ -7,6 +7,23 @@ const fail = code => { throw Object.assign(new Error(code), { code }); };
 const bankCalendar = new Intl.DateTimeFormat('sv-SE', { timeZone:'Europe/Amsterdam', dateStyle:'short' });
 export const providerBankDay = value => Number.isFinite(Date.parse(value)) ? bankCalendar.format(Date.parse(value)) : null;
 const authority = 'enablebanking:ING:NL';
+const planningTypes = {XPCD:'expected', ITAV:'available', ITBD:'booked', CLBD:'booked'};
+
+export function isUsableProviderBalance(row) {
+  const {facts, provenance} = row;
+  if (row.unusable || !row.identity?.id || !provenance?.accountHash ||
+      !Object.hasOwn(planningTypes, provenance.providerType) ||
+      planningTypes[provenance.providerType] !== facts?.balanceType || facts.currency !== 'EUR') return false;
+  const fetched = Date.parse(provenance.fetchedAt);
+  return Number.isFinite(fetched) && facts.asOfDate <= providerBankDay(provenance.fetchedAt) &&
+    (!facts.observedAt || Date.parse(facts.observedAt) <= fetched);
+}
+
+export function providerBalanceTime({facts}) {
+  return Date.parse(facts.observedAt || facts.asOfDate + 'T12:00:00Z');
+}
+
+export const providerCoverageId = runId => 'provider-coverage-' + runId;
 const iban = value => String(value || '').replace(/\s/g, '').toUpperCase();
 const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
@@ -40,6 +57,10 @@ export function normalizeProviderTransaction(raw, snapshot, scope) {
 }
 
 export function normalizeProviderBalances(snapshot, scope) {
+  const bankDay = providerBankDay(snapshot.fetchedAt);
+  const slot = snapshot.scheduledSlot;
+  const scheduledSlot = typeof slot === 'string' && /^\d{4}-\d{2}-\d{2}T0001$/.test(slot) &&
+    validCalendarDate(slot.slice(0,10)) && slot.slice(0,10) === bankDay ? slot : null;
   return (snapshot.balances || []).map((raw, index) => {
     let amountCents;
     try { amountCents = providerAmountCents(raw?.balance_amount?.amount); }
@@ -47,14 +68,18 @@ export function normalizeProviderBalances(snapshot, scope) {
     // CLBD is closing booked; ITBD interim booked. Available balances never seed P1.
     const type = ['CLBD', 'ITBD', 'OPBD'].includes(raw.balance_type) ? 'booked' :
       ['CLAV', 'ITAV', 'OPAV', 'PRAV', 'FWAV'].includes(raw.balance_type) ? 'available' : raw.balance_type === 'XPCD' ? 'expected' : null;
-    const timestamp = raw.last_change_date_time;
+    const fromFetch = raw.balance_type === 'XPCD' && !raw.last_change_date_time && bankDay;
+    const timestamp = raw.last_change_date_time || (fromFetch ? snapshot.fetchedAt : null);
     const boundary = raw.balance_type === 'CLBD' && validCalendarDate(raw.reference_date) ? 'end-of-bank-day' : 'timestamp';
-    const asOfDate = boundary === 'end-of-bank-day' ? raw.reference_date : providerBankDay(timestamp) || raw.reference_date;
+    const asOfDate = boundary === 'end-of-bank-day' || fromFetch && raw.reference_date
+      ? raw.reference_date : providerBankDay(timestamp) || raw.reference_date;
     const input = { version: 1, recordType: 'balance-observation', householdId: snapshot.householdId, accountProfileId: snapshot.accountProfileId,
-      channel: 'bank-api', authority, identity: { kind: 'observation-id', id: 'provider-balance-' + csvFileDigest(canonical([snapshot.account.identificationHash, raw, snapshot.fetchedAt])) },
+      channel: 'bank-api', authority, identity: { kind: 'observation-id', id: 'provider-balance-' + csvFileDigest(canonical([snapshot.account.identificationHash, raw, snapshot.fetchedAt, ...(scheduledSlot ? [scheduledSlot] : [])])) },
       facts: { amountCents, currency: raw.balance_amount?.currency,
         balanceType: type, boundary, asOfDate, observedAt: timestamp || null },
-      provenance: { payload: copy(raw), fetchedAt: snapshot.fetchedAt, providerType: raw.balance_type, accountHash: snapshot.account.identificationHash } };
+      provenance: { payload: copy(raw), fetchedAt: snapshot.fetchedAt, providerType: raw.balance_type, accountHash: snapshot.account.identificationHash,
+        ...(fromFetch ? { observationTimeBasis: 'retrieval' } : {}),
+        ...(scheduledSlot ? { scheduledSlot, ...(snapshot.runId ? {snapshotRunId:snapshot.runId} : {}) } : {}) } };
     const normalized = normalizeBankInput(input, scope);
     return normalized.ok ? { id: input.identity.id, ...normalized.record } :
       { id: 'unusable-balance-' + index, unusable: true, raw: copy(raw), errors: normalized.errors };
@@ -63,12 +88,19 @@ export function normalizeProviderBalances(snapshot, scope) {
 
 /** Stages original provider records for the existing editor; never approves or posts. */
 export function stageProviderSnapshot(snapshot, state, previous, imports, classify, restartFrom = null) {
+  return stageProviderSnapshots([snapshot], state, previous, imports, classify, restartFrom);
+}
+
+export function stageProviderSnapshots(snapshots, state, previous, imports, classify, restartFrom = null) {
+  const [snapshot] = snapshots;
   const scope = { householdId: snapshot.householdId, accountProfiles: state.accountProfiles || [] };
   const profiles = scope.accountProfiles.filter(row => row.id === snapshot.accountProfileId);
-  if (snapshot.version !== 1 || profiles.length !== 1 || profiles[0].status === 'archived' ||
-      !snapshot.account?.identificationHash || iban(profiles[0].identifier || profiles[0].iban) !== iban(snapshot.account.iban) ||
-      !Array.isArray(snapshot.transactions) || !validCalendarDate(snapshot.fromDate) || !validCalendarDate(snapshot.toDate) ||
-      !Number.isFinite(Date.parse(snapshot.fetchedAt))) fail('invalid-provider-snapshot');
+  if (profiles.length !== 1 || profiles[0].status === 'archived' || !snapshot.account?.identificationHash ||
+      snapshots.some(row => row.version !== 1 || row.householdId !== scope.householdId || row.accountProfileId !== snapshot.accountProfileId ||
+        row.account?.identificationHash !== snapshot.account.identificationHash ||
+        iban(profiles[0].identifier || profiles[0].iban) !== iban(row.account.iban) ||
+        !Array.isArray(row.transactions) || !validCalendarDate(row.fromDate) || !validCalendarDate(row.toDate) ||
+        !Number.isFinite(Date.parse(row.fetchedAt)))) fail('invalid-provider-snapshot');
   const profile = profiles[0], identity = providerImportIdentity(providerBatchId(profile.id, snapshot.account.identificationHash), previous, restartFrom), id = identity.id;
   if (previous && (previous.id !== id || previous.channel !== 'bank-api' || ['deleted', 'withdrawn'].includes(previous.lifecycle))) fail('provider-batch-conflict');
   const batch = previous ? copy(previous) : {
@@ -76,76 +108,94 @@ export function stageProviderSnapshot(snapshot, state, previous, imports, classi
     householdId: scope.householdId, accountProfileId: profile.id, accountOwner: profile.accountOwner,
     lifecycle: 'active', version: 0, status: 'concept', rows: [], createdAt: snapshot.fetchedAt
   };
-  const seen = new Map(), rows = new Map(batch.rows.map(row => [row.id, row]));
-  for (const raw of snapshot.transactions) {
-    const normalized = normalizeProviderTransaction(raw, snapshot, scope);
-    if (!normalized.ok) fail('invalid-provider-transaction');
-    const input = normalized.record;
-    // Provider BOOK results must contain actual booking dates, never invent one from fetch time.
-    if (normalized.disposition !== 'ready') continue;
-    if (!input.facts.bookingDate) fail('missing-provider-booking-date');
-    const key = input.identity?.id || canonical(raw);
-    const occurrence = (seen.get(key) || 0) + 1; seen.set(key, occurrence);
-    const rowId = 'api-row-' + csvFileDigest(key + (input.identity ? '' : ':' + occurrence));
-    const old = rows.get(rowId);
-    if (old) {
-      if (canonical(old.providerInput.facts) !== canonical(input.facts)) fail('provider-identity-conflict');
-      continue; // Preserve editor choices, explicit approvals, and duplicate decisions.
-    }
-    const f = input.facts;
-    const original = { valid: true, provider: 'enablebanking', bankDate: f.bookingDate, bookingDate: f.bookingDate, valueDate: f.valueDate,
-      amount: f.amountCents / 100, currency: f.currency, bankStatus: f.bankStatus, description: f.description, rawDescription: f.description,
-      accountIdentifier: snapshot.account.iban, counterpartyAccount: f.counterpartyAccount, reference: f.reference,
-      importBatchId: id, importTransactionId: rowId };
-    const proposal = classify(original, profile, state.recognitionRules || [], scope.accountProfiles, state.recurringFixedExpenses || [], state.transactions || [], state);
-    const row = { ...proposal, id: rowId, source: 'bank-api', accountProfileId: profile.id, accountOwner: profile.accountOwner,
-      bankOriginal: original, providerInput: input, sourceIdentityProof: input.identity, processingStatus: 'nakijken',
-      certainty: 'nakijken', approvalSource: '', approvedAt: '', duplicate: false };
-    if (!input.identity) row.importError = { code: 'unproven-provider-identity', message: 'Bankidentiteit ontbreekt; niet verwerken.' };
-    for (const existing of imports.filter(item => item.id !== id && !['deleted', 'withdrawn'].includes(item.lifecycle))) {
-      for (const other of existing.rows || []) {
-        if (other.importError || other.duplicate || (other.accountProfileId || existing.accountProfileId) !== profile.id) continue;
-        const result = other.providerInput ? { ok: true, record: other.providerInput } : normalizeCsvBankInput(other, existing, scope);
-        const sameBasicFacts = other.bankOriginal?.bankDate === original.bankDate && other.bankOriginal?.amount === original.amount;
-        const comparison = result.ok ? compareBankInputs(input, result.record, scope) : null;
-        if (comparison?.status === 'identity-conflict') fail('provider-identity-conflict');
-        if (comparison?.status === 'same-source') {
-          row.duplicate = true; row.duplicateSource = { batchId: existing.id, rowId: other.id }; break;
-        }
-        // An exact date/amount only raises a question; it never establishes identity.
-        if (sameBasicFacts && comparison?.reason !== 'different-bank-ids') row.possibleDuplicate = { batchId: existing.id, rowId: other.id };
+  const rows = new Map(batch.rows.map(row => [row.id, row]));
+  const priorIds = new Set(rows.keys());
+  const otherImports = imports.filter(item => item.id !== id && !['deleted', 'withdrawn'].includes(item.lifecycle));
+  const coverageRecords = [];
+  batch.balanceObservations = [];
+  for (const snapshot of snapshots) {
+    const seen = new Map();
+    for (const raw of snapshot.transactions) {
+      const normalized = normalizeProviderTransaction(raw, snapshot, scope);
+      if (!normalized.ok) fail('invalid-provider-transaction');
+      const input = normalized.record;
+      // Provider BOOK results must contain actual booking dates, never invent one from fetch time.
+      if (normalized.disposition !== 'ready') continue;
+      if (!input.facts.bookingDate) fail('missing-provider-booking-date');
+      const key = input.identity?.id || canonical(raw);
+      const occurrence = (seen.get(key) || 0) + 1; seen.set(key, occurrence);
+      const rowId = 'api-row-' + csvFileDigest(key + (input.identity ? '' : ':' + occurrence));
+      const old = rows.get(rowId);
+      if (old) {
+        if (canonical(old.providerInput.facts) !== canonical(input.facts)) fail('provider-identity-conflict');
+        continue; // Preserve editor choices, explicit approvals, and duplicate decisions.
       }
-      if (row.duplicate) break;
+      const f = input.facts;
+      const original = { valid: true, provider: 'enablebanking', bankDate: f.bookingDate, bookingDate: f.bookingDate, valueDate: f.valueDate,
+        amount: f.amountCents / 100, currency: f.currency, bankStatus: f.bankStatus, description: f.description, rawDescription: f.description,
+        accountIdentifier: snapshot.account.iban, counterpartyAccount: f.counterpartyAccount, reference: f.reference,
+        importBatchId: id, importTransactionId: rowId };
+      const proposal = classify(original, profile, state.recognitionRules || [], scope.accountProfiles, state.recurringFixedExpenses || [], state.transactions || [], state);
+      const row = { ...proposal, id: rowId, source: 'bank-api', accountProfileId: profile.id, accountOwner: profile.accountOwner,
+        bankOriginal: original, providerInput: input, sourceIdentityProof: input.identity, processingStatus: 'nakijken',
+        certainty: 'nakijken', approvalSource: '', approvedAt: '', duplicate: false };
+      if (!input.identity) row.importError = { code: 'unproven-provider-identity', message: 'Bankidentiteit ontbreekt; niet verwerken.' };
+      for (const existing of otherImports) {
+        for (const other of existing.rows || []) {
+          if (other.importError || other.duplicate || (other.accountProfileId || existing.accountProfileId) !== profile.id) continue;
+          const result = other.providerInput ? { ok: true, record: other.providerInput } : normalizeCsvBankInput(other, existing, scope);
+          const sameBasicFacts = other.bankOriginal?.bankDate === original.bankDate && other.bankOriginal?.amount === original.amount;
+          const comparison = result.ok ? compareBankInputs(input, result.record, scope) : null;
+          if (comparison?.status === 'identity-conflict') fail('provider-identity-conflict');
+          if (comparison?.status === 'same-source') {
+            row.duplicate = true; row.duplicateSource = { batchId: existing.id, rowId: other.id }; break;
+          }
+          // An exact date/amount only raises a question; it never establishes identity.
+          if (sameBasicFacts && comparison?.reason !== 'different-bank-ids') row.possibleDuplicate = { batchId: existing.id, rowId: other.id };
+        }
+        if (row.duplicate) break;
+      }
+      rows.set(row.id, row);
     }
-    rows.set(row.id, row);
+    batch.balanceObservations.push(...normalizeProviderBalances(snapshot, scope));
+    const coverage = normalizeBankInput({
+      version: 1, recordType: 'coverage', channel: 'bank-api', authority, householdId: scope.householdId, accountProfileId: profile.id,
+      identity: { kind: 'observation-id', id: providerCoverageId(snapshot.runId) },
+      facts: { fromDate: snapshot.fromDate, toDate: snapshot.toDate, completeness: 'partial', basis: 'provider-assertion' },
+      provenance: { payload: { allPagesFetched: snapshot.complete === true, issue: snapshot.issue || null }, fetchedAt: snapshot.fetchedAt }
+    }, scope);
+    if (!coverage.ok) fail('invalid-provider-coverage');
+    // Exhausting pagination alone is not proof of the bank's full historical coverage.
+    coverageRecords.push({ id: coverage.record.identity.id, ...coverage.record });
   }
-  batch.rows = [...rows.values()];
+  const added = [...rows.values()].filter(row => !priorIds.has(row.id))
+    .sort((a,b) => a.bankOriginal.bankDate.localeCompare(b.bankOriginal.bankDate));
+  batch.rows.push(...added);
   const dates = batch.rows.map(row => row.bankOriginal.bankDate).sort();
-  batch.periodFrom = dates[0] || snapshot.fromDate; batch.periodTo = dates.at(-1) || snapshot.toDate;
-  if (!snapshot.balanceOnly || !previous) batch.status = 'concept';
-  batch.updatedAt = snapshot.fetchedAt;
-  batch.balanceObservations = normalizeProviderBalances(snapshot, scope);
-  const coverage = normalizeBankInput({
-    version: 1, recordType: 'coverage', channel: 'bank-api', authority, householdId: scope.householdId, accountProfileId: profile.id,
-    identity: { kind: 'observation-id', id: 'provider-coverage-' + snapshot.runId },
-    facts: { fromDate: snapshot.fromDate, toDate: snapshot.toDate, completeness: 'partial', basis: 'provider-assertion' },
-    provenance: { payload: { allPagesFetched: snapshot.complete === true, issue: snapshot.issue || null }, fetchedAt: snapshot.fetchedAt }
-  }, scope);
-  if (!coverage.ok) fail('invalid-provider-coverage');
-  // Exhausting pagination alone is not proof of the bank's full historical coverage.
-  batch.providerCoverage = { id: coverage.record.identity.id, ...coverage.record };
-  if (!snapshot.balanceOnly || !previous?.providerSync)
-    batch.providerSync = { fetchedAt: snapshot.fetchedAt, complete: snapshot.complete === true, issue: snapshot.issue || null, ...(snapshot.balanceOnly ? {balanceOnly:true} : {}) };
+  batch.periodFrom = dates[0] || snapshots.map(row => row.fromDate).sort()[0];
+  batch.periodTo = dates.at(-1) || snapshots.map(row => row.toDate).sort().at(-1);
+  batch.updatedAt = snapshots.at(-1).fetchedAt;
+  const latest = snapshots.findLast(row => !row.balanceOnly);
+  if (latest || !previous) batch.status = 'concept';
+  if (latest || !previous?.providerSync) {
+    const sync = latest || snapshots.at(-1);
+    batch.providerSync = {fetchedAt:sync.fetchedAt, complete:sync.complete === true, issue:sync.issue || null,
+      ...(sync.balanceOnly ? {balanceOnly:true} : {})};
+  }
+  batch.providerCoverage = coverageRecords.at(-1);
+  if (coverageRecords.length > 1) batch.providerCoverageBatch = coverageRecords;
+  else delete batch.providerCoverageBatch;
   return batch;
 }
 
 export function applyProviderObservations(state, batch) {
   if (batch.channel !== 'bank-api') return;
   const observations = new Map((state.bankBalanceObservations || []).map(row => [row.id, row]));
-  // A pre-midnight CLBD and a confirmation fetched on a later bank day are distinct evidence.
+  // A repeated retrieval and a replay of the same retrieval carry different evidence.
   const key = row => canonical([row.accountProfileId, row.facts, row.provenance?.accountHash,
-    row.provenance?.providerType, row.facts?.boundary === 'end-of-bank-day'
-      ? providerBankDay(row.provenance?.fetchedAt) > row.facts.asOfDate : false,
+    row.provenance?.providerType,
+    row.provenance?.scheduledSlot?.slice(8,10) === '01' ? row.provenance.scheduledSlot : null,
+    row.provenance?.fetchedAt,
     row.provenance?.payload?.last_committed_transaction]);
   const facts = new Set([...observations.values()].map(key));
   for (const row of batch.balanceObservations || []) {
@@ -157,8 +207,9 @@ export function applyProviderObservations(state, batch) {
   }
   state.bankBalanceObservations = [...observations.values()];
   if (batch.providerCoverage) {
-    const previous = state.bankCoverage || [];
-    state.bankCoverage = [...previous.filter(row => row.id !== batch.providerCoverage.id), copy(batch.providerCoverage)];
+    const coverage = new Map((state.bankCoverage || []).map(row => [row.id,row]));
+    for (const row of batch.providerCoverageBatch || [batch.providerCoverage]) coverage.set(row.id,copy(row));
+    state.bankCoverage = [...coverage.values()];
   }
   const previous = state.bankSyncStatus?.[batch.accountProfileId];
   if (batch.providerSync && !batch.providerSync.balanceOnly && (!previous?.fetchedAt || Date.parse(batch.providerSync.fetchedAt) >= Date.parse(previous.fetchedAt)))

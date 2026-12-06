@@ -20,7 +20,7 @@ De actieve V118-runtime wordt reproduceerbaar gebouwd naar `app.js` en `app.css`
 
 De maandrecap leest dezelfde transactieprojecties, historische planning en saldobewijzen als het dashboard. Het bijbehorende Inter-lettertype staat lokaal in `fonts/`, met de OFL-licentie.
 
-De [technische documentatie voor automatische banksynchronisatie](docs/v118-automatische-banksynchronisatie.md) beschrijft de scheduler, historische saldobewijzen en voorwaarden voor activering.
+De [technische documentatie voor automatische banksynchronisatie](docs/v118-automatische-banksynchronisatie.md) beschrijft de scheduler en voorwaarden voor activering. De [V119-roadmap](FINIZE-V119-ROADMAP.md) en het [P3-eindrapport](FINIZE-V119-P3-EINDRAPPORT.md) documenteren de voorrangsroute voor saldo-observaties, maandgrensbewijs en gebundelde ontvangstbevestiging.
 
 ## PWA installeren
 

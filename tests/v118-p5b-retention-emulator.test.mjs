@@ -63,6 +63,7 @@ test('native private inbox honors per-account prefixes and leaves balance eviden
   const second='auto-snapshot-2026-10-24T0001';
   const proof='bank-balance-2026-10-23-' + 'b'.repeat(64);
   const other='account-' + 'a'.repeat(64) + '-' + first;
+  const newerProof='bank-balance-2026-10-24-' + 'c'.repeat(64);
   const expiresAt=clock + 45 * 86400000;
   await store.set(first,{pending:true,payload:'synthetic',expiresAt});
   await store.set(second,{pending:true,payload:'later',expiresAt});
@@ -72,6 +73,10 @@ test('native private inbox honors per-account prefixes and leaves balance eviden
   assert.equal((await ref(proof).get()).data().finizeBankExpiresAt,undefined);
   assert.deepEqual((await store.listAutomatic(1)).map(row=>row.key),[first]);
   assert.deepEqual((await store.listAutomatic(2,'bank-balance-')).map(row=>row.key),[proof]);
+  await store.set(newerProof,{pending:false,payload:'acknowledged balance'});
+  assert.deepEqual((await store.listAutomatic(8,'auto-snapshot-',{start:'2026-10-24'})).map(row=>row.key),[second]);
+  assert.deepEqual((await store.listAutomatic(2,'bank-balance-',{start:'2026-10-24',includeAcknowledged:true})).map(row=>row.key),
+    [newerProof]);
   await store.update(first,value=>({pending:false,expiresAt:value.expiresAt}));
   assert.deepEqual((await store.listAutomatic(10)).map(row=>row.key),[second]);
 });

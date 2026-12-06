@@ -47,10 +47,11 @@ export function createBankMetadataStore({ db, Timestamp, FieldPath, now = Date.n
         return value;
       });
     },
-    async listAutomatic(limit = 1, prefix = 'auto-snapshot-') {
+    async listAutomatic(limit = 1, prefix = 'auto-snapshot-', { start = '', includeAcknowledged = false } = {}) {
       if (!/^(?:account-[a-f0-9]{64}-)?(?:auto-snapshot|bank-balance)-$/.test(prefix)) throw new Error('invalid-bank-metadata-key');
-      const snapshot = await collection.where('value.pending', '==', true).orderBy(FieldPath.documentId())
-        .startAt(prefix).endAt(prefix+'\uf8ff').limit(limit).get();
+      const lower = prefix + start, upper = prefix + '\uf8ff';
+      const source = includeAcknowledged ? collection : collection.where('value.pending', '==', true);
+      const snapshot = await source.orderBy(FieldPath.documentId()).startAt(lower).endAt(upper).limit(limit).get();
       return snapshot.docs.map(doc => ({key:doc.id, value:doc.data().value}));
     },
     async listRetired(limit = 6, prefix = 'retired-') {

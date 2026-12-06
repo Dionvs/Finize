@@ -3680,7 +3680,9 @@ function renderDashboard(){
       finally{finish();}
     },
     bankSyncStatus:id=>window.FinizeBank?.syncStatus(id),
-    localBalance:(accountProfileId,toDate)=>selectStoredProviderBalance(state,{accountProfileId,toDate,scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}}),
+    localBalance:(accountProfileId,toDate,additionalObservations)=>selectStoredProviderBalance(state,{accountProfileId,toDate,additionalObservations,
+      scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}}),
+    latestBankObservations:id=>window.FinizeBank?.latestObservations(id),
     selectBalance:(accountProfileId,toDate,imports)=>state.__finizePartialHistory?null:profileSync('dashboard.currentBalance',()=>selectCurrentAccountBalance(state,{
       accountProfileId,toDate,imports,importsAvailable:true,scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}
     })),

@@ -111,15 +111,16 @@ test('ontbrekende geplande betaaldatum geeft geen schijnbare spaarruimte',()=>{
   assert(recap.messages.some(value=>value.includes('kasdatum')));
 });
 
-test('november bewaart XPCD van 1 december als voorlopig en houdt het geboekte eindsaldo historisch apart',()=>{
+test('november gebruikt alleen het bewezen slot voor de planning en behoudt geboekte eindsaldi apart',()=>{
   const {normalizeProviderBalances,applyProviderObservations}=require('../src/import/enable-banking-adapter.mjs');
+  const {selectAccountBalance}=require('../src/core/balance-checkpoints.mjs');
   const state=fixture();
   state.balanceCheckpoints=[];
   const opts={...options(state),month:'2026-11',now:new Date('2026-12-06T15:00:00Z'),primary:true};
-  const add=(type,amount,fetchedAt,referenceDate=null)=>{
+  const add=(type,amount,fetchedAt,referenceDate=null,scheduledSlot=null)=>{
     const scope=opts.scope;
     const balances=normalizeProviderBalances({householdId:scope.householdId,accountProfileId:'joint',
-      account:{identificationHash:'november-fixture'},fetchedAt,balances:[{balance_type:type,
+      account:{identificationHash:'november-fixture'},fetchedAt,scheduledSlot,balances:[{balance_type:type,
         balance_amount:{amount,currency:'EUR'},reference_date:referenceDate,last_change_date_time:fetchedAt}]},scope);
     applyProviderObservations(state,{channel:'bank-api',accountProfileId:'joint',balanceObservations:balances});
   };
@@ -127,13 +128,18 @@ test('november bewaart XPCD van 1 december als voorlopig en houdt het geboekte e
   add('XPCD','2380.00','2026-12-01T23:01:06Z');
   add('XPCD','2310.00','2026-12-02T23:01:05Z');
   add('XPCD','4750.00','2026-12-05T23:01:08Z');
-  const provisional=selectMonthRecap(state,opts);
-  assert.equal(provisional.balanceStatus,'provisional');
-  assert.equal(provisional.savings.space,null);
-  assert.ok(provisional.messages.some(message=>message.includes('XPCD')));
+  const missing=selectMonthRecap(state,opts);
+  assert.equal(missing.balanceStatus,'unknown');
+  assert.equal(missing.savings.space,null);
+  assert.ok(missing.messages.some(message=>message.includes('Maandgrensstand ontbreekt')));
+  add('XPCD','2450.00','2026-11-30T23:01:07Z',null,'2026-12-01T0001');
+  const planning=selectMonthRecap(state,opts);
+  assert.equal(planning.balanceStatus,'planning');
+  assert.equal(planning.balanceObservation.providerType,'XPCD');
+  assert.equal(planning.savings.balance,245000);
   add('CLBD','2450.00','2026-12-05T23:02:00Z','2026-11-30');
-  assert.equal(selectMonthRecap(state,opts).savings.balance,245000);
   add('CLBD','2475.50','2026-12-06T10:02:00Z','2026-11-30');
-  assert.equal(selectMonthRecap(state,opts).savings.balance,247550);
-  assert.equal(state.bankBalanceObservations.length,6);
+  assert.equal(selectMonthRecap(state,opts).savings.balance,245000);
+  assert.equal(selectAccountBalance(state,{...opts,toDate:'2026-11-30',historicalClosing:true}).balanceCents,247550);
+  assert.equal(state.bankBalanceObservations.length,7);
 });

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, sign } from 'node:crypto';
-import { normalizeProviderBalances, providerBankDay } from '../shared/shared-month.mjs';
+import { isUsableProviderBalance, normalizeProviderBalances, providerBalanceTime, providerBankDay } from '../shared/shared-month.mjs';
 import { bankAuthorizationUrl } from '../shared/bank-authorization-url.mjs';
 import { DAY, validSlot } from './bank-auto-sync.mjs';
 import { parseBankRegistry, createAccountMetadataStore, assertRegistryAdopted } from './bank-registry.mjs';
@@ -174,29 +174,40 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
         complete = false;
         issue ||= 'balance-incomplete';
       }
+      const fetchedAt = new Date(now()).toISOString();
       // Recheck membership and connection before exposing financial information.
       const profile = await recheck();
       const active = await store.get('connection');
       if (active?.disabled || active?.sessionId !== session.sessionId) throw failure('connection-changed', 409);
-      const fetchedAt = new Date(now()).toISOString();
       const snapshot = { version: 1, runId: lockId, householdId: config.householdId, accountProfileId,
         account: { iban: iban(config.iban), identificationHash: session.accountHash }, fetchedAt,
-        fromDate, toDate, complete, issue, balances: Array.isArray(balances.balances) ? balances.balances : [], transactions };
+        fromDate, toDate, complete, issue, ...(slot ? {scheduledSlot:slot} : {}), balances: Array.isArray(balances.balances) ? balances.balances : [], transactions };
       // Reuse the frontend bank contract to recognize usable observations.
-      const rawBal = normalizeProviderBalances(snapshot, {householdId:config.householdId,
-        accountProfiles:[profile || {id:accountProfileId}]}).filter(row =>
-        !row.unusable && ['CLBD','ITBD','ITAV','XPCD'].includes(row.provenance.providerType) && row.facts.currency === 'EUR');
+      const scope = {householdId:config.householdId, accountProfiles:[profile || {id:accountProfileId}]};
+      const rawBal = normalizeProviderBalances(snapshot,scope).filter(isUsableProviderBalance);
+      const observationTime = Math.max(...rawBal.map(providerBalanceTime));
       if (slot && !rawBal.length) {
         snapshot.complete = false;
         snapshot.issue ||= 'balance-incomplete';
       }
+      const monthSlot = slot?.slice(8,10) === '01' ? slot : null;
       const proofKey = rawBal.length ? 'bank-balance-' + rawBal.map(row=>row.facts.asOfDate).sort().at(-1) + '-' +
         hash(JSON.stringify(rawBal.map(row => JSON.stringify([row.facts, row.provenance.providerType, row.provenance.accountHash,
           row.facts.boundary === 'end-of-bank-day' && providerBankDay(fetchedAt) > row.facts.asOfDate,
-          row.provenance.payload.last_committed_transaction || null])).sort())) : null;
+          row.provenance.payload.last_committed_transaction || null, monthSlot])).sort())) : null;
+      const balanceSnapshot = {...snapshot, transactions:[], complete:false, issue:null,
+        balances:rawBal.map(({provenance:{payload:raw}}) => ({
+          balance_type:raw.balance_type, balance_amount:raw.balance_amount,
+          reference_date:raw.reference_date, last_change_date_time:raw.last_change_date_time,
+          last_committed_transaction:raw.last_committed_transaction
+        }))};
       await store.transaction(async tx => {
         const status = await tx.get('sync-status'), connection = await tx.get('connection');
         const priorProof = proofKey && await tx.get(proofKey);
+        const latestKey = status?.latestBalanceKey;
+        const latest = latestKey && (latestKey === proofKey ? priorProof : await tx.get(latestKey));
+        const latestRows = latest?.payload ? normalizeProviderBalances(JSON.parse(latest.payload),scope) : [];
+        const latestTime = Math.max(...latestRows.filter(isUsableProviderBalance).map(providerBalanceTime));
         if (connection?.disabled || connection?.sessionId !== session.sessionId || connection?.revocationVersion !== active.revocationVersion)
           throw failure('connection-changed', 409);
         if (slot) {
@@ -204,18 +215,12 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
           if (Buffer.byteLength(payload) > 600 * 1024) throw failure('automatic-snapshot-too-large', 503);
           tx.set('auto-snapshot-' + slot, { pending: true, payload, proofKey, expiresAt: now() + 45 * DAY });
         }
-        if (proofKey && !priorProof) {
-          const balanceSnapshot = {...snapshot, transactions:[], complete:false, issue:null,
-            balances:rawBal.map(row => {
-              const raw = row.provenance.payload;
-              return {balance_type:raw.balance_type, balance_amount:raw.balance_amount,
-                reference_date:raw.reference_date, last_change_date_time:raw.last_change_date_time,
-                last_committed_transaction:raw.last_committed_transaction};
-            })};
+        if (proofKey && (!priorProof || !monthSlot)) {
           tx.set(proofKey, {pending:true, payload:JSON.stringify(balanceSnapshot)});
         }
         const result = { ...status, lastAttemptAt: fetchedAt, complete: snapshot.complete, issue: snapshot.issue,
-          lastSuccessfulSync: snapshot.complete ? { fetchedAt } : status?.lastSuccessfulSync || null };
+          lastSuccessfulSync: snapshot.complete ? { fetchedAt } : status?.lastSuccessfulSync || null,
+          ...(proofKey && observationTime >= latestTime ? {latestBalanceKey:proofKey} : {}) };
         if (slot) result.lastAutomaticAttempt = { slot, at: fetchedAt, issue: snapshot.issue };
         tx.set('sync-status', result);
       });
@@ -338,6 +343,56 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
       return syncAccount({accountProfileId:config.accountProfileId, fromDate, toDate},
         () => authorizeConfigured(config.accountProfileId), {}, slot);
     },
+    async readAutomatic(token, profileId, mode) {
+      const {profile} = await authorize(token, profileId);
+      const start = providerBankDay(new Date(now() - 45 * DAY).toISOString());
+      let rows;
+      if (mode === 'latest') {
+        const status = await store.get('sync-status');
+        const latestKey = status?.latestBalanceKey;
+        const latest = latestKey && await store.get(latestKey);
+        rows = latest ? [{key:latestKey,value:latest}] : [];
+        if (!latest) {
+          const slot = status?.lastAutomaticAttempt?.slot;
+          const recent = validSlot(slot) && await store.get('auto-snapshot-' + slot);
+          if (recent?.payload) rows.push({key:'auto-snapshot-' + slot,value:recent});
+          const lastSync = Date.parse(status?.lastSuccessfulSync?.fetchedAt);
+          const recentStart = providerBankDay(new Date((Number.isFinite(lastSync) ? lastSync : now()) - 7 * DAY).toISOString());
+          const proofs = await store.listAutomatic?.(12,'bank-balance-',{start:recentStart,includeAcknowledged:true});
+          rows.push(...(proofs || []));
+        }
+      } else {
+        const pending = await store.listAutomatic?.(10,'auto-snapshot-',{start}) || [];
+        rows = pending.filter(row => row.value.expiresAt > now()).slice(0,8);
+        if (!rows.length) rows = await store.listAutomatic?.(8,'bank-balance-') || [];
+      }
+      if (!rows.length) return mode === 'latest' ? {balance:null} : {snapshots:[]};
+      const session = await storedConnection();
+      await store.assertSession?.(session);
+      const active = await store.get('connection');
+      if (active?.disabled || active?.sessionId !== session.sessionId) throw failure('connection-changed', 409);
+      const snapshots = [];
+      let bytes = 0;
+      for (const row of rows) {
+        bytes += Buffer.byteLength(row.value.payload);
+        if (mode === 'batch' && snapshots.length && bytes > 2 * 1024 * 1024) break;
+        const snapshot = JSON.parse(row.value.payload);
+        if (snapshot.account.identificationHash !== session.accountHash || snapshot.accountProfileId !== profileId ||
+            snapshot.householdId !== config.householdId) throw failure('connection-changed', 409);
+        const balanceOnly = row.key.startsWith('bank-balance-');
+        const slot = balanceOnly ? row.key : row.key.slice('auto-snapshot-'.length);
+        if (!balanceOnly) snapshot.scheduledSlot = slot;
+        snapshots.push({snapshot,slot,balanceOnly});
+      }
+      if (mode === 'batch') return {snapshots};
+      // Legacy accounts may have a queued run but no pointer yet.
+      const scope = {householdId:config.householdId,accountProfiles:[profile || {id:profileId}]};
+      const newest = snapshots.map(({snapshot}) => ({snapshot,
+        observed:Math.max(...normalizeProviderBalances(snapshot,scope).filter(isUsableProviderBalance).map(providerBalanceTime))}))
+        .sort((a,b) => b.observed-a.observed || Date.parse(b.snapshot.fetchedAt)-Date.parse(a.snapshot.fetchedAt));
+      const latest = newest.find(row => Number.isFinite(row.observed));
+      return {balance:latest ? {...latest.snapshot,transactions:[]} : null};
+    },
     async automaticSnapshot(token, profileId, acknowledgement) {
       await authorize(token, profileId);
       let row;
@@ -365,7 +420,7 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
           if (proofOnly) tx.set(key, {...value, pending:false});
           else {
             tx.set(key, {pending:false, expiresAt:value.expiresAt});
-            if (proof?.pending) tx.set(value.proofKey, {...proof, pending:false});
+            if (proof?.pending && JSON.parse(proof.payload).runId === runId) tx.set(value.proofKey, {...proof, pending:false});
           }
         });
         return { acknowledged:true };
@@ -446,6 +501,9 @@ export function createBankService(dependencies) {
     },
     async automaticSnapshot(token, profileId, acknowledgement) {
       return (await selected(token, profileId)).service.automaticSnapshot(token, profileId, acknowledgement);
+    },
+    async readAutomatic(token, profileId, mode) {
+      return (await selected(token, profileId)).service.readAutomatic(token, profileId, mode);
     },
     async start(token, profileId) { return (await selected(token, profileId)).service.start(token, profileId); },
     async sync(token, body, headers) { return (await selected(token, body.accountProfileId)).service.sync(token, body, headers); },
