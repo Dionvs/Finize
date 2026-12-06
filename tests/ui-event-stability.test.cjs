@@ -14,6 +14,7 @@ assert.match(bindings, /const current=findItemById\(el\.dataset\.itemPath,el\.da
 assert.match(bindings, /JSON\.stringify\(current\[field\]\)===JSON\.stringify\(value\)/);
 assert.match(html, /function bindModalBackdrop\(modal,close\)/);
 assert.doesNotMatch(html, /modal\.addEventListener\('click',[^\n]+\{once:true\}/);
-assert.match(html, /JSON\.stringify\(before\)===JSON\.stringify\(state\)\)return true/);
+assert.match(html, /const beforeJson=JSON\.stringify\(before\);/);
+assert.match(html, /if\(beforeJson===JSON\.stringify\(state\)\)return true/);
 
 console.log('UI_EVENT_STABILITY_OK');

@@ -361,8 +361,8 @@ test('historical recap uses closing proof and never the January bank balance',as
     {...closing('2027-01-01','9999.00'),balance_type:'XPCD',last_change_date_time:'2026-12-31T23:00:58Z'}],'2027-01-01T0001');
   assert.equal(get().balanceStatus,'confirmed');
   assert.equal(get().savings.balance,284500);
-  assert.equal(get().savings.required,216000);
-  assert.equal(get().savings.space,68500);
+  assert.equal(get().savings.required,null);
+  assert.equal(get().savings.space,null);
 });
 
 test('latest observations bypass seven queued days for two accounts and retain the month boundary',async()=>{

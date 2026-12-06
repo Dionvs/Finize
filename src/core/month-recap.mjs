@@ -74,7 +74,9 @@ export function selectMonthRecap(state, options) {
     ? (balance.source === 'external' ? balance.asOfDate === toDate : ['confirmed','provisional'].includes(balance.status))
     : !!monthlyObservation || !linkedHistory && balance.quality.coverage === 'complete' && balance.quality.storage === 'verified' &&
       ['confirmed','provisional'].includes(balance.status) && balance.checkpoint?.boundary === 'end-of-bank-day');
-  const view = selectRecapSavings(state, {...options,toDate,balance:reliable ? balance : null,historical:!current});
+  const view = current
+    ? selectRecapSavings(state, {...options,toDate,balance:reliable ? balance : null,historical:false})
+    : {balance:reliable ? balance.balanceCents : null,required:null,space:null,shortage:null,reasons:[]};
   const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) ||
     (state.bankBalanceObservations || []).some(row => row.accountProfileId === accountProfileId &&
       row.householdId === options.scope?.householdId && row.facts?.asOfDate === toDate));
@@ -84,6 +86,7 @@ export function selectMonthRecap(state, options) {
     ...(linkedHistory && !monthlyObservation ? ['Maandgrensstand ontbreekt. De bankstand van de geplande ophaling om 00:01 is niet beschikbaar.'] :
       provisionalClose ? ['Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs.'] :
       !reliable ? ['Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar.'] : []),
+    ...(!current && reliable ? ['De benodigde planbasis bij de oorspronkelijke maandafsluiting ontbreekt.'] : []),
     ...(balance.source === 'external' && balance.balanceType === 'expected' ? ['De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt.'] : []),
     ...(current && sync?.complete === false ? ['De laatste banksynchronisatie is onvolledig.'] : []),
     ...(balance.reasons || []).map(liquidityReasonMessage),

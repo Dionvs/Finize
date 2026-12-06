@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 test('Installatie bewaart één HTML-shell en weigert een ongeldige shell',async()=>{
  const source=fs.readFileSync('service-worker.js','utf8');
- const release=source.match(/finize-v(118-r\d+)/)[1];
+ const release=source.match(/finize-v(\d+(?:-r\d+|\.\d+))/)[1];
  for(const valid of [true,false]){
   const handlers={},deleted=[],added=[];
   const cache={addAll:async assets=>added.push(...assets),match:async()=>new Response(valid?`<meta name="finize-inline-release" content="${release}">`:'oude release'),add:async()=>{throw new Error('optionele afbeelding ontbreekt');}};
@@ -20,7 +20,7 @@ test('Late oude cache mag offline HTML of assets nooit terugzetten naar een oude
 });
 test('Navigatie wacht niet op het opslaan van de offline HTML',async()=>{
  const handlers={},source=fs.readFileSync('service-worker.js','utf8');
- const release=source.match(/finize-v(118-r\d+)/)[1];
+ const release=source.match(/finize-v(\d+(?:-r\d+|\.\d+))/)[1];
  const html='<meta name="finize-inline-release" content="'+release+'">';
  const caches={open:async()=>({put:()=>new Promise(()=>{})})};
  vm.runInNewContext(source,{self:{addEventListener:(key,fn)=>handlers[key]=fn},caches,fetch:async()=>new Response(html)});

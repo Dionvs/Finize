@@ -5303,7 +5303,7 @@
     }));
     const balance = current ? selectCurrentAccountBalance(state2, { ...options, toDate }) : monthlyObservation || selectAccountBalance(state2, { ...options, toDate, historicalClosing: true });
     const reliable = Number.isSafeInteger(balance.balanceCents) && (current ? balance.source === "external" ? balance.asOfDate === toDate : ["confirmed", "provisional"].includes(balance.status) : !!monthlyObservation || !linkedHistory && balance.quality.coverage === "complete" && balance.quality.storage === "verified" && ["confirmed", "provisional"].includes(balance.status) && ((_b = balance.checkpoint) == null ? void 0 : _b.boundary) === "end-of-bank-day");
-    const view = selectRecapSavings(state2, { ...options, toDate, balance: reliable ? balance : null, historical: !current });
+    const view = current ? selectRecapSavings(state2, { ...options, toDate, balance: reliable ? balance : null, historical: false }) : { balance: reliable ? balance.balanceCents : null, required: null, space: null, shortage: null, reasons: [] };
     const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) || (state2.bankBalanceObservations || []).some((row) => {
       var _a3, _b2;
       return row.accountProfileId === accountProfileId && row.householdId === ((_a3 = options.scope) == null ? void 0 : _a3.householdId) && ((_b2 = row.facts) == null ? void 0 : _b2.asOfDate) === toDate;
@@ -5311,6 +5311,7 @@
     const balanceStatus = monthlyObservation && monthlyObservation.boundary !== "end-of-bank-day" ? "planning" : reliable ? "confirmed" : provisionalClose ? "provisional" : "unknown";
     const messages2 = [.../* @__PURE__ */ new Set([
       ...linkedHistory && !monthlyObservation ? ["Maandgrensstand ontbreekt. De bankstand van de geplande ophaling om 00:01 is niet beschikbaar."] : provisionalClose ? ["Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs."] : !reliable ? ["Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar."] : [],
+      ...!current && reliable ? ["De benodigde planbasis bij de oorspronkelijke maandafsluiting ontbreekt."] : [],
       ...balance.source === "external" && balance.balanceType === "expected" ? ["De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt."] : [],
       ...current && (sync == null ? void 0 : sync.complete) === false ? ["De laatste banksynchronisatie is onvolledig."] : [],
       ...(balance.reasons || []).map(liquidityReasonMessage),

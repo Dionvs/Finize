@@ -90,7 +90,9 @@ test('latere rekeningstand of een onbewezen reconstructie vult een historische m
   applyBalanceCheckpoint(state,{...command,confirmed:true,previewSignature:preview.previewSignature},context);
   const later={now:new Date('2026-12-03T12:00:00Z')};
   assert.equal(select(state,later).savings.balance,268500);
-  assert.equal(select(state,later).savings.space,68500);
+  assert.equal(select(state,later).savings.space,null);
+  assert.equal(select(state,later).savings.required,null);
+  assert(select(state,later).messages.some(message=>message.includes('planbasis')));
   state.balanceCheckpoints=state.balanceCheckpoints.filter(row=>row.asOfDate!=='2026-10-31');
   assert.equal(select(state,later).savings.balance,null);
   assert.equal(select(fixture({asOf:'2026-10-26'}),later).savings.space,null);
@@ -137,6 +139,7 @@ test('november gebruikt alleen het bewezen slot voor de planning en behoudt gebo
   assert.equal(planning.balanceStatus,'planning');
   assert.equal(planning.balanceObservation.providerType,'XPCD');
   assert.equal(planning.savings.balance,245000);
+  assert.equal(planning.savings.space,null);
   add('CLBD','2450.00','2026-12-05T23:02:00Z','2026-11-30');
   add('CLBD','2475.50','2026-12-06T10:02:00Z','2026-11-30');
   assert.equal(selectMonthRecap(state,opts).savings.balance,245000);

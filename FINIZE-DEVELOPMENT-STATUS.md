@@ -8,8 +8,9 @@ Bijgewerkt op 6 december 2026.
 | V119-P1 | Beoordeeld en door de eigenaar goedgekeurd. De audit, nulmeting, architectuurbesluiten en het implementatieplan staan in de lokale P1-auditmap. |
 | V119-P2 | Afzonderlijk goedgekeurd. Uitvoering in geïsoleerde worktree op codex/finize-v119-p2. Lokaal opgeleverd voor beoordeling. Runtimekandidaat 0b0bc894382bb7b805eb435f398953e5784c430e. |
 | V119-P2.1 | Geaccepteerd als technische tussenstap. Lokaal opgeleverd op `codex/finize-v119-p2-1` met runtimekandidaat `5f2cdd49bdf7dc9974b3c84889eb242ebb22e5f2`. Zie het [V119-P2.1-eindrapport](FINIZE-V119-P2.1-EINDRAPPORT.md). |
-| V119-P3 | Lokaal opgeleverd op `codex/finize-v119-p3`. Zie het [V119-P3-eindrapport](FINIZE-V119-P3-EINDRAPPORT.md). |
-| V119-P4.1 en P4.2 | [Technisch uitgewerkt](docs/FINIZE-V119-P4-VOORBEREIDING.md). Uitvoering wacht op afzonderlijk akkoord. |
+| V119-P3 | Geaccepteerd. Lokaal opgeleverd op `codex/finize-v119-p3`. Zie het [V119-P3-eindrapport](FINIZE-V119-P3-EINDRAPPORT.md). |
+| V119.0 | Releasekandidaat op `codex/finize-v119-release`. Zie het [releaseverslag](FINIZE-V119.0-RELEASEVERSLAG.md). |
+| V119-P4.1 en P4.2 | [Technisch uitgewerkt](docs/FINIZE-V119-P4-VOORBEREIDING.md). P4.1 is goedgekeurd na succesvolle productiecontrole. Implementatie van P4.2 vraagt afzonderlijk akkoord. |
 | V119-P4.3 en P5 tot en met P7 | Zie de [V119-roadmap](FINIZE-V119-ROADMAP.md). |
 
 ## Onderzoek en voortgang
@@ -27,7 +28,7 @@ Bijgewerkt op 6 december 2026.
 - Validatie op de vastgelegde P2.1-runtime. Reproduceerbare build, syntax, 48 Node-tests, 48 browsertests en 12 SDK-emulatortests geslaagd. De financiële A/B-vergelijking met r56 levert gelijke uitkomsten op. Lokale terugrol via r56 behoudt beide operaties en hun ontvangstbewijzen.
 - P3 haalt actuele bankobservaties voor de actieve rekeningen op vóór de importverwerking. Per rekening worden achterstallige snapshots gebundeld. Bronidentiteit, bestaande gebruikerskeuzes, transactiebeoordeling, duurzame outbox en afzonderlijke bronbewijzen blijven behouden.
 - In de gepaarde browserproef met 14 snapshots daalden de duurzame importcommits van 14 naar 2 en de IndexedDB-reads van 6.459 naar 1.256. De bestaande opstart- en schrijfdoelen blijven open. Zie het P3-eindrapport voor condities en schaalgrenzen.
-- De alleen-lezen novembercontrole vond voor beide gekoppelde rekeningen het directe XPCD-planningsbewijs. Het historische slotlabel ontbreekt in de live state. Eenmalige herstelopslag is afzonderlijk te beoordelen.
+- De alleen-lezen novembercontrole vond voor beide gekoppelde rekeningen het directe XPCD-planningsbewijs. Het historische slotlabel ontbreekt in de live state. Eenmalige herstelopslag is goedgekeurd en wacht op uitvoering via het bestaande opslagcontract. De oorspronkelijke decemberplanbasis is nog onvoldoende aangetoond.
 
 
 ## Historische r55-overdracht
