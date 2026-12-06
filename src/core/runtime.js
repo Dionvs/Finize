@@ -3092,7 +3092,10 @@ installRecordSessions(window,{
   validateIncoming(candidate){const validation=validateScopedBudgetState(candidate);if(!validation.ok)throw new Error('De cloudadministratie is ongeldig: '+validation.errors.join(' '));},
   onAdopt(candidate,{previousState}){
     if(JSON.stringify(committedStateSnapshot)!==JSON.stringify(previousState))throw Object.assign(new Error('De cloudstand is lokaal bevestigd; herlaad om de inmiddels gewijzigde schermstand veilig te herstellen.'),{code:'storage-operation-committed',commitOutcome:'committed'});
-    DataAdapter.adoptDurableState(candidate);renderActiveTab();
+    if(candidate.__finizePartialHistory&&!candidate.verifiedPeriods.includes(getSelectedMonth()))
+      bookView.month=candidate.meta.selectedMonth;
+    DataAdapter.adoptDurableState(candidate);
+    renderActiveTab();
   },
   async prepareState(candidate){
     const scope=CloudAdapter.importScope();await GoalImageStore.expandStateForTransfer(candidate,{strict:true});

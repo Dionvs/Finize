@@ -13968,6 +13968,8 @@
     },
     onAdopt(candidate, { previousState }) {
       if (JSON.stringify(committedStateSnapshot) !== JSON.stringify(previousState)) throw Object.assign(new Error("De cloudstand is lokaal bevestigd; herlaad om de inmiddels gewijzigde schermstand veilig te herstellen."), { code: "storage-operation-committed", commitOutcome: "committed" });
+      if (candidate.__finizePartialHistory && !candidate.verifiedPeriods.includes(getSelectedMonth()))
+        bookView.month = candidate.meta.selectedMonth;
       DataAdapter.adoptDurableState(candidate);
       renderActiveTab();
     },
