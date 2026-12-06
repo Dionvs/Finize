@@ -78,11 +78,16 @@ export function encodeHouseholdState(state,{basis=null}={}) {
   finish();return {layout,records,reused,entries};
 }
 
-export function decodeHouseholdState(head,records) {
+export function decodeHouseholdState(head,records,{ownedRecords=false}={}) {
   if(head?.storageVersion!==LOCAL_STORAGE_VERSION||head.schemaVersion!==11)throw fail('storage-version','Onbekende lokale opslagversie.');
   const values=new Map(records.map(record=>[record.id,record.value])),state={};
   for(const [collection,layout]of Object.entries(head.layout)){
-    const read=id=>{const key=JSON.stringify([collection,id]);if(!values.has(key))throw fail('storage-integrity','Een vereist financieel record ontbreekt: '+collection);return clone(values.get(key));};
+    const read=id=>{
+      const key=JSON.stringify([collection,id]);
+      if(!values.has(key))throw fail('storage-integrity','Een vereist financieel record ontbreekt: '+collection);
+      const value=values.get(key);
+      return ownedRecords?value:clone(value);
+    };
     state[collection]=layout.kind==='list'?layout.ids.map(read):read('');
   }
   return state;
@@ -115,14 +120,21 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     return Object.fromEntries(await Promise.all(names.map(async(name,index)=>[name,{count:values[index].length,sha256:await backupDigest(JSON.stringify(values[index]))}])));
   }
   async function load({allowUnverified=false}={}){
+    const finishFetch=profileStart('storage.fetchSnapshot.wall');
     const db=await openHouseholdDatabase(scope),tx=db.transaction(['financialHead','financialRecords'],'readonly'),done=completed(tx);
     profileCount('storage.fullHydrate');
     const [{head,records}]=await Promise.all([financialSnapshot(tx),done]);
+    finishFetch();
     if(!head)return null;
     if(!allowUnverified&&!head.verified)throw fail('storage-migration','De opslagmigratie moet eerst worden gecontroleerd.');
-    const state=decodeHouseholdState(head,records);
-    if(await backupDigest(JSON.stringify(state))!==head.sha256)throw fail('storage-integrity','De teruggelezen financiële opslag wijkt af. De oude opslag blijft behouden.');
-    adoptBasis(head,records);
+    // The payload decoder already materialized independent values for this read.
+    // adoptBasis retains signatures and period keys, never the state values.
+    const state=profileSync('storage.assembleState',()=>decodeHouseholdState(head,records,{ownedRecords:true}));
+    const finishVerify=profileStart('storage.verifyCanonical.wall');
+    const sha256=await backupDigest(JSON.stringify(state));
+    finishVerify();
+    if(sha256!==head.sha256)throw fail('storage-integrity','De teruggelezen financiële opslag wijkt af. De oude opslag blijft behouden.');
+    profileSync('storage.adoptBasis',()=>adoptBasis(head,records));
     return state;
   }
   async function commit(state,{expectedHash=cachedHead?.sha256??null,operationId=crypto.randomUUID(),importMutation=null,migration=null,queueCloud=true,cloudAcceptance=null,periodAcceptance=null,resolutionAcceptance=null,generationBase=null,generationResolution=null,payloadPreparation=null}={}){

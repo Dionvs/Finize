@@ -3145,7 +3145,8 @@ async function commitChangeNow(change, options={}){
     if(change?.constructor?.name==='AsyncFunction'||change?.apply?.constructor?.name==='AsyncFunction')throw new Error('Maak de financiële kandidaat synchroon; wacht daarna op de opslagbevestiging.');
     const mutation=typeof change==='function'?change(state):typeof change?.apply==='function'?change.apply(state):null;
     if(mutation&&typeof mutation.then==='function')throw new Error('Een financiële mutatie moet synchroon een kandidaat maken; de opslag wordt daarna awaited.');
-    if(JSON.stringify(before)===JSON.stringify(state))return true;
+    const beforeJson=JSON.stringify(before);
+    if(beforeJson===JSON.stringify(state))return true;
     assertAccountProfileMutation(before,state);
     if(before.__finizePartialHistory){
       try{assertWorkspaceMutation(before,state);}
@@ -3168,7 +3169,7 @@ async function commitChangeNow(change, options={}){
     refreshWorkspaceTotals(before,state);
     assertFinancialMutationSafe(before,state);
     assertOriginalBankDataUnchanged(before.transactions,state.transactions);
-    if(JSON.stringify(before)===JSON.stringify(state))return true;
+    if(beforeJson===JSON.stringify(state))return true;
     ensurePersistentIds(state);
     const finishAccountNormalization=profileStart('commit.accountNormalization');
     const previousTransactions=new Map(before.transactions.map(tx=>[tx.id,tx]));
@@ -7164,9 +7165,10 @@ window.__finizeMaybeFinishBootstrap=function(){
             committedStateSnapshot=clone(state);
             const legacySource=JSON.parse(localStorage.getItem(DataAdapter.store().head.migration.sourceKey)||'null');
             const imagesChanged=await GoalImageStore.initializeState(state,{legacySource});
-            if(imagesChanged)await localSave(state);
-            committedStateSnapshot=clone(state);
-            if(!imagesChanged){
+            if(imagesChanged){
+              await localSave(state);
+              committedStateSnapshot=clone(state);
+            }else{
               const store=DataAdapter.store(),head=store.head;
               DataAdapter.verifiedBase={state:committedStateSnapshot,store,sha256:head.sha256};
             }

@@ -8124,14 +8124,15 @@
     finish();
     return { layout, records, reused, entries };
   }
-  function decodeHouseholdState(head2, records) {
+  function decodeHouseholdState(head2, records, { ownedRecords = false } = {}) {
     if ((head2 == null ? void 0 : head2.storageVersion) !== LOCAL_STORAGE_VERSION || head2.schemaVersion !== 11) throw fail5("storage-version", "Onbekende lokale opslagversie.");
     const values = new Map(records.map((record) => [record.id, record.value])), state2 = {};
     for (const [collection, layout] of Object.entries(head2.layout)) {
       const read = (id) => {
         const key = JSON.stringify([collection, id]);
         if (!values.has(key)) throw fail5("storage-integrity", "Een vereist financieel record ontbreekt: " + collection);
-        return clone6(values.get(key));
+        const value = values.get(key);
+        return ownedRecords ? value : clone6(value);
       };
       state2[collection] = layout.kind === "list" ? layout.ids.map(read) : read("");
     }
@@ -8173,14 +8174,19 @@
       return Object.fromEntries(await Promise.all(names.map(async (name, index) => [name, { count: values[index].length, sha256: await backupDigest(JSON.stringify(values[index])) }])));
     }
     async function load({ allowUnverified = false } = {}) {
+      const finishFetch = profileStart("storage.fetchSnapshot.wall");
       const db = await openHouseholdDatabase(scope), tx = db.transaction(["financialHead", "financialRecords"], "readonly"), done = completed(tx);
       profileCount("storage.fullHydrate");
       const [{ head: head2, records }] = await Promise.all([financialSnapshot(tx), done]);
+      finishFetch();
       if (!head2) return null;
       if (!allowUnverified && !head2.verified) throw fail5("storage-migration", "De opslagmigratie moet eerst worden gecontroleerd.");
-      const state2 = decodeHouseholdState(head2, records);
-      if (await backupDigest(JSON.stringify(state2)) !== head2.sha256) throw fail5("storage-integrity", "De teruggelezen financiële opslag wijkt af. De oude opslag blijft behouden.");
-      adoptBasis(head2, records);
+      const state2 = profileSync("storage.assembleState", () => decodeHouseholdState(head2, records, { ownedRecords: true }));
+      const finishVerify = profileStart("storage.verifyCanonical.wall");
+      const sha256 = await backupDigest(JSON.stringify(state2));
+      finishVerify();
+      if (sha256 !== head2.sha256) throw fail5("storage-integrity", "De teruggelezen financiële opslag wijkt af. De oude opslag blijft behouden.");
+      profileSync("storage.adoptBasis", () => adoptBasis(head2, records));
       return state2;
     }
     async function commit(state2, { expectedHash = ((_a2) => (_a2 = cachedHead == null ? void 0 : cachedHead.sha256) != null ? _a2 : null)(), operationId = crypto.randomUUID(), importMutation = null, migration = null, queueCloud = true, cloudAcceptance = null, periodAcceptance = null, resolutionAcceptance = null, generationBase = null, generationResolution = null, payloadPreparation = null } = {}) {
@@ -14023,7 +14029,8 @@
       if (((_b = change == null ? void 0 : change.constructor) == null ? void 0 : _b.name) === "AsyncFunction" || ((_d = (_c = change == null ? void 0 : change.apply) == null ? void 0 : _c.constructor) == null ? void 0 : _d.name) === "AsyncFunction") throw new Error("Maak de financiële kandidaat synchroon; wacht daarna op de opslagbevestiging.");
       const mutation = typeof change === "function" ? change(state) : typeof (change == null ? void 0 : change.apply) === "function" ? change.apply(state) : null;
       if (mutation && typeof mutation.then === "function") throw new Error("Een financiële mutatie moet synchroon een kandidaat maken; de opslag wordt daarna awaited.");
-      if (JSON.stringify(before) === JSON.stringify(state)) return true;
+      const beforeJson = JSON.stringify(before);
+      if (beforeJson === JSON.stringify(state)) return true;
       assertAccountProfileMutation(before, state);
       if (before.__finizePartialHistory) {
         try {
@@ -14049,7 +14056,7 @@
       refreshWorkspaceTotals(before, state);
       assertFinancialMutationSafe(before, state);
       assertOriginalBankDataUnchanged(before.transactions, state.transactions);
-      if (JSON.stringify(before) === JSON.stringify(state)) return true;
+      if (beforeJson === JSON.stringify(state)) return true;
       ensurePersistentIds(state);
       const finishAccountNormalization = profileStart("commit.accountNormalization");
       const previousTransactions = new Map(before.transactions.map((tx) => [tx.id, tx]));
@@ -18636,9 +18643,10 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
               committedStateSnapshot = cloneState(state);
               const legacySource = JSON.parse(localStorage.getItem(DataAdapter.store().head.migration.sourceKey) || "null");
               const imagesChanged = await GoalImageStore.initializeState(state, { legacySource });
-              if (imagesChanged) await localSave(state);
-              committedStateSnapshot = cloneState(state);
-              if (!imagesChanged) {
+              if (imagesChanged) {
+                await localSave(state);
+                committedStateSnapshot = cloneState(state);
+              } else {
                 const store = DataAdapter.store(), head2 = store.head;
                 DataAdapter.verifiedBase = { state: committedStateSnapshot, store, sha256: head2.sha256 };
               }
