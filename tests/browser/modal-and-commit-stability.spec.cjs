@@ -4,6 +4,15 @@ function parseEuro(text){
   return Number(String(text).replace(/[^\d,.-]/g,'').replace(/\./g,'').replace(',','.'))||0;
 }
 
+async function selectMonth(page,month){
+  if(await page.evaluate(()=>getSelectedMonth())===month)return;
+  await page.locator('#monthPickerButton').click();
+  const button=page.locator('[data-month-value="'+month+'"]');
+  if(!await button.count())await page.locator('[data-month-year="'+month.slice(0,4)+'"]').click();
+  await button.click();
+  await expect.poll(()=>page.evaluate(()=>getSelectedMonth())).toBe(month);
+}
+
 test('transacties worden alleen vanuit persoonlijk en gezamenlijk toegevoegd', async ({ page }) => {
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await expect(page.locator('[data-open-transaction], [data-open-general-transaction]')).toHaveCount(0);
@@ -90,8 +99,8 @@ test('gezamenlijk spaarbedrag blijft per maand gescheiden', async ({ page }) => 
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await page.locator('.v4-sidebar .tab-btn[data-tab="gezamenlijk"]').click();
   const originalDefault=await page.evaluate(() => window.state.planning.spaarpotDezeMaand);
+  await selectMonth(page,'2026-07');
   await page.evaluate(() => {
-    bookView.month='2026-07';
     window.state.monthlySavingOverrides=window.state.monthlySavingOverrides||{};
     window.state.monthlySavingOverrides['2026-08']={
       ...(window.state.monthlySavingOverrides['2026-08']||{}),
@@ -106,10 +115,7 @@ test('gezamenlijk spaarbedrag blijft per maand gescheiden', async ({ page }) => 
   expect(await page.evaluate(() => window.state.monthlySavingOverrides['2026-07'].gezamenlijk)).toBe(300);
   expect(await page.evaluate(() => window.state.planning.spaarpotDezeMaand)).toBe(originalDefault);
 
-  await page.evaluate(() => {
-    bookView.month='2026-08';
-    window.renderActiveTab();
-  });
+  await selectMonth(page,'2026-08');
   await expect(page.locator('#tab-gezamenlijk .savings-month-button strong')).toContainText('700');
   expect(await page.evaluate(() => window.state.monthlySavingOverrides['2026-07'].gezamenlijk)).toBe(300);
 });
@@ -117,6 +123,7 @@ test('gezamenlijk spaarbedrag blijft per maand gescheiden', async ({ page }) => 
 test('gezamenlijk inkomen vervangt standaardsalaris en negeert oude dubbele teruggaven', async ({ page }) => {
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await page.locator('.v4-sidebar .tab-btn[data-tab="gezamenlijk"]').click();
+  await selectMonth(page,'2026-07');
   await page.evaluate(() => {
     const month='2026-07';
     window.__incomeTestSavedState={
@@ -125,10 +132,8 @@ test('gezamenlijk inkomen vervangt standaardsalaris en negeert oude dubbele teru
       incomeDefaultsHistory:structuredClone(state.incomeDefaultsHistory),
       monthlyIncomeOverrides:structuredClone(state.monthlyIncomeOverrides),
       monthlyRefundOverrides:structuredClone(state.monthlyRefundOverrides),
-      recurringIncomeSources:structuredClone(state.recurringIncomeSources),
-      selectedMonth:getSelectedMonth()
+      recurringIncomeSources:structuredClone(state.recurringIncomeSources)
     };
-    bookView.month=month;
     state.transactions=[
       {id:'salary-a',salaryPersonId:'dion',date:`${month}-05`,owner:'gezamenlijk',kind:'inkomen',reviewStatus:'bevestigd',processing:{transactionType:'salaris',include:true},amount:800,description:'Werkgever Dion — Deel 1'},
       {id:'salary-b',salaryPersonId:'dion',date:`${month}-24`,owner:'gezamenlijk',kind:'inkomen',reviewStatus:'bevestigd',transactionType:'salaris',amount:1200,description:'Werkgever Dion — Deel 2'},
@@ -164,8 +169,6 @@ test('gezamenlijk inkomen vervangt standaardsalaris en negeert oude dubbele teru
   await page.evaluate(() => {
     const saved=window.__incomeTestSavedState;
     Object.assign(state,saved);
-    bookView.month=saved.selectedMonth;
-    delete state.selectedMonth;
     delete window.__incomeTestSavedState;
     renderActiveTab();
   });
@@ -174,6 +177,7 @@ test('gezamenlijk inkomen vervangt standaardsalaris en negeert oude dubbele teru
 test('twee expliciet gekoppelde salarissen vervangen in juli beide persoonlijke standaardsalarissen', async ({ page }) => {
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await page.locator('.v4-sidebar .tab-btn[data-tab="gezamenlijk"]').click();
+  await selectMonth(page,'2026-07');
   await page.evaluate(() => {
     window.__julyIncomeSavedState={
       transactions:structuredClone(state.transactions),
@@ -181,10 +185,8 @@ test('twee expliciet gekoppelde salarissen vervangen in juli beide persoonlijke 
       incomeDefaultsHistory:structuredClone(state.incomeDefaultsHistory),
       monthlyIncomeOverrides:structuredClone(state.monthlyIncomeOverrides),
       monthlyRefundOverrides:structuredClone(state.monthlyRefundOverrides),
-      recurringIncomeSources:structuredClone(state.recurringIncomeSources),
-      selectedMonth:getSelectedMonth()
+      recurringIncomeSources:structuredClone(state.recurringIncomeSources)
     };
-    bookView.month='2026-07';
     state.transactions=[
       {id:'salary-dion',salaryPersonId:'dion',date:'2026-07-06',owner:'gezamenlijk',kind:'inkomen',reviewStatus:'bevestigd',transactionType:'salaris',amount:1294.74,description:'St-iek Fysiotherapie B.V. — Salaris juni'},
       {id:'salary-dara',salaryPersonId:'dara',date:'2026-07-24',owner:'gezamenlijk',kind:'inkomen',reviewStatus:'bevestigd',transactionType:'salaris',amount:3610.09,description:'Stichting SBOH — Maand 7 2026'}
@@ -204,8 +206,6 @@ test('twee expliciet gekoppelde salarissen vervangen in juli beide persoonlijke 
   await page.evaluate(() => {
     const saved=window.__julyIncomeSavedState;
     Object.assign(state,saved);
-    bookView.month=saved.selectedMonth;
-    delete state.selectedMonth;
     delete window.__julyIncomeSavedState;
     renderActiveTab();
   });
