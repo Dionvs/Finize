@@ -116,6 +116,7 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
   }
   async function load({allowUnverified=false}={}){
     const db=await openHouseholdDatabase(scope),tx=db.transaction(['financialHead','financialRecords'],'readonly'),done=completed(tx);
+    profileCount('storage.fullHydrate');
     const [{head,records}]=await Promise.all([financialSnapshot(tx),done]);
     if(!head)return null;
     if(!allowUnverified&&!head.verified)throw fail('storage-migration','De opslagmigratie moet eerst worden gecontroleerd.');
@@ -155,7 +156,15 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
       const tx=db.transaction(stores,'readwrite',{durability:'strict',finizePreparation:payloadPreparation});
       const abort=error=>{failure=failure||error;try{tx.abort();}catch{/* An already aborted transaction still reports the original failure. */}};
       tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(failure||tx.error||fail('storage-aborted','De lokale financiële commit is afgebroken.'));
-      const heads=tx.objectStore('financialHead'),get=heads.get('current'),operation=tx.objectStore('operationReceipts').get(operationId);
+      const heads=tx.objectStore('financialHead');
+      // The exact full layout is needed only for a provider restart, not for
+      // optimistic local writes. Read the CAS fields in this same transaction.
+      const needsFullHead=!!importMutation?.batch?.providerRestartFrom;
+      const get=needsFullHead?heads.get('current'):heads.getFields('current',[
+        'partialHistory','verified','sha256','storageRevision','migration','operationId','payloadStateHash'
+      ]);
+      if(!needsFullHead)profileCount('storage.commit.headProof');
+      const operation=tx.objectStore('operationReceipts').get(operationId);
       operation.onsuccess=()=>{
         if(get.result?.partialHistory&&!state.__finizePartialHistory){abort(fail('storage-contract','Een periodeadministratie kan niet via het oude volledige-statecontract worden overschreven.'));return;}
         if(get.result&&!get.result.verified){abort(fail('storage-migration','Een ongecontroleerde migratiestand accepteert geen financiële wijzigingen.'));return;}
@@ -163,7 +172,9 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
         if(existing){
           if(existing.sha256!==sha256){abort(fail('storage-operation-reused','Dit operatie-ID is al gebruikt voor een andere financiële wijziging.'));return;}
           if(get.result?.sha256!==sha256){abort(fail('storage-operation-committed','Deze operatie is al bevestigd; lees eerst de nieuwere duurzame stand.'));return;}
-          confirmedReceipt=existing;confirmedHead=get.result;return;
+          const head=heads.get('current');
+          head.onsuccess=()=>{confirmedReceipt=existing;confirmedHead=head.result;};
+          return;
         }
         if(!canReuse||(get.result?.sha256??null)!==expectedHash){abort(fail('storage-conflict','De duurzame financiële stand is intussen gewijzigd. Herlaad de actuele stand; je invoer blijft behouden.'));return;}
         if((get.result?.storageRevision??null)!==(durableBasis?.storageRevision??null)||JSON.stringify(get.result?.migration??null)!==JSON.stringify(durableBasis?.migration??null)){abort(fail('storage-conflict','De revisie of migratiebasis van de commitvoorbereiding is gewijzigd.'));return;}
@@ -173,12 +184,16 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
             const records=tx.objectStore('financialRecords');
             if(!state.__finizePartialHistory)for(const record of removed)records.delete(record.id);
             for(const change of changes)records.put(change.record);
-            // Pre-share the exact committed state graph with later journals.
-            // This hash is physical proof metadata; reads still use the single
-            // canonical financial layout and its existing SHA-256 contract.
-            next.payloadStateHash=tx.seedStatePayload(state);
-            heads.put(next);tx.objectStore('operationReceipts').put(receipt);
-            if(state.__finizePartialHistory&&!get.result?.partialHistory)tx.objectStore('journal').put({id:'pre-period-head-'+next.storageRevision,operation:'preserved-full-history-head',head:clone(get.result),scope});
+            // Import journals can share their prepared payload with the commit.
+            // Ordinary writes need only the changed records and canonical SHA.
+            if(payloadPreparation)next.payloadStateHash=tx.seedStatePayload(state);
+            tx.objectStore('operationReceipts').put(receipt);
+            if(state.__finizePartialHistory&&!get.result?.partialHistory){
+              const previous=heads.get('current');
+              previous.onsuccess=()=>tx.objectStore('journal').put({id:'pre-period-head-'+next.storageRevision,
+                operation:'preserved-full-history-head',head:clone(previous.result),scope});
+            }
+            heads.put(next);
             if(generationBase)tx.objectStore('financialOutbox').put(generationBase);
             if(generationResolution){
               const journal=tx.objectStore('journal'),read=journal.get(generationResolution.id);
@@ -259,10 +274,12 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     });
     finishNative();
     const finishCache=profileStart('commit.basisPreparation');
-    cachedHead=clone(confirmedHead);
-    for(const record of removed)cachedRecords.delete(record.id);
-    for(const {record}of changes)cachedRecords.set(record.id,JSON.stringify(record));
-    encodingBasis=encoded.entries;
+    if(confirmedReceipt===receipt){
+      cachedHead=clone(confirmedHead);
+      for(const record of removed)cachedRecords.delete(record.id);
+      for(const {record}of changes)cachedRecords.set(record.id,JSON.stringify(record));
+      encodingBasis=encoded.entries;
+    }
     finishCache();return confirmedReceipt;
   }
   async function verifyAndActivate({verifySource}={}){
@@ -298,10 +315,10 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
       };
     }
     if(hash){
-      const read=store.getAllMatching({status:'pending'});
+      const read=store.getAllMatching({status:'pending'},['id','sha256','storageRevision']);
       read.onsuccess=()=>{
         const rows=read.result;
-        const confirmed=rows.filter(row=>row.sha256===hash)
+        const confirmed=rows.filter(row=>row.id!=='current'&&row.sha256===hash)
           .reduce((revision,row)=>Math.max(revision,row.storageRevision),0);
         for(const row of rows)if(row.storageRevision<=confirmed)store.delete(row.id);
       };
@@ -317,13 +334,45 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
   async function hasPendingCloudReceipt(hash){
     const db=await openHouseholdDatabase(scope);
     const tx=db.transaction(['financialOutbox','operationReceipts'],'readonly'),done=completed(tx);
-    const rows=await requestResult(tx.objectStore('financialOutbox').getAllMatching({status:'pending'}));
+    const rows=await requestResult(tx.objectStore('financialOutbox').getAllMatching({status:'pending'},['id','operationId','status','sha256','storageRevision']));
     const row=rows.find(item=>item.operationId===item.id&&item.status==='pending'&&item.sha256===hash);
     const receipt=row&&await requestResult(tx.objectStore('operationReceipts').get(row.id));
     await done;
     return !!receipt&&receipt.sha256===hash&&receipt.storageRevision===row.storageRevision;
   }
-  async function pendingCloud(){const db=await openHouseholdDatabase(scope),tx=db.transaction('financialOutbox','readonly'),done=completed(tx),[value]=await Promise.all([requestResult(tx.objectStore('financialOutbox').get('current')),done]);return value?.status==='pending'?value:null;}
+  async function matchesVerifiedHead(hash){
+    const db=await openHouseholdDatabase(scope);
+    const tx=db.transaction('financialHead','readonly'),done=completed(tx);
+    const [head]=await Promise.all([
+      requestResult(tx.objectStore('financialHead').getFields('current',['verified','sha256'])),done
+    ]);
+    return head?.verified===true&&head.sha256===hash;
+  }
+  async function pendingCloud(){
+    const db=await openHouseholdDatabase(scope);
+    const tx=db.transaction(['financialOutbox','operationReceipts','financialHead'],'readonly'),done=completed(tx);
+    done.catch(()=>{});
+    const outbox=tx.objectStore('financialOutbox');
+    const [pointer,head]=await Promise.all([
+      requestResult(outbox.get('current')),
+      requestResult(tx.objectStore('financialHead').getFields('current',['verified','sha256','storageRevision']))
+    ]);
+    if(pointer?.status!=='pending'){await done;return null;}
+    const [operation,receipt]=await Promise.all([
+      requestResult(outbox.getFields(pointer.operationId,['operationId','status','sha256','storageRevision'])),
+      requestResult(tx.objectStore('operationReceipts').get(pointer.operationId))
+    ]);
+    await done;
+    // r56 could leave an acknowledged pointer behind after deleting the operation.
+    if(!operation)return null;
+    if(operation.status==='conflict')return null;
+    if(!receipt||!head?.verified||operation.status!=='pending'||operation.operationId!==pointer.operationId
+      ||operation.sha256!==pointer.sha256||receipt.sha256!==pointer.sha256
+      ||operation.storageRevision!==pointer.storageRevision||receipt.storageRevision!==pointer.storageRevision)
+      throw fail('storage-integrity','De synchronisatiewijzer mist een betrouwbaar financieel operatiebewijs.');
+    return { ...pointer, headHash:head.sha256, headRevision:head.storageRevision };
+  }
+
   async function readLegacyPending(){
     if(indexedDB.databases && !(await indexedDB.databases()).some(entry=>entry.name===`finize-imports-v1-${scope}`))return null;
     const db=await openHouseholdDatabase(scope);
@@ -376,5 +425,5 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     read.onsuccess=()=>{if(!read.result||read.result.status!=='conflict'){tx.abort();return;}journal.put({...read.result,resolution:{...clone(resolution),outcome:'pending'}});};await done;
   }
   const cache=createPeriodCache({scope,openDatabase:()=>openHouseholdDatabase(scope)});
-  return {scope,cache,load,commit,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,hasPendingCloudReceipt,pendingCloud,readLegacyPending,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
+  return {scope,cache,load,commit,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,hasPendingCloudReceipt,matchesVerifiedHead,pendingCloud,readLegacyPending,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
 }

@@ -2681,7 +2681,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
         for(const item of await ImportStore.listSync()){if((await ImportStore.getJournal(`conflict-${item.importId}`))?.status==='conflict')continue;const legacy=await ImportStore.getImport(item.importId);if(legacy&&!legacy.operationId){await persistImportDraftImmediate(root,legacy,{syncCloud:false});await queueImportSync(legacy);}}
         // A preserved orphan/conflict is not a publishable operation. Never commit core just to retry it.
         if(!(await collectImportCloudIntents(root.state)).length)return !ImportPerformance.syncDiagnostics.length;
-        cloud.queueSave(root.state);const ok=await cloud.flushQueue();return ok;
+        cloud.queueSave(root.state,{imports:true});return cloud.flushQueue();
       }
       // Connector/test compatibility without compact-state adapter: still require guarded headers.
       if(!cloud.modules?.firestore?.runTransaction)return false;

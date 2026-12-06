@@ -1,16 +1,24 @@
 # Finize ontwikkelstatus
 
-Bijgewerkt op 5 december 2026.
+Bijgewerkt op 6 december 2026.
 
 | Onderdeel | Stand |
 | --- | --- |
-| Productie | V118-r54, commit `874cc90b84680dbfd42e0e560e5da1015348b800` op GitHub `main` en release `118-r54` op GitHub Pages |
-| Herstelpunt | `backup/v118-r52-before-r54-20261201` voor r52. De r54-productiecommit is het uitgangspunt van de ontwikkelbranch. |
-| Ontwikkelbranch | `codex/r55-sync-recovery` |
-| Releasekandidaat | `0b0e164ef2a1884aea0a36c9a2d05467fbfcf520` |
-| Laatste ontwikkelcommit vóór dit overdrachtsverslag | `d9695201d114b000dbb22124d6a8881d33d99a4f`. Dit wijzigt uitsluitend een testfixture ten opzichte van de gevalideerde runtime. |
-| Afgerond | Traject A. Onderzoek, synchronisatieherstel, gerichte acceptatie, regressievalidatie en releaseadvies. |
-| Openstaand | Expliciet besluit over merge en publicatie. V119-P1 t/m P7 wachten op afzonderlijke goedkeuring nadat r55 stabiel is. |
+| GitHub-main en productie | V118-r56, d0320d8063727cb686a10020fd04ca402a686171. GitHub-main aan het begin van P2 gecontroleerd. De P1-audit verifieerde Pages-run 47631093176 en de geserveerde bestanden. |
+| V119-P1 | Beoordeeld en door de eigenaar goedgekeurd. De audit, nulmeting, architectuurbesluiten en het implementatieplan staan in de lokale P1-auditmap. |
+| V119-P2 | Afzonderlijk goedgekeurd. Uitvoering in geïsoleerde worktree op codex/finize-v119-p2. Eerste browserproeven geslaagd. Schaalproef en integrale validatie lopen. |
+| V119-P3 tot en met P7 | Wachten elk op afzonderlijk akkoord. |
+
+## Onderzoek en voortgang
+
+- Hergebruikt uit P1: actuele brontopologie, r56-meetprofiel, transactiefixtures en SDK-proeven. De P1-resultaten dienen als nulmeting.
+- Maand/tab zijn voorkeuren per gebruiker en boek. De maandkiezer opent een reeds beschikbare maand rechtstreeks. Financiële inkomenoverrides materialiseren pas bij de betreffende opslagactie.
+- Basiscontrole van de standaardcommit leest kleine headvelden binnen de bestaande IndexedDB-transactie. Een passende geverifieerde werkset kan zonder reconstructie worden hergebruikt. Lokale en cloud-SHA, compare-and-set, importjournalen en individuele receipts blijven gehandhaafd.
+- De reguliere publicatie controleert de bestaande outbox en accepteert herhaling van exact dezelfde generatiepointer zonder nieuwe hydratatie. De P3-importvolgorde blijft behouden.
+- Eerste bewijs: 31 browserscenario’s voor dashboardmaanden, historie, scope en lokale opslag. Daarnaast 13 syncproeven inclusief één gecontroleerde generatie voor vijf duurzame operaties, vijf behouden receipts en geen publicatie bij lege drain of maandselectie.
+- Volgende stap: schaalmeting afronden, financiële browserpariteit tegen r56 uitvoeren, integrale P2-regressies met Auth-/Firestore-emulators draaien en rapport opleveren.
+
+## Historische r55-overdracht
 
 ## Gewijzigde bestanden
 

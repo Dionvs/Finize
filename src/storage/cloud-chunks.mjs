@@ -1,3 +1,4 @@
+import { profileCount } from './performance.mjs';
 import { backupDigest } from './migration-backups.mjs';
 
 export const CLOUD_STATE_FORMAT = 'finize-json-chunks-v1';
@@ -55,6 +56,18 @@ export function cloudStateManifest(descriptor, { syncVersion, commitId, updatedA
   return { ...metadata, activeGeneration: generation, app: 'finize', revision: Number(descriptor.stateMeta.revision) || 0, baseVersion: syncVersion - 1, syncVersion, commitId, updatedAt, updatedBy };
 }
 
+// Identity of a complete generation pointer. Timestamp metadata can change
+// independently of the payload, including while Firestore resolves a write.
+export function cloudManifestIdentity(manifest){
+  if(manifest?.stateFormat!==CLOUD_STATE_FORMAT||!manifest.activeGeneration||!manifest.commitId
+    ||!manifest.totalSha256||!manifest.stateMeta)return '';
+  return canonical([
+    manifest.stateFormat,manifest.schema,manifest.activeGeneration,manifest.commitId,
+    manifest.syncVersion,manifest.baseVersion,manifest.revision,manifest.updatedBy,
+    manifest.chunkCount,manifest.totalByteLength,manifest.totalSha256,manifest.stateMeta
+  ]);
+}
+
 // Firebase SDK is injected; mocks exercise the same orchestration as production.
 export function createChunkedCloudStore(firestore, db, currentRef) {
   const currentPath = typeof currentRef === 'string' ? currentRef : currentRef.path;
@@ -64,15 +77,18 @@ export function createChunkedCloudStore(firestore, db, currentRef) {
   async function hydrate(documentData) {
     if (!documentData?.stateFormat) return documentData;
     if (documentData.stateFormat !== CLOUD_STATE_FORMAT) fail('onbekend opslagformaat');
+    profileCount('cloud.hydrate');
     const descriptorSnapshot = await read(generationRef(documentData.activeGeneration));
     if (!descriptorSnapshot.exists()) fail('generation ontbreekt');
     const descriptor = descriptorSnapshot.data();
     if (!Number.isSafeInteger(descriptor.chunkCount) || descriptor.chunkCount < 1 || descriptor.chunkCount > 10000) fail('deelcount ongeldig');
     const chunks = [];
-    for (let sequence = 0; sequence < descriptor.chunkCount; sequence++) {
-      const snapshot = await read(chunkRef(documentData.activeGeneration, sequence));
-      chunks.push(snapshot.exists() ? snapshot.data() : null);
+    for (let start = 0; start < descriptor.chunkCount; start += 8) {
+      const batch = await Promise.all(Array.from({length:Math.min(8,descriptor.chunkCount-start)},(_,offset)=>
+        read(chunkRef(documentData.activeGeneration,start+offset))));
+      chunks.push(...batch.map(snapshot=>snapshot.exists() ? snapshot.data() : null));
     }
+    profileCount('cloud.hydrate.bytes',descriptor.totalByteLength);
     return { ...documentData, state: await decodeCloudState(documentData, descriptor, chunks) };
   }
   async function prepare(state, generation) {

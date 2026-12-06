@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {encodeCloudState,decodeCloudState,cloudStateManifest,createChunkedCloudStore,CLOUD_CHUNK_BYTES}=require('../src/storage/cloud-chunks.mjs');
+const {encodeCloudState,decodeCloudState,cloudStateManifest,cloudManifestIdentity,createChunkedCloudStore,CLOUD_CHUNK_BYTES}=require('../src/storage/cloud-chunks.mjs');
 const {assertCloudBase,cloudStateSignature}=require('../src/storage/sync-protocol.mjs');
 const {financialForecastForMonth,categoryFinancialActuals,sumTransactionEffects}=require('../src/core/transaction-engine.mjs');
 const migrationRuntime=require('./helpers/migration-runtime.cjs');
@@ -38,3 +38,31 @@ test('T16 financial selectors exactly equal on already-migrated state',async()=>
 });
 test('manifest/map key ordering does not change JSON reconstruction',async()=>{const r=await roundtrip(fixture());const sorted=Object.fromEntries(Object.entries(r.manifest.stateMeta).sort());assert.deepEqual(await decodeCloudState({...r.manifest,stateMeta:sorted},{...r.descriptor,stateMeta:sorted},r.encoded.chunks),r.state);});
 test('measurement of already-migrated representative v11 (no data pruning)',()=>{const state=fixture(),components=Object.entries(state).map(([field,value])=>({field,bytes:Buffer.byteLength(JSON.stringify(value))})).sort((a,b)=>b.bytes-a.bytes);console.log('STORAGE_PAYLOAD '+JSON.stringify({total:Buffer.byteLength(JSON.stringify(state)),components}));assert.equal(state.meta.schemaVersion,11);});
+
+test('P2 manifest identity requires the same version, descriptor and content hash',async()=>{
+ const {manifest}=await roundtrip(fixture());
+ assert.ok(cloudManifestIdentity(manifest));
+ assert.equal(cloudManifestIdentity({...manifest,updatedAt:'new server timestamp'}),cloudManifestIdentity(manifest));
+ for(const changed of [{syncVersion:801},{stateMeta:{...manifest.stateMeta,unknown:true}},
+   {chunkCount:999},{totalSha256:'0'.repeat(64)},{activeGeneration:'another-generation'}]){
+  assert.notEqual(cloudManifestIdentity({...manifest,...changed}),cloudManifestIdentity(manifest));
+ }
+});
+
+test('P2 independent chunk reads run concurrently but reconstruct in canonical order',async()=>{
+ const m=mock(),original=fixture();
+ const descriptor=await m.store.prepare(original,'test-generation');
+ const manifest=cloudStateManifest(descriptor,metadata);
+ const get=m.sdk.getDoc;
+ let concurrent=0,maximum=0;
+ m.sdk.getDoc=async ref=>{
+  if(!ref.path.includes('/chunks/'))return get(ref);
+  concurrent++;
+  maximum=Math.max(maximum,concurrent);
+  await new Promise(resolve=>setTimeout(resolve,10-Number(ref.path.split('/').at(-1))));
+  concurrent--;
+  return get(ref);
+ };
+ assert.deepEqual((await m.store.hydrate(manifest)).state,original);
+ assert.ok(maximum>1&&maximum<=8);
+});

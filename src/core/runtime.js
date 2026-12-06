@@ -9,7 +9,7 @@ import { createDashboard } from '../ui/dashboard.mjs';
 import { recapMonths, selectMonthRecap } from './month-recap.mjs';
 import { balanceRequiredMonths } from './balance-checkpoints.mjs';
 import { providerBalanceAnchor } from './provider-balances.mjs';
-import { profileSync, profileStart } from '../storage/performance.mjs';
+import { profileSync, profileStart, profileCount } from '../storage/performance.mjs';
 import { salaryPerson } from './salary-assignment.mjs';
 import { budgetAssignmentMatches } from './budget-assignment.mjs';
 import { budgetActual, bankText, unmatchedMonthlyRefundTotal, representedFixedRefund } from './transaction-engine.mjs';
@@ -25,7 +25,7 @@ import { installRecordSessions } from '../storage/record-session.mjs';
 import { refreshWorkspaceTotals,assertWorkspaceMutation,requiredMutationPeriods,mergeWorkspaceIntent } from '../storage/period-workspace.mjs';
 import { readLegacyCloudImports } from '../storage/legacy-import-readback.mjs';
 import { backupDigest } from '../storage/migration-backups.mjs';
-import { createChunkedCloudStore, cloudStateManifest } from '../storage/cloud-chunks.mjs';
+import { createChunkedCloudStore, cloudStateManifest, cloudManifestIdentity } from '../storage/cloud-chunks.mjs';
 import { createMigrationBackupStore, readLegacyMigrationBackup } from '../storage/migration-backups.mjs';
 import { assertNoDuplicateSources } from '../import/import-identity.mjs';
 import { findImportConflicts } from '../import/import-sync-protocol.mjs';
@@ -255,33 +255,13 @@ function yearsWithMonthData(selected=getSelectedMonth()){
 }
 function transactionMonth(tx){ return getTransactionFinancialMonth(tx)||''; }
 function getSelectedMonth(){
-  if (!state?.meta?.selectedMonth) return monthKey();
-  return state.meta.selectedMonth;
+  return bookView.month || state?.meta?.selectedMonth || monthKey();
 }
-function setSelectedMonth(value){
-  if (!/^\d{4}-\d{2}$/.test(String(value||''))) return;
-  state.meta.selectedMonth = value;
-  ensureMonthData(value);
-}
-function ensureMonthData(month=getSelectedMonth()){
-  state.meta.selectedMonth = state.meta.selectedMonth || monthKey();
-  state.monthlyIncome = isPlainObject(state.monthlyIncome) ? state.monthlyIncome : {};
-  state.monthlyIncomeOverrides = isPlainObject(state.monthlyIncomeOverrides) ? state.monthlyIncomeOverrides : {};
-  state.monthlyRefundOverrides = isPlainObject(state.monthlyRefundOverrides) ? state.monthlyRefundOverrides : {};
-  state.incomeDefaultsHistory = isPlainObject(state.incomeDefaultsHistory) ? state.incomeDefaultsHistory : {};
-  state.budgetDefaultsHistory = isPlainObject(state.budgetDefaultsHistory) ? state.budgetDefaultsHistory : {};
-  state.monthlySavingOverrides = isPlainObject(state.monthlySavingOverrides) ? state.monthlySavingOverrides : {};
-  state.monthlyBudgets = isPlainObject(state.monthlyBudgets) ? state.monthlyBudgets : {};
-  state.monthlyTeruggaven = isPlainObject(state.monthlyTeruggaven) ? state.monthlyTeruggaven : {};
-  state.transactions = Array.isArray(state.transactions) ? state.transactions : [];
-  state.monthlyIncome[month] = state.monthlyIncome[month] || {
+function materializeMonthlyIncome(month){
+  return state.monthlyIncome[month] ??= {
     dion: Number(state.personen?.dion?.salaris)||0,
     dara: Number(state.personen?.dara?.salaris)||0
   };
-  state.monthlyTeruggaven[month] = isPlainObject(state.monthlyTeruggaven[month]) ? state.monthlyTeruggaven[month] : {dion:[],dara:[],gezamenlijk:[]};
-  ['gezamenlijk','dion','dara'].forEach(owner=>{ if (!Array.isArray(state.monthlyTeruggaven[month][owner])) state.monthlyTeruggaven[month][owner] = []; });
-  state.monthlyBudgets[month] = state.monthlyBudgets[month] || {};
-
 }
 function normalizeGoalDefaults(target=state){
   ['gezamenlijk','dion','dara'].forEach(group=>{
@@ -617,15 +597,12 @@ function normalizeLegacyBudgetState(candidate){
   return normalized;
 }
 function getMonthlyBaseIncome(person,month=getSelectedMonth()){
-  ensureMonthData(month);
   return getDistributionIncomeParts(person,month).salary;
 }
 function sumVasteTeruggaven(person,month=getSelectedMonth()){
-  ensureMonthData(month);
   return getDistributionIncomeParts(person,month).refund;
 }
 function sumMaandTeruggaven(person, month=getSelectedMonth()){
-  ensureMonthData(month);
   return sumBedrag(state.monthlyTeruggaven?.[month]?.[person] || []);
 }
 function getTotalMonthlyIncome(person,month=getSelectedMonth()){
@@ -635,7 +612,7 @@ function getTotalMonthlyIncome(person,month=getSelectedMonth()){
 function getMonthlyIncome(person){ return getMonthlyBaseIncome(person); }
 function setMonthlyIncome(person, amount){
   const month=getSelectedMonth();
-  ensureMonthData(month);
+  materializeMonthlyIncome(month);
   state.monthlyIncomeOverrides[month]=isPlainObject(state.monthlyIncomeOverrides[month])?state.monthlyIncomeOverrides[month]:{};
   state.monthlyIncomeOverrides[month][person]=round2(Number(amount)||0);
   state.monthlyIncome[month][person]=round2(Number(amount)||0);
@@ -1750,10 +1727,29 @@ function currentBook(){return normalizeAccountSession(activeAuthSession)?.book |
 function financialScope(){return normalizeAccountSession(activeAuthSession)?.storageId || 'legacy';}
 function openBook(book,tab){
   const user=activeAuthSession.user;
-  sessionStorage.setItem('finize-view:'+user.uid,JSON.stringify({book,tab,month:getSelectedMonth()}));
+  sessionStorage.setItem('finize-view:'+user.uid,JSON.stringify({book,tab}));
   location.reload();
 }
 function activeStorageKeys(){ return storageKeysForSession(activeAuthSession); }
+
+let bookView={}, savedBookView='';
+function bookViewKey(){
+  const keys=activeStorageKeys();
+  return keys && 'finize-view:'+JSON.stringify([activeAuthSession?.user?.uid||'local',keys.state]);
+}
+function readBookView(storage,key){
+  try{return key ? JSON.parse(storage.getItem(key)) || {} : {};}
+  catch{return {};}
+}
+function saveBookView(){
+  const key=bookViewKey();
+  if(!key)return;
+  bookView={month:getSelectedMonth(),tab:activeTab};
+  const value=JSON.stringify(bookView);
+  if(value===savedBookView)return;
+  try{localStorage.setItem(key,value);savedBookView=value;}
+  catch{/* A device that blocks preferences can still use the current view. */}
+}
 
 function cloudConnectionAllowed(){
   const localRuntime = ['localhost','127.0.0.1'].includes(location.hostname);
@@ -2180,7 +2176,7 @@ function saveFirebaseConfigFromText(text){
 const CloudAdapter = {
   app:null, db:null, docRef:null, modules:null, unsubscribe:null, connectPromise:null,
   status:'Offline — lokaal bewaard', saveTimer:null, applyingRemote:false,
-  pendingState:null, writeInFlight:false, retryTimer:null, retryAttempt:0,
+  pendingState:null, importSyncRequested:false, writeInFlight:false, retryTimer:null, retryAttempt:0,
   lastConfirmedRevision:0, lastFailureRetryable:true,
   initialSyncComplete:false, cloudVersion:null, lastCloudSignature:'',
   lastConfirmedCommitId:'', activeCommitId:'', conflict:false, remoteStateWaiting:null, confirmedState:null,
@@ -2284,6 +2280,7 @@ const CloudAdapter = {
     this.lastCloudSignature=cloudStateSignature(remote);
     this.lastConfirmedCommitId=String(documentData.commitId||'');
     this.lastConfirmedRevision=Number(remote.meta?.revision)||0;
+    this.confirmedManifest=cloudManifestIdentity(documentData);
     this.confirmedState=clone(remote);
     const first=!this.initialSyncComplete;
     this.initialSyncComplete=true;
@@ -2399,7 +2396,7 @@ const CloudAdapter = {
     if(activeStorageKeys()?.state!==acceptanceScope || this.docRef!==acceptanceRef)return false;
     if(this.initialSyncComplete && isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
     if(retainNewLocalCommit())return false;
-    const previousState=state,selectedMonth=getSelectedMonth();
+    const previousState=state;
     const candidate=clone(normalizedRemote);
     try{assertAccountProfilesPreserved(committedStateSnapshot||state,candidate,this.confirmedState);}
     catch(error){await this.preserveAccountProfileConflict(committedStateSnapshot||state,normalizedRemote,documentData);throw error;}
@@ -2416,6 +2413,7 @@ const CloudAdapter = {
     if(this.initialSyncComplete && isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
     clearTimeout(this.saveTimer);
     this.pendingState = null;
+    this.importSyncRequested=false;
     this.remoteStateWaiting = null;
     this.useGenerationBase(documentData,normalizedRemote);
     this.conflict = false;
@@ -2424,7 +2422,6 @@ const CloudAdapter = {
     state = candidate;
     window.state = state;
     committedStateSnapshot = clone(state);
-    if(window.__finizeBootstrap.rendered)state.meta.selectedMonth=selectedMonth;
     this.lastRemoteAcceptanceSnapshot=committedStateSnapshot;
     window.FinizeImportSync?.setScope?.();
     this.applyingRemote = false;
@@ -2501,12 +2498,11 @@ const CloudAdapter = {
     if(activeStorageKeys()?.state!==scope||this.docRef!==ref)return false;
     this.useGenerationBase(documentData,normalizedRemote);
     this.remoteStateWaiting = null;
-    const previousState=state,selectedMonth=getSelectedMonth();
+    const previousState=state;
     state = merged;
     window.state = state;
     committedStateSnapshot = clone(state);
-    this.pendingState = clone(state);
-    if(window.__finizeBootstrap.rendered)state.meta.selectedMonth=selectedMonth;
+    this.pendingState = committedStateSnapshot;
     this.status = 'Opslaan…';
     refreshFinancialView(previousState);
     return true;
@@ -2538,8 +2534,9 @@ const CloudAdapter = {
   attachSnapshot(){
     if (this.unsubscribe || !this.docRef) return;
     const {firestore} = this.modules;
-    const subscriptionRef=this.docRef;
+    const subscriptionRef=this.docRef,receiving=new Set();
     this.unsubscribe = firestore.onSnapshot(this.docRef, {includeMetadataChanges:true}, async snap=>{
+      let receivingIdentity='';
       try{
       if(this.docRef!==subscriptionRef||snap.metadata?.fromCache||snap.metadata?.hasPendingWrites||this.conflict)return;
       if(this.generationRecovery)await this.generationRecovery;
@@ -2563,10 +2560,17 @@ const CloudAdapter = {
         window.FinizeImportSync?.onCloudAccepted?.();
         return;
       }
-      const rawDocumentData=snap.data();
-      // Capture in-flight identity before hydration yields; confirmed identity survives saveNow's finally.
-      const ownCommitAtArrival=!!this.activeCommitId&&String(rawDocumentData.commitId||'')===this.activeCommitId;
-      const documentData = await this.cloudStore().hydrate(rawDocumentData);
+      const rawDocumentData=snap.data(),identity=cloudManifestIdentity(rawDocumentData);
+      if(identity&&(identity===this.confirmedManifest||receiving.has(identity))){
+        profileCount('cloud.hydrate.exactEcho');
+        return;
+      }
+      if(identity){receivingIdentity=identity;receiving.add(identity);}
+      const publication=this.activePublication;
+      const ownCommitAtArrival=!!identity&&publication?.ref===subscriptionRef&&publication.identity===identity;
+      if(ownCommitAtArrival)profileCount('cloud.hydrate.verifiedPublication');
+      const documentData = ownCommitAtArrival
+        ? {...rawDocumentData,state:publication.state} : await this.cloudStore().hydrate(rawDocumentData);
       if(this.generationRecovery)await this.generationRecovery;
       if(this.docRef!==subscriptionRef||this.conflict)return;
       const remote = documentData.state;
@@ -2585,10 +2589,8 @@ const CloudAdapter = {
         renderCloudStatus();
         return;
       }
-      const remoteRevision = Number(normalizedRemote.meta?.revision) || 0;
       const remoteVersion = cloudDocumentVersion(documentData);
       const remoteSignature = cloudStateSignature(normalizedRemote);
-      const remoteCommitId = String(documentData.commitId || '');
       if (this.initialSyncComplete && isStaleCloudSnapshot(
         {...documentData, state:normalizedRemote},
         this.cloudVersion,
@@ -2597,16 +2599,12 @@ const CloudAdapter = {
         console.warn('Vertraagde oudere cloudsnapshot genegeerd.');
         return;
       }
-      const confirmedEcho=remoteCommitId===this.lastConfirmedCommitId&&remoteVersion===this.cloudVersion&&remoteSignature===this.lastCloudSignature;
-      const isOwnCommit = !!remoteCommitId && (ownCommitAtArrival || remoteCommitId===this.activeCommitId || confirmedEcho);
-
-      if (isOwnCommit){
-        this.initialSyncComplete = true;
-        this.cloudVersion = remoteVersion;
-        this.lastCloudSignature = remoteSignature;
-        this.lastConfirmedCommitId = remoteCommitId;
-        this.lastConfirmedRevision = remoteRevision;
-        this.confirmedState = clone(normalizedRemote);
+      const legacyEcho=!identity&&this.confirmedState&&remoteVersion===this.cloudVersion
+        &&documentData.commitId===this.lastConfirmedCommitId
+        &&JSON.stringify(normalizedRemote)===JSON.stringify(this.confirmedState);
+      if(legacyEcho)return;
+      if(ownCommitAtArrival){
+        this.useGenerationBase(documentData,normalizedRemote);
         if(!this.pendingState&&!this.writeInFlight){this.status='Cloud opgeslagen';renderCloudStatus();}
         return;
       }
@@ -2636,16 +2634,18 @@ const CloudAdapter = {
         await this.resumePendingSnapshot(documentData,normalizedRemote);
       }
       }catch(error){console.error('Cloudstate niet geaccepteerd; bestaande state behouden',error);this.status='Synchronisatie mislukt';renderCloudStatus();}
+      finally{if(receivingIdentity)receiving.delete(receivingIdentity);}
     }, err=>{
       console.error('Firestore live-sync fout', err);
       this.status = navigator.onLine ? 'Synchronisatie mislukt' : 'Offline — lokaal bewaard';
       renderCloudStatus();
     });
   },
-  queueSave(state){
+  queueSave(state,{imports=false,verifiedSnapshot=false}={}){
     if(state?.__finizePartialHistory&&!this.recordSession){this.status='Offline — periodewijzigingen duurzaam bewaard';return;}
     if (this.applyingRemote) return;
-    this.pendingState = clone(state);
+    this.importSyncRequested ||= imports;
+    this.pendingState = imports ? committedStateSnapshot : verifiedSnapshot ? state : clone(state);
     this.status = this.conflict
       ? this.status
       : (this.isConnected() ? 'Opslaan…' : 'Offline — lokaal bewaard');
@@ -2656,23 +2656,56 @@ const CloudAdapter = {
   },
   async flushQueue(){
     if (this.writeInFlight || !this.isConnected() || !this.initialSyncComplete || this.conflict || !this.pendingState) return false;
-    const snapshot = this.pendingState;
+    const queued=this.pendingState,includeImports=this.importSyncRequested;
+    const targetRef=this.docRef,targetStore=DataAdapter.store();
+    let snapshot=queued;
     this.pendingState = null;
+    this.importSyncRequested=false;
     this.writeInFlight = true;
     let ok;
     try {
-      ok = await this.saveNow(snapshot);
+      const pending=this.recordSession ? null : await targetStore.pendingCloud();
+      if(this.docRef!==targetRef||targetStore!==DataAdapter.store())return false;
+      if(this.recordSession)ok=await this.saveNow(snapshot);
+      else if(!pending&&!includeImports){
+        profileCount('cloud.drain.idle');
+        if(!this.pendingState){this.status='Cloud opgeslagen';renderCloudStatus();}
+        ok=true;
+      }else{
+        const hash=await backupDigest(JSON.stringify(snapshot));
+        if(pending ? hash!==pending.sha256 : !await targetStore.matchesVerifiedHead(hash)){
+          // A newer commit can advance the shared outbox during this read. It
+          // owns the next drain; a foreign tab keeps its own durable operation.
+          if(this.pendingState){this.importSyncRequested ||= includeImports;ok=true;}
+          else if(pending&&await targetStore.hasPendingCloudReceipt(hash)
+            &&this.docRef===targetRef&&targetStore===DataAdapter.store()){
+            ok=await this.saveNow(snapshot);
+          }else{
+            this.status='Lokaal opgeslagen — heropen voor de actuele stand';
+            renderCloudStatus();
+            return false;
+          }
+        }else if(this.docRef===targetRef&&targetStore===DataAdapter.store())ok=await this.saveNow(snapshot);
+      }
     } catch (error) {
       this.lastFailureRetryable = !this.conflict;
       this.status = this.conflict ? 'Synchronisatieconflict' : 'Cloud tijdelijk niet bereikbaar — wijzigingen wachten';
       console.error('Cloudsynchronisatie kon niet worden afgerond', error);
       renderCloudStatus();
     } finally {
-      this.writeInFlight = false;
+      if(this.docRef===targetRef)this.writeInFlight = false;
     }
+    if(this.docRef!==targetRef)return false;
     if (ok){
       this.retryAttempt = 0;
       clearTimeout(this.retryTimer);
+      const waiting=this.remoteStateWaiting;
+      if(waiting&&cloudDocumentVersion(waiting.documentData)>this.cloudVersion){
+        this.remoteStateWaiting=null;
+        if(this.pendingState)await this.resumePendingSnapshot(waiting.documentData,waiting.normalizedRemote);
+        else await this.acceptRemote(waiting.documentData,waiting.normalizedRemote);
+        return !this.conflict;
+      }
       if (this.pendingState) return this.flushQueue();
       this.recoveringPending=false;
       window.dispatchEvent(new Event('finize:cloud-idle'));
@@ -2680,6 +2713,7 @@ const CloudAdapter = {
     }
     if (!this.lastFailureRetryable) return false;
     if (!this.pendingState) this.pendingState = snapshot;
+    this.importSyncRequested ||= includeImports;
     this.scheduleRetry();
     return false;
   },
@@ -2703,6 +2737,7 @@ const CloudAdapter = {
     const expectedSignature = this.lastCloudSignature;
     const commitId = uid();
     this.activeCommitId = commitId;
+    let publishedManifest;
     try{
       const cloudSnapshot = clone(snapshot);
       await GoalImageStore.expandStateForTransfer(cloudSnapshot);
@@ -2746,12 +2781,12 @@ const CloudAdapter = {
         importStage?.publish(transaction);
         const version = currentVersion + 1;
         if(this.docRef!==targetRef)throw new Error('De administratie is intussen gewisseld.');
-        transaction.set(targetRef, cloudStateManifest(descriptor, {
-          updatedAt: firestore.serverTimestamp(),
-          updatedBy:cloudSnapshot.meta?.updatedBy || getDeviceId(),
-          syncVersion:version,
-          commitId
-        }));
+        publishedManifest=cloudStateManifest(descriptor,{
+          updatedAt:firestore.serverTimestamp(),updatedBy:cloudSnapshot.meta?.updatedBy||getDeviceId(),
+          syncVersion:version,commitId
+        });
+        this.activePublication={ref:targetRef,identity:cloudManifestIdentity(publishedManifest),state:cloudSnapshot};
+        transaction.set(targetRef,publishedManifest);
         return version;
       });
       if(this.docRef!==targetRef)return false;
@@ -2760,7 +2795,8 @@ const CloudAdapter = {
       if(this.docRef!==targetRef)return false;
       try{await DataAdapter.confirmCloudSnapshot(snapshot,generationBase,targetStore);}catch(error){console.warn('Cloud bevestigd; lokale outboxbevestiging wordt later herhaald.',error);}
       if(this.docRef!==targetRef)return false;
-      this.useGenerationBase({syncVersion:nextVersion,commitId},cloudSnapshot);
+      this.useGenerationBase(publishedManifest,cloudSnapshot);
+      profileCount('cloud.publish');
       this.status = this.pendingState ? 'Opslaan…' : 'Cloud opgeslagen';
       renderCloudStatus();
       return true;
@@ -2816,7 +2852,7 @@ const CloudAdapter = {
       renderCloudStatus();
       return false;
     }finally{
-      if(this.activeCommitId===commitId)this.activeCommitId='';
+      if(this.activeCommitId===commitId){this.activeCommitId='';this.activePublication=null;}
     }
   },
   async restoreBackup(restoredState, backupReason){
@@ -2865,7 +2901,7 @@ const CloudAdapter = {
   },
   async signOut(){
     this.stopHousehold?.();this.stopHousehold=null;jointBudgetForAllowance=null;
-    this.recordSession=null;this.recordAutomatic=false;this.recoveringPending=false;this.generationRecovery=null;this.pendingState=null;this.confirmedState=null;clearTimeout(this.saveTimer);clearTimeout(this.retryTimer);
+    this.recordSession=null;this.recordAutomatic=false;this.recoveringPending=false;this.generationRecovery=null;this.pendingState=null;this.importSyncRequested=false;this.writeInFlight=false;this.confirmedState=null;clearTimeout(this.saveTimer);clearTimeout(this.retryTimer);
     if (this.unsubscribe){ this.unsubscribe(); this.unsubscribe = null; }
     this.app = null;
     this.db = null;
@@ -2874,6 +2910,7 @@ const CloudAdapter = {
     this.cloudVersion = null;
     this.lastCloudSignature = '';
     this.lastConfirmedCommitId = '';
+    this.confirmedManifest='';this.activePublication=null;
     this.activeCommitId = '';
     this.conflict = false;
     this.remoteStateWaiting = null;
@@ -2907,7 +2944,12 @@ const DataAdapter = {
     return this.stores.get(scope);
   },
   async readDurableState(){
-    return this.store().load();
+    const store=this.store(),basis=this.verifiedBase;
+    if(basis?.store===store&&basis.state===committedStateSnapshot&&await store.matchesVerifiedHead(basis.sha256)){
+      profileCount('storage.workset.hit');
+      return clone(basis.state);
+    }
+    return store.load();
   },
   adoptDurableState(durable){
     state=clone(durable);window.state=state;committedStateSnapshot=clone(state);
@@ -2918,16 +2960,18 @@ const DataAdapter = {
     if((raw?await backupDigest(raw):null)!==migration.sourceSha256)throw Object.assign(new Error('De beschermde oude opslag is door een oudere client gewijzigd. Beide standen blijven behouden; los dit migratieconflict eerst op.'),{code:'storage-migration-conflict'});
   },
   async save(target,options={}){
-    const store=this.store(),snapshot=clone(target),base=clone(committedStateSnapshot),scope=activeStorageKeys().state;
+    const store=this.store(),snapshot=options.ownedCandidate?target:clone(target),base=committedStateSnapshot,scope=activeStorageKeys().state;
     const operationId=options.operationId||crypto.randomUUID();
     const enqueue=value=>{
       if(activeStorageKeys()?.state===scope&&options.queueCloud!==false){
-        try{CloudAdapter.queueSave(value);}catch(error){console.warn('Lokaal bevestigd; de duurzame outbox bewaart de synchronisatie.',error);}
+        try{CloudAdapter.queueSave(value,{verifiedSnapshot:true});}catch(error){console.warn('Lokaal bevestigd; de duurzame outbox bewaart de synchronisatie.',error);}
       }
     };
     try{
-      const expectedHash=await backupDigest(JSON.stringify(base));
-      await store.commit(snapshot,{expectedHash,operationId,importMutation:options.importMutation,queueCloud:options.queueCloud!==false,payloadPreparation:options.payloadPreparation,generationBase:options.generationBase,generationResolution:options.generationResolution});
+      const expectedHash=this.verifiedBase?.state===base&&this.verifiedBase.store===store
+        ?this.verifiedBase.sha256:await backupDigest(JSON.stringify(base));
+      const receipt=await store.commit(snapshot,{expectedHash,operationId,importMutation:options.importMutation,queueCloud:options.queueCloud!==false,payloadPreparation:options.payloadPreparation,generationBase:options.generationBase,generationResolution:options.generationResolution});
+      if(options.ownedCandidate)options.ownedCandidate.receipt=receipt;
       enqueue(snapshot);
       return true;
     }catch(e){
@@ -3065,7 +3109,7 @@ function commitChange(change, options={}){
 }
 
 async function commitChangeNow(change, options={}){
-  const before = clone(committedStateSnapshot||state);
+  const before = committedStateSnapshot||clone(state);
   const scope=activeStorageKeys()?.state;
   let savingLocally=false;
   try{
@@ -3082,8 +3126,8 @@ async function commitChangeNow(change, options={}){
         state=clone(before);window.state=state;
         if(!session||Number(options.dependencyAttempts||0)>=3)throw error;
         const result=error.code==='full-history-required'
-          ?await session.openFullHistory(before.meta.selectedMonth,error.message)
-          :await session.openMonth(before.meta.selectedMonth,{additionalMonths:requiredMutationPeriods(before,intent)});
+          ?await session.openFullHistory(getSelectedMonth(),error.message)
+          :await session.openMonth(getSelectedMonth(),{additionalMonths:requiredMutationPeriods(before,intent)});
         if(activeStorageKeys()?.state!==scope)throw new Error('Het huishouden wijzigde tijdens het laden van afhankelijkheden.');
         if(result.outcome!=='committed')throw new Error('De afhankelijkheden kunnen nog niet betrouwbaar worden geladen. Beide financiële standen blijven bewaard.');
         const expanded=clone(committedStateSnapshot||state),merged=mergeWorkspaceIntent(before,intent,expanded);
@@ -3115,10 +3159,12 @@ async function commitChangeNow(change, options={}){
     // Nothing may observe a financial candidate while IndexedDB is still committing.
     state=clone(before);window.state=state;
     savingLocally=true;
-    if (!await DataAdapter.save(candidate,{throwOnError:true,importMutation:options.importMutation,operationId:options.operationId,payloadPreparation:options.payloadPreparation})) throw new Error('Lokale opslag is mislukt. Probeer opnieuw; wis de Finize-sitegegevens niet.');
+    const ownedCandidate={};
+    if (!await DataAdapter.save(candidate,{throwOnError:true,ownedCandidate,importMutation:options.importMutation,operationId:options.operationId,payloadPreparation:options.payloadPreparation})) throw new Error('Lokale opslag is mislukt. Probeer opnieuw; wis de Finize-sitegegevens niet.');
     if(activeStorageKeys()?.state!==scope)throw Object.assign(new Error('Het huishouden wijzigde tijdens opslag; de bevestigde wijziging blijft in het oorspronkelijke huishouden.'),{commitOutcome:'committed'});
-    state=candidate;window.state=state;
-    committedStateSnapshot = clone(state);
+    state=clone(candidate);window.state=state;
+    committedStateSnapshot = candidate;
+    if(ownedCandidate.receipt)DataAdapter.verifiedBase={state:committedStateSnapshot,store:DataAdapter.store(),sha256:ownedCandidate.receipt.sha256};
     if (options.render !== false) renderCloudStatus();
     return true;
   }catch(e){
@@ -4757,7 +4803,6 @@ function renderJointVariableBudgetEditorRows(rows){
 function openJointVariableCostsModal(focusLast=false, owner='gezamenlijk'){
   const modal = document.getElementById('incomeEditModal');
   const month = getSelectedMonth();
-  ensureMonthData(month);
   const key = `${owner}Variabel`;
   const sourceRows = resolveVariableBudgetsForMonth(state,month,owner);
   let draftRows = clone(sourceRows).map(row=>({
@@ -4845,7 +4890,6 @@ function openJointVariableCostsModal(focusLast=false, owner='gezamenlijk'){
       }));
       const saved = await commitChange(()=>{
 
-        ensureMonthData(month);
         setBudgetForMonth(state,owner,month,cleaned,{scope:saveScope});
       },{render:false});
       if (!saved){
@@ -5099,12 +5143,12 @@ function openTotalIncomeEditModal(){
   document.getElementById('btnCancelTotalIncomeEdit').addEventListener('click',close);
   bindModalBackdrop(modal,close);
   document.getElementById('btnSaveTotalIncomeEdit').addEventListener('click',async ()=>{
-    ensureMonthData(month);
     const values={dion:{salary:amount(inputs[0]),refund:amount(inputs[1])},dara:{salary:amount(inputs[2]),refund:amount(inputs[3])}};
     const onlyMonth=document.getElementById('incomeOnlyThisMonth').checked;
     const saved=await commitChange(()=>{
 
     if(onlyMonth){
+      materializeMonthlyIncome(month);
       state.monthlyIncomeOverrides[month]=isPlainObject(state.monthlyIncomeOverrides[month])?state.monthlyIncomeOverrides[month]:{};
       state.monthlyRefundOverrides[month]=isPlainObject(state.monthlyRefundOverrides[month])?state.monthlyRefundOverrides[month]:{};
       ['dion','dara'].forEach(person=>{state.monthlyIncomeOverrides[month][person]=values[person].salary;state.monthlyRefundOverrides[month][person]=values[person].refund;state.monthlyIncome[month][person]=values[person].salary;});
@@ -5582,7 +5626,7 @@ function renderActiveTabMeasured(){
   }
   if(activeTab!=='dashboard')p3Dashboard?.unmount();
   if (['dion','dara'].includes(activeTab) && !canViewPersonalTab(activeTab)) activeTab='settings';
-  ensureMonthData(getSelectedMonth());
+  saveBookView();
   renderMonthSelect();
   updateV4SidebarMeta();
   document.body.dataset.activeTab = activeTab;
@@ -5824,18 +5868,14 @@ document.getElementById('monthPickerPanel').addEventListener('click', async (e)=
   panel.dataset.saving='true';panel.querySelectorAll('button').forEach(button=>button.disabled=true);
   try{
     const selected=yearBtn?yearBtn.dataset.monthYear+'-'+getSelectedMonth().slice(5,7):monthBtn.dataset.monthValue;
-    if(state.__finizePartialHistory){
+    if(state.__finizePartialHistory&&!state.verifiedPeriods.includes(selected)){
       try{
-        if(CloudAdapter.recordSession){const result=await CloudAdapter.recordSession.openMonth(selected);if(result.outcome!=='committed')throw new Error('De financiële maand kan nog niet veilig worden geopend.');}
-        else{
-          if(!state.verifiedPeriods.includes(selected))throw new Error('Deze maand is niet offline beschikbaar. Maak verbinding om de vereiste financiële gegevens te laden.');
-          const next=clone(state);next.meta.selectedMonth=selected;await DataAdapter.store().commit(next,{queueCloud:false});DataAdapter.adoptDurableState(next);renderActiveTab();
-        }
-        if(monthBtn)closeMonthPicker();if(yearBtn)openMonthPicker();
-      }catch(error){alert(error.message);}
-      return;
+        if(!CloudAdapter.recordSession)throw new Error('Deze maand is niet offline beschikbaar. Maak verbinding om de vereiste financiële gegevens te laden.');
+        const result=await CloudAdapter.recordSession.openMonth(selected);
+        if(result.outcome!=='committed')throw new Error('De financiële maand kan nog niet veilig worden geopend.');
+      }catch(error){alert(error.message);return;}
     }
-    if(!await commitChange(()=>setSelectedMonth(selected),{render:false}))return;
+    bookView.month=selected;
     if(monthBtn)closeMonthPicker();
     renderActiveTab();
     if(yearBtn)openMonthPicker();
@@ -6905,14 +6945,14 @@ async function saveBankAccount(command){
     const scope=CloudAdapter.importScope();
     if(command.type==='liquidity-settings'&&command.values.budgetBeforeIncomeCents>0&&state.__finizePartialHistory&&CloudAdapter.recordSession){
       const nextMonth=nextPlanningMonth(command.month);
-      if(!state.verifiedPeriods?.includes(nextMonth))await CloudAdapter.recordSession.openMonth(state.meta.selectedMonth,{additionalMonths:[nextMonth]});
+      if(!state.verifiedPeriods?.includes(nextMonth))await CloudAdapter.recordSession.openMonth(getSelectedMonth(),{additionalMonths:[nextMonth]});
     }
     if(command.type==='update' && state.__finizePartialHistory && !state.__finizePeriodContext?.explicitFullHistory){
       const old=state.accountProfiles.find(row=>row.id===command.id);
       if(old && (command.values.identifier!==old.identifier || command.values.accountOwner!==old.accountOwner)){
         const session=CloudAdapter.recordSession;
         if(!session)throw new Error('De volledige rekeninghistorie is nog niet beschikbaar. Open de rekening opnieuw nadat de historie is geladen.');
-        const result=await session.openFullHistory(state.meta.selectedMonth,'IBAN of eigenaar controleren');
+        const result=await session.openFullHistory(getSelectedMonth(),'IBAN of eigenaar controleren');
         if(result.outcome!=='committed')throw new Error('De volledige rekeninghistorie kon niet betrouwbaar worden geladen.');
       }
     }
@@ -6976,7 +7016,7 @@ window.FinizeLiquidity=Object.freeze({
     const scope=CloudAdapter.importScope();
     if(state.__finizePartialHistory && CloudAdapter.recordSession){
       const months=liquidityRequiredMonths(state,{...options,scope:{householdId:scope,accountProfiles:state.accountProfiles||[]}});
-      if(months.some(month=>!state.verifiedPeriods?.includes(month)))await CloudAdapter.recordSession.openMonth(state.meta.selectedMonth,{additionalMonths:months});
+      if(months.some(month=>!state.verifiedPeriods?.includes(month)))await CloudAdapter.recordSession.openMonth(getSelectedMonth(),{additionalMonths:months});
     }
     const imports=options.dashboardImports?.state===state&&!state.__finizePartialHistory
       ?options.dashboardImports.imports
@@ -7000,7 +7040,7 @@ window.FinizeLiquidity=Object.freeze({
     };
     let result=select();
     if(state.__finizePartialHistory && CloudAdapter.recordSession && result.requiredMonths.some(month=>!state.verifiedPeriods?.includes(month))){
-      await CloudAdapter.recordSession.openMonth(state.meta.selectedMonth,{additionalMonths:result.requiredMonths});
+      await CloudAdapter.recordSession.openMonth(getSelectedMonth(),{additionalMonths:result.requiredMonths});
       if(scope!==CloudAdapter.importScope())throw new Error('Het huishouden is gewijzigd. Open de prognose opnieuw.');
       result=select();
     }
@@ -7094,10 +7134,15 @@ window.__finizeMaybeFinishBootstrap=function(){
             window.state=state;
             committedStateSnapshot=clone(state);
             const legacySource=JSON.parse(localStorage.getItem(DataAdapter.store().head.migration.sourceKey)||'null');
-            if(await GoalImageStore.initializeState(state,{legacySource}))await localSave(state);
+            const imagesChanged=await GoalImageStore.initializeState(state,{legacySource});
+            if(imagesChanged)await localSave(state);
             committedStateSnapshot=clone(state);
+            if(!imagesChanged){
+              const store=DataAdapter.store(),head=store.head;
+              DataAdapter.verifiedBase={state:committedStateSnapshot,store,sha256:head.sha256};
+            }
             const pending=await DataAdapter.store().pendingCloud();
-            if(pending)CloudAdapter.queueSave(state);
+            if(pending)CloudAdapter.queueSave(committedStateSnapshot,{verifiedSnapshot:true});
             if(session.assignment?.bankAccess&&!state.meta.revision&&!pending){
               if(!await CloudAdapter.connect({initialBook:true}))
                 throw new Error('Open Finize met internet om je gemigreerde administratie op te halen.');
@@ -7105,13 +7150,16 @@ window.__finizeMaybeFinishBootstrap=function(){
           }
         }
         window.FinizeImportSync?.setScope?.();
-        if(currentBook()){
-          const view=JSON.parse(sessionStorage.getItem('finize-view:'+session.user.uid)||'null');
-          if(view?.tab==='persoonlijk' && currentBook()==='personal')activeTab=update6AccountContext().role;
-          if(view?.book===currentBook() && ['gezamenlijk','dion','dashboard','settings','spaardoelen'].includes(view.tab))activeTab=view.tab;
-          if(view?.month && /^\d{4}-(0[1-9]|1[0-2])$/.test(view.month))state.meta.selectedMonth=view.month;
-          if(/^#uitnodiging=[\w-]{43}$/.test(location.hash))activeTab='settings';
-        }
+        const view=readBookView(localStorage,bookViewKey());
+        if(/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) &&
+          (!state.__finizePartialHistory||state.verifiedPeriods.includes(view.month)))bookView.month=view.month;
+        const entryKey=session?.user?.uid && 'finize-view:'+session.user.uid;
+        const entry=readBookView(sessionStorage,entryKey);
+        const tab=entry.book===currentBook()&&entry.tab ? entry.tab : view.tab;
+        if(tab==='persoonlijk' && currentBook()==='personal')activeTab=update6AccountContext().role;
+        else if(['gezamenlijk','dion','dara','dashboard','settings','spaardoelen','data'].includes(tab))activeTab=tab;
+        if(entryKey&&entry.tab)sessionStorage.setItem(entryKey,JSON.stringify({book:entry.book}));
+        if(currentBook()&&/^#uitnodiging=[\w-]{43}$/.test(location.hash))activeTab='settings';
         configureUpdate6Navigation();
         bootstrap.authReady=true;
         bootstrap.authSession=session;

@@ -33,6 +33,10 @@ Gegevens worden lokaal opgeslagen in localStorage en IndexedDB. Als Firebase/Fir
 
 Gewone wijzigingen en importcommits delen per geopende app dezelfde lokale commitvolgorde. De database bewaart de revisie, het operatiebewijs en de duurzame outbox. Netwerkverzoeken vinden buiten die volgorde plaats. Bij een eerder geverifieerd boek opent Finize de lokale administratie terwijl het de actuele cloudtoegang controleert.
 
+Maand en tab blijven als voorkeur per gebruiker en boek op het apparaat bewaard. Een maandwissel schrijft geen financiële revisie. De laatst geverifieerde werkset kan binnen dezelfde sessie opnieuw gebruikt worden als de lokale hoofdrevisie nog dezelfde SHA-256 heeft. Heropening zonder werkset, herstel en migratie blijven de volledige financiële stand controleren.
+
+Bij gewone generatiepublicatie controleert Finize de duurzame outbox en het bijbehorende lokale operatiebewijs. Opeenvolgende lokale wijzigingen kunnen gezamenlijk worden gepubliceerd. Elk lokaal operatiebewijs blijft bewaard. Een exact bekende serverpointer wordt overgeslagen en onbekende generaties krijgen opnieuw de volledige integriteitscontrole.
+
 De transactiesemantiek en source-verwerking gebruiken één gedeelde pure engine. Zie [Pakket 3](docs/package-3-transaction-engine.md) voor approval, splits, actuals, compatibility en testresultaten.
 
 Importbatches ondersteunen individuele beoordeling, meerdere open batches, Terugtrekken, Herstellen en permanent Verwijderen. Cloudheaders en de financiële snapshot worden samen versiegecontroleerd gepubliceerd. Bij koude heropening vergelijkt Finize een openstaande lokale wijziging met de laatst bevestigde cloudbasis van dat boek. Een bewezen ongewijzigde basis laat Finize de synchronisatie hervatten. Bij een conflict of een ontbrekende basis blijven beide versies beschikbaar voor herstel en wordt de lokale stand als voorlopig getoond. Zie [Pakket 5](docs/package-5-import-lifecycle.md) voor het protocol, tests en resterende legacygrenzen. P4-actuals, prognose en volledig planningsgedreven zakgeld blijven dezelfde centrale engine gebruiken.

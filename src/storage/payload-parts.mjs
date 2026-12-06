@@ -230,15 +230,25 @@ export function payloadDatabase(db,logicalStores){
         if(key==='getAll')return (...args)=>bridge(target.getAll(...args),rows=>Promise.all(rows.map(row=>decodeRow(row))));
         const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
       }});
+      function scalarFields(row,fields){
+        if(!row)return row;
+        return Object.fromEntries(fields.map(field=>{
+          const value=row[field];
+          if(value!==null&&typeof value==='object')throw failure('storage-query','Deze opslagmetadata is geen scalaire waarde.');
+          return [field,value];
+        }));
+      }
       const adaptStore=store=>new Proxy(store,{get(target,key){
-        if(key==='getAllMatching')return criteria=>{
+        if(key==='getFields')return (id,fields)=>bridge(target.get(id),row=>row&&decodeRow(
+          Object.fromEntries(fields.map(field=>[field,row[field]]))));
+        if(key==='getAllMatching')return (criteria,fields)=>{
           // Query only native scalar metadata; never guess from encoded refs.
           const entries=Object.entries(criteria);
           if(entries.some(([field,values])=>!['status','operation','importId'].includes(field)||(Array.isArray(values)?values:[values]).some(value=>typeof value!=='string')))throw failure('storage-query','Ongeldige opslagmetadataquery.');
           return bridge(target.getAll(),rows=>Promise.all(rows.filter(row=>entries.every(([field,values])=>{
             if(isRef(row[field]))throw failure('storage-query','Deze metadata vereist een ondersteunde opslagindex.');
             return (Array.isArray(values)?values:[values]).includes(row[field]);
-          })).map(decodeRow)));
+          })).map(row=>fields?scalarFields(row,fields):decodeRow(row))));
         };
         if(key==='get')return (...args)=>bridge(target.get(...args),row=>decodeRow(row));
         if(key==='getAll')return (...args)=>bridge(target.getAll(...args),rows=>Promise.all(rows.map(row=>decodeRow(row))));
