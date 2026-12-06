@@ -348,9 +348,11 @@ test('r56 lokale categorisatie loopt door terwijl een automatische bankbundel bi
     return route.fulfill({json:{acknowledged:true}});
   });
   await page.evaluate(async()=>{
-    FinizeAuth.assignment={bankAccess:true};
+    FinizeAuth.assignment={bankAccess:true,householdId:CloudAdapter.importScope()};
     CloudAdapter.isConnected=()=>true;
     CloudAdapter.initialSyncComplete=true;
+    CloudAdapter.db={};
+    CloudAdapter.modules={firestore:{doc:()=>({}),getDoc:async()=>({exists:()=>false})}};
     FinizeUpdate4Runtime.flushImportSync=async root=>{
       for(const row of await root.FinizeUpdate4Runtime.ImportStore.listSync())await root.FinizeUpdate4Runtime.ImportStore.deleteSync(row.id);
       return true;
@@ -374,7 +376,7 @@ test('r56 lokale categorisatie loopt door terwijl een automatische bankbundel bi
     return {duration:Math.round(performance.now()-window.r56BankStarted),
       manual:durable.transactions.find(row=>row.id==='r56-own')?.category,
       bank:durable.transactions.filter(row=>row.recordRole==='bank-source').map(row=>Math.round(row.bankOriginal.amount*100)),
-      observations:durable.bankBalanceObservations.length};
+      observations:durable.bankBalanceObservations?.length??0};
   });
   expect(metrics).toMatchObject({manual:'Kleding',bank:[-1000],observations:1});
   expect(acknowledgements).toBe(1);

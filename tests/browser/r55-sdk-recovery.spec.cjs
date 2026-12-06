@@ -487,3 +487,23 @@ test('r56 warm mobiel werkt tijdens 15 seconden vertraagde cloudcontext',async({
     }
   }finally{await f.close();}
 });
+
+
+test('r56 actieve moderne clients bewaren een overlappende wijziging na netwerkherstel',async({browser})=>{
+  const f=await household(browser);
+  try{
+    await switchNetwork(f.page,false);
+    expect(await save(f.page,'r55-base',12.34)).toBe(true);
+    await f.page.waitForFunction(()=>CloudAdapter.writeInFlight);
+    expect(await save(f.other,'r55-base',56.78)).toBe(true);
+    await synced(f.other);
+    await switchNetwork(f.page,true);
+    await expect.poll(()=>snapshot(f.page),{timeout:30000}).toMatchObject({
+      rows:[['r55-base',1234]],pending:true,receipt:true,conflict:true,
+      journal:{kind:'financial-recovery-conflict',local:[['r55-base',1234]],cloud:[['r55-base',5678]]}
+    });
+    expect(await save(f.page,'r55-independent-next',21.09)).toBe(true);
+    expect(await snapshot(f.page)).toMatchObject({durable:[['r55-base',1234],['r55-independent-next',2109]],pending:true});
+    expect(await snapshot(f.other,true)).toMatchObject({rows:[['r55-base',5678]],version:2});
+  }finally{await f.close();}
+});

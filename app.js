@@ -13122,7 +13122,7 @@
         return true;
       });
     },
-    async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot = this.pendingState, backupReason = "lokale wijzigingen voor cloudherstel", { base = this.confirmedState, recovery = !!this.recoveringPending } = {}) {
+    async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot = this.pendingState, backupReason = "lokale wijzigingen voor cloudherstel", { base = this.confirmedState, recovery = !!this.recoveringPending || !!currentBook() } = {}) {
       var _a2, _b, _c;
       localSnapshot = this.pendingState || localSnapshot;
       if (!localSnapshot) return false;
@@ -13495,11 +13495,12 @@
         if (e == null ? void 0 : e.importConflict) {
           await window.FinizeImportSync.preserveConflict(e.importConflict.local, e.importConflict.remote);
           const firestore = this.modules.firestore;
-          const fresh = await (this.recoveringPending ? firestore.getDocFromServer : firestore.getDoc)(this.docRef);
+          const guarded = !!this.recoveringPending || !!currentBook();
+          const fresh = await (guarded ? firestore.getDocFromServer : firestore.getDoc)(this.docRef);
           if (fresh.exists()) {
             const data = await this.cloudStore().hydrate(fresh.data());
             const remote = migrateBudgetState(data.state);
-            if (this.recoveringPending) {
+            if (guarded) {
               await this.holdRecovery(data, remote, "import-recovery-conflict");
               return false;
             }
@@ -13530,7 +13531,7 @@
             await this.rebasePendingOntoRemote(latest2.documentData, latest2.normalizedRemote, snapshot2, "lokale wijzigingen bij cloudconflict");
             return false;
           } catch (remoteError) {
-            if (!this.recoveringPending) this.conflict = true;
+            if (!this.recoveringPending && !currentBook()) this.conflict = true;
             this.status = this.conflict ? "Synchronisatieconflict" : "Cloud tijdelijk niet bereikbaar — wijzigingen wachten";
             console.error("Nieuwste cloudstand kon na het conflict niet worden geladen.", remoteError);
           }
