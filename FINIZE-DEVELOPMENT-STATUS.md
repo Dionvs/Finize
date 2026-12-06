@@ -7,6 +7,7 @@ Bijgewerkt op 6 december 2026.
 | GitHub-main en productie | V118-r56, d0320d8063727cb686a10020fd04ca402a686171. GitHub-main aan het begin van P2 gecontroleerd. De P1-audit verifieerde Pages-run 47631093176 en de geserveerde bestanden. |
 | V119-P1 | Beoordeeld en door de eigenaar goedgekeurd. De audit, nulmeting, architectuurbesluiten en het implementatieplan staan in de lokale P1-auditmap. |
 | V119-P2 | Afzonderlijk goedgekeurd. Uitvoering in geïsoleerde worktree op codex/finize-v119-p2. Lokaal opgeleverd voor beoordeling. Runtimekandidaat 0b0bc894382bb7b805eb435f398953e5784c430e. |
+| V119-P2.1 | Lokaal opgeleverd voor beoordeling op `codex/finize-v119-p2-1` met runtimekandidaat `5f2cdd49bdf7dc9974b3c84889eb242ebb22e5f2`. Zie het [V119-P2.1-eindrapport](FINIZE-V119-P2.1-EINDRAPPORT.md). |
 | V119-P3 tot en met P7 | Wachten elk op afzonderlijk akkoord. |
 
 ## Onderzoek en voortgang
@@ -18,7 +19,11 @@ Bijgewerkt op 6 december 2026.
 - Bewijs: 1.416 Node-regressies, 88 reguliere browsergevallen en 29 integrale browser- en SDK-proeven op de vastgelegde runtime. De A/B-vergelijking tegen r56 is financieel gelijk in drie maanden en drie rekeningcontexten. De lokale terugrol P2 → r56 → P2 behoudt beide uitstaande operaties en hun ontvangstbewijzen.
 - Novembermeting bij 5.000 bronnen over 24 maanden en twee rekeningen, 1× desktopemulatie: de lokale opslagactie ging van 16,26 naar 6,03 s. De IndexedDB-get-aanroepen daalden van 84.270 naar 15.761. De warme grafiek was in beide versies rond 18,6 s afgehandeld.
 - Open acceptatiepunten: lokale opslag in de schaalproeven blijft boven 300 ms. Fysieke p95-acceptatie volgt uiterlijk in P7. Een volledige heropening bouwt de bestaande historische financiële stand opnieuw op.
-- Eerstvolgende stap: beoordeling van deze lokale P2-kandidaat. P3 vereist afzonderlijk akkoord. Zie het [V119-P2-eindrapport](FINIZE-V119-P2-EINDRAPPORT.md).
+- P2.1 bouwt de geladen stand zonder een tweede kopie per gedecodeerd record op en verwijdert twee overbodige basisbewerkingen in de runtime. Volledige SHA, validatie, scope, outbox, migratie en herstel blijven van kracht.
+- Gepaarde herhaling bij 1.000 bankbronnen op dezelfde host en 4× CPU-vertraging. Grafiekgereedheid lag bij r56 op 32,90–37,85 s en bij P2 op 34,05–34,50 s. De eerdere vergelijking met 11,25 s uit P1 was geen reproduceerbare versieafwijking.
+- P2.1 vermindert de gemeten diepe kopieeraanroepen bij opstart van 2.120 naar 22 en de grote JSON-serialisaties bij één edit van 13 naar 12. De volledige opstartread blijft nodig en de duurzame edit lag bij één waarneming op 9,95 s tegenover 9,42 s bij P2. De bestaande opstart- en opslagdoelen zijn nog open.
+- Validatie op de vastgelegde P2.1-runtime. Reproduceerbare build, syntax, 48 Node-tests, 48 browsertests en 12 SDK-emulatortests geslaagd. De financiële A/B-vergelijking met r56 levert gelijke uitkomsten op. Lokale terugrol via r56 behoudt beide operaties en hun ontvangstbewijzen.
+- Eerstvolgende stap is beoordeling van P2.1. Voor een duurzaam beperkte opstartwerkset is een geverifieerde maandprojectie nodig. Voor sublineaire duurzame opslag is afzonderlijk akkoord nodig als het lokale integriteitscontract moet wijzigen. P3 vereist een eigen akkoord.
 
 
 ## Historische r55-overdracht
