@@ -6,7 +6,7 @@ Bijgewerkt op 6 december 2026.
 | --- | --- |
 | GitHub-main en productie | V118-r56, d0320d8063727cb686a10020fd04ca402a686171. GitHub-main aan het begin van P2 gecontroleerd. De P1-audit verifieerde Pages-run 47631093176 en de geserveerde bestanden. |
 | V119-P1 | Beoordeeld en door de eigenaar goedgekeurd. De audit, nulmeting, architectuurbesluiten en het implementatieplan staan in de lokale P1-auditmap. |
-| V119-P2 | Afzonderlijk goedgekeurd. Uitvoering in geïsoleerde worktree op codex/finize-v119-p2. Eerste browserproeven geslaagd. Schaalproef en integrale validatie lopen. |
+| V119-P2 | Afzonderlijk goedgekeurd. Uitvoering in geïsoleerde worktree op codex/finize-v119-p2. Lokaal opgeleverd voor beoordeling. Runtimekandidaat 0b0bc894382bb7b805eb435f398953e5784c430e. |
 | V119-P3 tot en met P7 | Wachten elk op afzonderlijk akkoord. |
 
 ## Onderzoek en voortgang
@@ -15,8 +15,11 @@ Bijgewerkt op 6 december 2026.
 - Maand/tab zijn voorkeuren per gebruiker en boek. De maandkiezer opent een reeds beschikbare maand rechtstreeks. Financiële inkomenoverrides materialiseren pas bij de betreffende opslagactie.
 - Basiscontrole van de standaardcommit leest kleine headvelden binnen de bestaande IndexedDB-transactie. Een passende geverifieerde werkset kan zonder reconstructie worden hergebruikt. Lokale en cloud-SHA, compare-and-set, importjournalen en individuele receipts blijven gehandhaafd.
 - De reguliere publicatie controleert de bestaande outbox en accepteert herhaling van exact dezelfde generatiepointer zonder nieuwe hydratatie. De P3-importvolgorde blijft behouden.
-- Eerste bewijs: 31 browserscenario’s voor dashboardmaanden, historie, scope en lokale opslag. Daarnaast 13 syncproeven inclusief één gecontroleerde generatie voor vijf duurzame operaties, vijf behouden receipts en geen publicatie bij lege drain of maandselectie.
-- Volgende stap: schaalmeting afronden, financiële browserpariteit tegen r56 uitvoeren, integrale P2-regressies met Auth-/Firestore-emulators draaien en rapport opleveren.
+- Bewijs: 1.416 Node-regressies, 88 reguliere browsergevallen en 29 integrale browser- en SDK-proeven op de vastgelegde runtime. De A/B-vergelijking tegen r56 is financieel gelijk in drie maanden en drie rekeningcontexten. De lokale terugrol P2 → r56 → P2 behoudt beide uitstaande operaties en hun ontvangstbewijzen.
+- Novembermeting bij 5.000 bronnen over 24 maanden en twee rekeningen, 1× desktopemulatie: de lokale opslagactie ging van 16,26 naar 6,03 s. De IndexedDB-get-aanroepen daalden van 84.270 naar 15.761. De warme grafiek was in beide versies rond 18,6 s afgehandeld.
+- Open acceptatiepunten: lokale opslag in de schaalproeven blijft boven 300 ms. Fysieke p95-acceptatie volgt uiterlijk in P7. Een volledige heropening bouwt de bestaande historische financiële stand opnieuw op.
+- Eerstvolgende stap: beoordeling van deze lokale P2-kandidaat. P3 vereist afzonderlijk akkoord. Zie het [V119-P2-eindrapport](FINIZE-V119-P2-EINDRAPPORT.md).
+
 
 ## Historische r55-overdracht
 
