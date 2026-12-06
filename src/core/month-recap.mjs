@@ -69,13 +69,21 @@ export function selectMonthRecap(state, options) {
       (balance.checkpoint?.boundary === 'end-of-bank-day'));
   const view = selectRecapSavings(state, {...options, toDate, balance: reliable ? balance : null, historical: !current});
   const sync = state.bankSyncStatus?.[accountProfileId];
+  const nextDate=shiftLiquidityDay(toDate,1);
+  const expectedAtClose=!current&&(state.bankBalanceObservations||[]).some(row=>{
+    if(row.accountProfileId!==accountProfileId||row.householdId!==options.scope?.householdId||
+       row.authority!=='enablebanking:ING:NL'||row.provenance?.providerType!=='XPCD')return false;
+    const fetched=new Date(row.provenance.fetchedAt);
+    return row.facts?.asOfDate===toDate||Number.isFinite(fetched.getTime())&&dutchClock.format(fetched).startsWith(nextDate+' 00:01');
+  });
   const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) ||
-    (state.bankBalanceObservations || []).some(row => row.accountProfileId === accountProfileId &&
-      row.facts?.asOfDate === toDate));
+    expectedAtClose || (state.bankBalanceObservations || []).some(row => row.accountProfileId === accountProfileId &&
+      row.householdId===options.scope?.householdId && row.facts?.asOfDate === toDate));
   const balanceStatus = reliable ? 'confirmed' : provisionalClose ? 'provisional' : 'unknown';
   const messages = [...new Set([
     ...(provisionalClose ? ['Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs.'] :
       !reliable ? ['Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar.'] : []),
+    ...(expectedAtClose&&!reliable?['ING leverde rond de maandgrens een verwacht saldo (XPCD). Een geboekt eindsaldo of volledig bewijs van geboekte mutaties ontbreekt.']:[]),
     ...(balance.source === 'external' && balance.balanceType === 'expected' ? ['De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt.'] : []),
     ...(current && sync?.complete === false ? ['De laatste banksynchronisatie is onvolledig.'] : []),
     ...(balance.reasons || []).map(liquidityReasonMessage),

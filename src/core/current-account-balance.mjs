@@ -4,8 +4,7 @@ import { selectAccountBalance } from './balance-checkpoints.mjs';
 
 // Latest external current balance; never reclassify an expected balance as booked.
 export function selectCurrentAccountBalance(state, options) {
-  const {accountProfileId,scope,toDate,imports=[]}=options;
-  const profile=(state.accountProfiles||[]).find(p=>p.id===accountProfileId);
+  const {accountProfileId,scope,imports=[]}=options;
   const values=[...(state.bankBalanceObservations||[])];
   for(const batch of imports){
     if(batch.channel!=='bank-api'||batch.accountProfileId!==accountProfileId||batch.householdId!==scope.householdId||['deleted','withdrawn'].includes(batch.lifecycle)||!(state.importSummaries||[]).some(s=>s.id===batch.id&&!['deleted','withdrawn'].includes(s.lifecycle)))continue;
@@ -17,8 +16,19 @@ export function selectCurrentAccountBalance(state, options) {
       try{values.push(...normalizeProviderBalances({householdId:scope.householdId,accountProfileId,account:{identificationHash:input.provenance.accountHash},fetchedAt:batch.providerSync?.fetchedAt,balances:[value.raw]},scope));}catch{}
     }
   }
+  const {balance,conflict}=selectProviderBalance(state,options,values);
+  return balance||{...selectAccountBalance(state,options),source:'reconstruction',externalConflict:conflict};
+}
+
+export function selectStoredProviderBalance(state,options){
+  return selectProviderBalance(state,options,state.bankBalanceObservations||[]).balance;
+}
+
+function selectProviderBalance(state,{accountProfileId,scope,toDate},values){
+  const matches=(state.accountProfiles||[]).filter(row=>row.id===accountProfileId);
+  if(matches.length!==1||matches[0].status==='archived')return {balance:null,conflict:false};
   const candidates=[];
-  if(profile?.status!=='archived')for(const value of values){
+  for(const value of values){
     const result=normalizeBankInput(value,scope);if(!result.ok)continue;
     const r=result.record,{facts:f,provenance:p}=r;
     if(r.accountProfileId!==accountProfileId||r.channel!=='bank-api'||r.authority!=='enablebanking:ING:NL'||!p.accountHash||f.currency!=='EUR'||!['XPCD','ITAV','ITBD','CLBD'].includes(p.providerType))continue;
@@ -30,8 +40,7 @@ export function selectCurrentAccountBalance(state, options) {
   candidates.sort((a,b)=>Date.parse(b.sortAt)-Date.parse(a.sortAt)||Date.parse(b.fetchedAt)-Date.parse(a.fetchedAt)||(['XPCD','ITAV','ITBD','CLBD'].indexOf(a.providerType)-['XPCD','ITAV','ITBD','CLBD'].indexOf(b.providerType)));
   const selected=candidates[0];
   const conflict=selected&&candidates.some(c=>c.sortAt===selected.sortAt&&c.fetchedAt===selected.fetchedAt&&c.providerType===selected.providerType&&c.balanceCents!==selected.balanceCents);
-  if(selected&&!conflict)return selected;
-  return {...selectAccountBalance(state,options),source:'reconstruction',externalConflict:!!conflict};
+  return {balance:conflict?null:selected||null,conflict:!!conflict};
 }
 
 export function attachCurrentBalance(state, options, projection, balance=null){

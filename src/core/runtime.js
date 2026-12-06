@@ -1,7 +1,7 @@
 import { usesLegacyPersonalPlanning } from './planning-timeline.mjs';
 import { historicalAccountBalances } from './account-profiles.mjs';
 import { incomeSourceLabel, personalMonthIncome } from './personal-month-summary.mjs';
-import { attachCurrentBalance, selectCurrentAccountBalance } from './current-account-balance.mjs';
+import { attachCurrentBalance, selectCurrentAccountBalance, selectStoredProviderBalance } from './current-account-balance.mjs';
 import { installBankConnection } from '../ui/bank-connection.mjs';
 import { personalMonthRemaining } from './personal-month-summary.mjs';
 import { fixedPaymentDay, fixedCashDate } from './liquidity-settings.mjs';
@@ -1758,7 +1758,7 @@ function activeStorageKeys(){ return storageKeysForSession(activeAuthSession); }
 function cloudConnectionAllowed(){
   const localRuntime = ['localhost','127.0.0.1'].includes(location.hostname);
   const explicitCloudTest = new URLSearchParams(location.search).get('cloud-test') === '1';
-  if(globalThis.FinizeAuth?.enabled && activeAuthSession?.status!=='ready')return false;
+  if(globalThis.FinizeAuth?.enabled&&(activeAuthSession?.status!=='ready'||globalThis.FinizeAuth.assignmentPending))return false;
   return !localRuntime || explicitCloudTest;
 }
 
@@ -2285,7 +2285,9 @@ const CloudAdapter = {
     this.lastConfirmedCommitId=String(documentData.commitId||'');
     this.lastConfirmedRevision=Number(remote.meta?.revision)||0;
     this.confirmedState=clone(remote);
+    const first=!this.initialSyncComplete;
     this.initialSyncComplete=true;
+    if(first)queueMicrotask(()=>window.dispatchEvent(new Event('finize:cloud-ready')));
   },
   async holdRecovery(documentData,remote,kind,importIds=[]){
     const local=committedStateSnapshot||this.pendingState;
@@ -2392,16 +2394,12 @@ const CloudAdapter = {
     // Backup I/O can yield to a newer listener; apply the existing revision guard again.
     if(this.initialSyncComplete && isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
     if (backupReason && !await DataAdapter.backup(state, backupReason)) throw new Error('Noodback-up niet bevestigd; state is niet vervangen.');
-    // Only one remote acceptance may commit and publish at a time. Backups stay
-    // outside this section so a slow older backup cannot delay a newer snapshot.
-    const previousAcceptance=this.remoteAcceptanceCommit;
-    let releaseAcceptance;
-    this.remoteAcceptanceCommit=new Promise(resolve=>{releaseAcceptance=resolve;});
-    await previousAcceptance;
-    try{
+    // Network hydration and backup preparation stay outside the local commit sequence.
+    return coordinateFinancialWrite(async()=>{
     if(activeStorageKeys()?.state!==acceptanceScope || this.docRef!==acceptanceRef)return false;
     if(this.initialSyncComplete && isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
     if(retainNewLocalCommit())return false;
+    const previousState=state,selectedMonth=getSelectedMonth();
     const candidate=clone(normalizedRemote);
     try{assertAccountProfilesPreserved(committedStateSnapshot||state,candidate,this.confirmedState);}
     catch(error){await this.preserveAccountProfileConflict(committedStateSnapshot||state,normalizedRemote,documentData);throw error;}
@@ -2419,7 +2417,6 @@ const CloudAdapter = {
     clearTimeout(this.saveTimer);
     this.pendingState = null;
     this.remoteStateWaiting = null;
-    const firstCloudAcceptance = !this.initialSyncComplete;
     this.useGenerationBase(documentData,normalizedRemote);
     this.conflict = false;
     this.lastFailureRetryable = true;
@@ -2427,6 +2424,7 @@ const CloudAdapter = {
     state = candidate;
     window.state = state;
     committedStateSnapshot = clone(state);
+    if(window.__finizeBootstrap.rendered)state.meta.selectedMonth=selectedMonth;
     this.lastRemoteAcceptanceSnapshot=committedStateSnapshot;
     window.FinizeImportSync?.setScope?.();
     this.applyingRemote = false;
@@ -2438,13 +2436,12 @@ const CloudAdapter = {
       this.status = 'Cloud opgeslagen';
       try{await DataAdapter.confirmCloudSnapshot(candidate);}catch(error){console.warn('De cloudstand is bevestigd; lokale outboxbevestiging wordt later herhaald.',error);}
     }
-    if(!initialBook || window.__finizeBootstrap.rendered)refreshFinancialView();
+    if(!initialBook || window.__finizeBootstrap.rendered)refreshFinancialView(previousState);
     if(pendingImportConflict){this.conflict=true;this.status='Synchronisatieconflict — lokale keuze bewaard';renderCloudStatus();}
     window.FinizeImportSync?.refresh?.();
     window.FinizeImportSync?.onCloudAccepted?.();
-    if(firstCloudAcceptance && !initialBook && !backupReason) void window.FinizeBank?.catchUpBook();
     return true;
-    }finally{releaseAcceptance();}
+    });
   },
   async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot=this.pendingState, backupReason='lokale wijzigingen voor cloudherstel',{base=this.confirmedState,recovery=!!this.recoveringPending}={}){
     localSnapshot=this.pendingState||localSnapshot;
@@ -2489,17 +2486,14 @@ const CloudAdapter = {
     if (backupReason && !await DataAdapter.backup(state, backupReason)) throw new Error('Noodback-up niet bevestigd; state is niet vervangen.');
     if(this.initialSyncComplete && isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
     const generationBase=await this.generationBase(documentData,normalizedRemote);
+    const status=await coordinateFinancialWrite(async()=>{
     if(activeStorageKeys()?.state!==scope||this.docRef!==ref||this.conflict)return false;
-    if(committedStateSnapshot!==localBase){
-      if(recovery&&!this.initialSyncComplete)return this.recoverPendingGeneration(documentData,normalizedRemote).then(()=>false);
-      return false;
-    }
+    if(committedStateSnapshot!==localBase)return 'retry';
     if(this.initialSyncComplete&&isStaleCloudSnapshot({...documentData,state:normalizedRemote},this.cloudVersion,this.lastCloudSignature))return false;
     try{await DataAdapter.save(merged,{throwOnError:true,generationBase});}
     catch(error){
       if(error.code==='storage-conflict'&&committedStateSnapshot!==localBase&&activeStorageKeys()?.state===scope&&this.docRef===ref){
-        if(recovery&&!this.initialSyncComplete)return this.recoverPendingGeneration(documentData,normalizedRemote).then(()=>false);
-        return false;
+        return 'retry';
       }
       throw error;
     }
@@ -2507,13 +2501,21 @@ const CloudAdapter = {
     if(activeStorageKeys()?.state!==scope||this.docRef!==ref)return false;
     this.useGenerationBase(documentData,normalizedRemote);
     this.remoteStateWaiting = null;
+    const previousState=state,selectedMonth=getSelectedMonth();
     state = merged;
     window.state = state;
     committedStateSnapshot = clone(state);
     this.pendingState = clone(state);
+    if(window.__finizeBootstrap.rendered)state.meta.selectedMonth=selectedMonth;
     this.status = 'Opslaan…';
-    refreshFinancialView();
+    refreshFinancialView(previousState);
     return true;
+    });
+    if(status==='retry'){
+      if(recovery&&!this.initialSyncComplete)await this.recoverPendingGeneration(documentData,normalizedRemote);
+      return false;
+    }
+    return status;
   },
   async preserveAccountProfileConflict(local,remote,documentData){
     if(!window.FinizeImportSync?.preserveConflict)throw new Error('Rekeningconflict kan nog niet veilig worden opgeslagen.');
@@ -2521,6 +2523,18 @@ const CloudAdapter = {
     this.remoteStateWaiting={documentData:clone(documentData),normalizedRemote:clone(remote)};this.conflict=true;this.lastFailureRetryable=false;this.status='Rekeningconflict — beide versies bewaard';renderCloudStatus();
   },
   async preserveImportStateConflict(local,remote,conflicts,proof){const id='compact-state';if(!window.FinizeImportSync?.preserveConflict)throw new Error('Importconflict kan nog niet veilig worden opgeslagen.');await window.FinizeImportSync.preserveConflict({id,state:clone(local)},{id,state:clone(remote),...proof},conflicts);},
+  async resumePendingSnapshot(documentData,normalizedRemote){
+    if(!this.pendingState||this.conflict||this.writeInFlight)return;
+    if(!this.initialSyncComplete){
+      if(this.generationRecovery)return;
+      const recovery=this.recoverPendingGeneration(documentData,normalizedRemote);
+      this.generationRecovery=recovery;
+      try{await recovery;}finally{if(this.generationRecovery===recovery)this.generationRecovery=null;}
+      return;
+    }
+    await this.rebasePendingOntoRemote(documentData,normalizedRemote);
+    void this.flushQueue();
+  },
   attachSnapshot(){
     if (this.unsubscribe || !this.docRef) return;
     const {firestore} = this.modules;
@@ -2539,6 +2553,7 @@ const CloudAdapter = {
           return;
         }
         this.initialSyncComplete = true;
+        window.dispatchEvent(new Event('finize:cloud-ready'));
         this.cloudVersion = 0;
         this.lastCloudSignature = '';
         this.lastConfirmedCommitId = '';
@@ -2605,18 +2620,8 @@ const CloudAdapter = {
         return;
       }
 
-      if (this.pendingState && !this.initialSyncComplete){
-        if(!this.generationRecovery){
-          const recovery=this.recoverPendingGeneration(documentData,normalizedRemote);
-          this.generationRecovery=recovery;
-          try{await recovery;}finally{if(this.generationRecovery===recovery)this.generationRecovery=null;}
-        }
-        return;
-      }
-      if (this.pendingState && cloudChanged){
-        console.warn('Lokale wijziging opnieuw toegepast op de nieuwste cloudstand.');
-        await this.rebasePendingOntoRemote(documentData, normalizedRemote);
-        this.flushQueue();
+      if(this.pendingState&&(!this.initialSyncComplete||cloudChanged)){
+        await this.resumePendingSnapshot(documentData,normalizedRemote);
         return;
       }
 
@@ -2626,7 +2631,10 @@ const CloudAdapter = {
         return;
       }
 
-      await this.acceptRemote(documentData, normalizedRemote);
+      const accepted=await this.acceptRemote(documentData,normalizedRemote);
+      if(!accepted&&this.docRef===subscriptionRef&&this.remoteStateWaiting?.documentData.commitId===documentData.commitId){
+        await this.resumePendingSnapshot(documentData,normalizedRemote);
+      }
       }catch(error){console.error('Cloudstate niet geaccepteerd; bestaande state behouden',error);this.status='Synchronisatie mislukt';renderCloudStatus();}
     }, err=>{
       console.error('Firestore live-sync fout', err);
@@ -2667,6 +2675,7 @@ const CloudAdapter = {
       clearTimeout(this.retryTimer);
       if (this.pendingState) return this.flushQueue();
       this.recoveringPending=false;
+      window.dispatchEvent(new Event('finize:cloud-idle'));
       return true;
     }
     if (!this.lastFailureRetryable) return false;
@@ -3035,7 +3044,26 @@ var committedStateSnapshot = clone(state);
 let activeTab = 'dashboard';
 const TODAY = new Date();
 
-async function commitChange(change, options={}){
+let financialWriteTail=Promise.resolve();
+const coordinatedCommit=Symbol('coordinatedCommit');
+
+function coordinateFinancialWrite(operation){
+  const next=financialWriteTail.then(operation);
+  financialWriteTail=next.catch(()=>{});
+  return next;
+}
+
+function commitChange(change, options={}){
+  if(options[coordinatedCommit])return commitChangeNow(change,options);
+  const scope=activeStorageKeys()?.state;
+  return coordinateFinancialWrite(()=>{
+    if(activeStorageKeys()?.state===scope)return commitChangeNow(change,options);
+    if(options.throwOnError)throw new Error('Het huishouden is intussen gewijzigd.');
+    return false;
+  });
+}
+
+async function commitChangeNow(change, options={}){
   const before = clone(committedStateSnapshot||state);
   const scope=activeStorageKeys()?.state;
   let savingLocally=false;
@@ -3058,7 +3086,7 @@ async function commitChange(change, options={}){
         if(activeStorageKeys()?.state!==scope)throw new Error('Het huishouden wijzigde tijdens het laden van afhankelijkheden.');
         if(result.outcome!=='committed')throw new Error('De afhankelijkheden kunnen nog niet betrouwbaar worden geladen. Beide financiële standen blijven bewaard.');
         const expanded=clone(committedStateSnapshot||state),merged=mergeWorkspaceIntent(before,intent,expanded);
-        return await commitChange(()=>{state=merged;window.state=state;},{...options,dependencyAttempts:Number(options.dependencyAttempts||0)+1});
+        return await commitChangeNow(()=>{state=merged;window.state=state;},{...options,dependencyAttempts:Number(options.dependencyAttempts||0)+1});
       }
     }
     const finishFinancial=profileStart('commit.financialValidation');
@@ -3109,10 +3137,6 @@ async function commitChange(change, options={}){
     if(options.throwOnError)throw describeMutationError(e);
     return false;
   }
-}
-
-async function persist(){
-  return await commitChange(()=>{}, {render:false});
 }
 
 function renderCloudStatus(){
@@ -3167,8 +3191,7 @@ function bindInputs(root){
       }
       if (type === 'checkbox') v = el.checked;
       if(JSON.stringify(getPath(state,path))===JSON.stringify(v))return;
-      setPath(state, path, v);
-      if(!await persist())return;
+      if(!await commitChange(target=>setPath(target,path,v),{render:false}))return;
       renderActiveTab();
     };
     el.addEventListener('change', commit);
@@ -3530,13 +3553,19 @@ function handleGoalClicks(root){
 
 /* ---------- dashboard ---------- */
 let p3Dashboard;
-function refreshFinancialView(){
+function refreshFinancialView(previous=null){
   if(activeTab==='dashboard'){
     try{
       if(p3Dashboard?.refresh(document.getElementById('tab-dashboard')))return;
     }catch(error){
       if(error.code!=='salary-person-required')throw error;
     }
+  }
+  if(previous){
+    const ignored=new Set(['meta','bankBalanceObservations','bankSyncStatus','bankCoverage']);
+    if(Object.keys({...previous,...state}).every(key=>ignored.has(key)||JSON.stringify(previous[key])===JSON.stringify(state[key])))return;
+    if(document.querySelector('.modal.open,.u3-admin-open,[role="dialog"][open]')||
+      document.activeElement?.matches('input,textarea,select,[contenteditable="true"]'))return;
   }
   renderActiveTab();
 }
@@ -3573,6 +3602,8 @@ function renderDashboard(){
       try{return await window.FinizeUpdate4.importStore.listImports();}
       finally{finish();}
     },
+    bankSyncStatus:id=>window.FinizeBank?.syncStatus(id),
+    localBalance:(accountProfileId,toDate)=>selectStoredProviderBalance(state,{accountProfileId,toDate,scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}}),
     selectBalance:(accountProfileId,toDate,imports)=>state.__finizePartialHistory?null:profileSync('dashboard.currentBalance',()=>selectCurrentAccountBalance(state,{
       accountProfileId,toDate,imports,importsAvailable:true,scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}
     })),
@@ -4407,20 +4438,20 @@ function bankRememberCategory(description, category){
 async function bankImportRows(indexes){
   if (!bankImportDraft) return;
   const wanted = new Set(indexes);
-  const rows = bankImportDraft.rows.filter(row=>wanted.has(row.index) && row.selected && !row.duplicate && row.valid);
-  rows.forEach(row=>{
-    const signature=`${bankImportDraft.fileName}|${row.index}|${row.date}|${row.owner}|${round2(row.amount)}|${bankText(row.description)}`;
+  const draft=bankImportDraft;
+  const rows=draft.rows.filter(row=>wanted.has(row.index)&&row.selected&&!row.duplicate&&row.valid);
+  if(!rows.length)return;
+  if(!await commitChange(target=>rows.forEach(row=>{
+    const signature=`${draft.fileName}|${row.index}|${row.date}|${row.owner}|${round2(row.amount)}|${bankText(row.description)}`;
     const id=`review-${signature}`.replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,220);
-    if(!(state.transactionReviewQueue||[]).some(item=>item.id===id)){
+    if(!(target.transactionReviewQueue||[]).some(item=>item.id===id)){
       const suggestion=u3SuggestedRecognition(row.description,row.owner,Math.abs(row.amount));
-      state.transactionReviewQueue.push({id,date:row.date,account:row.owner,financialFor:suggestion?.financialFor||row.owner,owner:suggestion?.financialFor||row.owner,category:suggestion?.category||row.category,description:row.description,amount:round2(Math.abs(row.amount)),note:'',kind:row.positive?'inkomen':(String(row.category).toLocaleLowerCase()==='vaste lasten'?'vaste-last':'uitgave'),reviewStatus:'te-controleren',importedAt:new Date().toISOString(),sourceFile:bankImportDraft.fileName,rawData:{index:row.index,cells:bankImportDraft.rawRows[row.index]||[]}});
+      target.transactionReviewQueue.push({id,date:row.date,account:row.owner,financialFor:suggestion?.financialFor||row.owner,owner:suggestion?.financialFor||row.owner,category:suggestion?.category||row.category,description:row.description,amount:round2(Math.abs(row.amount)),note:'',kind:row.positive?'inkomen':(String(row.category).toLocaleLowerCase()==='vaste lasten'?'vaste-last':'uitgave'),reviewStatus:'te-controleren',importedAt:new Date().toISOString(),sourceFile:draft.fileName,rawData:{index:row.index,cells:draft.rawRows[row.index]||[]}});
     }
-    row.imported = true; row.selected = false;
-  });
-  if (!rows.length) return;
-  if(!await persist()){rows.forEach(row=>{row.imported=false;row.selected=true;});return;}
+  }),{render:false}))return;
+  rows.forEach(row=>{row.imported=true;row.selected=false;});
   showQuickToast(`${rows.length} regel${rows.length === 1 ? '' : 's'} in de controlewachtrij gezet`);
-  bankImportDraft = null;
+  if(bankImportDraft===draft)bankImportDraft=null;
   renderActiveTab();
 }
 function bindBankImport(root){
@@ -5803,8 +5834,7 @@ document.getElementById('monthPickerPanel').addEventListener('click', async (e)=
       }catch(error){alert(error.message);}
       return;
     }
-    setSelectedMonth(selected);
-    if(!await persist())return;
+    if(!await commitChange(()=>setSelectedMonth(selected),{render:false}))return;
     if(monthBtn)closeMonthPicker();
     renderActiveTab();
     if(yearBtn)openMonthPicker();
@@ -6862,7 +6892,10 @@ window.FinizePlanning=Object.freeze({
 window.FinizeManual=Object.freeze({open:(owner,id='')=>openContextTransactionModal(owner,id),categories:(owner,month)=>expenseCategoriesForMonth(state,month,owner),save:async (tx,account)=>{upsertManualFinancialTransaction(clone(state),tx,account);return await commitChange(()=>upsertManualFinancialTransaction(state,tx,account),{render:false});}});
 window.FinizeBalances=createAccountBalanceUI({getState:()=>state,getScope:()=>({householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}),getImports:()=>window.FinizeUpdate4.importStore.listImports(),commit:(change,options)=>commitChange(change,options),today:localTransactionToday,actor:()=>globalThis.FinizeAuth?.user?.uid||null});
 window.FinizeBank=installBankConnection(window,{refresh:refreshFinancialView});
-window.addEventListener('finize:cloud-connected',()=>{ void window.FinizeBank.catchUpBook(); });
+window.addEventListener('finize:cloud-idle',()=>{void window.FinizeBank.resumeCatchUp();});
+for(const event of ['finize:cloud-ready','online']){
+  window.addEventListener(event,()=>{void window.FinizeBank.catchUpBook();});
+}
 window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getScope:()=>CloudAdapter.importScope(),getImports:()=>window.FinizeUpdate4.importStore.listImports(),balances:window.FinizeBalances,
   ownerLabel,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings')bankAccountsSettingsOpen=false;activeTab='settings';renderActiveTab();},
   save:saveBankAccount,hasConflict:()=>CloudAdapter.conflict,openConflicts:()=>window.FinizeUpdate4.openConflicts()});
@@ -7102,10 +7135,17 @@ window.__finizeMaybeFinishBootstrap=function(){
   bootstrap.initialRenderCount+=1;
   renderActiveTab();
   document.body.classList.remove('finize-book-loading');
-  openLegacyReview(bootstrap.authSession);
+  if(!window.FinizeAuth?.assignmentPending)void openLegacyReview(bootstrap.authSession);
+  if(CloudAdapter.initialSyncComplete)void window.FinizeBank?.catchUpBook();
   if (cloudConnectionAllowed()) CloudAdapter.connect();
   return true;
 };
+window.addEventListener('finize:assignment-verified',()=>{
+  if(window.__finizeBootstrap.rendered){
+    void openLegacyReview(window.__finizeBootstrap.authSession);
+    if(cloudConnectionAllowed())void CloudAdapter.connect();
+  }
+});
 async function initializeApp(){
   try{
     const imagesMigrated = await GoalImageStore.initializeState(state);
@@ -7128,6 +7168,13 @@ Object.assign(window,{
   bankOwnerCategories,
   bindBankImport,
   commitChange,
+  coordinateImportCommit:operation=>{
+    const scope=activeStorageKeys()?.state;
+    return coordinateFinancialWrite(()=>{
+      if(activeStorageKeys()?.state!==scope)throw new Error('Het huishouden is intussen gewijzigd.');
+      return operation((change,options)=>window.commitChange(change,{...options,[coordinatedCommit]:true}));
+    });
+  },
   DataAdapter,
   downloadJson,
   getSelectedMonth,

@@ -842,12 +842,16 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   }
   async function sessionWrite(draft){await editorSession(draft).write;}
   function markEditorRowChanged(row){if(isExplicitlyApproved(row))reopenForReview(row);}
+  function coordinateImportCommit(root,operation){
+    return root.coordinateImportCommit ? root.coordinateImportCommit(operation)
+      : operation((change,options)=>root.commitChange(change,options));
+  }
   function persistImportDraftImmediate(root,draft,{syncCloud=true,updateSummary=true}={}){
     if(!plain(draft)||!draft.id)return Promise.reject(new Error('Importconcept mist een geldig ID.'));
     const id=String(draft.id);
     const restartScope=draft.providerRestartFrom?root.CloudAdapter?.importScope?.():null;
     const previous=ImportPerformance.chains.get(id)||Promise.resolve();
-    const operation=previous.catch(()=>{}).then(async()=>{
+    const operation=previous.catch(()=>{}).then(()=>coordinateImportCommit(root,async commit=>{
       if(updateSummary)updateDraftSummary(draft,{touch:false});
       else draft.updatedAt=new Date().toISOString();
       const stored=await ImportStore.getImport(id);
@@ -871,7 +875,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
         if(root.DataAdapter?.supportsAtomicImports){
           if(ImportStore.scope!==scope)throw new Error('Het huishouden is tijdens opslaan gewijzigd.');
           if(draft.providerRestartFrom&&(scope!==restartScope||root.CloudAdapter?.importScope?.()!==restartScope))throw cloudImportError('import-conflict','Het huishouden is tijdens de bevestigde bankimport gewijzigd.');
-          const ok=await root.commitChange(()=>applyFinancialCandidate(root.state,candidate),{render:false,throwOnError:true,operationId:journal.id,importMutation:{batch:clone(draft),previousBatch:stored?clone(stored):null,journal,queue:{...pendingQueueReceipt(draft),queuedAt:new Date().toISOString(),attempts:0}}});
+          const ok=await commit(()=>applyFinancialCandidate(root.state,candidate),{render:false,throwOnError:true,operationId:journal.id,importMutation:{batch:clone(draft),previousBatch:stored?clone(stored):null,journal,queue:{...pendingQueueReceipt(draft),queuedAt:new Date().toISOString(),attempts:0}}});
           if(!ok)throw new Error('De atomaire importopslag is afgewezen.');
           ImportStore.bankReadCache.set(id,clone(draft));
         }else{
@@ -885,7 +889,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       try{await ImportStore.putJournal(journal);}catch{/* Durable operation receipt confirms the save. */}
       if(syncCloud)flushImportSync(root).catch(error=>console.warn('Importsynchronisatie wordt later opnieuw geprobeerd.',error));
       return draft;
-    });
+    }));
     ImportPerformance.chains.set(id,operation);
     operation.finally(()=>{if(ImportPerformance.chains.get(id)===operation)ImportPerformance.chains.delete(id);}).catch(()=>{});
     return operation;
@@ -2468,8 +2472,8 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     try{if(ImportStore.scope===scope)await ImportStore.putJournal(journal);}catch{/* Pending intent is never replayed. */}
     throw commitOutcomeError(error,outcome,journal.id);
   }
-  function commitImportCommand(root,draft,command,groupPreparation=null){const id=String(draft.id),previous=ImportPerformance.chains.get(id)||Promise.resolve();const operation=previous.catch(()=>{}).then(()=>commitImportCommandUnlocked(root,draft,command,groupPreparation));ImportPerformance.chains.set(id,operation);operation.finally(()=>{if(ImportPerformance.chains.get(id)===operation)ImportPerformance.chains.delete(id);}).catch(()=>{});return operation;}
-  async function commitImportCommandUnlocked(root,draft,{requiresStoredSource,...command},groupPreparation=null){
+  function commitImportCommand(root,draft,command,groupPreparation=null){const id=String(draft.id),previous=ImportPerformance.chains.get(id)||Promise.resolve();const operation=previous.catch(()=>{}).then(()=>coordinateImportCommit(root,commit=>commitImportCommandUnlocked(root,draft,command,groupPreparation,commit)));ImportPerformance.chains.set(id,operation);operation.finally(()=>{if(ImportPerformance.chains.get(id)===operation)ImportPerformance.chains.delete(id);}).catch(()=>{});return operation;}
+  async function commitImportCommandUnlocked(root,draft,{requiresStoredSource,...command},groupPreparation,commit){
     const finishRevisionCheck=profileStart('commit.importRevisionCheck.wall');
     const commandScope=ImportStore.scope,sourceToken=JSON.stringify(draft.rows?.find(row=>row.id===command.rowId));
     const stored=await ImportStore.getImport(draft.id);
@@ -2582,7 +2586,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
       if(ImportStore.scope!==commandScope)throw new Error('Het huishouden is intussen gewijzigd. De oorspronkelijke verwerking blijft behouden.');
       if(JSON.stringify(root.state)!==baseSignature){await preserveImportConflict(root,planned.batch,stored||{id:draft.id,version:0},[{kind:'local-core-changed'}]);throw new Error('De state wijzigde tijdens de opslagcommit. De keuze blijft veilig bewaard; beoordeel de actuele stand.');}
       const importMutation=root.DataAdapter?.supportsAtomicImports?{batch:planned.batch,previousBatch:stored||null,journal,queue:{...pendingQueueReceipt(planned.batch),queuedAt:new Date().toISOString(),attempts:0}}:null;
-      const ok=await root.commitChange(()=>applyFinancialCandidate(root.state,planned.state),{render:false,throwOnError:true,operationId:intent.operationId,importMutation,payloadPreparation});
+      const ok=await commit(()=>applyFinancialCandidate(root.state,planned.state),{render:false,throwOnError:true,operationId:intent.operationId,importMutation,payloadPreparation});
       if(!ok)throw new Error('Financiële commit is afgebroken; oorspronkelijke effecten blijven behouden.');
       if(ImportStore.scope===commandScope)ImportStore.bankReadCache.set(String(planned.batch.id),clone(planned.batch));
     }catch(error){
@@ -2890,7 +2894,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     Promise.resolve(root.__finizeDataReady)
       .then(async()=>{root.FinizeImportSync.setScope();for(const entry of await ImportStore.listJournal({status:'conflict',operation:'conflict'}))if(entry.status==='conflict'&&entry.operation==='conflict'){UI.conflicts.set(entry.importId,entry);if(entry.importId==='account-profiles'&&root.CloudAdapter){root.CloudAdapter.conflict=true;root.CloudAdapter.lastFailureRetryable=false;root.CloudAdapter.status='Rekeningconflict — beide versies bewaard';}}await recoverJournal(root);})
       .then(()=>reconcileActiveImportReference(root))
-      .then(()=>ImportStore.listImports())
       .catch(error=>console.warn('Update 4 opslaginitialisatie uitgesteld.',error))
       .finally(()=>{
         if(root.__finizeBootstrap)root.__finizeBootstrap.update4Ready=true;

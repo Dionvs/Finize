@@ -295,7 +295,7 @@ test('browser applies automatic snapshots once through the existing import flow 
   assert.equal(batch.rows[0].approvalSource,'');
   batch.rows[0].processing.category='Handmatige keuze';
   cloudReady=true;
-  await ui.catchUpBook();
+  await ui.resumeCatchUp();
   assert.equal(commits,1);
   assert.equal(calls.filter(item=>item==='ack').length,1);
   f.advance(13 * 3600000);

@@ -103,7 +103,7 @@ const { pathToFileURL } = require('node:url');
   assert.doesNotMatch(runtime,/remoteRevision\s*<=\s*localRevision/,'apparaat-lokale revisions mogen clouddata niet meer blokkeren');
   assert.doesNotMatch(runtime,/btnUploadCloud|Lokale stand naar cloud zetten/,'een lokale stand mag niet handmatig over de cloud worden gezet');
   assert.match(runtime,/Cloudstand opnieuw laden/);
-  assert.match(runtime,/rebasePendingOntoRemote\(documentData, normalizedRemote\)/);
+  assert.match(runtime,/rebasePendingOntoRemote\(documentData,normalizedRemote\)/);
   assert.match(runtime,/rebaseLocalChanges\(base,localSnapshot,normalizedRemote,recovery\)/);
   assert.match(runtime,/async restoreBackup\(restoredState, backupReason\)/);
   assert.match(runtime,/const saved = await this\.saveNow\(restored\)/,'een back-up moet eerst door Firestore worden bevestigd');
