@@ -283,3 +283,7 @@
 .p3-dashboard .p3-goal progress{height:5px;margin-top:3px}
 .p3-dashboard .p3-goal>span{font-size:22px}
 @media(max-width:359px){.p3-dashboard .p3-surface{padding-inline:10px}.p3-savings-main{padding:16px 14px}.p3-savings-art{width:50%;opacity:.75}.p3-chart-stat-icon{display:none}.p3-chart-stat strong{font-size:14px}.p3-dashboard .p3-payment{font-size:12px}.p3-allowance-row strong{font-size:20px;white-space:nowrap}.p3-allowance-row+.p3-allowance-row{padding-left:12px}}
+
+.p3-balance-sync:not([hidden]){display:inline-block;margin-inline-start:.35rem;vertical-align:middle;font-size:.75rem}
+.p3-balance-sync.is-syncing{inline-size:.85rem;block-size:.85rem;border:1px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:u4-cloud-spin 1s linear infinite}
+@media (prefers-reduced-motion:reduce){.p3-balance-sync.is-syncing{animation:none}}

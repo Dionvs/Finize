@@ -43,7 +43,22 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
   const busyAccounts = new Set();
   const panels = new Map();
   const automaticReads = new Map();
+  const retries=new Map(),failedAccounts=new Set(),deferredScopes=new Set(),manualPulls=new Set();
   let lastFailure = null;
+  const accountKey=id=>JSON.stringify([root.CloudAdapter.importScope(),id]);
+  function notifySync(){
+    refreshControls();
+    root.dispatchEvent?.(new Event('finize:bank-sync-status'));
+  }
+  function retry(profile,key,scope){
+    if(retries.has(key))return;
+    const timer=setTimeout(()=>{
+      retries.delete(key);
+      if(root.CloudAdapter.importScope()===scope)void catchUp(profile);
+    },15000);
+    timer.unref?.();
+    retries.set(key,timer);
+  }
   const phaseNames = { authorization: 'Aanmelding controleren', request: 'Bankgegevens ophalen', response: 'Bankantwoord lezen',
     'import-read': 'Bestaande import lezen', staging: 'Bankgegevens vergelijken', storage: 'Import opslaan' };
   const inPhase = async (phase, action) => {
@@ -138,48 +153,74 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
   function catchUp(profile) {
     const cloud = root.CloudAdapter;
     const householdId = cloud.importScope();
-    const key = JSON.stringify([householdId,profile.id]);
+    const key=accountKey(profile.id);
     if (automaticReads.has(key)) return automaticReads.get(key);
     if (!enabled || profile.status === 'archived' || !cloud.isConnected?.() || cloud.conflict ||
         cloud.initialSyncComplete === false || busyAccounts.has(key)) return Promise.resolve(false);
     let changed = false;
+    clearTimeout(retries.get(key));
+    retries.delete(key);
     const operation = (async () => {
       const sameScope = () => cloud.importScope() === householdId && !cloud.conflict;
       for (let count = 0; count < 8 && sameScope(); count++) {
         const {snapshot, slot, balanceOnly} = await request('/auto/next',{accountProfileId:profile.id});
-        if (!snapshot || !sameScope()) break;
+        if(!sameScope())break;
+        failedAccounts.delete(key);
+        if(!snapshot)break;
         if (!root.state.bankCoverage?.some(row => row.id === 'provider-coverage-' + snapshot.runId &&
             row.accountProfileId === profile.id)) {
+          const previous=root.state;
           await ingest({...snapshot,balanceOnly}, householdId, profile.id);
           changed = true;
+          if(root.CloudAdapter.importScope()===householdId)refresh(previous);
         }
         // Keep the protected queue until the existing import commit has reached cloud.
-        if (!sameScope() || !await root.FinizeUpdate4Runtime.flushImportSync(root) || !sameScope()) break;
+        if(!sameScope())break;
+        if(!await root.FinizeUpdate4Runtime.flushImportSync(root)){
+          if(sameScope())retry(profile,key,householdId);
+          break;
+        }
+        if(!sameScope())break;
         const queued = await root.FinizeUpdate4Runtime.ImportStore.listSync();
         if (!sameScope() || queued.some(item => item.importId === providerBatchId(profile.id, snapshot.account.identificationHash) ||
             root.state.importSummaries?.some(summary => summary.id === item.importId && summary.accountProfileId === profile.id && summary.channel === 'bank-api'))) break;
         await request('/auto/ack',{accountProfileId:profile.id,slot,runId:snapshot.runId});
+        if(count===7)retry(profile,key,householdId);
       }
       return changed;
-    })().catch(() => changed).finally(() => {
+    })().catch(error=>{
+      failedAccounts.add(key);
+      lastFailure={
+        phase:Object.hasOwn(phaseNames,error.bankPhase)?error.bankPhase:'request',
+        code:Object.hasOwn(messages,error.code)?error.code:'bank-unavailable',
+        httpStatus:Number.isInteger(error.httpStatus)&&error.httpStatus>=400&&error.httpStatus<=599?error.httpStatus:null
+      };
+      if(![400,401,403,404].includes(error.httpStatus)&&root.CloudAdapter.importScope()===householdId&&!cloud.conflict)retry(profile,key,householdId);
+      return changed;
+    }).finally(()=>{
       automaticReads.delete(key);
       busyAccounts.delete(key);
-      refreshControls();
+      notifySync();
     });
     automaticReads.set(key,operation);
     busyAccounts.add(key);
-    refreshControls();
+    notifySync();
     return operation;
   }
   async function catchUpBook() {
     let changed = false;
     const scope = root.CloudAdapter.importScope();
-    if (root.FinizeAuth?.assignment?.bankAccess !== true) return;
+    if(root.FinizeAuth?.assignment?.bankAccess!==true)return;
+    if(root.CloudAdapter.conflict){deferredScopes.add(scope);return;}
+    deferredScopes.delete(scope);
     for (const profile of root.state?.accountProfiles || []) {
       if (root.CloudAdapter.importScope() !== scope) return;
       if (await catchUp(profile)) changed = true;
     }
-    if (changed && root.CloudAdapter.importScope() === scope) refresh();
+  }
+  function resumeCatchUp(){
+    const scope=root.CloudAdapter.importScope();
+    if(deferredScopes.has(scope)||(root.state?.accountProfiles||[]).some(profile=>retries.has(accountKey(profile.id))))return catchUpBook();
   }
   function automaticStatus(result) {
     const attempt = result.lastAutomaticAttempt;
@@ -206,6 +247,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
     element.dataset.bound = 'true';
     const householdId = root.CloudAdapter.importScope(), status = element.querySelector('[data-bank-status]');
     const actionKey = JSON.stringify([householdId, profile.id]);
+    if(panels.has(element))return;
     const compact = element.hasAttribute('data-bank-compact');
     let connected = false, checking = false, activationBlocked = false, bootstrapAvailable = false, bootstrapCandidate = false;
     const eligible = enabled && profile.status !== 'archived';
@@ -255,7 +297,10 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
     element.addEventListener('click', async event => {
       const button = event.target.closest('button');
       if (!button || button.disabled || busyAccounts.has(actionKey) || (checking && !button.hasAttribute('data-bank-review'))) return;
-      busyAccounts.add(actionKey); refreshControls();
+      const updating=button.hasAttribute('data-bank-sync');
+      busyAccounts.add(actionKey);
+      if(updating)manualPulls.add(actionKey);
+      notifySync();
       try {
         sameScope();
         if (button.hasAttribute('data-bank-review')) {
@@ -279,25 +324,29 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
           status.textContent = 'Banktoegang intrekken…';
           await request(bootstrapAvailable?'/bootstrap/disconnect':'/disconnect', { accountProfileId: profile.id });
           sameScope(); connected = false; status.textContent = 'Banktoegang ingetrokken. Je financiële historie blijft behouden.';
-        } else if (button.hasAttribute('data-bank-sync')) {
+        } else if(updating){
           lastFailure = null;
           status.textContent = 'Bankgegevens ophalen…';
           const toDate = new Date().toISOString().slice(0, 10);
           const fromDate = new Date(Date.parse(toDate) - 30 * 86400000).toISOString().slice(0, 10);
           const snapshot = await request('/sync', { accountProfileId: profile.id, fromDate, toDate });
           sameScope();
+          const previous=root.state;
           await ingest(snapshot, householdId, profile.id, { confirmRestart: () => root.confirm('De eerdere bankimport is bewust verwijderd. Wil je een nieuwe importbundel starten? Het oude verwijderbewijs blijft bewaard. Nieuwe transacties staan opnieuw bij Nakijken en zijn niet goedgekeurd.') });
           status.textContent = snapshot.complete ? 'Bank bijgewerkt. Financiële verwerking staat klaar bij Nakijken.' : 'Gedeeltelijk opgehaald. Eerdere transacties blijven behouden; probeer later opnieuw.';
-          refresh();
+          failedAccounts.delete(actionKey);
+          refresh(previous);
         }
       } catch (error) {
+        if(updating)failedAccounts.add(actionKey);
         if (error.code === 'reauthorization-required' || button.hasAttribute('data-bank-disconnect')) connected = false;
         status.textContent = button.hasAttribute('data-bank-disconnect') ? 'Het intrekken is nog niet bevestigd. Probeer Banktoegang intrekken opnieuw. Je financiële historie blijft behouden.' : failureMessage(error);
       } finally {
         busyAccounts.delete(actionKey);
-        refreshControls();
+        manualPulls.delete(actionKey);
+        notifySync();
       }
     });
   }
-  return { render, bind, ingest, catchUpBook, get lastFailure() { return lastFailure && { ...lastFailure }; } };
+  return { render, bind, ingest, catchUpBook, resumeCatchUp, syncStatus:id=>automaticReads.has(accountKey(id))||manualPulls.has(accountKey(id))?'refreshing':failedAccounts.has(accountKey(id))?'failed':'idle', get lastFailure() { return lastFailure && { ...lastFailure }; } };
 }

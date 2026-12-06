@@ -49,6 +49,18 @@ async function configure(context,profile){
             return auth;
           }`:
           `export * from './firebase-firestore-real.js'; import * as sdk from './firebase-firestore-real.js';
+          async function delayed(ref,read){
+            if(window.r56DelayCloud&&ref.path.startsWith('accounts/')){
+              window.r56AssignmentStarted=performance.now();
+              await new Promise(resolve=>setTimeout(resolve,15000));
+              const value=await read(ref);
+              window.r56AssignmentFinished=performance.now();
+              return value;
+            }
+            return read(ref);
+          }
+          export function getDoc(ref){return delayed(ref,sdk.getDoc);}
+          export function getDocFromServer(ref){return delayed(ref,sdk.getDocFromServer);}
           const connected=new WeakMap(); export function getFirestore(app){
             if(app.options.projectId!==${JSON.stringify(projectId)})throw Error('Alleen lokale demo-projecten');
             if(!connected.has(app)){const db=sdk.initializeFirestore(app,{experimentalForceLongPolling:true});
@@ -71,7 +83,7 @@ async function configure(context,profile){
   await context.addInitScript(({uid})=>{
     if(location.hostname!=='127.0.0.1')throw Error('Alleen loopback');
     window.__FINIZE_AUTH_ENABLED__=true;
-    sessionStorage.setItem('finize-view:'+uid,JSON.stringify({book:'household',tab:'gezamenlijk'}));
+    sessionStorage.setItem('finize-view:'+uid,JSON.stringify({book:'household',tab:location.search.includes('r56-dashboard')?'dashboard':'gezamenlijk'}));
   },profile);
 }
 
@@ -368,5 +380,130 @@ test('een oudere SDK-snapshot start de duurzame outbox niet op een verouderde re
     await next.evaluate(()=>window.deliverCurrent());
     await synced(next);
     expect(await snapshot(f.other,true)).toMatchObject({version:3,rows:[['r55-base',1011],['r55-later-base',3210],['r55-stale-test',5432]]});
+  }finally{await f.close();}
+});
+
+
+test('r56 warm mobiel werkt tijdens 15 seconden vertraagde cloudcontext',async({browser})=>{
+  const baseline=process.env.FINIZE_R56_BASELINE;
+  const f=await household(browser);
+  try{
+    await f.page.evaluate(async()=>{
+      await FinizeAccountsSave({type:'create',id:'r56-balance',values:{name:'Testrekening',identifier:'NL91ABNA0417164300',accountOwner:'gezamenlijk',accountType:'payment'},operationId:'r56-create-test-account',createdAt:'2026-07-14T12:00:00Z'});
+      await FinizeAccountsSave({type:'liquidity-settings',id:'r56-balance',expectedProfile:structuredClone(state.accountProfiles.find(p=>p.id==='r56-balance')),
+        values:{primaryForOwner:true,bufferCents:10000,salaryDays:{dion:25,dara:27}},operationId:'r56-primary-test-account',createdAt:'2026-07-14T12:01:00Z'});
+      const {normalizeProviderBalances}=await import('/src/import/enable-banking-adapter.mjs');
+      const fetchedAt=new Date().toISOString();
+      const scope={householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles};
+      const source=normalizeProviderBalances({householdId:scope.householdId,accountProfileId:'r56-balance',account:{identificationHash:'r56-fixture'},fetchedAt,
+        balances:[{balance_type:'XPCD',balance_amount:{amount:'2450.00',currency:'EUR'},last_change_date_time:fetchedAt}]},scope);
+      if(!await commitChange(s=>{s.bankBalanceObservations=source;}))throw Error('Saldofixture is niet opgeslagen');
+    });
+    await synced(f.page);
+    await f.page.close();
+    if(baseline)await f.context.route(url=>url.origin==='http://127.0.0.1:'+new URL(require('./helpers/test-origin.cjs')).port&&url.pathname==='/',route=>route.fulfill({contentType:'text/html',path:baseline}));
+    const page=await f.context.newPage();
+    await page.setViewportSize({width:390,height:844});
+    await page.addInitScript(()=>{
+      window.r56DelayCloud=true;
+      window.r56LongTasks=[];
+      new PerformanceObserver(list=>window.r56LongTasks.push(...list.getEntries().map(row=>Math.round(row.duration)))).observe({type:'longtask',buffered:true});
+      const paint=new MutationObserver(()=>{
+        if(document.body?.dataset.activeTab&&document.querySelector('[data-p3-outlook]')){
+          window.r56FirstInterface=performance.now();paint.disconnect();
+        }
+      });
+      paint.observe(document,{subtree:true,attributes:true,childList:true});
+    });
+    await page.goto('/?cloud-test=1&r56-dashboard=1');
+    await page.waitForFunction(()=>window.__finizeBootstrap?.rendered,null,{timeout:35000});
+    const usable=await page.evaluate(()=>Math.round(performance.now()));
+    await expect(page.locator('.p3-savings-balance button strong')).toContainText('2.450');
+    const balanceAt=await page.evaluate(()=>Math.round(performance.now()));
+    const opening=await page.evaluate(async()=>{
+      const {setBudgetForMonth,setRecurringFromMonth}=await import('/src/core/planning-timeline.mjs');
+      const month=getSelectedMonth();
+      const budget=commitChange(target=>setBudgetForMonth(target,'gezamenlijk',month,[{id:'r56-budget',post:'Boodschappen',categorie:'Boodschappen',bedrag:123.45}]));
+      const fixed=commitChange(target=>{
+        const item={id:'r56-fixed',amountHistory:[],monthOverrides:{},recognition:{}};
+        setRecurringFromMonth(item,month,{naam:'R56 vaste last',bedrag:54.21,categorie:'Overig',financialFor:'gezamenlijk',rekening:'gezamenlijk',
+          afschrijfdag:7,begindatum:month+'-01',frequentieAantal:1,frequentieEenheid:'maanden',actief:true},{isNew:true});
+        const entries=target.recurringFixedExpenses;
+        (Array.isArray(entries)?entries:entries.voor).push(item);
+      });
+      const store=DataAdapter.store(),save=DataAdapter.save.bind(DataAdapter);
+      DataAdapter.save=async(...args)=>{await new Promise(resolve=>setTimeout(resolve,35));return save(...args);};
+      const a=await Promise.all([31.17,42.28,53.39].map((amount,index)=>FinizeManual.save({
+        id:'r55-r56-'+index,date:'2026-07-14',description:'R56 '+index,amount,transactionType:'uitgave',category:'Overig'
+      },'gezamenlijk')));
+      DataAdapter.save=save;
+      const planning=await Promise.all([budget,fixed]);
+      const current=await store.load();
+      return {outcomes:a,planning,selectedMonth:month,stored:current.transactions.filter(tx=>tx.id.startsWith('r55-r56-')).map(tx=>[tx.id,Math.round(tx.amount*100)]).sort(),
+        confirmationAt:Math.round(performance.now()),cloudReady:CloudAdapter.initialSyncComplete};
+    });
+    if(!baseline){
+      expect(usable).toBeLessThan(15000);
+      expect(balanceAt).toBeLessThan(15000);
+      expect(opening).toMatchObject({outcomes:[true,true,true],planning:[true,true],stored:[['r55-r56-0',3117],['r55-r56-1',4228],['r55-r56-2',5339]],cloudReady:false});
+      await synced(page);
+      expect((await snapshot(page,true)).rows).toEqual([['r55-base',1011],...opening.stored]);
+      const durable=await page.evaluate(async month=>{
+        const {resolveVariableBudgetsForMonth,resolveFixedExpensesForMonth}=await import('/src/core/planning-timeline.mjs');
+        const book=await DataAdapter.store().load();
+        return [resolveVariableBudgetsForMonth(book,month,'gezamenlijk').find(row=>row.id==='r56-budget')?.bedrag,
+          resolveFixedExpensesForMonth(book,month,'gezamenlijk').find(row=>row.id==='r56-fixed')?.bedrag];
+      },opening.selectedMonth);
+      expect(durable).toEqual([123.45,54.21]);
+    }
+    const measurement=await page.evaluate(()=>({interfaceAt:Math.round(window.r56FirstInterface),assignmentFinished:Math.round(window.r56AssignmentFinished),
+      cloudAt:CloudAdapter.initialSyncComplete?Math.round(performance.now()):null,longTasks:window.r56LongTasks}));
+    console.log('R56_TIMING '+JSON.stringify({baseline:!!baseline,usable,balanceAt,opening,...measurement}));
+    if(!baseline){
+      await page.evaluate(()=>{
+        window.r56BalanceButton=document.querySelector('.p3-savings-balance button');
+        window.r56Dashboard=document.querySelector('[data-p3-outlook]');
+        scrollTo(0,200);
+        FinizeManual.open('gezamenlijk');
+      });
+      const description=page.locator('#jointTxDescription');
+      await description.fill('Nog niet opgeslagen tekst');
+      const view=await page.evaluate(()=>({selectedMonth:getSelectedMonth(),scroll:scrollY,tab:document.body.dataset.activeTab}));
+      await f.other.waitForFunction(()=>state.accountProfiles.some(row=>row.id==='r56-balance'));
+      expect(await f.other.evaluate(async()=>{
+        const {normalizeProviderBalances}=await import('/src/import/enable-banking-adapter.mjs');
+        const fetchedAt=new Date().toISOString();
+        const scope={householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles};
+        const source=normalizeProviderBalances({householdId:scope.householdId,accountProfileId:'r56-balance',account:{identificationHash:'r56-fixture'},fetchedAt,
+          balances:[{balance_type:'XPCD',balance_amount:{amount:'2500.00',currency:'EUR'},last_change_date_time:fetchedAt}]},scope);
+        return commitChange(s=>{s.bankBalanceObservations.push(...source);s.meta.selectedMonth='2026-11';});
+      })).toBe(true);
+      await synced(f.other);
+      await expect(page.locator('.p3-savings-balance button strong')).toContainText('2.500');
+      await expect(description).toHaveValue('Nog niet opgeslagen tekst');
+      expect(await page.evaluate(()=>({selectedMonth:getSelectedMonth(),scroll:scrollY,tab:document.body.dataset.activeTab,
+        sameCard:window.r56BalanceButton===document.querySelector('.p3-savings-balance button'),
+        sameDashboard:window.r56Dashboard===document.querySelector('[data-p3-outlook]')}))).toEqual({...view,sameCard:true,sameDashboard:true});
+    }
+  }finally{await f.close();}
+});
+
+
+test('r56 actieve moderne clients bewaren een overlappende wijziging na netwerkherstel',async({browser})=>{
+  const f=await household(browser);
+  try{
+    await switchNetwork(f.page,false);
+    expect(await save(f.page,'r55-base',12.34)).toBe(true);
+    await f.page.waitForFunction(()=>CloudAdapter.writeInFlight);
+    expect(await save(f.other,'r55-base',56.78)).toBe(true);
+    await synced(f.other);
+    await switchNetwork(f.page,true);
+    await expect.poll(()=>snapshot(f.page),{timeout:30000}).toMatchObject({
+      rows:[['r55-base',1234]],pending:true,receipt:true,conflict:true,
+      journal:{kind:'financial-recovery-conflict',local:[['r55-base',1234]],cloud:[['r55-base',5678]]}
+    });
+    expect(await save(f.page,'r55-independent-next',21.09)).toBe(true);
+    expect(await snapshot(f.page)).toMatchObject({durable:[['r55-base',1234],['r55-independent-next',2109]],pending:true});
+    expect(await snapshot(f.other,true)).toMatchObject({rows:[['r55-base',5678]],version:2});
   }finally{await f.close();}
 });

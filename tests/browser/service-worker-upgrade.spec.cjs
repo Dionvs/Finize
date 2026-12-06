@@ -16,7 +16,7 @@ test('Offline herladen kiest actuele release ook wanneer oude cache eerder staat
  });
  await new Promise(resolve=>relay.listen(0,'127.0.0.1',resolve));
  try{
-  await page.goto('http://127.0.0.1:'+relay.address().port+'/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await page.waitForFunction(async()=>{const r=await navigator.serviceWorker.getRegistration();return r?.active?.state==='activated'&&r.active===navigator.serviceWorker.controller;});
+  await page.goto('http://127.0.0.1:'+relay.address().port+'/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await expect.poll(()=>page.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration();return r?.active?.state==='activated'&&r.active===navigator.serviceWorker.controller;}),{timeout:15000}).toBe(true);
   const before=await page.evaluate(async()=>{
    if(!await commitChange(()=>{state.meta.cacheUpgradeCheck='behouden';},{render:false}))throw new Error('Testgegevens opslaan is mislukt.');
    const name=(await caches.keys()).find(key=>key.startsWith('finize-v')),cache=await caches.open(name),keys=await cache.keys(),entries=await Promise.all(keys.map(async key=>[key,await cache.match(key)]));

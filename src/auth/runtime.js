@@ -25,6 +25,7 @@ let currentHouseholdMembers = [];
 let mode = 'login';
 let busy = false;
 let driver = null;
+let assignmentPending=false;
 
 const gate = new Promise(resolve=>{ resolveGate = resolve; });
 globalThis.__finizeAuthGate = gate;
@@ -293,17 +294,65 @@ async function createFirebaseDriver(){
       const snapshot=await firestoreModule.getDocs(firestoreModule.collection(database,'accounts',uid,'invitations'));
       return snapshot.docs.map(doc=>doc.data()).filter(row=>row.expires>Date.now());
     },
-    initialize(onUser){ return authModule.onAuthStateChanged(auth, async user=>{
-      if(currentUser?.uid!==user?.uid){stopMembers?.();currentMemberProfile=null;currentHouseholdMembers=[];currentAssignment=null;}
-      currentUser = user;
-      try{
-        currentAssignment = user?.emailVerified ? normalizeAssignment(await this.loadAssignment(user)) : null;
-      }catch(error){
-        console.error('Huishoudkoppeling laden mislukt',error);
-        currentAssignment = null;
-      }
-      onUser();
-    }); },
+    initialize(onUser){
+      let verification=0,retry;
+      return authModule.onAuthStateChanged(auth,async user=>{
+        const request=++verification;
+        clearTimeout(retry);
+        assignmentPending=false;
+        if(currentUser?.uid!==user?.uid){
+          stopMembers?.();
+          currentMemberProfile=null;
+          currentHouseholdMembers=[];
+          currentAssignment=null;
+        }
+        currentUser=user;
+        const key=user?.emailVerified?'finize-verified-account:'+user.uid:null;
+        let cached;
+        try{cached=key&&JSON.parse(localStorage.getItem(key)||'null');}catch{/* Fall back to the server. */}
+        const cacheMatches=key&&cached?.profile&&(!cached.uid||cached.uid===user.uid)
+          &&(!cached.profile.uid||cached.profile.uid===user.uid);
+        const local=normalizeAssignment(cacheMatches?accountView(cached.profile,user.uid):null);
+        if(!local){
+          try{currentAssignment=user?.emailVerified?normalizeAssignment(await this.loadAssignment(user)):null;}
+          catch(error){console.error('Huishoudkoppeling laden mislukt',error);currentAssignment=null;}
+          if(request===verification)onUser();
+          return;
+        }
+
+        // Firebase has restored this identity. Only its previously verified local book may open.
+        assignmentPending=true;
+        currentAssignment=local;
+        currentHouseholdMembers=cached.members||[];
+        currentMemberProfile=currentHouseholdMembers.find(member=>member.uid===user.uid)||cached.profile;
+        onUser();
+        const basis=assignment=>JSON.stringify(assignment&&[assignment.kind,assignment.householdId,assignment.role,assignment.book,assignment.bankAccess===true]);
+        const validate=async()=>{
+          try{
+            const verified=normalizeAssignment(await this.loadAssignment(user,{serverOnly:true}));
+            if(request!==verification||auth.currentUser?.uid!==user.uid)return;
+            if(basis(verified)!==basis(local)){
+              if(!verified||verified.kind!=='account')localStorage.removeItem(key);
+              location.reload();
+              return;
+            }
+            currentAssignment=verified;
+            assignmentPending=false;
+            onUser();
+            globalThis.dispatchEvent(new Event('finize:assignment-verified'));
+          }catch(error){
+            if(request!==verification)return;
+            if(error.code==='permission-denied'){
+              localStorage.removeItem(key);
+              location.reload();
+              return;
+            }
+            retry=setTimeout(validate,15000);
+          }
+        };
+        void validate();
+      });
+    },
     setPersistence(modeName){ return authModule.setPersistence(auth, modeName === 'local' ? authModule.browserLocalPersistence : authModule.browserSessionPersistence); },
     signInEmail(email,password){ return authModule.signInWithEmailAndPassword(auth,email,password); },
     registerEmail(email,password){ return authModule.createUserWithEmailAndPassword(auth,email,password); },
@@ -329,7 +378,7 @@ async function createFirebaseDriver(){
       if(auth.currentUser)localStorage.removeItem('finize-verified-account:'+auth.currentUser.uid);
       return authModule.signOut(auth);
     },
-    async loadAssignment(user){
+    async loadAssignment(user,{serverOnly=false}={}){
       const documentId = accountLinkDocumentId(user?.email);
       if (!user?.emailVerified || !documentId) return null;
       const key='finize-verified-account:'+user.uid;
@@ -337,10 +386,11 @@ async function createFirebaseDriver(){
       stopMembers?.();stopMembers=null;
       let saved,snapshot;
       try{
-        saved=await firestoreModule.getDoc(firestoreModule.doc(database,'accounts',user.uid));
-        if(!saved.exists())snapshot=await firestoreModule.getDoc(firestoreModule.doc(database,'accountLinks',documentId));
+        const read=serverOnly?firestoreModule.getDocFromServer:firestoreModule.getDoc;
+        saved=await read(firestoreModule.doc(database,'accounts',user.uid));
+        if(!saved.exists())snapshot=await read(firestoreModule.doc(database,'accountLinks',documentId));
       }catch(error){
-        if(!cached || !['unavailable','auth/network-request-failed'].includes(error.code))throw error;
+        if(serverOnly||!cached||!['unavailable','auth/network-request-failed'].includes(error.code))throw error;
         currentHouseholdMembers=cached.members || [];
         currentMemberProfile=currentHouseholdMembers.find(m=>m.uid===user.uid) || cached.profile;
         return accountView(cached.profile,user.uid);
@@ -355,7 +405,7 @@ async function createFirebaseDriver(){
             currentHouseholdMembers=cached.members || [];
           }
         }
-        localStorage.setItem(key,JSON.stringify({profile,members:currentHouseholdMembers}));
+        localStorage.setItem(key,JSON.stringify({uid:user.uid,profile,members:currentHouseholdMembers}));
         currentMemberProfile=currentHouseholdMembers.find(member=>member.uid===user.uid) || profile;
         if(profile.householdId){
           stopMembers=firestoreModule.onSnapshot(firestoreModule.collection(database,'households',profile.householdId,'members'),snapshot=>{
@@ -363,7 +413,7 @@ async function createFirebaseDriver(){
             const members=snapshot.docs.map(doc=>doc.data());
             if(JSON.stringify(members)===JSON.stringify(currentHouseholdMembers))return;
             currentHouseholdMembers=members;
-            localStorage.setItem(key,JSON.stringify({profile,members}));
+            localStorage.setItem(key,JSON.stringify({uid:user.uid,profile,members}));
             currentMemberProfile=members.find(member=>member.uid===user.uid) || profile;
             globalThis.dispatchEvent(new Event('finize:members-changed'));
           },()=>{currentHouseholdMembers=[];globalThis.dispatchEvent(new Event('finize:members-changed'));});
@@ -431,6 +481,7 @@ globalThis.FinizeAuth = {
   get enabled(){ return enabled; },
   get user(){ return currentUser; },
   get assignment(){ return currentAssignment; },
+  get assignmentPending(){ return assignmentPending; },
   get profile(){ return currentMemberProfile; },
   get householdMembers(){ return currentHouseholdMembers.slice(); },
   household:(action,values)=>driver.household(action,values),

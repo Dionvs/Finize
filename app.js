@@ -159,6 +159,7 @@
   var mode = "login";
   var busy = false;
   var driver = null;
+  var assignmentPending = false;
   var gate = new Promise((resolve) => {
     resolveGate = resolve;
   });
@@ -421,7 +422,11 @@
         return snapshot2.docs.map((doc) => doc.data()).filter((row) => row.expires > Date.now());
       },
       initialize(onUser) {
+        let verification = 0, retry;
         return authModule.onAuthStateChanged(auth, async (user) => {
+          const request2 = ++verification;
+          clearTimeout(retry);
+          assignmentPending = false;
           if ((currentUser == null ? void 0 : currentUser.uid) !== (user == null ? void 0 : user.uid)) {
             stopMembers == null ? void 0 : stopMembers();
             currentMemberProfile = null;
@@ -429,13 +434,55 @@
             currentAssignment = null;
           }
           currentUser = user;
+          const key = (user == null ? void 0 : user.emailVerified) ? "finize-verified-account:" + user.uid : null;
+          let cached;
           try {
-            currentAssignment = (user == null ? void 0 : user.emailVerified) ? normalizeAssignment(await this.loadAssignment(user)) : null;
-          } catch (error2) {
-            console.error("Huishoudkoppeling laden mislukt", error2);
-            currentAssignment = null;
+            cached = key && JSON.parse(localStorage.getItem(key) || "null");
+          } catch (e) {
           }
+          const cacheMatches = key && (cached == null ? void 0 : cached.profile) && (!cached.uid || cached.uid === user.uid) && (!cached.profile.uid || cached.profile.uid === user.uid);
+          const local = normalizeAssignment(cacheMatches ? accountView(cached.profile, user.uid) : null);
+          if (!local) {
+            try {
+              currentAssignment = (user == null ? void 0 : user.emailVerified) ? normalizeAssignment(await this.loadAssignment(user)) : null;
+            } catch (error2) {
+              console.error("Huishoudkoppeling laden mislukt", error2);
+              currentAssignment = null;
+            }
+            if (request2 === verification) onUser();
+            return;
+          }
+          assignmentPending = true;
+          currentAssignment = local;
+          currentHouseholdMembers = cached.members || [];
+          currentMemberProfile = currentHouseholdMembers.find((member) => member.uid === user.uid) || cached.profile;
           onUser();
+          const basis = (assignment) => JSON.stringify(assignment && [assignment.kind, assignment.householdId, assignment.role, assignment.book, assignment.bankAccess === true]);
+          const validate = async () => {
+            var _a2;
+            try {
+              const verified = normalizeAssignment(await this.loadAssignment(user, { serverOnly: true }));
+              if (request2 !== verification || ((_a2 = auth.currentUser) == null ? void 0 : _a2.uid) !== user.uid) return;
+              if (basis(verified) !== basis(local)) {
+                if (!verified || verified.kind !== "account") localStorage.removeItem(key);
+                location.reload();
+                return;
+              }
+              currentAssignment = verified;
+              assignmentPending = false;
+              onUser();
+              globalThis.dispatchEvent(new Event("finize:assignment-verified"));
+            } catch (error2) {
+              if (request2 !== verification) return;
+              if (error2.code === "permission-denied") {
+                localStorage.removeItem(key);
+                location.reload();
+                return;
+              }
+              retry = setTimeout(validate, 15e3);
+            }
+          };
+          void validate();
         });
       },
       setPersistence(modeName) {
@@ -474,7 +521,7 @@
         if (auth.currentUser) localStorage.removeItem("finize-verified-account:" + auth.currentUser.uid);
         return authModule.signOut(auth);
       },
-      async loadAssignment(user) {
+      async loadAssignment(user, { serverOnly = false } = {}) {
         var _a2;
         const documentId = accountLinkDocumentId(user == null ? void 0 : user.email);
         if (!(user == null ? void 0 : user.emailVerified) || !documentId) return null;
@@ -484,10 +531,11 @@
         stopMembers = null;
         let saved, snapshot2;
         try {
-          saved = await firestoreModule.getDoc(firestoreModule.doc(database, "accounts", user.uid));
-          if (!saved.exists()) snapshot2 = await firestoreModule.getDoc(firestoreModule.doc(database, "accountLinks", documentId));
+          const read = serverOnly ? firestoreModule.getDocFromServer : firestoreModule.getDoc;
+          saved = await read(firestoreModule.doc(database, "accounts", user.uid));
+          if (!saved.exists()) snapshot2 = await read(firestoreModule.doc(database, "accountLinks", documentId));
         } catch (error2) {
-          if (!cached || !["unavailable", "auth/network-request-failed"].includes(error2.code)) throw error2;
+          if (serverOnly || !cached || !["unavailable", "auth/network-request-failed"].includes(error2.code)) throw error2;
           currentHouseholdMembers = cached.members || [];
           currentMemberProfile = currentHouseholdMembers.find((m) => m.uid === user.uid) || cached.profile;
           return accountView(cached.profile, user.uid);
@@ -503,7 +551,7 @@
               currentHouseholdMembers = cached.members || [];
             }
           }
-          localStorage.setItem(key, JSON.stringify({ profile, members: currentHouseholdMembers }));
+          localStorage.setItem(key, JSON.stringify({ uid: user.uid, profile, members: currentHouseholdMembers }));
           currentMemberProfile = currentHouseholdMembers.find((member) => member.uid === user.uid) || profile;
           if (profile.householdId) {
             stopMembers = firestoreModule.onSnapshot(firestoreModule.collection(database, "households", profile.householdId, "members"), (snapshot3) => {
@@ -512,7 +560,7 @@
               const members = snapshot3.docs.map((doc) => doc.data());
               if (JSON.stringify(members) === JSON.stringify(currentHouseholdMembers)) return;
               currentHouseholdMembers = members;
-              localStorage.setItem(key, JSON.stringify({ profile, members }));
+              localStorage.setItem(key, JSON.stringify({ uid: user.uid, profile, members }));
               currentMemberProfile = members.find((member) => member.uid === user.uid) || profile;
               globalThis.dispatchEvent(new Event("finize:members-changed"));
             }, () => {
@@ -591,6 +639,9 @@
     },
     get assignment() {
       return currentAssignment;
+    },
+    get assignmentPending() {
+      return assignmentPending;
     },
     get profile() {
       return currentMemberProfile;
@@ -3410,8 +3461,7 @@
   // src/core/current-account-balance.mjs
   function selectCurrentAccountBalance(state2, options) {
     var _a2, _b, _c, _d;
-    const { accountProfileId, scope, toDate, imports = [] } = options;
-    const profile = (state2.accountProfiles || []).find((p) => p.id === accountProfileId);
+    const { accountProfileId, scope, imports = [] } = options;
     const values = [...state2.bankBalanceObservations || []];
     for (const batch of imports) {
       if (batch.channel !== "bank-api" || batch.accountProfileId !== accountProfileId || batch.householdId !== scope.householdId || ["deleted", "withdrawn"].includes(batch.lifecycle) || !(state2.importSummaries || []).some((s) => s.id === batch.id && !["deleted", "withdrawn"].includes(s.lifecycle))) continue;
@@ -3431,8 +3481,17 @@
         }
       }
     }
+    const { balance, conflict } = selectProviderBalance(state2, options, values);
+    return balance || { ...selectAccountBalance(state2, options), source: "reconstruction", externalConflict: conflict };
+  }
+  function selectStoredProviderBalance(state2, options) {
+    return selectProviderBalance(state2, options, state2.bankBalanceObservations || []).balance;
+  }
+  function selectProviderBalance(state2, { accountProfileId, scope, toDate }, values) {
+    const matches = (state2.accountProfiles || []).filter((row) => row.id === accountProfileId);
+    if (matches.length !== 1 || matches[0].status === "archived") return { balance: null, conflict: false };
     const candidates = [];
-    if ((profile == null ? void 0 : profile.status) !== "archived") for (const value of values) {
+    for (const value of values) {
       const result2 = normalizeBankInput(value, scope);
       if (!result2.ok) continue;
       const r = result2.record, { facts: f, provenance: p } = r;
@@ -3445,8 +3504,7 @@
     candidates.sort((a, b) => Date.parse(b.sortAt) - Date.parse(a.sortAt) || Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt) || ["XPCD", "ITAV", "ITBD", "CLBD"].indexOf(a.providerType) - ["XPCD", "ITAV", "ITBD", "CLBD"].indexOf(b.providerType));
     const selected = candidates[0];
     const conflict = selected && candidates.some((c) => c.sortAt === selected.sortAt && c.fetchedAt === selected.fetchedAt && c.providerType === selected.providerType && c.balanceCents !== selected.balanceCents);
-    if (selected && !conflict) return selected;
-    return { ...selectAccountBalance(state2, options), source: "reconstruction", externalConflict: !!conflict };
+    return { balance: conflict ? null : selected || null, conflict: !!conflict };
   }
   function attachCurrentBalance(state2, options, projection, balance = null) {
     var _a2;
@@ -3517,7 +3575,24 @@
     const busyAccounts = /* @__PURE__ */ new Set();
     const panels = /* @__PURE__ */ new Map();
     const automaticReads = /* @__PURE__ */ new Map();
+    const retries = /* @__PURE__ */ new Map(), failedAccounts = /* @__PURE__ */ new Set(), deferredScopes = /* @__PURE__ */ new Set(), manualPulls = /* @__PURE__ */ new Set();
     let lastFailure = null;
+    const accountKey3 = (id) => JSON.stringify([root2.CloudAdapter.importScope(), id]);
+    function notifySync() {
+      var _a3;
+      refreshControls();
+      (_a3 = root2.dispatchEvent) == null ? void 0 : _a3.call(root2, new Event("finize:bank-sync-status"));
+    }
+    function retry(profile, key, scope) {
+      var _a3;
+      if (retries.has(key)) return;
+      const timer = setTimeout(() => {
+        retries.delete(key);
+        if (root2.CloudAdapter.importScope() === scope) void catchUp(profile);
+      }, 15e3);
+      (_a3 = timer.unref) == null ? void 0 : _a3.call(timer);
+      retries.set(key, timer);
+    }
     const phaseNames = {
       authorization: "Aanmelding controleren",
       request: "Bankgegevens ophalen",
@@ -3621,37 +3696,58 @@
       var _a3;
       const cloud = root2.CloudAdapter;
       const householdId = cloud.importScope();
-      const key = JSON.stringify([householdId, profile.id]);
+      const key = accountKey3(profile.id);
       if (automaticReads.has(key)) return automaticReads.get(key);
       if (!enabled2 || profile.status === "archived" || !((_a3 = cloud.isConnected) == null ? void 0 : _a3.call(cloud)) || cloud.conflict || cloud.initialSyncComplete === false || busyAccounts.has(key)) return Promise.resolve(false);
       let changed = false;
+      clearTimeout(retries.get(key));
+      retries.delete(key);
       const operation = (async () => {
         var _a4;
         const sameScope = () => cloud.importScope() === householdId && !cloud.conflict;
         for (let count = 0; count < 8 && sameScope(); count++) {
           const { snapshot: snapshot2, slot, balanceOnly } = await request2("/auto/next", { accountProfileId: profile.id });
-          if (!snapshot2 || !sameScope()) break;
+          if (!sameScope()) break;
+          failedAccounts.delete(key);
+          if (!snapshot2) break;
           if (!((_a4 = root2.state.bankCoverage) == null ? void 0 : _a4.some((row) => row.id === "provider-coverage-" + snapshot2.runId && row.accountProfileId === profile.id))) {
+            const previous = root2.state;
             await ingest({ ...snapshot2, balanceOnly }, householdId, profile.id);
             changed = true;
+            if (root2.CloudAdapter.importScope() === householdId) refresh(previous);
           }
-          if (!sameScope() || !await root2.FinizeUpdate4Runtime.flushImportSync(root2) || !sameScope()) break;
+          if (!sameScope()) break;
+          if (!await root2.FinizeUpdate4Runtime.flushImportSync(root2)) {
+            if (sameScope()) retry(profile, key, householdId);
+            break;
+          }
+          if (!sameScope()) break;
           const queued = await root2.FinizeUpdate4Runtime.ImportStore.listSync();
           if (!sameScope() || queued.some((item) => {
             var _a5;
             return item.importId === providerBatchId(profile.id, snapshot2.account.identificationHash) || ((_a5 = root2.state.importSummaries) == null ? void 0 : _a5.some((summary) => summary.id === item.importId && summary.accountProfileId === profile.id && summary.channel === "bank-api"));
           })) break;
           await request2("/auto/ack", { accountProfileId: profile.id, slot, runId: snapshot2.runId });
+          if (count === 7) retry(profile, key, householdId);
         }
         return changed;
-      })().catch(() => changed).finally(() => {
+      })().catch((error2) => {
+        failedAccounts.add(key);
+        lastFailure = {
+          phase: Object.hasOwn(phaseNames, error2.bankPhase) ? error2.bankPhase : "request",
+          code: Object.hasOwn(messages, error2.code) ? error2.code : "bank-unavailable",
+          httpStatus: Number.isInteger(error2.httpStatus) && error2.httpStatus >= 400 && error2.httpStatus <= 599 ? error2.httpStatus : null
+        };
+        if (![400, 401, 403, 404].includes(error2.httpStatus) && root2.CloudAdapter.importScope() === householdId && !cloud.conflict) retry(profile, key, householdId);
+        return changed;
+      }).finally(() => {
         automaticReads.delete(key);
         busyAccounts.delete(key);
-        refreshControls();
+        notifySync();
       });
       automaticReads.set(key, operation);
       busyAccounts.add(key);
-      refreshControls();
+      notifySync();
       return operation;
     }
     async function catchUpBook() {
@@ -3659,11 +3755,20 @@
       let changed = false;
       const scope = root2.CloudAdapter.importScope();
       if (((_b = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b.bankAccess) !== true) return;
+      if (root2.CloudAdapter.conflict) {
+        deferredScopes.add(scope);
+        return;
+      }
+      deferredScopes.delete(scope);
       for (const profile of ((_c = root2.state) == null ? void 0 : _c.accountProfiles) || []) {
         if (root2.CloudAdapter.importScope() !== scope) return;
         if (await catchUp(profile)) changed = true;
       }
-      if (changed && root2.CloudAdapter.importScope() === scope) refresh();
+    }
+    function resumeCatchUp() {
+      var _a3;
+      const scope = root2.CloudAdapter.importScope();
+      if (deferredScopes.has(scope) || (((_a3 = root2.state) == null ? void 0 : _a3.accountProfiles) || []).some((profile) => retries.has(accountKey3(profile.id)))) return catchUpBook();
     }
     function automaticStatus(result2) {
       var _a3;
@@ -3690,6 +3795,7 @@
       element.dataset.bound = "true";
       const householdId = root2.CloudAdapter.importScope(), status2 = element.querySelector("[data-bank-status]");
       const actionKey = JSON.stringify([householdId, profile.id]);
+      if (panels.has(element)) return;
       const compact = element.hasAttribute("data-bank-compact");
       let connected = false, checking = false, activationBlocked = false, bootstrapAvailable = false, bootstrapCandidate = false;
       const eligible = enabled2 && profile.status !== "archived";
@@ -3738,8 +3844,10 @@
       element.addEventListener("click", async (event2) => {
         const button = event2.target.closest("button");
         if (!button || button.disabled || busyAccounts.has(actionKey) || checking && !button.hasAttribute("data-bank-review")) return;
+        const updating = button.hasAttribute("data-bank-sync");
         busyAccounts.add(actionKey);
-        refreshControls();
+        if (updating) manualPulls.add(actionKey);
+        notifySync();
         try {
           sameScope();
           if (button.hasAttribute("data-bank-review")) {
@@ -3768,27 +3876,31 @@
             sameScope();
             connected = false;
             status2.textContent = "Banktoegang ingetrokken. Je financiële historie blijft behouden.";
-          } else if (button.hasAttribute("data-bank-sync")) {
+          } else if (updating) {
             lastFailure = null;
             status2.textContent = "Bankgegevens ophalen…";
             const toDate = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
             const fromDate = new Date(Date.parse(toDate) - 30 * 864e5).toISOString().slice(0, 10);
             const snapshot2 = await request2("/sync", { accountProfileId: profile.id, fromDate, toDate });
             sameScope();
+            const previous = root2.state;
             await ingest(snapshot2, householdId, profile.id, { confirmRestart: () => root2.confirm("De eerdere bankimport is bewust verwijderd. Wil je een nieuwe importbundel starten? Het oude verwijderbewijs blijft bewaard. Nieuwe transacties staan opnieuw bij Nakijken en zijn niet goedgekeurd.") });
             status2.textContent = snapshot2.complete ? "Bank bijgewerkt. Financiële verwerking staat klaar bij Nakijken." : "Gedeeltelijk opgehaald. Eerdere transacties blijven behouden; probeer later opnieuw.";
-            refresh();
+            failedAccounts.delete(actionKey);
+            refresh(previous);
           }
         } catch (error2) {
+          if (updating) failedAccounts.add(actionKey);
           if (error2.code === "reauthorization-required" || button.hasAttribute("data-bank-disconnect")) connected = false;
           status2.textContent = button.hasAttribute("data-bank-disconnect") ? "Het intrekken is nog niet bevestigd. Probeer Banktoegang intrekken opnieuw. Je financiële historie blijft behouden." : failureMessage(error2);
         } finally {
           busyAccounts.delete(actionKey);
-          refreshControls();
+          manualPulls.delete(actionKey);
+          notifySync();
         }
       });
     }
-    return { render: render2, bind, ingest, catchUpBook, get lastFailure() {
+    return { render: render2, bind, ingest, catchUpBook, resumeCatchUp, syncStatus: (id) => automaticReads.has(accountKey3(id)) || manualPulls.has(accountKey3(id)) ? "refreshing" : failedAccounts.has(accountKey3(id)) ? "failed" : "idle", get lastFailure() {
       return lastFailure && { ...lastFailure };
     } };
   }
@@ -5021,13 +5133,21 @@
     const reliable = Number.isSafeInteger(balance.balanceCents) && (current ? balance.source === "external" ? balance.asOfDate === toDate : ["confirmed", "provisional"].includes(balance.status) : balance.quality.coverage === "complete" && balance.quality.storage === "verified" && ["confirmed", "provisional"].includes(balance.status) && ((_a2 = balance.checkpoint) == null ? void 0 : _a2.boundary) === "end-of-bank-day");
     const view = selectRecapSavings(state2, { ...options, toDate, balance: reliable ? balance : null, historical: !current });
     const sync = (_b = state2.bankSyncStatus) == null ? void 0 : _b[accountProfileId];
-    const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) || (state2.bankBalanceObservations || []).some((row) => {
-      var _a3;
-      return row.accountProfileId === accountProfileId && ((_a3 = row.facts) == null ? void 0 : _a3.asOfDate) === toDate;
+    const nextDate = shiftLiquidityDay(toDate, 1);
+    const expectedAtClose = !current && (state2.bankBalanceObservations || []).some((row) => {
+      var _a3, _b2, _c2;
+      if (row.accountProfileId !== accountProfileId || row.householdId !== ((_a3 = options.scope) == null ? void 0 : _a3.householdId) || row.authority !== "enablebanking:ING:NL" || ((_b2 = row.provenance) == null ? void 0 : _b2.providerType) !== "XPCD") return false;
+      const fetched = new Date(row.provenance.fetchedAt);
+      return ((_c2 = row.facts) == null ? void 0 : _c2.asOfDate) === toDate || Number.isFinite(fetched.getTime()) && dutchClock.format(fetched).startsWith(nextDate + " 00:01");
+    });
+    const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) || expectedAtClose || (state2.bankBalanceObservations || []).some((row) => {
+      var _a3, _b2;
+      return row.accountProfileId === accountProfileId && row.householdId === ((_a3 = options.scope) == null ? void 0 : _a3.householdId) && ((_b2 = row.facts) == null ? void 0 : _b2.asOfDate) === toDate;
     }));
     const balanceStatus = reliable ? "confirmed" : provisionalClose ? "provisional" : "unknown";
     const messages2 = [.../* @__PURE__ */ new Set([
       ...provisionalClose ? ["Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs."] : !reliable ? ["Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar."] : [],
+      ...expectedAtClose && !reliable ? ["ING leverde rond de maandgrens een verwacht saldo (XPCD). Een geboekt eindsaldo of volledig bewijs van geboekte mutaties ontbreekt."] : [],
       ...balance.source === "external" && balance.balanceType === "expected" ? ["De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt."] : [],
       ...current && (sync == null ? void 0 : sync.complete) === false ? ["De laatste banksynchronisatie is onvolledig."] : [],
       ...(balance.reasons || []).map(liquidityReasonMessage),
@@ -5466,13 +5586,16 @@
     return `<button type="button" class="p3-recap-link" data-p3-action="recap" hidden>${iconSvg2("calendar")} Bekijk maandrecap <span aria-hidden="true">›</span></button>`;
   }
   function balanceHtml(balance, iconSvg2, bankMarkup = "", hasRecap = false) {
-    const balanceSub = (balance == null ? void 0 : balance.source) === "external" ? `${balance.balanceType === "expected" ? "Verwacht banksaldo" : balance.balanceType === "available" ? "Beschikbaar banksaldo" : "Geboekt banksaldo"} · ${escape2(balance.providerType)} · ${escape2(new Date(balance.observedAt || balance.fetchedAt).toLocaleString("nl-NL"))}` : `Reconstructie · ${status(balance == null ? void 0 : balance.status)}`;
-    return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${(balance == null ? void 0 : balance.balanceCents) == null ? "Saldo onbekend" : money2(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small>${balance ? balanceSub : ""}</small>${hasRecap ? recapAction(iconSvg2) : ""}${bankMarkup ? `<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>` : ""}</div>`;
+    const balanceTime = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" });
+    const type = (balance == null ? void 0 : balance.balanceType) === "expected" ? "Verwacht banksaldo" : (balance == null ? void 0 : balance.balanceType) === "available" ? "Beschikbaar banksaldo" : "Geboekt banksaldo";
+    const fetchedAt = new Date(balance == null ? void 0 : balance.fetchedAt);
+    const balanceSub = (balance == null ? void 0 : balance.source) === "external" ? `${type} · ${escape2(balance.providerType)} · ${date(balance.asOfDate)}${Number.isFinite(fetchedAt.getTime()) ? " · opgehaald " + escape2(balanceTime.format(fetchedAt)) : ""}` : `Reconstructie · ${status(balance == null ? void 0 : balance.status)}`;
+    return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${(balance == null ? void 0 : balance.balanceCents) == null ? "Saldo onbekend" : money2(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small>${balance ? balanceSub : ""}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap ? recapAction(iconSvg2) : ""}${bankMarkup ? `<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>` : ""}</div>`;
   }
-  function outlookHtml(p, profile, label, iconSvg2, bankMarkup = "", hasRecap = false) {
+  function outlookHtml(p, profile, label, iconSvg2, bankMarkup = "", hasRecap = false, localBalance = null) {
     var _a2, _b;
     if (!profile) return `<p class="p3-empty">Kies de primaire betaalrekening voor deze context. Er wordt geen willekeurige rekening gebruikt.</p>${action("accounts", "Rekening instellen")}`;
-    if (!p) return `<section class="p3-savings-card"><div class="p3-savings-main"><p class="p3-empty" role="status">Vooruitblik laden…</p></div>${balanceHtml(null, iconSvg2, "", hasRecap)}</section>`;
+    if (!p) return `<section class="p3-savings-card"><div class="p3-savings-main"><p class="p3-empty" role="status">Vooruitblik laden…</p></div>${balanceHtml(localBalance, iconSvg2, bankMarkup, hasRecap)}</section>`;
     const saving = p.monthEndSavings, amount = (_b = (_a2 = saving == null ? void 0 : saving.safeCents) != null ? _a2 : saving == null ? void 0 : saving.indicativeCents) != null ? _b : null;
     const balance = p.externalCurrentBalance || p.currentBalance || p.opening;
     const reasons2 = explainLiquidityReasons({ reasons: ((saving == null ? void 0 : saving.reasons) || []).filter((r) => r.severity === "incomplete") });
@@ -5489,7 +5612,7 @@
   }
   function createDashboard(deps) {
     let controller = null, chartObserver = null, chartFrame = 0, recapTimer = 0, selectedDay = null, lastChartWidth = 0;
-    let outlookBasis = null;
+    let outlookBasis = null, chartMarkup = "", lowerMarkup = "";
     let generation = 0, projection = null, filter = "month", custom = "", context = "gezamenlijk", year = null, localPerson = "dion", selectedMonth = null;
     try {
       const pref = JSON.parse(localStorage.getItem("finize-dashboard-context") || "null");
@@ -5521,14 +5644,18 @@
       var _a2, _b;
       const data = deps.summary(owner());
       const favorites = data.goals.filter((g) => g.doel.favoriet).slice(0, 2);
-      root2.querySelector("[data-p3-summary]").innerHTML = `<section class="p3-allowance">${head("Zakgeld")}${data.retainedJointIncome ? `<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>` : ""}<div class="p3-allowance-grid">${data.allowances.map((p) => {
+      const markup = `<section class="p3-allowance">${head("Zakgeld")}${data.retainedJointIncome ? `<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>` : ""}<div class="p3-allowance-grid">${data.allowances.map((p) => {
         const share = allowanceShare(p.amount, data.allowanceDistribution);
         return `<div class="p3-allowance-row"><span>${escape2(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share === null ? "Verdeling niet beschikbaar" : new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(share) + "% van het zakgeld"}</small></div>`;
       }).join("")}</div>${action("allowance", "Hoe is dit verdeeld?")}</section><section class="p3-goals">${head("Favoriete spaardoelen")}<div class="p3-goal-list">${favorites.map((g) => {
-        const target = Number(g.doel.doelbedrag) || 0, saved = Number(g.doel.algespaard) || 0, progress = target > 0 ? saved / target * 100 : 0;
-        return `<div class="p3-goal">${deps.goalIcon(g.doel)}<div><strong>${escape2(g.doel.naam)}</strong><span>${deps.eur(saved)} van ${deps.eur(target)}</span>${meter(progress, g.doel.naam)}</div><span aria-hidden="true">›</span></div>`;
+        const target2 = Number(g.doel.doelbedrag) || 0, saved = Number(g.doel.algespaard) || 0, progress = target2 > 0 ? saved / target2 * 100 : 0;
+        return `<div class="p3-goal">${deps.goalIcon(g.doel)}<div><strong>${escape2(g.doel.naam)}</strong><span>${deps.eur(saved)} van ${deps.eur(target2)}</span>${meter(progress, g.doel.naam)}</div><span aria-hidden="true">›</span></div>`;
       }).join("") || '<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${action("goals", "Bekijk alle spaardoelen")}</section>`;
-      if (((_a2 = deps.book) == null ? void 0 : _a2.call(deps)) === "personal" && !deps.hasHousehold()) (_b = root2.querySelector(".p3-allowance")) == null ? void 0 : _b.remove();
+      if (lowerMarkup === markup) return;
+      const target = root2.querySelector("[data-p3-summary]");
+      target.innerHTML = markup;
+      lowerMarkup = markup;
+      if (((_a2 = deps.book) == null ? void 0 : _a2.call(deps)) === "personal" && !deps.hasHousehold()) (_b = target.querySelector(".p3-allowance")) == null ? void 0 : _b.remove();
     }
     function showDay(root2, day) {
       if (!projection) return;
@@ -5574,6 +5701,8 @@
       lastChartWidth = 0;
       projection = null;
       outlookBasis = null;
+      chartMarkup = "";
+      lowerMarkup = "";
     }
     function drawChart(root2, force = false) {
       var _a2, _b, _c;
@@ -5584,7 +5713,10 @@
       const focused = document.activeElement, focusDay = host.contains(focused) ? (_a2 = focused.dataset) == null ? void 0 : _a2.p3Point : null;
       const focusSelect = host.contains(focused) && focused.matches("[data-p3-day]");
       lastChartWidth = width;
-      host.innerHTML = chartHtml(projection, width);
+      const html = chartHtml(projection, width);
+      if (chartMarkup === html) return;
+      host.innerHTML = html;
+      chartMarkup = html;
       const days = chartDays(projection);
       if (days.some((day) => day.date === selectedDay)) showDay(root2, selectedDay);
       if (focusDay) (_b = [...host.querySelectorAll("[data-p3-point]")].find((point) => point.dataset.p3Point === focusDay)) == null ? void 0 : _b.focus({ preventScroll: true });
@@ -5636,18 +5768,47 @@
         main == null ? void 0 : main.remove();
         if (nextMain) card.prepend(nextMain);
       }
-      const focused = balance.contains(document.activeElement);
-      if (balance.innerHTML !== nextBalance.innerHTML) {
-        balance.replaceChildren(...nextBalance.childNodes);
-        if (focused) (_a2 = balance.querySelector('[data-p3-action="balance"]')) == null ? void 0 : _a2.focus({ preventScroll: true });
+      patchBalance(balance, nextBalance);
+      const siblings = Array.from(template.content.children).slice(1);
+      const previous = Array.from(outlook.children).slice(1);
+      const open = (_a2 = previous.find((node) => node.matches("details[open]"))) == null ? void 0 : _a2.dataset.p3BufferWarning;
+      if (previous.map((node) => node.outerHTML).join("") !== siblings.map((node) => node.outerHTML).join("")) {
+        for (const node of previous) node.remove();
+        for (const node of siblings) {
+          if (open && node.dataset.p3BufferWarning === open) node.open = true;
+          outlook.append(node);
+        }
       }
-      while (card.nextSibling) card.nextSibling.remove();
-      card.after(...Array.from(template.content.childNodes).slice(1));
+    }
+    function patchBalance(section, next) {
+      for (const selector of ['button[data-p3-action="balance"] strong', ":scope > small"]) {
+        const current = section.querySelector(selector), incoming = next.querySelector(selector);
+        if (current && incoming && current.textContent !== incoming.textContent) current.textContent = incoming.textContent;
+      }
+      for (const selector of ['[data-p3-action="recap"]', ".p3-bank-detail"]) {
+        const current = section.querySelector(selector), incoming = next.querySelector(selector);
+        if (!current && incoming) section.append(incoming);
+        if (current && !incoming) current.remove();
+      }
+    }
+    function updateBankSync(root2, profile = primaryAccount(deps.profiles(), owner())) {
+      var _a2;
+      const icon = root2.querySelector("[data-p3-balance-sync]");
+      if (!icon) return;
+      const status2 = profile && ((_a2 = deps.bankSyncStatus) == null ? void 0 : _a2.call(deps, profile.id));
+      const message = status2 === "refreshing" ? "Banksaldo wordt bijgewerkt" : status2 === "failed" ? "Banksaldo kon niet opnieuw worden bevestigd" : "";
+      if (icon.getAttribute("aria-label") !== message) {
+        icon.setAttribute("aria-label", message);
+        icon.title = message;
+        icon.textContent = status2 === "failed" ? "Niet opnieuw bevestigd" : "";
+      }
+      icon.hidden = !message;
+      icon.classList.toggle("is-syncing", status2 === "refreshing");
     }
     async function load(root2, retry = 0, refresh = false) {
-      var _a2, _b, _c;
+      var _a2, _b, _c, _d, _e;
       const token = ++generation;
-      projection = null;
+      if (!refresh) projection = null;
       const profile = primaryAccount(deps.profiles(), owner());
       const outlook = root2.querySelector("[data-p3-outlook-content]");
       const error2 = root2.querySelector("[data-p3-projection-error]");
@@ -5657,17 +5818,27 @@
       const periodLabel = root2.querySelector("[data-p3-period]");
       const asOfDate = deps.today(), month = deps.month(), candidate = deps.state(), scope = deps.scope(), balanceBasis = deps.balanceBasis();
       const retain = profile && (outlookBasis == null ? void 0 : outlookBasis.state) === candidate && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.scope === scope && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate && outlookBasis.balanceBasis === balanceBasis;
-      if (!retain) {
+      const local = profile && ((_a2 = deps.localBalance) == null ? void 0 : _a2.call(deps, profile.id, asOfDate));
+      const keepView = refresh && profile && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.scope === scope && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate;
+      if (!retain && !keepView) {
         outlookBasis = null;
-        updateOutlook(outlook, outlookHtml(null, profile, deps.eventLabel, deps.iconSvg, "", !!deps.recap));
+        updateOutlook(outlook, outlookHtml(null, profile, deps.eventLabel, deps.iconSvg, "", !!deps.recap, local));
         updateRecapLink(root2);
         stats.innerHTML = "";
+      } else if (local && keepView) {
+        const next = document.createElement("template");
+        next.innerHTML = balanceHtml(local, deps.iconSvg, ((_b = deps.bankMarkup) == null ? void 0 : _b.call(deps, profile)) || "", !!deps.recap);
+        patchBalance(outlook.querySelector(".p3-savings-balance"), next.content.firstElementChild);
       }
-      error2.textContent = "";
-      chart.innerHTML = '<p class="p3-empty">Saldo-ontwikkeling laden…</p>';
-      payments.innerHTML = "";
-      periodLabel.textContent = "Prognoseperiode laden…";
-      lastChartWidth = 0;
+      if (!keepView) {
+        error2.textContent = "";
+        chartMarkup = "";
+        chart.innerHTML = '<p class="p3-empty">Saldo-ontwikkeling laden…</p>';
+        payments.innerHTML = "";
+        periodLabel.textContent = "Prognoseperiode laden…";
+        lastChartWidth = 0;
+      }
+      updateBankSync(root2, profile);
       const current = () => token === generation && root2.isConnected && deps.scope() === scope;
       if (!profile) {
         periodLabel.textContent = forecastPeriod(null);
@@ -5683,7 +5854,7 @@
           const imports = await deps.readImports();
           if (!current()) return;
           if (candidate !== deps.state() || balanceBasis !== deps.balanceBasis()) {
-            if (retry < 1) return load(root2, retry + 1);
+            if (retry < 1) return load(root2, retry + 1, refresh);
             throw new Error("De gegevens wijzigden tijdens het laden.");
           }
           const balance = deps.selectBalance(accountProfileId, asOfDate, imports);
@@ -5691,12 +5862,8 @@
           if (balance) {
             const host = outlook.querySelector(".p3-savings-balance");
             const next = document.createElement("template");
-            next.innerHTML = balanceHtml(balance, deps.iconSvg, "", !!deps.recap);
-            if (host.innerHTML !== next.content.firstElementChild.innerHTML) {
-              const focused = host.contains(document.activeElement);
-              host.replaceChildren(...next.content.firstElementChild.childNodes);
-              if (focused) (_a2 = host.querySelector('[data-p3-action="balance"]')) == null ? void 0 : _a2.focus({ preventScroll: true });
-            }
+            next.innerHTML = balanceHtml(balance, deps.iconSvg, ((_c = deps.bankMarkup) == null ? void 0 : _c.call(deps, profile)) || "", !!deps.recap);
+            if (host) patchBalance(host, next.content.firstElementChild);
             updateRecapLink(root2);
             await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
             if (!current()) return;
@@ -5704,29 +5871,37 @@
           const kpis = await deps.project({ accountProfileId, asOfDate, incomeKpis: true, monthEndSavingsMonth: month, withFinancialBasis: true, dashboardImports });
           if (!current()) return;
           if (!(candidate == null ? void 0 : candidate.__finizePartialHistory) && (candidate !== deps.state() || balanceBasis !== deps.balanceBasis())) {
-            if (retry < 1) return load(root2, retry + 1);
+            if (retry < 1) return load(root2, retry + 1, refresh);
             throw new Error("De gegevens wijzigden tijdens het berekenen.");
           }
           basis = { state: deps.state(), scope, accountProfileId, month, asOfDate, balanceBasis: deps.balanceBasis(), kpis, dashboardImports };
           outlookBasis = basis;
-          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_b = deps.bankMarkup) == null ? void 0 : _b.call(deps, profile)) || "", !!deps.recap));
+          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_d = deps.bankMarkup) == null ? void 0 : _d.call(deps, profile)) || "", !!deps.recap));
           updateRecapLink(root2);
-          stats.innerHTML = chartStatsHtml(kpis, deps.iconSvg);
-          (_c = deps.bindBank) == null ? void 0 : _c.call(deps, outlook, profile);
+          updateBankSync(root2, profile);
+          const nextStats = chartStatsHtml(kpis, deps.iconSvg);
+          if (stats.innerHTML !== nextStats) stats.innerHTML = nextStats;
+          (_e = deps.bindBank) == null ? void 0 : _e.call(deps, outlook, profile);
         }
         const p = await deps.project({ accountProfileId, asOfDate, withFinancialBasis: true, chartOnly: true, dashboardImports: basis.dashboardImports, ...period });
         if (!current()) return;
         if (basis.state !== deps.state() || basis.balanceBasis !== deps.balanceBasis() || basis.kpis.financialBasis !== p.financialBasis) {
           outlookBasis = null;
-          if (retry < 1) return load(root2, retry + 1);
+          if (retry < 1) return load(root2, retry + 1, refresh);
           throw new Error("De gegevens wijzigden tijdens het berekenen. Open het dashboard opnieuw.");
         }
         projection = p;
+        error2.textContent = "";
         periodLabel.textContent = forecastPeriod(p);
         drawChart(root2, true);
-        payments.innerHTML = paymentsHtml(p, deps.eventLabel, deps.canOpenEvent, deps.iconSvg);
+        const nextPayments = paymentsHtml(p, deps.eventLabel, deps.canOpenEvent, deps.iconSvg);
+        if (payments.innerHTML !== nextPayments) payments.innerHTML = nextPayments;
       } catch (e) {
         if (!current()) return;
+        if (keepView) {
+          error2.textContent = e.message;
+          return;
+        }
         if (((outlookBasis == null ? void 0 : outlookBasis.state) !== deps.state() || (outlookBasis == null ? void 0 : outlookBasis.balanceBasis) !== deps.balanceBasis()) && (candidate !== deps.state() || balanceBasis !== deps.balanceBasis())) {
           outlookBasis = null;
           showOutlookError(root2, "", profile);
@@ -5818,6 +5993,7 @@
           if (!panel.contains(e.target) && !e.target.closest("[data-p3-info]")) closeInfo(panel);
         });
       }, { signal });
+      window.addEventListener("finize:bank-sync-status", () => updateBankSync(root2), { signal });
       renderLower(root2);
       observeChart(root2);
       load(root2);
@@ -6460,7 +6636,7 @@
       const records = await operation("readonly", (store) => store.getAll());
       return Promise.all(records.filter((record) => record.scope === scope).map((record) => verify(record, scope)));
     }
-    async function persist2(scope, envelope, metadata) {
+    async function persist(scope, envelope, metadata) {
       if (!scope) throw new Error("Migratieback-upcontext ontbreekt.");
       const payload = JSON.stringify(envelope);
       const sha256 = await backupDigest(payload, crypto2);
@@ -6475,7 +6651,7 @@
       }
       return { record: await verify(await operation("readonly", (store) => store.get(id)), scope, payload), created: true };
     }
-    return Object.freeze({ persist: persist2, get, list: list2 });
+    return Object.freeze({ persist, get, list: list2 });
   }
   function readLegacyMigrationBackup(storage, key) {
     const text2 = key && storage.getItem(key);
@@ -6523,7 +6699,7 @@
       if (!envelope.state || Number(((_a2 = envelope.state.meta) == null ? void 0 : _a2.schemaVersion) || 0) !== record.schema) throw new Error("Noodback-upmetadata klopt niet.");
       return record;
     }
-    async function persist2(scope, envelope, metadata = {}) {
+    async function persist(scope, envelope, metadata = {}) {
       var _a2, _b, _c, _d, _e;
       if (!scope) throw new Error("Noodback-upcontext ontbreekt.");
       const payload = JSON.stringify(envelope), sha256 = await backupDigest(payload, crypto2), createdAt = now();
@@ -6556,7 +6732,7 @@
       records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       return records.length ? verify(records[0], scope) : null;
     }
-    return Object.freeze({ persist: persist2, latest: latest2 });
+    return Object.freeze({ persist, latest: latest2 });
   }
   function readLegacyStateBackup(storage, key) {
     const raw = key && storage.getItem(key);
@@ -12178,7 +12354,7 @@
     var _a2;
     const localRuntime = ["localhost", "127.0.0.1"].includes(location.hostname);
     const explicitCloudTest = new URLSearchParams(location.search).get("cloud-test") === "1";
-    if (((_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.enabled) && (activeAuthSession == null ? void 0 : activeAuthSession.status) !== "ready") return false;
+    if (((_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.enabled) && ((activeAuthSession == null ? void 0 : activeAuthSession.status) !== "ready" || globalThis.FinizeAuth.assignmentPending)) return false;
     return !localRuntime || explicitCloudTest;
   }
   var GoalImageStore = {
@@ -12777,7 +12953,9 @@
       this.lastConfirmedCommitId = String(documentData.commitId || "");
       this.lastConfirmedRevision = Number((_a2 = remote.meta) == null ? void 0 : _a2.revision) || 0;
       this.confirmedState = cloneState(remote);
+      const first = !this.initialSyncComplete;
       this.initialSyncComplete = true;
+      if (first) queueMicrotask(() => window.dispatchEvent(new Event("finize:cloud-ready")));
     },
     async holdRecovery(documentData, remote, kind, importIds = []) {
       var _a2, _b, _c, _d;
@@ -12856,7 +13034,7 @@
       void this.flushQueue();
     },
     async acceptRemote(documentData, normalizedRemote, backupReason = "voor Firestore-sync", { initialBook = false } = {}) {
-      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
+      var _a2, _b, _c;
       const acceptanceScope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state, acceptanceRef = this.docRef;
       const acceptanceSnapshot = committedStateSnapshot;
       const retainNewLocalCommit = () => {
@@ -12879,16 +13057,12 @@
       if (normalizedCloudData && !await ensureMigrationBackup(documentData.state, "cloud", { syncVersion: documentData.syncVersion })) throw new Error("Migratieback-up ontbreekt; cloudstate is niet vervangen.");
       if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
       if (backupReason && !await DataAdapter.backup(state, backupReason)) throw new Error("Noodback-up niet bevestigd; state is niet vervangen.");
-      const previousAcceptance = this.remoteAcceptanceCommit;
-      let releaseAcceptance;
-      this.remoteAcceptanceCommit = new Promise((resolve) => {
-        releaseAcceptance = resolve;
-      });
-      await previousAcceptance;
-      try {
-        if (((_d = activeStorageKeys()) == null ? void 0 : _d.state) !== acceptanceScope || this.docRef !== acceptanceRef) return false;
+      return coordinateFinancialWrite(async () => {
+        var _a3, _b2, _c2, _d, _e, _f, _g, _h, _i, _j, _k;
+        if (((_a3 = activeStorageKeys()) == null ? void 0 : _a3.state) !== acceptanceScope || this.docRef !== acceptanceRef) return false;
         if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
         if (retainNewLocalCommit()) return false;
+        const previousState = state, selectedMonth = getSelectedMonth();
         const candidate = cloneState(normalizedRemote);
         try {
           assertAccountProfilesPreserved(committedStateSnapshot || state, candidate, this.confirmedState);
@@ -12898,23 +13072,22 @@
         }
         assertCheckpointHistoryPreserved(committedStateSnapshot || state, candidate);
         await GoalImageStore.initializeState(candidate);
-        if (((_e = activeStorageKeys()) == null ? void 0 : _e.state) !== acceptanceScope || this.docRef !== acceptanceRef) return false;
+        if (((_b2 = activeStorageKeys()) == null ? void 0 : _b2.state) !== acceptanceScope || this.docRef !== acceptanceRef) return false;
         if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
         if (retainNewLocalCommit()) return false;
         if (normalizedCloudData) {
-          candidate.meta.revision = Math.max(Number(candidate.meta.revision) || 0, Number((_f = normalizedRemote.meta) == null ? void 0 : _f.revision) || 0) + 1;
+          candidate.meta.revision = Math.max(Number(candidate.meta.revision) || 0, Number((_c2 = normalizedRemote.meta) == null ? void 0 : _c2.revision) || 0) + 1;
           candidate.meta.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
           candidate.meta.updatedBy = getDeviceId();
         }
         const generationBase = await this.generationBase(documentData, normalizedRemote);
-        if (((_g = activeStorageKeys()) == null ? void 0 : _g.state) !== acceptanceScope || this.docRef !== acceptanceRef || retainNewLocalCommit()) return false;
+        if (((_d = activeStorageKeys()) == null ? void 0 : _d.state) !== acceptanceScope || this.docRef !== acceptanceRef || retainNewLocalCommit()) return false;
         await localSave(candidate, { preserveBackup: normalizedCloudData, generationBase });
-        if (((_h = activeStorageKeys()) == null ? void 0 : _h.state) !== acceptanceScope || this.docRef !== acceptanceRef) return false;
+        if (((_e = activeStorageKeys()) == null ? void 0 : _e.state) !== acceptanceScope || this.docRef !== acceptanceRef) return false;
         if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
         clearTimeout(this.saveTimer);
         this.pendingState = null;
         this.remoteStateWaiting = null;
-        const firstCloudAcceptance = !this.initialSyncComplete;
         this.useGenerationBase(documentData, normalizedRemote);
         this.conflict = false;
         this.lastFailureRetryable = true;
@@ -12922,8 +13095,9 @@
         state = candidate;
         window.state = state;
         committedStateSnapshot = cloneState(state);
+        if (window.__finizeBootstrap.rendered) state.meta.selectedMonth = selectedMonth;
         this.lastRemoteAcceptanceSnapshot = committedStateSnapshot;
-        (_j = (_i = window.FinizeImportSync) == null ? void 0 : _i.setScope) == null ? void 0 : _j.call(_i);
+        (_g = (_f = window.FinizeImportSync) == null ? void 0 : _f.setScope) == null ? void 0 : _g.call(_f);
         this.applyingRemote = false;
         DataAdapter.loadedFromStorage = true;
         if (normalizedCloudData) {
@@ -12937,22 +13111,19 @@
             console.warn("De cloudstand is bevestigd; lokale outboxbevestiging wordt later herhaald.", error2);
           }
         }
-        if (!initialBook || window.__finizeBootstrap.rendered) refreshFinancialView();
+        if (!initialBook || window.__finizeBootstrap.rendered) refreshFinancialView(previousState);
         if (pendingImportConflict) {
           this.conflict = true;
           this.status = "Synchronisatieconflict — lokale keuze bewaard";
           renderCloudStatus();
         }
-        (_l = (_k = window.FinizeImportSync) == null ? void 0 : _k.refresh) == null ? void 0 : _l.call(_k);
-        (_n = (_m = window.FinizeImportSync) == null ? void 0 : _m.onCloudAccepted) == null ? void 0 : _n.call(_m);
-        if (firstCloudAcceptance && !initialBook && !backupReason) void ((_o = window.FinizeBank) == null ? void 0 : _o.catchUpBook());
+        (_i = (_h = window.FinizeImportSync) == null ? void 0 : _h.refresh) == null ? void 0 : _i.call(_h);
+        (_k = (_j = window.FinizeImportSync) == null ? void 0 : _j.onCloudAccepted) == null ? void 0 : _k.call(_j);
         return true;
-      } finally {
-        releaseAcceptance();
-      }
+      });
     },
-    async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot = this.pendingState, backupReason = "lokale wijzigingen voor cloudherstel", { base = this.confirmedState, recovery = !!this.recoveringPending } = {}) {
-      var _a2, _b, _c, _d, _e, _f;
+    async rebasePendingOntoRemote(documentData, normalizedRemote, localSnapshot = this.pendingState, backupReason = "lokale wijzigingen voor cloudherstel", { base = this.confirmedState, recovery = !!this.recoveringPending || !!currentBook() } = {}) {
+      var _a2, _b, _c;
       localSnapshot = this.pendingState || localSnapshot;
       if (!localSnapshot) return false;
       const localBase = committedStateSnapshot;
@@ -13009,32 +13180,38 @@
       if (backupReason && !await DataAdapter.backup(state, backupReason)) throw new Error("Noodback-up niet bevestigd; state is niet vervangen.");
       if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
       const generationBase = await this.generationBase(documentData, normalizedRemote);
-      if (((_d = activeStorageKeys()) == null ? void 0 : _d.state) !== scope || this.docRef !== ref || this.conflict) return false;
-      if (committedStateSnapshot !== localBase) {
-        if (recovery && !this.initialSyncComplete) return this.recoverPendingGeneration(documentData, normalizedRemote).then(() => false);
+      const status2 = await coordinateFinancialWrite(async () => {
+        var _a3, _b2, _c2;
+        if (((_a3 = activeStorageKeys()) == null ? void 0 : _a3.state) !== scope || this.docRef !== ref || this.conflict) return false;
+        if (committedStateSnapshot !== localBase) return "retry";
+        if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
+        try {
+          await DataAdapter.save(merged, { throwOnError: true, generationBase });
+        } catch (error2) {
+          if (error2.code === "storage-conflict" && committedStateSnapshot !== localBase && ((_b2 = activeStorageKeys()) == null ? void 0 : _b2.state) === scope && this.docRef === ref) {
+            return "retry";
+          }
+          throw error2;
+        }
+        clearTimeout(this.saveTimer);
+        if (((_c2 = activeStorageKeys()) == null ? void 0 : _c2.state) !== scope || this.docRef !== ref) return false;
+        this.useGenerationBase(documentData, normalizedRemote);
+        this.remoteStateWaiting = null;
+        const previousState = state, selectedMonth = getSelectedMonth();
+        state = merged;
+        window.state = state;
+        committedStateSnapshot = cloneState(state);
+        this.pendingState = cloneState(state);
+        if (window.__finizeBootstrap.rendered) state.meta.selectedMonth = selectedMonth;
+        this.status = "Opslaan…";
+        refreshFinancialView(previousState);
+        return true;
+      });
+      if (status2 === "retry") {
+        if (recovery && !this.initialSyncComplete) await this.recoverPendingGeneration(documentData, normalizedRemote);
         return false;
       }
-      if (this.initialSyncComplete && isStaleCloudSnapshot({ ...documentData, state: normalizedRemote }, this.cloudVersion, this.lastCloudSignature)) return false;
-      try {
-        await DataAdapter.save(merged, { throwOnError: true, generationBase });
-      } catch (error2) {
-        if (error2.code === "storage-conflict" && committedStateSnapshot !== localBase && ((_e = activeStorageKeys()) == null ? void 0 : _e.state) === scope && this.docRef === ref) {
-          if (recovery && !this.initialSyncComplete) return this.recoverPendingGeneration(documentData, normalizedRemote).then(() => false);
-          return false;
-        }
-        throw error2;
-      }
-      clearTimeout(this.saveTimer);
-      if (((_f = activeStorageKeys()) == null ? void 0 : _f.state) !== scope || this.docRef !== ref) return false;
-      this.useGenerationBase(documentData, normalizedRemote);
-      this.remoteStateWaiting = null;
-      state = merged;
-      window.state = state;
-      committedStateSnapshot = cloneState(state);
-      this.pendingState = cloneState(state);
-      this.status = "Opslaan…";
-      refreshFinancialView();
-      return true;
+      return status2;
     },
     async preserveAccountProfileConflict(local, remote, documentData) {
       var _a2;
@@ -13052,12 +13229,28 @@
       if (!((_a2 = window.FinizeImportSync) == null ? void 0 : _a2.preserveConflict)) throw new Error("Importconflict kan nog niet veilig worden opgeslagen.");
       await window.FinizeImportSync.preserveConflict({ id, state: cloneState(local) }, { id, state: cloneState(remote), ...proof }, conflicts);
     },
+    async resumePendingSnapshot(documentData, normalizedRemote) {
+      if (!this.pendingState || this.conflict || this.writeInFlight) return;
+      if (!this.initialSyncComplete) {
+        if (this.generationRecovery) return;
+        const recovery = this.recoverPendingGeneration(documentData, normalizedRemote);
+        this.generationRecovery = recovery;
+        try {
+          await recovery;
+        } finally {
+          if (this.generationRecovery === recovery) this.generationRecovery = null;
+        }
+        return;
+      }
+      await this.rebasePendingOntoRemote(documentData, normalizedRemote);
+      void this.flushQueue();
+    },
     attachSnapshot() {
       if (this.unsubscribe || !this.docRef) return;
       const { firestore } = this.modules;
       const subscriptionRef = this.docRef;
       this.unsubscribe = firestore.onSnapshot(this.docRef, { includeMetadataChanges: true }, async (snap) => {
-        var _a2, _b, _c, _d, _e, _f;
+        var _a2, _b, _c, _d, _e, _f, _g;
         try {
           if (this.docRef !== subscriptionRef || ((_a2 = snap.metadata) == null ? void 0 : _a2.fromCache) || ((_b = snap.metadata) == null ? void 0 : _b.hasPendingWrites) || this.conflict) return;
           if (this.generationRecovery) await this.generationRecovery;
@@ -13071,6 +13264,7 @@
               return;
             }
             this.initialSyncComplete = true;
+            window.dispatchEvent(new Event("finize:cloud-ready"));
             this.cloudVersion = 0;
             this.lastCloudSignature = "";
             this.lastConfirmedCommitId = "";
@@ -13136,22 +13330,8 @@
             renderCloudStatus();
             return;
           }
-          if (this.pendingState && !this.initialSyncComplete) {
-            if (!this.generationRecovery) {
-              const recovery = this.recoverPendingGeneration(documentData, normalizedRemote);
-              this.generationRecovery = recovery;
-              try {
-                await recovery;
-              } finally {
-                if (this.generationRecovery === recovery) this.generationRecovery = null;
-              }
-            }
-            return;
-          }
-          if (this.pendingState && cloudChanged) {
-            console.warn("Lokale wijziging opnieuw toegepast op de nieuwste cloudstand.");
-            await this.rebasePendingOntoRemote(documentData, normalizedRemote);
-            this.flushQueue();
+          if (this.pendingState && (!this.initialSyncComplete || cloudChanged)) {
+            await this.resumePendingSnapshot(documentData, normalizedRemote);
             return;
           }
           if (this.pendingState || this.writeInFlight) {
@@ -13159,7 +13339,10 @@
             renderCloudStatus();
             return;
           }
-          await this.acceptRemote(documentData, normalizedRemote);
+          const accepted = await this.acceptRemote(documentData, normalizedRemote);
+          if (!accepted && this.docRef === subscriptionRef && ((_g = this.remoteStateWaiting) == null ? void 0 : _g.documentData.commitId) === documentData.commitId) {
+            await this.resumePendingSnapshot(documentData, normalizedRemote);
+          }
         } catch (error2) {
           console.error("Cloudstate niet geaccepteerd; bestaande state behouden", error2);
           this.status = "Synchronisatie mislukt";
@@ -13205,6 +13388,7 @@
         clearTimeout(this.retryTimer);
         if (this.pendingState) return this.flushQueue();
         this.recoveringPending = false;
+        window.dispatchEvent(new Event("finize:cloud-idle"));
         return true;
       }
       if (!this.lastFailureRetryable) return false;
@@ -13311,11 +13495,12 @@
         if (e == null ? void 0 : e.importConflict) {
           await window.FinizeImportSync.preserveConflict(e.importConflict.local, e.importConflict.remote);
           const firestore = this.modules.firestore;
-          const fresh = await (this.recoveringPending ? firestore.getDocFromServer : firestore.getDoc)(this.docRef);
+          const guarded = !!this.recoveringPending || !!currentBook();
+          const fresh = await (guarded ? firestore.getDocFromServer : firestore.getDoc)(this.docRef);
           if (fresh.exists()) {
             const data = await this.cloudStore().hydrate(fresh.data());
             const remote = migrateBudgetState(data.state);
-            if (this.recoveringPending) {
+            if (guarded) {
               await this.holdRecovery(data, remote, "import-recovery-conflict");
               return false;
             }
@@ -13346,7 +13531,7 @@
             await this.rebasePendingOntoRemote(latest2.documentData, latest2.normalizedRemote, snapshot2, "lokale wijzigingen bij cloudconflict");
             return false;
           } catch (remoteError) {
-            if (!this.recoveringPending) this.conflict = true;
+            if (!this.recoveringPending && !currentBook()) this.conflict = true;
             this.status = this.conflict ? "Synchronisatieconflict" : "Cloud tijdelijk niet bereikbaar — wijzigingen wachten";
             console.error("Nieuwste cloudstand kon na het conflict niet worden geladen.", remoteError);
           }
@@ -13635,7 +13820,26 @@
   var committedStateSnapshot = cloneState(state);
   var activeTab = "dashboard";
   var TODAY = /* @__PURE__ */ new Date();
-  async function commitChange(change, options = {}) {
+  var financialWriteTail = Promise.resolve();
+  var coordinatedCommit = Symbol("coordinatedCommit");
+  function coordinateFinancialWrite(operation) {
+    const next = financialWriteTail.then(operation);
+    financialWriteTail = next.catch(() => {
+    });
+    return next;
+  }
+  function commitChange(change, options = {}) {
+    var _a2;
+    if (options[coordinatedCommit]) return commitChangeNow(change, options);
+    const scope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state;
+    return coordinateFinancialWrite(() => {
+      var _a3;
+      if (((_a3 = activeStorageKeys()) == null ? void 0 : _a3.state) === scope) return commitChangeNow(change, options);
+      if (options.throwOnError) throw new Error("Het huishouden is intussen gewijzigd.");
+      return false;
+    });
+  }
+  async function commitChangeNow(change, options = {}) {
     var _a2, _b, _c, _d, _e, _f, _g, _h;
     const before = cloneState(committedStateSnapshot || state);
     const scope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state;
@@ -13659,7 +13863,7 @@
           if (((_e = activeStorageKeys()) == null ? void 0 : _e.state) !== scope) throw new Error("Het huishouden wijzigde tijdens het laden van afhankelijkheden.");
           if (result2.outcome !== "committed") throw new Error("De afhankelijkheden kunnen nog niet betrouwbaar worden geladen. Beide financiële standen blijven bewaard.");
           const expanded = cloneState(committedStateSnapshot || state), merged = mergeWorkspaceIntent(before, intent, expanded);
-          return await commitChange(() => {
+          return await commitChangeNow(() => {
             state = merged;
             window.state = state;
           }, { ...options, dependencyAttempts: Number(options.dependencyAttempts || 0) + 1 });
@@ -13715,10 +13919,6 @@
       return false;
     }
   }
-  async function persist() {
-    return await commitChange(() => {
-    }, { render: false });
-  }
   function renderCloudStatus() {
     const cloud = document.getElementById("cloudStatus");
     if (cloud) cloud.textContent = CloudAdapter.statusText();
@@ -13765,8 +13965,7 @@
         }
         if (type === "checkbox") v = el.checked;
         if (JSON.stringify(getPath(state, path)) === JSON.stringify(v)) return;
-        setPath(state, path, v);
-        if (!await persist()) return;
+        if (!await commitChange((target) => setPath(target, path, v), { render: false })) return;
         renderActiveTab();
       };
       el.addEventListener("change", commit);
@@ -14147,13 +14346,19 @@
     });
   }
   var p3Dashboard;
-  function refreshFinancialView() {
+  function refreshFinancialView(previous = null) {
+    var _a2;
     if (activeTab === "dashboard") {
       try {
         if (p3Dashboard == null ? void 0 : p3Dashboard.refresh(document.getElementById("tab-dashboard"))) return;
       } catch (error2) {
         if (error2.code !== "salary-person-required") throw error2;
       }
+    }
+    if (previous) {
+      const ignored = /* @__PURE__ */ new Set(["meta", "bankBalanceObservations", "bankSyncStatus", "bankCoverage"]);
+      if (Object.keys({ ...previous, ...state }).every((key) => ignored.has(key) || JSON.stringify(previous[key]) === JSON.stringify(state[key]))) return;
+      if (document.querySelector('.modal.open,.u3-admin-open,[role="dialog"][open]') || ((_a2 = document.activeElement) == null ? void 0 : _a2.matches('input,textarea,select,[contenteditable="true"]'))) return;
     }
     renderActiveTab();
   }
@@ -14204,6 +14409,11 @@
           finish();
         }
       },
+      bankSyncStatus: (id) => {
+        var _a2;
+        return (_a2 = window.FinizeBank) == null ? void 0 : _a2.syncStatus(id);
+      },
+      localBalance: (accountProfileId, toDate) => selectStoredProviderBalance(state, { accountProfileId, toDate, scope: { householdId: CloudAdapter.importScope(), accountProfiles: state.accountProfiles || [] } }),
       selectBalance: (accountProfileId, toDate, imports) => state.__finizePartialHistory ? null : profileSync("dashboard.currentBalance", () => selectCurrentAccountBalance(state, {
         accountProfileId,
         toDate,
@@ -15160,27 +15370,23 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   async function bankImportRows(indexes) {
     if (!bankImportDraft) return;
     const wanted = new Set(indexes);
-    const rows = bankImportDraft.rows.filter((row) => wanted.has(row.index) && row.selected && !row.duplicate && row.valid);
-    rows.forEach((row) => {
-      const signature2 = `${bankImportDraft.fileName}|${row.index}|${row.date}|${row.owner}|${round23(row.amount)}|${bankText(row.description)}`;
+    const draft = bankImportDraft;
+    const rows = draft.rows.filter((row) => wanted.has(row.index) && row.selected && !row.duplicate && row.valid);
+    if (!rows.length) return;
+    if (!await commitChange((target) => rows.forEach((row) => {
+      const signature2 = `${draft.fileName}|${row.index}|${row.date}|${row.owner}|${round23(row.amount)}|${bankText(row.description)}`;
       const id = `review-${signature2}`.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 220);
-      if (!(state.transactionReviewQueue || []).some((item) => item.id === id)) {
+      if (!(target.transactionReviewQueue || []).some((item) => item.id === id)) {
         const suggestion = u3SuggestedRecognition(row.description, row.owner, Math.abs(row.amount));
-        state.transactionReviewQueue.push({ id, date: row.date, account: row.owner, financialFor: (suggestion == null ? void 0 : suggestion.financialFor) || row.owner, owner: (suggestion == null ? void 0 : suggestion.financialFor) || row.owner, category: (suggestion == null ? void 0 : suggestion.category) || row.category, description: row.description, amount: round23(Math.abs(row.amount)), note: "", kind: row.positive ? "inkomen" : String(row.category).toLocaleLowerCase() === "vaste lasten" ? "vaste-last" : "uitgave", reviewStatus: "te-controleren", importedAt: (/* @__PURE__ */ new Date()).toISOString(), sourceFile: bankImportDraft.fileName, rawData: { index: row.index, cells: bankImportDraft.rawRows[row.index] || [] } });
+        target.transactionReviewQueue.push({ id, date: row.date, account: row.owner, financialFor: (suggestion == null ? void 0 : suggestion.financialFor) || row.owner, owner: (suggestion == null ? void 0 : suggestion.financialFor) || row.owner, category: (suggestion == null ? void 0 : suggestion.category) || row.category, description: row.description, amount: round23(Math.abs(row.amount)), note: "", kind: row.positive ? "inkomen" : String(row.category).toLocaleLowerCase() === "vaste lasten" ? "vaste-last" : "uitgave", reviewStatus: "te-controleren", importedAt: (/* @__PURE__ */ new Date()).toISOString(), sourceFile: draft.fileName, rawData: { index: row.index, cells: draft.rawRows[row.index] || [] } });
       }
+    }), { render: false })) return;
+    rows.forEach((row) => {
       row.imported = true;
       row.selected = false;
     });
-    if (!rows.length) return;
-    if (!await persist()) {
-      rows.forEach((row) => {
-        row.imported = false;
-        row.selected = true;
-      });
-      return;
-    }
     showQuickToast(`${rows.length} regel${rows.length === 1 ? "" : "s"} in de controlewachtrij gezet`);
-    bankImportDraft = null;
+    if (bankImportDraft === draft) bankImportDraft = null;
     renderActiveTab();
   }
   function bindBankImport(root2) {
@@ -16773,8 +16979,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         }
         return;
       }
-      setSelectedMonth(selected);
-      if (!await persist()) return;
+      if (!await commitChange(() => setSelectedMonth(selected), { render: false })) return;
       if (monthBtn) closeMonthPicker();
       renderActiveTab();
       if (yearBtn) openMonthPicker();
@@ -18009,9 +18214,14 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     return ((_b = (_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.user) == null ? void 0 : _b.uid) || null;
   } });
   window.FinizeBank = installBankConnection(window, { refresh: refreshFinancialView });
-  window.addEventListener("finize:cloud-connected", () => {
-    void window.FinizeBank.catchUpBook();
+  window.addEventListener("finize:cloud-idle", () => {
+    void window.FinizeBank.resumeCatchUp();
   });
+  for (const event2 of ["finize:cloud-ready", "online"]) {
+    window.addEventListener(event2, () => {
+      void window.FinizeBank.catchUpBook();
+    });
+  }
   window.FinizeAccounts = createBankAccountsUI({
     getState: () => state,
     getScope: () => CloudAdapter.importScope(),
@@ -18240,13 +18450,14 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     }
   }
   window.__finizeMaybeFinishBootstrap = function() {
+    var _a2, _b;
     const bootstrap = window.__finizeBootstrap;
     if (bootstrap.rendered || !bootstrap.coreReady) return false;
     if (!bootstrap.authReady) {
       if (!bootstrap.waitingForAuth) {
         bootstrap.waitingForAuth = true;
         Promise.resolve(window.__finizeAuthGate).then(async (session) => {
-          var _a2, _b, _c;
+          var _a3, _b2, _c;
           activeAuthSession = session;
           if ((session == null ? void 0 : session.status) === "ready" || (session == null ? void 0 : session.status) === "disabled") {
             document.body.classList.add("finize-book-loading");
@@ -18263,13 +18474,13 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
               committedStateSnapshot = cloneState(state);
               const pending = await DataAdapter.store().pendingCloud();
               if (pending) CloudAdapter.queueSave(state);
-              if (((_a2 = session.assignment) == null ? void 0 : _a2.bankAccess) && !state.meta.revision && !pending) {
+              if (((_a3 = session.assignment) == null ? void 0 : _a3.bankAccess) && !state.meta.revision && !pending) {
                 if (!await CloudAdapter.connect({ initialBook: true }))
                   throw new Error("Open Finize met internet om je gemigreerde administratie op te halen.");
               }
             }
           }
-          (_c = (_b = window.FinizeImportSync) == null ? void 0 : _b.setScope) == null ? void 0 : _c.call(_b);
+          (_c = (_b2 = window.FinizeImportSync) == null ? void 0 : _b2.setScope) == null ? void 0 : _c.call(_b2);
           if (currentBook()) {
             const view = JSON.parse(sessionStorage.getItem("finize-view:" + session.user.uid) || "null");
             if ((view == null ? void 0 : view.tab) === "persoonlijk" && currentBook() === "personal") activeTab = update6AccountContext().role;
@@ -18283,7 +18494,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
           resolveDataReady();
           window.__finizeMaybeFinishBootstrap();
         }).catch((error2) => {
-          var _a2;
+          var _a3;
           window.__finizeInitError = { message: String((error2 == null ? void 0 : error2.message) || error2), stack: String((error2 == null ? void 0 : error2.stack) || "") };
           state = null;
           delete window.state;
@@ -18301,7 +18512,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
           retry.textContent = "Opnieuw openen";
           retry.onclick = () => location.reload();
           panel.append(title, message, retry);
-          (_a2 = document.querySelector(".v4-main")) == null ? void 0 : _a2.prepend(panel);
+          (_a3 = document.querySelector(".v4-main")) == null ? void 0 : _a3.prepend(panel);
           document.querySelectorAll(".v4-sidebar,.v4-bottom-nav,.v4-main-topbar").forEach((node) => {
             node.inert = true;
           });
@@ -18314,10 +18525,17 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     bootstrap.initialRenderCount += 1;
     renderActiveTab();
     document.body.classList.remove("finize-book-loading");
-    openLegacyReview(bootstrap.authSession);
+    if (!((_a2 = window.FinizeAuth) == null ? void 0 : _a2.assignmentPending)) void openLegacyReview(bootstrap.authSession);
+    if (CloudAdapter.initialSyncComplete) void ((_b = window.FinizeBank) == null ? void 0 : _b.catchUpBook());
     if (cloudConnectionAllowed()) CloudAdapter.connect();
     return true;
   };
+  window.addEventListener("finize:assignment-verified", () => {
+    if (window.__finizeBootstrap.rendered) {
+      void openLegacyReview(window.__finizeBootstrap.authSession);
+      if (cloudConnectionAllowed()) void CloudAdapter.connect();
+    }
+  });
   async function initializeApp() {
     try {
       const imagesMigrated = await GoalImageStore.initializeState(state);
@@ -18338,6 +18556,15 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     bankOwnerCategories,
     bindBankImport,
     commitChange,
+    coordinateImportCommit: (operation) => {
+      var _a2;
+      const scope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state;
+      return coordinateFinancialWrite(() => {
+        var _a3;
+        if (((_a3 = activeStorageKeys()) == null ? void 0 : _a3.state) !== scope) throw new Error("Het huishouden is intussen gewijzigd.");
+        return operation((change, options) => window.commitChange(change, { ...options, [coordinatedCommit]: true }));
+      });
+    },
     DataAdapter,
     downloadJson,
     getSelectedMonth,
@@ -20033,6 +20260,9 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     function markEditorRowChanged(row) {
       if (isExplicitlyApproved(row)) reopenForReview(row);
     }
+    function coordinateImportCommit(root2, operation) {
+      return root2.coordinateImportCommit ? root2.coordinateImportCommit(operation) : operation((change, options) => root2.commitChange(change, options));
+    }
     function persistImportDraftImmediate(root2, draft, { syncCloud = true, updateSummary = true } = {}) {
       var _a2, _b;
       if (!plain4(draft) || !draft.id) return Promise.reject(new Error("Importconcept mist een geldig ID."));
@@ -20040,7 +20270,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       const restartScope = draft.providerRestartFrom ? (_b = (_a2 = root2.CloudAdapter) == null ? void 0 : _a2.importScope) == null ? void 0 : _b.call(_a2) : null;
       const previous = ImportPerformance.chains.get(id) || Promise.resolve();
       const operation = previous.catch(() => {
-      }).then(async () => {
+      }).then(() => coordinateImportCommit(root2, async (commit) => {
         var _a3, _b2, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
         if (updateSummary) updateDraftSummary(draft, { touch: false });
         else draft.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -20083,7 +20313,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
           if ((_l = root2.DataAdapter) == null ? void 0 : _l.supportsAtomicImports) {
             if (ImportStore.scope !== scope) throw new Error("Het huishouden is tijdens opslaan gewijzigd.");
             if (draft.providerRestartFrom && (scope !== restartScope || ((_n = (_m = root2.CloudAdapter) == null ? void 0 : _m.importScope) == null ? void 0 : _n.call(_m)) !== restartScope)) throw cloudImportError("import-conflict", "Het huishouden is tijdens de bevestigde bankimport gewijzigd.");
-            const ok = await root2.commitChange(() => applyFinancialCandidate(root2.state, candidate), { render: false, throwOnError: true, operationId: journal.id, importMutation: { batch: cloneState(draft), previousBatch: stored ? cloneState(stored) : null, journal, queue: { ...pendingQueueReceipt(draft), queuedAt: (/* @__PURE__ */ new Date()).toISOString(), attempts: 0 } } });
+            const ok = await commit(() => applyFinancialCandidate(root2.state, candidate), { render: false, throwOnError: true, operationId: journal.id, importMutation: { batch: cloneState(draft), previousBatch: stored ? cloneState(stored) : null, journal, queue: { ...pendingQueueReceipt(draft), queuedAt: (/* @__PURE__ */ new Date()).toISOString(), attempts: 0 } } });
             if (!ok) throw new Error("De atomaire importopslag is afgewezen.");
             ImportStore.bankReadCache.set(id, cloneState(draft));
           } else {
@@ -20107,7 +20337,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         }
         if (syncCloud) flushImportSync(root2).catch((error2) => console.warn("Importsynchronisatie wordt later opnieuw geprobeerd.", error2));
         return draft;
-      });
+      }));
       ImportPerformance.chains.set(id, operation);
       operation.finally(() => {
         if (ImportPerformance.chains.get(id) === operation) ImportPerformance.chains.delete(id);
@@ -22569,7 +22799,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
     function commitImportCommand(root2, draft, command, groupPreparation = null) {
       const id = String(draft.id), previous = ImportPerformance.chains.get(id) || Promise.resolve();
       const operation = previous.catch(() => {
-      }).then(() => commitImportCommandUnlocked(root2, draft, command, groupPreparation));
+      }).then(() => coordinateImportCommit(root2, (commit) => commitImportCommandUnlocked(root2, draft, command, groupPreparation, commit)));
       ImportPerformance.chains.set(id, operation);
       operation.finally(() => {
         if (ImportPerformance.chains.get(id) === operation) ImportPerformance.chains.delete(id);
@@ -22577,7 +22807,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       });
       return operation;
     }
-    async function commitImportCommandUnlocked(root2, draft, { requiresStoredSource, ...command }, groupPreparation = null) {
+    async function commitImportCommandUnlocked(root2, draft, { requiresStoredSource, ...command }, groupPreparation, commit) {
       var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r;
       const finishRevisionCheck = profileStart("commit.importRevisionCheck.wall");
       const commandScope = ImportStore.scope, sourceToken = JSON.stringify((_a2 = draft.rows) == null ? void 0 : _a2.find((row) => row.id === command.rowId));
@@ -22751,7 +22981,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
           throw new Error("De state wijzigde tijdens de opslagcommit. De keuze blijft veilig bewaard; beoordeel de actuele stand.");
         }
         const importMutation = ((_p = root2.DataAdapter) == null ? void 0 : _p.supportsAtomicImports) ? { batch: planned.batch, previousBatch: stored || null, journal, queue: { ...pendingQueueReceipt(planned.batch), queuedAt: (/* @__PURE__ */ new Date()).toISOString(), attempts: 0 } } : null;
-        const ok = await root2.commitChange(() => applyFinancialCandidate(root2.state, planned.state), { render: false, throwOnError: true, operationId: intent.operationId, importMutation, payloadPreparation });
+        const ok = await commit(() => applyFinancialCandidate(root2.state, planned.state), { render: false, throwOnError: true, operationId: intent.operationId, importMutation, payloadPreparation });
         if (!ok) throw new Error("Financiële commit is afgebroken; oorspronkelijke effecten blijven behouden.");
         if (ImportStore.scope === commandScope) ImportStore.bankReadCache.set(String(planned.batch.id), cloneState(planned.batch));
       } catch (error2) {
@@ -23253,7 +23483,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
           }
         }
         await recoverJournal(root2);
-      }).then(() => reconcileActiveImportReference(root2)).then(() => ImportStore.listImports()).catch((error2) => console.warn("Update 4 opslaginitialisatie uitgesteld.", error2)).finally(() => {
+      }).then(() => reconcileActiveImportReference(root2)).catch((error2) => console.warn("Update 4 opslaginitialisatie uitgesteld.", error2)).finally(() => {
         var _a3;
         if (root2.__finizeBootstrap) root2.__finizeBootstrap.update4Ready = true;
         (_a3 = root2.__finizeMaybeFinishBootstrap) == null ? void 0 : _a3.call(root2);
