@@ -16120,12 +16120,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       });
       finishNative();
       const finishCache = profileStart("commit.basisPreparation");
-      if (confirmedReceipt === receipt) {
-        cachedHead = clone6(confirmedHead);
-        for (const record of removed) cachedRecords.delete(record.id);
-        for (const { record } of changes) cachedRecords.set(record.id, JSON.stringify(record));
-        encodingBasis = encoded.entries;
-      }
+      cachedHead = clone6(confirmedHead);
+      for (const record of removed) cachedRecords.delete(record.id);
+      for (const { record } of changes) cachedRecords.set(record.id, JSON.stringify(record));
+      encodingBasis = encoded.entries;
       finishCache();
       return confirmedReceipt;
     }
@@ -20707,25 +20705,36 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         if (currentBook() === "personal" && activeAuthSession.assignment.householdId) {
           const ref = firestore.doc(this.db, "householdBooks", activeAuthSession.assignment.householdId, "budgetState", "current");
           const chunks = createChunkedCloudStore(firestore, this.db, ref);
+          const personalRef = this.docRef, householdId = activeAuthSession.assignment.householdId;
+          let confirmed = "", pending = "", sequence2 = 0;
           if (initialBook) {
             const snap = await firestore.getDocFromServer(ref);
             const joint = snap.exists() ? await chunks.hydrate(snap.data()) : null;
-            if (((_b = (_a2 = joint == null ? void 0 : joint.state) == null ? void 0 : _a2.meta) == null ? void 0 : _b.book) !== "household" || joint.state.meta.bookOwner !== activeAuthSession.assignment.householdId)
+            if (((_b = (_a2 = joint == null ? void 0 : joint.state) == null ? void 0 : _a2.meta) == null ? void 0 : _b.book) !== "household" || joint.state.meta.bookOwner !== householdId)
               throw new Error("De gezamenlijke cloudadministratie kon niet worden bevestigd.");
+            confirmed = cloudManifestIdentity(joint);
             jointBudgetForAllowance = joint.state;
           }
-          let sequence2 = 0;
           this.stopHousehold = firestore.onSnapshot(ref, async (snap) => {
-            var _a3;
+            var _a3, _b2, _c, _d;
+            if (this.docRef !== personalRef || ((_a3 = snap.metadata) == null ? void 0 : _a3.hasPendingWrites) || !snap.exists() && ((_b2 = snap.metadata) == null ? void 0 : _b2.fromCache)) return;
+            const documentData = snap.exists() ? snap.data() : null;
+            const identity = cloudManifestIdentity(documentData);
+            if (identity && (identity === confirmed || identity === pending)) return;
             const request2 = ++sequence2;
-            if (!snap.exists() && ((_a3 = snap.metadata) == null ? void 0 : _a3.fromCache)) return;
+            pending = identity;
             try {
-              const hydrated = snap.exists() ? await chunks.hydrate(snap.data()) : null;
-              if (request2 !== sequence2) return;
+              const hydrated = documentData ? await chunks.hydrate(documentData) : null;
+              if (request2 !== sequence2 || this.docRef !== personalRef) return;
+              if (hydrated && (((_d = (_c = hydrated.state) == null ? void 0 : _c.meta) == null ? void 0 : _d.book) !== "household" || hydrated.state.meta.bookOwner !== householdId))
+                throw new Error("De ontvangen gezamenlijke administratie hoort bij een ander boek.");
+              confirmed = identity;
               jointBudgetForAllowance = (hydrated == null ? void 0 : hydrated.state) || null;
               if (window.__finizeBootstrap.rendered) refreshFinancialView();
             } catch (error2) {
               console.error("Huishoudzakgeld laden mislukt", error2);
+            } finally {
+              if (request2 === sequence2) pending = "";
             }
           });
         }
@@ -21183,8 +21192,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       this.saveTimer = setTimeout(() => this.flushQueue(), 350);
     },
     async flushQueue() {
-      if (this.writeInFlight || !this.isConnected() || !this.initialSyncComplete || this.conflict || !this.pendingState) return false;
-      const queued = this.pendingState, includeImports = this.importSyncRequested;
+      if (this.writeInFlight || !this.isConnected() || !this.initialSyncComplete || this.conflict) return false;
+      if (this.recordSession && !this.pendingState) return false;
+      const queued = this.pendingState || committedStateSnapshot, includeImports = this.importSyncRequested;
       const targetRef = this.docRef, targetStore = DataAdapter.store();
       let snapshot2 = queued;
       this.pendingState = null;
@@ -21232,8 +21242,18 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         const waiting = this.remoteStateWaiting;
         if (waiting && cloudDocumentVersion(waiting.documentData) > this.cloudVersion) {
           this.remoteStateWaiting = null;
-          if (this.pendingState) await this.resumePendingSnapshot(waiting.documentData, waiting.normalizedRemote);
-          else await this.acceptRemote(waiting.documentData, waiting.normalizedRemote);
+          try {
+            if (this.pendingState) await this.resumePendingSnapshot(waiting.documentData, waiting.normalizedRemote);
+            else await this.acceptRemote(waiting.documentData, waiting.normalizedRemote);
+          } catch (error2) {
+            console.error("De nieuwere cloudstand kon na publicatie niet worden bevestigd.", error2);
+            if (this.docRef === targetRef) {
+              this.remoteStateWaiting || (this.remoteStateWaiting = waiting);
+              this.status = "Synchronisatie mislukt";
+              renderCloudStatus();
+            }
+            return false;
+          }
           return !this.conflict;
         }
         if (this.pendingState) return this.flushQueue();
@@ -21512,12 +21532,17 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       return this.stores.get(scope);
     },
     async readDurableState() {
-      const store = this.store(), basis = this.verifiedBase;
-      if ((basis == null ? void 0 : basis.store) === store && basis.state === committedStateSnapshot && await store.matchesVerifiedHead(basis.sha256)) {
+      var _a2, _b, _c;
+      const store = this.store(), basis = this.verifiedBase, scope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state;
+      const matches = (basis == null ? void 0 : basis.store) === store && basis.state === committedStateSnapshot && await store.matchesVerifiedHead(basis.sha256);
+      if (((_b = activeStorageKeys()) == null ? void 0 : _b.state) !== scope) throw new Error("Het huishouden wijzigde tijdens het lezen van de duurzame stand.");
+      if (matches && basis.state === committedStateSnapshot) {
         profileCount("storage.workset.hit");
         return cloneState(basis.state);
       }
-      return store.load();
+      const durable = await store.load();
+      if (((_c = activeStorageKeys()) == null ? void 0 : _c.state) !== scope) throw new Error("Het huishouden wijzigde tijdens het lezen van de duurzame stand.");
+      return durable;
     },
     adoptDurableState(durable) {
       state = cloneState(durable);

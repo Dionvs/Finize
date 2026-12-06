@@ -274,12 +274,10 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     });
     finishNative();
     const finishCache=profileStart('commit.basisPreparation');
-    if(confirmedReceipt===receipt){
-      cachedHead=clone(confirmedHead);
-      for(const record of removed)cachedRecords.delete(record.id);
-      for(const {record}of changes)cachedRecords.set(record.id,JSON.stringify(record));
-      encodingBasis=encoded.entries;
-    }
+    cachedHead=clone(confirmedHead);
+    for(const record of removed)cachedRecords.delete(record.id);
+    for(const {record}of changes)cachedRecords.set(record.id,JSON.stringify(record));
+    encodingBasis=encoded.entries;
     finishCache();return confirmedReceipt;
   }
   async function verifyAndActivate({verifySource}={}){

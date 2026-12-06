@@ -172,7 +172,7 @@ test('P2 opens an empty month without any financial write, even on a connected i
  const other=before.visible.endsWith('-01')?before.visible.slice(0,4)+'-02':before.visible.slice(0,4)+'-01';
  await page.locator('#monthPickerButton').click();
  await page.locator('[data-month-value="'+other+'"]').click();
- await page.evaluate(async()=>{CloudAdapter.queueSave(state);await CloudAdapter.flushQueue();});
+ await page.evaluate(()=>CloudAdapter.flushQueue());
  expect(await read()).toEqual({...before,visible:other});
  await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
  expect(await page.evaluate(()=>getSelectedMonth())).toBe(other);
@@ -189,10 +189,12 @@ test('P2 bundles ordered durable operations into one publication and skips a ver
   },{operationId:id,render:false})));
   const workset=await DataAdapter.readDurableState();
   const before=await DataAdapter.store().readCloudSnapshot();
+  // Drop the transient wakeup to prove the durable outbox drives the drain.
+  clearTimeout(CloudAdapter.saveTimer);
+  CloudAdapter.pendingState=null;
   const flushed=await CloudAdapter.flushQueue();
   const after=await DataAdapter.store().readCloudSnapshot();
   const receipts=await Promise.all(ids.map(id=>DataAdapter.store().inspectOperation(id)));
-  CloudAdapter.queueSave(state);
   await CloudAdapter.flushQueue();
   return {commits,workset:workset.p2SafeBurst,flushed,writes:__sync3.metrics.coreWrites,counters,
     operations:before.operations.map(row=>row.receipt.id),after:after.operations.length,
@@ -205,4 +207,44 @@ test('P2 bundles ordered durable operations into one publication and skips a ver
  });
  expect(result.counters['storage.workset.hit']).toBe(1);
  expect(result.counters['cloud.drain.idle']).toBe(1);
+});
+
+test('P2 overlapping server notifications hydrate and adopt a new pointer once',async({page})=>{
+ await boot(page);await cloudFixture(page,{orphan:false});
+ const result=await page.evaluate(async()=>{
+  const x=__sync3,next=structuredClone(state);
+  next.unknownOtherDevice='shared receive';
+  next.meta.revision++;
+  next.meta.updatedBy='other-device';
+  const id='external-shared-receive',descriptor=await x.cloud.cloudStore().prepare(next,id);
+  const manifest={...descriptor,activeGeneration:id,commitId:id,syncVersion:x.current().syncVersion+1,revision:next.meta.revision};
+  delete manifest.complete;delete manifest.generation;
+  x.docs.set(x.ref.path,manifest);
+  const first=await x.emit(manifest);
+  const duplicate=await x.emit(manifest);
+  if(!first.release)throw new Error('Hydratatie moest nog lopen.');
+  await duplicate.promise;
+  first.release();
+  await first.promise;
+  const late=await x.emit(manifest);
+  await late.promise;
+  return {hydrates:x.metrics.hydrates,adoptions:x.metrics.adoptions,value:state.unknownOtherDevice};
+ });
+ expect(result).toEqual({hydrates:1,adoptions:1,value:'shared receive'});
+});
+
+test('P2 stale second tab cannot overwrite the first durable receipt',async({page,context})=>{
+ await boot(page);
+ const second=await context.newPage();await boot(second);
+ const save=(tab,name)=>tab.evaluate(operationId=>commitChange(target=>{
+  target.tabProof={...target.tabProof,[operationId]:true};
+ },{operationId}),name);
+ expect(await save(page,'p2-first-tab')).toBe(true);
+ expect(await save(second,'p2-second-tab')).toBe(false);
+ await second.reload();await second.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ expect(await save(second,'p2-second-tab')).toBe(true);
+ expect(await second.evaluate(async()=>{
+  const upload=await DataAdapter.store().readCloudSnapshot();
+  return {stand:upload.state.tabProof,operaties:upload.operations.map(row=>row.receipt.id)};
+ })).toMatchObject({stand:{'p2-first-tab':true,'p2-second-tab':true},operaties:['p2-first-tab','p2-second-tab']});
 });

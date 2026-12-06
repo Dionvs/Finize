@@ -2239,23 +2239,33 @@ const CloudAdapter = {
       if(currentBook()==='personal' && activeAuthSession.assignment.householdId){
         const ref=firestore.doc(this.db,'householdBooks',activeAuthSession.assignment.householdId,'budgetState','current');
         const chunks=createChunkedCloudStore(firestore,this.db,ref);
+        const personalRef=this.docRef,householdId=activeAuthSession.assignment.householdId;
+        let confirmed='',pending='',sequence=0;
         if(initialBook){
           const snap=await firestore.getDocFromServer(ref);
           const joint=snap.exists()?await chunks.hydrate(snap.data()):null;
-          if(joint?.state?.meta?.book!=='household'||joint.state.meta.bookOwner!==activeAuthSession.assignment.householdId)
+          if(joint?.state?.meta?.book!=='household'||joint.state.meta.bookOwner!==householdId)
             throw new Error('De gezamenlijke cloudadministratie kon niet worden bevestigd.');
+          confirmed=cloudManifestIdentity(joint);
           jointBudgetForAllowance=joint.state;
         }
-        let sequence=0;
         this.stopHousehold=firestore.onSnapshot(ref,async snap=>{
+          if(this.docRef!==personalRef||snap.metadata?.hasPendingWrites||!snap.exists()&&snap.metadata?.fromCache)return;
+          const documentData=snap.exists()?snap.data():null;
+          const identity=cloudManifestIdentity(documentData);
+          if(identity&&(identity===confirmed||identity===pending))return;
           const request=++sequence;
-          if(!snap.exists() && snap.metadata?.fromCache)return;
+          pending=identity;
           try{
-            const hydrated=snap.exists()?await chunks.hydrate(snap.data()):null;
-            if(request!==sequence)return;
+            const hydrated=documentData?await chunks.hydrate(documentData):null;
+            if(request!==sequence||this.docRef!==personalRef)return;
+            if(hydrated&&(hydrated.state?.meta?.book!=='household'||hydrated.state.meta.bookOwner!==householdId))
+              throw new Error('De ontvangen gezamenlijke administratie hoort bij een ander boek.');
+            confirmed=identity;
             jointBudgetForAllowance=hydrated?.state || null;
             if(window.__finizeBootstrap.rendered)refreshFinancialView();
           }catch(error){console.error('Huishoudzakgeld laden mislukt',error);}
+          finally{if(request===sequence)pending='';}
         });
       }
       this.attachSnapshot();
@@ -2655,8 +2665,9 @@ const CloudAdapter = {
     this.saveTimer = setTimeout(()=> this.flushQueue(), 350);
   },
   async flushQueue(){
-    if (this.writeInFlight || !this.isConnected() || !this.initialSyncComplete || this.conflict || !this.pendingState) return false;
-    const queued=this.pendingState,includeImports=this.importSyncRequested;
+    if (this.writeInFlight || !this.isConnected() || !this.initialSyncComplete || this.conflict) return false;
+    if(this.recordSession&&!this.pendingState)return false;
+    const queued=this.pendingState||committedStateSnapshot,includeImports=this.importSyncRequested;
     const targetRef=this.docRef,targetStore=DataAdapter.store();
     let snapshot=queued;
     this.pendingState = null;
@@ -2702,8 +2713,18 @@ const CloudAdapter = {
       const waiting=this.remoteStateWaiting;
       if(waiting&&cloudDocumentVersion(waiting.documentData)>this.cloudVersion){
         this.remoteStateWaiting=null;
-        if(this.pendingState)await this.resumePendingSnapshot(waiting.documentData,waiting.normalizedRemote);
-        else await this.acceptRemote(waiting.documentData,waiting.normalizedRemote);
+        try{
+          if(this.pendingState)await this.resumePendingSnapshot(waiting.documentData,waiting.normalizedRemote);
+          else await this.acceptRemote(waiting.documentData,waiting.normalizedRemote);
+        }catch(error){
+          console.error('De nieuwere cloudstand kon na publicatie niet worden bevestigd.',error);
+          if(this.docRef===targetRef){
+            this.remoteStateWaiting ||= waiting;
+            this.status='Synchronisatie mislukt';
+            renderCloudStatus();
+          }
+          return false;
+        }
         return !this.conflict;
       }
       if (this.pendingState) return this.flushQueue();
@@ -2944,12 +2965,16 @@ const DataAdapter = {
     return this.stores.get(scope);
   },
   async readDurableState(){
-    const store=this.store(),basis=this.verifiedBase;
-    if(basis?.store===store&&basis.state===committedStateSnapshot&&await store.matchesVerifiedHead(basis.sha256)){
+    const store=this.store(),basis=this.verifiedBase,scope=activeStorageKeys()?.state;
+    const matches=basis?.store===store&&basis.state===committedStateSnapshot&&await store.matchesVerifiedHead(basis.sha256);
+    if(activeStorageKeys()?.state!==scope)throw new Error('Het huishouden wijzigde tijdens het lezen van de duurzame stand.');
+    if(matches&&basis.state===committedStateSnapshot){
       profileCount('storage.workset.hit');
       return clone(basis.state);
     }
-    return store.load();
+    const durable=await store.load();
+    if(activeStorageKeys()?.state!==scope)throw new Error('Het huishouden wijzigde tijdens het lezen van de duurzame stand.');
+    return durable;
   },
   adoptDurableState(durable){
     state=clone(durable);window.state=state;committedStateSnapshot=clone(state);
