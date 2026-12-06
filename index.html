@@ -6818,8 +6818,8 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
 .p3-dashboard .p3-goal>span{font-size:22px}
 @media(max-width:359px){.p3-dashboard .p3-surface{padding-inline:10px}.p3-savings-main{padding:16px 14px}.p3-savings-art{width:50%;opacity:.75}.p3-chart-stat-icon{display:none}.p3-chart-stat strong{font-size:14px}.p3-dashboard .p3-payment{font-size:12px}.p3-allowance-row strong{font-size:20px;white-space:nowrap}.p3-allowance-row+.p3-allowance-row{padding-left:12px}}
 
-.p3-balance-sync:not([hidden]){display:inline-grid;place-items:center;inline-size:.85rem;block-size:.85rem;margin-inline-start:.35rem;vertical-align:middle;font-size:.75rem}
-.p3-balance-sync.is-syncing{border:1px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:u4-cloud-spin 1s linear infinite}
+.p3-balance-sync:not([hidden]){display:inline-block;margin-inline-start:.35rem;vertical-align:middle;font-size:.75rem}
+.p3-balance-sync.is-syncing{inline-size:.85rem;block-size:.85rem;border:1px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:u4-cloud-spin 1s linear infinite}
 @media (prefers-reduced-motion:reduce){.p3-balance-sync.is-syncing{animation:none}}
 
 /* Finize bron: month-recap.css */
@@ -11294,7 +11294,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const busyAccounts = /* @__PURE__ */ new Set();
     const panels = /* @__PURE__ */ new Map();
     const automaticReads = /* @__PURE__ */ new Map();
-    const retries = /* @__PURE__ */ new Map(), failedAccounts = /* @__PURE__ */ new Set(), deferredScopes = /* @__PURE__ */ new Set();
+    const retries = /* @__PURE__ */ new Map(), failedAccounts = /* @__PURE__ */ new Set(), deferredScopes = /* @__PURE__ */ new Set(), manualPulls = /* @__PURE__ */ new Set();
     let lastFailure = null;
     const accountKey3 = (id) => JSON.stringify([root2.CloudAdapter.importScope(), id]);
     function notifySync() {
@@ -11563,8 +11563,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       element.addEventListener("click", async (event2) => {
         const button = event2.target.closest("button");
         if (!button || button.disabled || busyAccounts.has(actionKey) || checking && !button.hasAttribute("data-bank-review")) return;
+        const updating = button.hasAttribute("data-bank-sync");
         busyAccounts.add(actionKey);
-        refreshControls();
+        if (updating) manualPulls.add(actionKey);
+        notifySync();
         try {
           sameScope();
           if (button.hasAttribute("data-bank-review")) {
@@ -11593,27 +11595,31 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             sameScope();
             connected = false;
             status2.textContent = "Banktoegang ingetrokken. Je financiële historie blijft behouden.";
-          } else if (button.hasAttribute("data-bank-sync")) {
+          } else if (updating) {
             lastFailure = null;
             status2.textContent = "Bankgegevens ophalen…";
             const toDate = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
             const fromDate = new Date(Date.parse(toDate) - 30 * 864e5).toISOString().slice(0, 10);
             const snapshot2 = await request2("/sync", { accountProfileId: profile.id, fromDate, toDate });
             sameScope();
+            const previous = root2.state;
             await ingest(snapshot2, householdId, profile.id, { confirmRestart: () => root2.confirm("De eerdere bankimport is bewust verwijderd. Wil je een nieuwe importbundel starten? Het oude verwijderbewijs blijft bewaard. Nieuwe transacties staan opnieuw bij Nakijken en zijn niet goedgekeurd.") });
             status2.textContent = snapshot2.complete ? "Bank bijgewerkt. Financiële verwerking staat klaar bij Nakijken." : "Gedeeltelijk opgehaald. Eerdere transacties blijven behouden; probeer later opnieuw.";
-            refresh();
+            failedAccounts.delete(actionKey);
+            refresh(previous);
           }
         } catch (error2) {
+          if (updating) failedAccounts.add(actionKey);
           if (error2.code === "reauthorization-required" || button.hasAttribute("data-bank-disconnect")) connected = false;
           status2.textContent = button.hasAttribute("data-bank-disconnect") ? "Het intrekken is nog niet bevestigd. Probeer Banktoegang intrekken opnieuw. Je financiële historie blijft behouden." : failureMessage(error2);
         } finally {
           busyAccounts.delete(actionKey);
-          refreshControls();
+          manualPulls.delete(actionKey);
+          notifySync();
         }
       });
     }
-    return { render: render2, bind, ingest, catchUpBook, resumeCatchUp, syncStatus: (id) => busyAccounts.has(accountKey3(id)) ? "refreshing" : failedAccounts.has(accountKey3(id)) ? "failed" : "idle", get lastFailure() {
+    return { render: render2, bind, ingest, catchUpBook, resumeCatchUp, syncStatus: (id) => automaticReads.has(accountKey3(id)) || manualPulls.has(accountKey3(id)) ? "refreshing" : failedAccounts.has(accountKey3(id)) ? "failed" : "idle", get lastFailure() {
       return lastFailure && { ...lastFailure };
     } };
   }
@@ -13513,7 +13519,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       if (icon.getAttribute("aria-label") !== message) {
         icon.setAttribute("aria-label", message);
         icon.title = message;
-        icon.textContent = status2 === "failed" ? "!" : "";
+        icon.textContent = status2 === "failed" ? "Niet opnieuw bevestigd" : "";
       }
       icon.hidden = !message;
       icon.classList.toggle("is-syncing", status2 === "refreshing");

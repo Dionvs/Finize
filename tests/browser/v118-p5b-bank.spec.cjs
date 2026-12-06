@@ -334,3 +334,49 @@ test('automatische bankwachtrij wacht bij verbinden op de eerste bevestigde clou
   expect(result).toEqual({early:undefined,accepted:true});
   await expect.poll(()=>scopes).toEqual(['joint']);
 });
+test('r56 lokale categorisatie loopt door terwijl een automatische bankbundel binnenkomt',async({page})=>{
+  const snapshot=await boot(page,390,true,true);
+  let deliver, requestCount=0, acknowledgements=0;
+  await page.route('http://127.0.0.1:4999/bank/auto/next',async route=>{
+    if(++requestCount!==1)return route.fulfill({json:{snapshot:null}});
+    await new Promise(resolve=>{deliver=resolve;});
+    return route.fulfill({json:{snapshot,slot:'2026-10-23T0001'}});
+  });
+  await page.route('http://127.0.0.1:4999/bank/auto/ack',route=>{
+    acknowledgements++;
+    expect(route.request().postDataJSON()).toMatchObject({accountProfileId:'joint',runId:snapshot.runId});
+    return route.fulfill({json:{acknowledged:true}});
+  });
+  await page.evaluate(async()=>{
+    FinizeAuth.assignment={bankAccess:true};
+    CloudAdapter.isConnected=()=>true;
+    CloudAdapter.initialSyncComplete=true;
+    FinizeUpdate4Runtime.flushImportSync=async root=>{
+      for(const row of await root.FinizeUpdate4Runtime.ImportStore.listSync())await root.FinizeUpdate4Runtime.ImportStore.deleteSync(row.id);
+      return true;
+    };
+    await FinizeManual.save({id:'r56-own',date:'2026-10-22',description:'R56 lokaal',amount:12.34,transactionType:'uitgave',category:'Overig'},'gezamenlijk');
+    window.r56BankStarted=performance.now();
+    window.r56BankWork=FinizeBank.catchUpBook();
+  });
+  await expect.poll(()=>typeof deliver).toBe('function');
+  const during=await page.evaluate(async()=>{
+    const result=await FinizeManual.save({id:'r56-own',date:'2026-10-22',description:'R56 lokaal',amount:12.34,transactionType:'uitgave',category:'Kleding'},'gezamenlijk');
+    const stored=await DataAdapter.readDurableState();
+    return {result,category:stored.transactions.find(row=>row.id==='r56-own')?.category,status:FinizeBank.syncStatus('joint')};
+  });
+  expect(during).toEqual({result:true,category:'Kleding',status:'refreshing'});
+  expect(acknowledgements).toBe(0);
+  deliver();
+  const metrics=await page.evaluate(async()=>{
+    await window.r56BankWork;
+    const durable=await DataAdapter.readDurableState();
+    return {duration:Math.round(performance.now()-window.r56BankStarted),
+      manual:durable.transactions.find(row=>row.id==='r56-own')?.category,
+      bank:durable.transactions.filter(row=>row.recordRole==='bank-source').map(row=>Math.round(row.bankOriginal.amount*100)),
+      observations:durable.bankBalanceObservations.length};
+  });
+  expect(metrics).toMatchObject({manual:'Kleding',bank:[-1000],observations:1});
+  expect(acknowledgements).toBe(1);
+  console.log('R56_BANK_TIMING '+JSON.stringify(metrics));
+});

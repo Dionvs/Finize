@@ -270,7 +270,7 @@ export function createDashboard(deps){
     if(icon.getAttribute('aria-label')!==message){
       icon.setAttribute('aria-label',message);
       icon.title=message;
-      icon.textContent=status==='failed'?'!':'';
+      icon.textContent=status==='failed'?'Niet opnieuw bevestigd':'';
     }
     icon.hidden=!message;
     icon.classList.toggle('is-syncing',status==='refreshing');

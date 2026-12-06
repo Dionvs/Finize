@@ -43,7 +43,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
   const busyAccounts = new Set();
   const panels = new Map();
   const automaticReads = new Map();
-  const retries=new Map(),failedAccounts=new Set(),deferredScopes=new Set();
+  const retries=new Map(),failedAccounts=new Set(),deferredScopes=new Set(),manualPulls=new Set();
   let lastFailure = null;
   const accountKey=id=>JSON.stringify([root.CloudAdapter.importScope(),id]);
   function notifySync(){
@@ -297,7 +297,10 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
     element.addEventListener('click', async event => {
       const button = event.target.closest('button');
       if (!button || button.disabled || busyAccounts.has(actionKey) || (checking && !button.hasAttribute('data-bank-review'))) return;
-      busyAccounts.add(actionKey); refreshControls();
+      const updating=button.hasAttribute('data-bank-sync');
+      busyAccounts.add(actionKey);
+      if(updating)manualPulls.add(actionKey);
+      notifySync();
       try {
         sameScope();
         if (button.hasAttribute('data-bank-review')) {
@@ -321,25 +324,29 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
           status.textContent = 'Banktoegang intrekken…';
           await request(bootstrapAvailable?'/bootstrap/disconnect':'/disconnect', { accountProfileId: profile.id });
           sameScope(); connected = false; status.textContent = 'Banktoegang ingetrokken. Je financiële historie blijft behouden.';
-        } else if (button.hasAttribute('data-bank-sync')) {
+        } else if(updating){
           lastFailure = null;
           status.textContent = 'Bankgegevens ophalen…';
           const toDate = new Date().toISOString().slice(0, 10);
           const fromDate = new Date(Date.parse(toDate) - 30 * 86400000).toISOString().slice(0, 10);
           const snapshot = await request('/sync', { accountProfileId: profile.id, fromDate, toDate });
           sameScope();
+          const previous=root.state;
           await ingest(snapshot, householdId, profile.id, { confirmRestart: () => root.confirm('De eerdere bankimport is bewust verwijderd. Wil je een nieuwe importbundel starten? Het oude verwijderbewijs blijft bewaard. Nieuwe transacties staan opnieuw bij Nakijken en zijn niet goedgekeurd.') });
           status.textContent = snapshot.complete ? 'Bank bijgewerkt. Financiële verwerking staat klaar bij Nakijken.' : 'Gedeeltelijk opgehaald. Eerdere transacties blijven behouden; probeer later opnieuw.';
-          refresh();
+          failedAccounts.delete(actionKey);
+          refresh(previous);
         }
       } catch (error) {
+        if(updating)failedAccounts.add(actionKey);
         if (error.code === 'reauthorization-required' || button.hasAttribute('data-bank-disconnect')) connected = false;
         status.textContent = button.hasAttribute('data-bank-disconnect') ? 'Het intrekken is nog niet bevestigd. Probeer Banktoegang intrekken opnieuw. Je financiële historie blijft behouden.' : failureMessage(error);
       } finally {
         busyAccounts.delete(actionKey);
-        refreshControls();
+        manualPulls.delete(actionKey);
+        notifySync();
       }
     });
   }
-  return { render, bind, ingest, catchUpBook, resumeCatchUp, syncStatus:id=>busyAccounts.has(accountKey(id))?'refreshing':failedAccounts.has(accountKey(id))?'failed':'idle', get lastFailure() { return lastFailure && { ...lastFailure }; } };
+  return { render, bind, ingest, catchUpBook, resumeCatchUp, syncStatus:id=>automaticReads.has(accountKey(id))||manualPulls.has(accountKey(id))?'refreshing':failedAccounts.has(accountKey(id))?'failed':'idle', get lastFailure() { return lastFailure && { ...lastFailure }; } };
 }
