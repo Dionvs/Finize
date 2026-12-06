@@ -8901,7 +8901,6 @@
     async function hydrate(documentData) {
       if (!(documentData == null ? void 0 : documentData.stateFormat)) return documentData;
       if (documentData.stateFormat !== CLOUD_STATE_FORMAT) fail6("onbekend opslagformaat");
-      profileCount("cloud.hydrate");
       const descriptorSnapshot = await read(generationRef(documentData.activeGeneration));
       if (!descriptorSnapshot.exists()) fail6("generation ontbreekt");
       const descriptor = descriptorSnapshot.data();
@@ -8911,7 +8910,6 @@
         const batch = await Promise.all(Array.from({ length: Math.min(8, descriptor.chunkCount - start) }, (_, offset) => read(chunkRef(documentData.activeGeneration, start + offset))));
         chunks.push(...batch.map((snapshot2) => snapshot2.exists() ? snapshot2.data() : null));
       }
-      profileCount("cloud.hydrate.bytes", descriptor.totalByteLength);
       return { ...documentData, state: await decodeCloudState(documentData, descriptor, chunks) };
     }
     async function prepare(state2, generation) {
@@ -13384,8 +13382,9 @@
           }
           const publication = this.activePublication;
           const ownCommitAtArrival = !!identity && (publication == null ? void 0 : publication.ref) === subscriptionRef && publication.identity === identity;
-          if (ownCommitAtArrival) profileCount("cloud.hydrate.verifiedPublication");
+          profileCount(ownCommitAtArrival ? "cloud.hydrate.verifiedPublication" : "cloud.hydrate");
           const documentData = ownCommitAtArrival ? { ...rawDocumentData, state: publication.state } : await this.cloudStore().hydrate(rawDocumentData);
+          if (!ownCommitAtArrival && identity) profileCount("cloud.hydrate.bytes", rawDocumentData.totalByteLength);
           if (this.generationRecovery) await this.generationRecovery;
           if (this.docRef !== subscriptionRef || this.conflict) return;
           const remote = documentData.state;

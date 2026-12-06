@@ -11,8 +11,10 @@ for(const width of [390,1440])test(`older CSV opens from history without changin
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await page.evaluate(async()=>{
     const u=FinizeUpdate4Runtime;
+    bookView.month='2026-10';
+    saveBookView();
     if(!await commitChange(()=>{
-      state.meta.selectedMonth='2026-10';state.importSummaries=[];state.activeImportId='';
+      state.importSummaries=[];state.activeImportId='';
     },{render:false}))throw Error('Historiefixture moet vóór openen duurzaam zijn opgeslagen.');
     const draft=u.createImportDraft({id:'history-july',text:'Datum;Omschrijving;Rekening;Bedrag\n2026-07-24;Historische testregel A;NL01TEST;-10\n2026-07-28;Historische testregel B;NL01TEST;-20',profiles:state.accountProfiles,existingImports:[],entryOwner:'dion'});
     // A stored legacy processed batch may still contain review rows; viewing it never approves them.

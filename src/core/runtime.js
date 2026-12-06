@@ -2578,9 +2578,10 @@ const CloudAdapter = {
       if(identity){receivingIdentity=identity;receiving.add(identity);}
       const publication=this.activePublication;
       const ownCommitAtArrival=!!identity&&publication?.ref===subscriptionRef&&publication.identity===identity;
-      if(ownCommitAtArrival)profileCount('cloud.hydrate.verifiedPublication');
+      profileCount(ownCommitAtArrival?'cloud.hydrate.verifiedPublication':'cloud.hydrate');
       const documentData = ownCommitAtArrival
         ? {...rawDocumentData,state:publication.state} : await this.cloudStore().hydrate(rawDocumentData);
+      if(!ownCommitAtArrival&&identity)profileCount('cloud.hydrate.bytes',rawDocumentData.totalByteLength);
       if(this.generationRecovery)await this.generationRecovery;
       if(this.docRef!==subscriptionRef||this.conflict)return;
       const remote = documentData.state;

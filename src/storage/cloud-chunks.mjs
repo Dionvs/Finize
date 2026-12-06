@@ -1,4 +1,3 @@
-import { profileCount } from './performance.mjs';
 import { backupDigest } from './migration-backups.mjs';
 
 export const CLOUD_STATE_FORMAT = 'finize-json-chunks-v1';
@@ -77,7 +76,6 @@ export function createChunkedCloudStore(firestore, db, currentRef) {
   async function hydrate(documentData) {
     if (!documentData?.stateFormat) return documentData;
     if (documentData.stateFormat !== CLOUD_STATE_FORMAT) fail('onbekend opslagformaat');
-    profileCount('cloud.hydrate');
     const descriptorSnapshot = await read(generationRef(documentData.activeGeneration));
     if (!descriptorSnapshot.exists()) fail('generation ontbreekt');
     const descriptor = descriptorSnapshot.data();
@@ -88,7 +86,6 @@ export function createChunkedCloudStore(firestore, db, currentRef) {
         read(chunkRef(documentData.activeGeneration,start+offset))));
       chunks.push(...batch.map(snapshot=>snapshot.exists() ? snapshot.data() : null));
     }
-    profileCount('cloud.hydrate.bytes',descriptor.totalByteLength);
     return { ...documentData, state: await decodeCloudState(documentData, descriptor, chunks) };
   }
   async function prepare(state, generation) {
