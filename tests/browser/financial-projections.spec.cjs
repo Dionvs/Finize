@@ -17,6 +17,8 @@ test('directed writes after an offline reopen preserve canonical bytes, receipts
     const {createHouseholdStore}=await import('/src/storage/household-store.mjs');
     const {backupDigest}=await import('/src/storage/migration-backups.mjs');
     const writer=createHouseholdStore('directed-expense'),other=createHouseholdStore('directed-expense');
+    let reusedBytes=0;
+    window.__finizePerformance=name=>{if(name==='storage.manualWriteVerifiedMemory')reusedBytes++;};
     const basis=await writer.projections.getBasis(),applied=[];
     let expectedHash=basis.sha256;
     for(const [operationId,id,amount] of [['add','new',16.23],['edit','tx-7',19.03],['remove','tx-0',null]]){
@@ -35,12 +37,12 @@ test('directed writes after an offline reopen preserve canonical bytes, receipts
     try{await writer.readManualReceipt('add','different');}
     catch(error){reused=error.code;}
     const durable=await other.readCloudSnapshot();
-    return {wasHydrated,applied,stale,sameIntent,reused,validHash:await backupDigest(JSON.stringify(durable.state))===durable.head.sha256,
+    return {wasHydrated,applied,stale,sameIntent,reused,reusedBytes,validHash:await backupDigest(JSON.stringify(durable.state))===durable.head.sha256,
       order:durable.state.transactions.map(row=>row.id),edited:durable.state.transactions.find(row=>row.id==='tx-7').amount,
       proof:durable.operations.map(row=>[row.operationId,row.receipt.sha256===row.sha256,Boolean(row.layout.transactions.ids.length)])};
   });
   expect(result).toEqual({wasHydrated:false,applied:['add','edit','remove'],stale:null,sameIntent:'add',
-    reused:'storage-operation-reused',validHash:true,
+    reused:'storage-operation-reused',reusedBytes:2,validHash:true,
     order:[...Array.from({length:256},(_,index)=>'tx-'+(index+1)),'new'],edited:19.03,
     proof:[['add',true,true],['edit',true,true],['remove',true,true]]});
 });
@@ -320,6 +322,76 @@ test('a standalone expense recalculates the verified account view without loadin
   await tab('dashboard');
   await tab('gezamenlijk');
   expect(await result()).toEqual(original);
+});
+
+test('a stale dashboard rebuilds from its verified financial periods after a standalone write',async({page})=>{
+  const seed=structuredClone(require('../fixtures/v50-visual-state.json'));
+  seed.meta.selectedMonth='2026-10';
+  const account={id:'forecast-repair-account',name:'Synthetische betaalrekening',
+    accountOwner:'gezamenlijk',accountType:'payment',identifier:'NL91ABNA0417164300',status:'active',
+    liquidity:{primaryForOwner:true,bufferCents:25000}};
+  seed.accountProfiles=[account];
+  const {normalizeProviderBalances}=require('../../src/import/enable-banking-adapter.mjs');
+  seed.bankBalanceObservations=normalizeProviderBalances({
+    householdId:'legacy',accountProfileId:account.id,account:{identificationHash:'repair-synthetic'},
+    fetchedAt:'2026-10-14T09:00:00Z',balances:[{balance_type:'XPCD',balance_amount:{amount:'1250.00',currency:'EUR'},
+      last_change_date_time:'2026-10-14T08:59:00Z'}]
+  },{householdId:'legacy',accountProfiles:[account]});
+  await page.route('https://**',route=>route.abort());
+  await page.clock.setFixedTime(new Date('2026-10-14T12:00:00Z'));
+  await page.addInitScript(seed=>{
+    if(!localStorage.getItem('finize-budget-planner-v1'))
+      localStorage.setItem('finize-budget-planner-v1',JSON.stringify(seed));
+    window.forecastRepairSpans=[];
+    window.__finizePerformance=name=>window.forecastRepairSpans.push(name);
+  },seed);
+  await page.goto('/');
+  const projection=(kind,repairLiquidity=false)=>page.evaluate(async({kind,id,repairLiquidity})=>{
+    const store=DataAdapter.store(),key={scope:store.scope,accountProfileId:id,month:'2026-10',
+      kind,variant:JSON.stringify(['gezamenlijk','2026-10-14','month',''])};
+    return store.projections.readProjection(key,{repairLiquidity});
+  },{kind,id:account.id,repairLiquidity});
+  await expect.poll(async()=>(await projection('dashboard')).status).toBe('verified');
+  await expect.poll(async()=>{
+    const view=await projection('liquidity');
+    if(view.status==='verified')return {status:view.status,diagnostics:[]};
+    return {status:view.status,diagnostics:await page.evaluate(()=>window.forecastRepairSpans.filter(name=>name.startsWith('dashboard.workset')))};
+  }).toEqual({status:'verified',diagnostics:[]});
+  await page.reload();
+  await expect(page.locator('#tab-dashboard [data-p3-period]')).not.toContainText('laden');
+  const before=await projection('dashboard');
+  expect(before.status).toBe('verified');
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+  await page.locator('#tabs [data-tab="gezamenlijk"]').click();
+  await expect(page.locator('#tab-gezamenlijk')).toHaveClass(/active/);
+  const amount=13.27;
+  expect(await page.evaluate(amount=>FinizeManual.save({
+    id:'forecast-repair-expense',transactionType:'uitgave',date:'2026-10-14',amount,
+    category:'Overig',description:'Gerichte uitgave voor de prognose'
+  },'gezamenlijk'),amount)).toBe(true);
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+  expect(await page.evaluate(()=>FinizeManual.save({
+    id:'forecast-repair-expense',transactionType:'uitgave',date:'2026-10-14',amount:21.09,
+    category:'Overig',description:'Gerichte uitgave voor de prognose'
+  },'gezamenlijk'))).toBe(true);
+  const scope=await projection('liquidity',true);
+  expect(scope.status).toBe('rebuildable');
+  expect(scope.changes).toHaveLength(1);
+  expect(scope.changes[0].value.amount).toBe(21.09);
+  await page.locator('#tabs [data-tab="dashboard"]').click();
+  await expect.poll(()=>page.evaluate(()=>window.forecastRepairSpans.filter(name=>
+    name.startsWith('dashboard.workset')||name.startsWith('startup.dashboardProjection'))))
+    .toContain('dashboard.workset.rebuild');
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+  await expect.poll(async()=>(await projection('dashboard')).status).toBe('verified');
+  const after=await projection('dashboard');
+  expect(after.basis.sha256).not.toBe(before.basis.sha256);
+  const loaded=await page.evaluate(async id=>{
+    await window.__finizeLoadFinancialBook();
+    return FinizeLiquidity.project({accountProfileId:id,asOfDate:'2026-10-14',incomeKpis:true,
+      monthEndSavingsMonth:'2026-10',withFinancialBasis:true});
+  },account.id);
+  expect(after.result.kpis).toMatchObject(loaded);
 });
 
 test('personal dashboard warm reads require the household allowance basis', async ({page}) => {

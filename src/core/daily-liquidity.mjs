@@ -3,7 +3,7 @@ import { selectAccountBalance, balanceRequiredMonths, checkpointHistory, prepare
 import { providerBalanceHistory } from './provider-balances.mjs';
 import { validCalendarDate } from '../import/import-identity.mjs';
 import { decimalAmountToCents } from '../import/bank-input-contract.mjs';
-import { selectDependencyProjections, budgetActual, financialForecastForMonth, withRenderTransactionProjections } from './transaction-engine.mjs';
+import { selectDependencyProjections, createBudgetActuals, financialForecastForMonth, withRenderTransactionProjections } from './transaction-engine.mjs';
 import { resolveFixedExpensesForMonth, resolveIncomeSourcesForMonth, resolveVariableBudgetsForMonth, resolvePlannedIncomeForMonth, nextPlanningMonth } from './planning-timeline.mjs';
 import { plannedOccurrences } from './recurring-occurrences.mjs';
 import { salaryPerson, salarySourceId } from './salary-assignment.mjs';
@@ -337,19 +337,24 @@ function buildLiquidityInputForBasis(state,{accountProfileId,asOfDate,endDate,sc
       }
       const budgetState=budgetBooks.get(last);
       const budgetPots=new Map();
-      for (const owner of owners) for (const budget of resolveVariableBudgetsForMonth(state,month,owner)) {
-        const account=physicalAccount(state,budget.accountProfileId,owner);
-        if (account && account!==accountProfileId) continue;
-        const plannedCents=cents(Number(budget.bedrag || 0));
-        const usedCents=cents(budgetActual(budgetState,month,owner,budget.post || budget.categorie,budget.id,{
-          acceptProjection:p=>physicalAccount(state,p.transaction.accountProfileId || p.accountContext,p.accountContext)===account
-        }));
-        const id='budget:'+owner+':'+month+':'+(account || 'unresolved');
-        if (!account) reasons.push(issue('unresolved-budget-account',id));
-        const pot=budgetPots.get(id) || {id,accountProfileId:account,type:'budget',month,budgetItemIds:[],owner,plannedCents:0,usedCents:0,
-          fromDate:month===asOfDate.slice(0,7)?shiftLiquidityDay(asOfDate,1):month+'-01',toDate:planningBasis&&last<monthEnd(month)?last:monthEnd(month),dateQuality:'estimated'};
-        pot.plannedCents=safe(pot.plannedCents+plannedCents);pot.usedCents=safe(pot.usedCents+usedCents);pot.budgetItemIds.push(budget.id);
-        budgetPots.set(id,pot);
+      for(const owner of owners){
+        const budgets=resolveVariableBudgetsForMonth(state,month,owner),actuals=new Map();
+        for(const budget of budgets){
+          const account=physicalAccount(state,budget.accountProfileId,owner);
+          if(account&&account!==accountProfileId)continue;
+          if(!actuals.has(account))actuals.set(account,createBudgetActuals(budgetState,month,owner,{
+            resolvedRows:budgets,
+            acceptProjection:p=>physicalAccount(state,p.transaction.accountProfileId||p.accountContext,p.accountContext)===account
+          }));
+          const plannedCents=cents(Number(budget.bedrag||0));
+          const usedCents=cents(actuals.get(account)(budget.post||budget.categorie,budget.id));
+          const id='budget:'+owner+':'+month+':'+(account || 'unresolved');
+          if (!account) reasons.push(issue('unresolved-budget-account',id));
+          const pot=budgetPots.get(id) || {id,accountProfileId:account,type:'budget',month,budgetItemIds:[],owner,plannedCents:0,usedCents:0,
+            fromDate:month===asOfDate.slice(0,7)?shiftLiquidityDay(asOfDate,1):month+'-01',toDate:planningBasis&&last<monthEnd(month)?last:monthEnd(month),dateQuality:'estimated'};
+          pot.plannedCents=safe(pot.plannedCents+plannedCents);pot.usedCents=safe(pot.usedCents+usedCents);pot.budgetItemIds.push(budget.id);
+          budgetPots.set(id,pot);
+        }
       }
       for(const pot of budgetPots.values())reservations.push({...pot,amountCents:Math.max(0,safe(pot.plannedCents-pot.usedCents))});
       const forecast=monthlyForecast(state.__finizePartialHistory?{...state,__finizePartialHistory:false}:state,month);
@@ -706,11 +711,14 @@ function monthEndSavings(state,options,recapOpening=null){
     // Concrete spending before income already supplies part of this budget room.
     const cutoff=firstIncomeDate?shiftLiquidityDay(firstIncomeDate,-1):nextMonthEnd;
     const earlyState={...state,__finizePartialHistory:false,transactions:(state.transactions || []).filter(tx=>String(tx.bankOriginal?.bankDate || tx.date || '')<=cutoff)};
-    const earlyUsedCents=sum(owners.flatMap(owner=>resolveVariableBudgetsForMonth(state,nextMonth,owner)
-      .filter(row=>nextBudgetPots.some(pot=>pot.owner===owner&&pot.budgetItemIds.includes(row.id)))
-      .map(row=>cents(budgetActual(earlyState,nextMonth,owner,row.post || row.categorie,row.id,{
-        acceptProjection:p=>physicalAccount(state,p.transaction.accountProfileId || p.accountContext,p.accountContext)===accountProfileId
-      })))));
+    const earlyUsedCents=sum(owners.flatMap(owner=>{
+      const budgets=resolveVariableBudgetsForMonth(state,nextMonth,owner);
+      const included=budgets.filter(row=>nextBudgetPots.some(pot=>pot.owner===owner&&pot.budgetItemIds.includes(row.id)));
+      if(!included.length)return [];
+      const actual=createBudgetActuals(earlyState,nextMonth,owner,{resolvedRows:budgets,
+        acceptProjection:p=>physicalAccount(state,p.transaction.accountProfileId||p.accountContext,p.accountContext)===accountProfileId});
+      return included.map(row=>cents(actual(row.post||row.categorie,row.id)));
+    }));
     earlyBudgetCents=Math.min(sum(nextBudgetPots.map(r=>r.amountCents)),Math.max(0,appliedBudgetBeforeIncomeCents-earlyUsedCents));
   }
   const protectionDays=projection.days.map(day=>{

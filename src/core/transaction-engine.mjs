@@ -3,7 +3,7 @@ import { processingFamily, processingCents, splitDifference } from './processing
 import { ACCOUNT_CONTEXTS, getTransactionAccountContext, getTransactionFinancialDestination, getTransactionSource, getTransactionProcessingStatus, getTransactionDate, getTransactionClassification, isTransactionFinanciallyActive } from './transaction-model.mjs';
 import { allowanceDivision, usesLegacyPersonalPlanning, resolveRecurringAmount, resolvePlannedIncomeForMonth, resolveFixedExpensesForMonth, resolveVariableBudgetsForMonth } from './planning-timeline.mjs';
 import { plannedOccurrences } from './recurring-occurrences.mjs';
-import { resolveBudgetAssignment, budgetAssignmentMatches } from './budget-assignment.mjs';
+import { resolveBudgetAssignment, budgetNameKey } from './budget-assignment.mjs';
 import { profileCount } from '../storage/performance.mjs';
 import { salaryPerson, salaryLink } from './salary-assignment.mjs';
 import { applySavingsContributions } from './savings-contributions.mjs';
@@ -104,6 +104,7 @@ export function updateStandaloneExpenseProjection(cache,state,id,value){
   }
   if(before)basis.activeById?.delete(id);
   if(after?.active)basis.activeById?.set(id,after);
+  for(const row of [before,after])if(row)basis.budgetActuals?.delete(projectionMonth(row,'budget'));
 }
 
 function transactionBasis(state){
@@ -182,15 +183,45 @@ export function sumTransactionEffects(state,dimension,options={}) {
 export function categoryActuals(state,month,owner) {
   const result={};selectTransactionProjections(state,{month,dimension:'budget'}).forEach(p=>{const category=p.effects.refundCorrection?p.refundCategory:p.category;if((!owner||p.financialFor===owner)&&p.effects.budgetImpact&&!p.directBudgetAllocations?.length)result[category]=money((result[category]||0)+p.effects.budgetImpact);(p.directBudgetAllocations||[]).filter(a=>!owner||(a.budgetOwner||p.financialFor)===owner).forEach(a=>{result[a.category]=money((result[a.category]||0)-a.amount);});});return result;
 }
-export function budgetActual(state,month,owner,category,budgetItemId='',{acceptProjection=()=>true}={}){
-  return money(selectTransactionProjections(state,{month,dimension:'budget'}).filter(acceptProjection).reduce((sum,p)=>{
-    const label=p.effects.refundCorrection?p.refundCategory:p.category;
-    const id=p.effects.refundCorrection?'':p.budgetItemId;
-    let amount=p.financialFor===owner&&!p.directBudgetAllocations?.length&&budgetAssignmentMatches(state,month,owner,{category:label,budgetItemId:id},category,budgetItemId)?p.effects.budgetImpact:0;
-    for(const a of p.directBudgetAllocations||[])if((a.budgetOwner||p.financialFor)===owner&&budgetAssignmentMatches(state,month,owner,a,category,budgetItemId))amount-=a.amount;
-    return sum+amount;
-  },0));
+export function createBudgetActuals(state,month,owner,{acceptProjection,resolvedRows}={}){
+  const budgets=resolvedRows??resolveVariableBudgetsForMonth(state,month,owner);
+  const assignments=new Map(),totals=new Map();
+  const resolveKey=(category,id)=>{
+    const name=budgetNameKey(category),lookup=id?'id:'+id:'name:'+name;
+    if(!assignments.has(lookup)){
+      const budget=resolveBudgetAssignment(state,month,owner,{category,budgetItemId:id},budgets);
+      assignments.set(lookup,budget?'id:'+budget.id:!id&&name?'name:'+name:null);
+    }
+    return assignments.get(lookup);
+  };
+  for(const p of selectTransactionProjections(state,{month,dimension:'budget'})){
+    if(acceptProjection&&!acceptProjection(p))continue;
+    if(p.directBudgetAllocations?.length){
+      const impacts=new Map();
+      for(const allocation of p.directBudgetAllocations){
+        if((allocation.budgetOwner||p.financialFor)!==owner)continue;
+        const key=resolveKey(allocation.category,allocation.budgetItemId);
+        if(key)impacts.set(key,(impacts.get(key)||0)-allocation.amount);
+      }
+      for(const [key,amount] of impacts)totals.set(key,(totals.get(key)||0)+amount);
+    }else if(p.financialFor===owner){
+      const key=resolveKey(p.effects.refundCorrection?p.refundCategory:p.category,p.effects.refundCorrection?'':p.budgetItemId);
+      if(key)totals.set(key,(totals.get(key)||0)+p.effects.budgetImpact);
+    }
+  }
+  return (category,budgetItemId='')=>money(totals.get(budgetItemId?'id:'+budgetItemId:resolveKey(category,'')));
 }
+
+export function budgetActual(state,month,owner,category,budgetItemId='',options){
+  if(options||!renderProjections||state.__finizePartialHistory)
+    return createBudgetActuals(state,month,owner,options)(category,budgetItemId);
+  const basis=transactionBasis(state),actuals=basis.budgetActuals??=new Map();
+  if(!actuals.has(month))actuals.set(month,new Map());
+  const byOwner=actuals.get(month);
+  if(!byOwner.has(owner))byOwner.set(owner,createBudgetActuals(state,month,owner));
+  return byOwner.get(owner)(category,budgetItemId);
+}
+
 export function fixedOccurrenceActuals(state,occurrence) {
   const rows=selectTransactionProjections(state,{month:occurrence.month,dimension:'fixed'}).filter(p=>p.fixedOccurrenceId===occurrence.id);
   const actual=money(rows.reduce((sum,p)=>sum+p.effects.fixedRealization,0)),planned=money(occurrence.amount);

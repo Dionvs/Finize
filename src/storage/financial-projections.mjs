@@ -90,40 +90,68 @@ export function recordProjectionTransition(tx, before, after, changes, removed, 
     affected.set(key, {collection: row.collection, recordId: row.recordId, accountProfileId,
       periods: [...new Set([...(existing?.periods || []), ...(row.periods || [])])],...(accounts?{accounts}:{})});
   }
+  const changeProofs=manualExpense?[
+    ...changes.filter(change=>change.record.collection==='transactions').map(change=>({
+      id:change.record.id,inserted:!change.before,sha256:csvFileDigest(JSON.stringify(change.record))
+    })),
+    ...removed.filter(row=>row.collection==='transactions').map(row=>({id:row.id,sha256:null}))
+  ]:null;
   const proof = {from: revisionProof(parent), to: revisionProof(child), affected: [...affected.values()],
-    ...(manualExpense?{manualExpense:true}:{})};
+    ...(manualExpense?{manualExpense:true,changeProofs}:{})};
   const store = tx.objectStore('periodCache');
   const id = transitionId(child.storageRevision);
   store.put({id, scope, proof, sha256: csvFileDigest(JSON.stringify(proof)), lastUsed: Date.now()});
   if (child.storageRevision > MAX_TRANSITIONS) store.delete(transitionId(child.storageRevision - MAX_TRANSITIONS));
 }
 
-async function dependenciesStillCurrent(cache, scope, old, basis, dependencies) {
-  const delta = basis.storageRevision - old.storageRevision;
-  if (delta <= 0 || delta > MAX_TRANSITIONS || old.migrationBinding !== basis.migrationBinding ||
-      old.storageVersion !== basis.storageVersion || old.schemaVersion !== basis.schemaVersion ||
-      old.cloudEpoch !== basis.cloudEpoch) return false;
-  const chain = await Promise.all(Array.from({length: delta}, (_, offset) =>
-    read(cache.get(transitionId(old.storageRevision + offset + 1)))));
-  let cursor = revisionProof(old);
-  for (const row of chain) {
-    if (!row || row.scope !== scope || csvFileDigest(JSON.stringify(row.proof)) !== row.sha256 ||
-        !equal(cursor, row.proof.from) ||
-        dependencies.some(({filter})=>{
-          const policy=filter.standaloneExpense;
-          if(policy&&row.proof.manualExpense){
-            const changes=row.proof.affected.filter(change=>change.collection==='transactions');
-            if(!changes.length)return true;
-            if(policy.physicalAccount)return changes.some(change=>
-              !change.accounts?.length||change.accounts.some(owner=>!owner||owner===policy.physicalAccount));
-            return changes.some(change=>!change.periods.length||change.periods.some(month=>
-              policy.months.includes(month)||!policy.alwaysVisibleYears.includes(month.slice(0,4))));
-          }
-          return row.proof.affected.some(change=>intersects(filter,change));
-        })) return false;
-    cursor = row.proof.to;
+async function verifiedTransitions(cache,scope,old,basis){
+  const delta=basis.storageRevision-old.storageRevision;
+  if(delta<=0||delta>MAX_TRANSITIONS||old.migrationBinding!==basis.migrationBinding||
+    old.storageVersion!==basis.storageVersion||old.schemaVersion!==basis.schemaVersion||old.cloudEpoch!==basis.cloudEpoch)return null;
+  const rows=await Promise.all(Array.from({length:delta},(_,offset)=>
+    read(cache.get(transitionId(old.storageRevision+offset+1)))));
+  let cursor=revisionProof(old);
+  for(const row of rows){
+    if(!row||row.scope!==scope||csvFileDigest(JSON.stringify(row.proof))!==row.sha256||
+      !equal(cursor,row.proof.from))return null;
+    cursor=row.proof.to;
   }
-  return equal(cursor, revisionProof(basis));
+  return equal(cursor,revisionProof(basis))?rows.map(row=>row.proof):null;
+}
+
+function dependenciesStillCurrent(transitions,dependencies){
+  return !!transitions&&transitions.every(proof=>!dependencies.some(({filter})=>{
+    const policy=filter.standaloneExpense;
+    if(policy&&proof.manualExpense){
+      const changes=proof.affected.filter(change=>change.collection==='transactions');
+      if(!changes.length)return true;
+      if(policy.physicalAccount)return changes.some(change=>
+        !change.accounts?.length||change.accounts.some(owner=>!owner||owner===policy.physicalAccount));
+      return changes.some(change=>!change.periods.length||change.periods.some(month=>
+        policy.months.includes(month)||!policy.alwaysVisibleYears.includes(month.slice(0,4))));
+    }
+    return proof.affected.some(change=>intersects(filter,change));
+  }));
+}
+
+async function verifiedStandaloneChanges(tx,transitions){
+  if(!transitions?.length||transitions.some(proof=>!proof.manualExpense||proof.changeProofs?.length!==1))return null;
+  const changes=new Map();
+  for(const proof of transitions){
+    const [{id,inserted,sha256}]=proof.changeProofs,previous=changes.get(id);
+    // Reusing a removed ID can change the original source order.
+    if(previous?.sha256===null&&sha256!==null)return null;
+    const touched=proof.affected.filter(change=>change.collection==='transactions').flatMap(change=>change.periods);
+    changes.set(id,{sha256,inserted:previous?.inserted??inserted,touched:[...(previous?.touched||[]),...touched]});
+  }
+  const store=tx.objectStore('financialRecords');
+  const actual=await Promise.all([...changes].map(async([id,{sha256,inserted,touched}])=>{
+    const record=await read(store.get(id));
+    if(sha256===null)return record?null:{id,value:null,periods:[],touched,inserted};
+    return record?.collection==='transactions'&&csvFileDigest(JSON.stringify(record))===sha256?
+      {id,value:record.value,periods:record.periods,touched,inserted}:null;
+  }));
+  return actual.every(Boolean)?actual:null;
 }
 
 function selectionFor(filter, records) {
@@ -201,7 +229,7 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     const cache=tx.objectStore('periodCache');
     for(const row of rows){
       const {key}=row.proof;
-      if(key.kind==='account-month'||key.kind==='transactions')tx.rawObjectStore('periodCache').put(row);
+      if(['account-month','transactions','liquidity'].includes(key.kind))tx.rawObjectStore('periodCache').put(row);
       else cache.put(row);
       if(key.kind==='dashboard')cache.put({
         id:primaryId(scope,key.month,key.variant),key,scope,lastUsed:row.lastUsed
@@ -212,8 +240,8 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     return 'stored';
   }
 
-  async function advanceAccountMonth(key,result,fromHash,toHash){
-    if(key.kind!=='account-month')throw new TypeError('Een maandoverzicht is vereist.');
+  async function advanceProjection(key,result,fromHash,toHash){
+    if(!['account-month','dashboard','liquidity'].includes(key.kind))throw new TypeError('Een financiële leesprojectie is vereist.');
     const id=keyFor(scope,key),db=await openDatabase();
     const tx=db.transaction([...stores,'imports','financialRecords'],'readwrite'),done=complete(tx);
     const cache=tx.objectStore('periodCache');
@@ -232,13 +260,20 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     const change=transition?.proof;
     if(transition?.scope!==scope||!change?.manualExpense||importBasis!==proof.importBasis||
       csvFileDigest(JSON.stringify(change))!==transition.sha256||!equal(change.to,revisionProof(basis))||
-      change.from[0]!==basis.storageRevision-1||change.from[2]!==fromHash){
+      change.from[0]!==basis.storageRevision-1){
       await done;
       return 'retry';
     }
-    const [storageRevision,financialRevision,sha256,operationId]=change.from;
-    const before={...basis,storageRevision,financialRevision,sha256,operationId};
-    if(!equal(proof.basis,before)&&!await dependenciesStillCurrent(cache,scope,proof.basis,before,proof.dependencies)){
+    if(key.kind==='account-month'){
+      const [storageRevision,financialRevision,sha256,operationId]=change.from;
+      const before={...basis,storageRevision,financialRevision,sha256,operationId};
+      if(sha256!==fromHash||(!equal(proof.basis,before)&&!dependenciesStillCurrent(
+        await verifiedTransitions(cache,scope,proof.basis,before),proof.dependencies))){
+        await done;
+        return 'retry';
+      }
+    }else if(proof.basis.sha256!==fromHash||!(await verifiedTransitions(cache,scope,proof.basis,basis))?.every(
+      entry=>entry.manualExpense&&entry.changeProofs?.length===1)){
       await done;
       return 'retry';
     }
@@ -248,9 +283,9 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     return 'stored';
   }
 
-  async function readProjection(key, {includeWorkset = false, primary = false} = {}) {
+  async function readProjection(key,{includeWorkset=false,primary=false,repairLiquidity=false}={}) {
     const db = await openDatabase();
-    const tx = db.transaction([...stores, 'imports', ...(includeWorkset ? ['financialRecords'] : [])], 'readonly'), done = complete(tx);
+    const tx = db.transaction([...stores, 'imports', ...(includeWorkset||repairLiquidity?['financialRecords']:[])], 'readonly'), done = complete(tx);
     const cache = tx.objectStore('periodCache');
     const readKey = async () => {
       if (!primary) return key;
@@ -272,13 +307,17 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     }
     if (proof.importBasis && await read(tx.objectStore('imports').fingerprint()) !== proof.importBasis) {
       await done;
-      return {status: 'stale', lastResult: proof.result};
+      return {status:'stale',key:proof.key,lastResult:proof.result};
     }
-    if (!equal(proof.basis, basis) && !await dependenciesStillCurrent(
-      tx.objectStore('periodCache'), scope, proof.basis, basis, proof.dependencies
-    )) {
-      await done;
-      return {status: 'stale', lastResult: proof.result};
+    if(!equal(proof.basis,basis)){
+      const transitions=await verifiedTransitions(cache,scope,proof.basis,basis);
+      if(!dependenciesStillCurrent(transitions,proof.dependencies)){
+        const changes=repairLiquidity&&key.kind==='liquidity'&&proof.quality==='verified'?
+          await verifiedStandaloneChanges(tx,transitions):null;
+        await done;
+        return changes?{status:'rebuildable',key:proof.key,basis,fromHash:proof.basis.sha256,result:proof.result,changes,
+          importBasis:proof.importBasis}:{status:'stale',key:proof.key,lastResult:proof.result};
+      }
     }
     const dependencies = includeWorkset && proof.dependencies.filter(dependency => dependency.filter.workset);
     const found = dependencies && await Promise.all(dependencies.map(dependency => Promise.all(
@@ -301,6 +340,6 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     return {status: proof.quality, key: proof.key, basis, result: proof.result, ...(includeWorkset ? {records: found.flat()} : {})};
   }
 
-  return {getBasis, readSourceImports, saveProjection, saveProjections, readProjection, advanceAccountMonth,
+  return {getBasis, readSourceImports, saveProjection, saveProjections, readProjection, advanceProjection,
     readPrimaryDashboard: (month, variant) => readProjection({month, variant}, {primary: true}), readWorkset: key => readProjection(key, {includeWorkset: true})};
 }

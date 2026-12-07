@@ -579,17 +579,20 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
   async function commitTransactionFromBytes(id,prepare,{expectedHash,operationId,intentFingerprint}){
     const finish=profileStart('storage.manualWriteWorkset.wall');
     const db=await openHouseholdDatabase(scope);
-    const tx=db.transaction(['financialHead','financialRecords','periodCache'],'readonly'),done=completed(tx);
+    const memory=verifiedWriteBytes?.basis.sha256===expectedHash?verifiedWriteBytes:null;
+    const stores=memory?['financialHead','financialRecords']:['financialHead','financialRecords','periodCache'];
+    const tx=db.transaction(stores,'readonly'),done=completed(tx);
     done.catch(()=>{});
     const records=tx.objectStore('financialRecords');
     const [head,rows,target,meta]=await Promise.all([
       requestResult(tx.objectStore('financialHead').getFields('current',worksetHeadFields)),
-      requestResult(tx.rawObjectStore('periodCache').getAll(writeCacheRange())),
+      memory?null:requestResult(tx.rawObjectStore('periodCache').getAll(writeCacheRange())),
       requestResult(records.get(recordKey('transactions',id))),
       requestResult(records.get(recordKey('meta','')))
     ]);
-    const book=rows.find(row=>row.id===writeCacheBook),basis=rows.find(row=>row.id===writeCacheHead);
-    const storedPages=rows.filter(row=>row!==book&&row!==basis);
+    const book=memory?.book??rows?.find(row=>row.id===writeCacheBook);
+    const basis=memory?.basis??rows?.find(row=>row.id===writeCacheHead);
+    const storedPages=memory?.pages??rows.filter(row=>row!==book&&row!==basis);
     if(!head?.verified||head.partialHistory||head.sha256!==expectedHash||basis?.format!==writeCacheFormat||basis.sha256!==expectedHash||
        basis.storageRevision!==head.storageRevision||book?.scope!==scope||!meta||basis.meta!==JSON.stringify(meta.value)||
        !book.dependencies||book.dependencies.requiresFullBook||!Array.isArray(book.dependencies.aliases)||
@@ -601,7 +604,9 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     // Read settings and link-bearing collections independently of the byte cache.
     // Each selected layout entry is addressed by its existing canonical key.
     const finishPages=profileStart('storage.manualWritePages.wall');
-    const pagesRead=Promise.all(storedPages.map(materializeWritePage)).finally(finishPages);
+    const pagesRead=(memory?Promise.resolve(memory.pages.slice()):
+      Promise.all(storedPages.map(materializeWritePage))).finally(finishPages);
+    if(memory)profileCount('storage.manualWriteVerifiedMemory');
     const settings=await readWriteSettings(records,book,writeCollections);
     await done;
     const pages=await pagesRead;
@@ -617,7 +622,9 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     }
     const next=prepare({...settings,meta:meta.value},target?.value??null);
     if(!next){finish();return null;}
-    const verifyBytes=Promise.all([backupDigest(JSON.stringify(book)),
+    // In-memory pages were verified against this exact durable revision.
+    // Reopened books prove the persisted copy again before any mutation.
+    const verifyBytes=Boolean(memory)||Promise.all([backupDigest(JSON.stringify(book)),
       backupByteDigest(canonicalWriteBytes(book,pages,basis.meta))]).then(([bookHash,sha])=>
         bookHash===basis.bookHash&&sha===expectedHash);
     finish();
