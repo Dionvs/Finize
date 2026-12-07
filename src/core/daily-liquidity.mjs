@@ -1,5 +1,5 @@
 import { selectCurrentAccountBalance } from './current-account-balance.mjs';
-import { selectAccountBalance, balanceRequiredMonths, checkpointHistory } from './balance-checkpoints.mjs';
+import { selectAccountBalance, balanceRequiredMonths, checkpointHistory, prepareBalanceSources } from './balance-checkpoints.mjs';
 import { providerBalanceHistory } from './provider-balances.mjs';
 import { validCalendarDate } from '../import/import-identity.mjs';
 import { decimalAmountToCents } from '../import/bank-input-contract.mjs';
@@ -201,18 +201,18 @@ export function buildLiquidityInput(state,options={}) {
   return withRenderTransactionProjections(()=>buildLiquidityInputForBasis(state,options));
 }
 
-function buildLiquidityInputForBasis(state,{accountProfileId,asOfDate,endDate,scope,imports=[],importsAvailable=true,coverage=[],monthlyForecast=financialForecastForMonth,salaryOnly=false,planningBasis=false,incomeOnly=false,includeReceipt=false,recapOpening=null,currentObservation=null,[budgetSources]:budgetBooks=new Map(),[movementSources]:prepared=null}={}) {
+function buildLiquidityInputForBasis(state,{accountProfileId,asOfDate,endDate,scope,imports=[],importsAvailable=true,coverage=[],monthlyForecast=financialForecastForMonth,salaryOnly=false,planningBasis=false,incomeOnly=false,includeReceipt=false,recapOpening=null,currentObservation=null,bankSources=prepareBalanceSources(state,imports),[budgetSources]:budgetBooks=new Map(),[movementSources]:prepared=null}={}) {
   if (!validCalendarDate(asOfDate) || endDate !== undefined && (!validCalendarDate(endDate) || endDate < asOfDate)) throw new Error('Kies geldige prognosedatums; de einddatum mag niet vóór de berekendatum liggen.');
   if (!planningBasis && endDate && balanceRequiredMonths(asOfDate,endDate).length > 24) throw new Error('Kies een prognose van maximaal 24 kalendermaanden.');
   const reasons=[],events=[],reservations=[],savingsPlans=[];
   const profile = (state.accountProfiles || []).find(p => p.id === accountProfileId);
   const current = planningBasis || recapOpening ? null : currentObservation?.date===asOfDate
     ? currentObservation.balance
-    : selectCurrentAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage});
+    : selectCurrentAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage,bankSources});
   const opening = recapOpening || (current?.source==='external' ? {...current,toDate:asOfDate,openingCents:current.balanceCents,
     checkpoint:null,confirmedCents:0,provisionalCents:0,mutations:[],reasons:[],status:'observed',
     quality:{bankSources:'not-applied',coverage:'unknown',storage:'verified'}}
-    : current || selectAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage}));
+    : current || selectAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage,bankSources}));
   // Rolling an older observation forward through available bank rows does not
   // confirm that today's bank day has closed. Unmatched plans for today remain
   // on today's expected cash line; an explicit end-of-day observation does not.
@@ -256,7 +256,7 @@ function buildLiquidityInputForBasis(state,{accountProfileId,asOfDate,endDate,sc
   const last=horizonEnd || asOfDate;
   // Keep the starting checkpoint fixed even if a later observation is present.
   // External balance is the whole current cash basis. Imported bookings only affect administration.
-  const future=recapOpening||opening.source==='external'?{mutations:[],reasons:[]}:selectAccountBalance(state,{accountProfileId,toDate:last,scope,imports,importsAvailable,coverage,checkpointId:opening.checkpoint?.id});
+  const future=recapOpening||opening.source==='external'?{mutations:[],reasons:[]}:selectAccountBalance(state,{accountProfileId,toDate:last,scope,imports,importsAvailable,coverage,checkpointId:opening.checkpoint?.id,bankSources});
   const usableMovements=new Set(future.mutations.map(row=>row.sourceId));
   future.reasons.filter(row=>!['unknown-bank-coverage','partial-bank-coverage'].includes(row.code)).forEach(row=>reasons.push(issue(row.code,row.sourceId,['awaiting-review','intraday-provider-balance'].includes(row.code)?'provisional':'incomplete')));
   for (const row of future.mutations.filter(row=>row.date>asOfDate)) {
@@ -540,8 +540,10 @@ function planningAnchor(state,{accountProfileId,asOfDate,startDate,scope}) {
   return history.find(row=>row.asOfDate<startDate) || history.filter(row=>row.asOfDate>=startDate&&row.asOfDate<=asOfDate).at(-1) || null;
 }
 export function selectDailyLiquidity(state, options) {
+  const imports=options.imports??[];
   return withRenderTransactionProjections(()=>selectDailyLiquidityForBasis(state,{
-    ...options,[budgetSources]:new Map(),[movementSources]:prepareLiquidityMovements(state)
+    ...options,imports,bankSources:prepareBalanceSources(state,imports),
+    [budgetSources]:new Map(),[movementSources]:prepareLiquidityMovements(state)
   }));
 }
 

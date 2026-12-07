@@ -191,7 +191,8 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
       return 'retry';
     }
     const cache = tx.objectStore('periodCache');
-    cache.put(row);
+    if(key.kind==='account-month'||key.kind==='transactions')tx.rawObjectStore('periodCache').put(row);
+    else cache.put(row);
     if (key.kind === 'dashboard') cache.put({
       id: primaryId(scope, key.month, key.variant), key, scope, lastUsed: row.lastUsed
     });

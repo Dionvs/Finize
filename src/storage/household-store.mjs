@@ -621,7 +621,7 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
       canonical:()=>canonicalWriteBytes(book,pages,nextMeta),
       cache:{basis:{...basis,pageSizes:pages.map(row=>row.ids.length),meta:nextMeta},page,bytes:{book,pages}}
     }});
-    return receipt?{receipt,value:next.value,index,existing:target?.value}:null;
+    return receipt?{receipt,value:next.value,index,existing:target?.value,settings:{...settings,meta:meta.value}}:null;
   }
 
   async function readManualForm(id,expectedHash){

@@ -2749,6 +2749,9 @@
     var _a, _b;
     return projection.effects.incomeImpact > 0 && projection.transactionType !== "salaris" && ((_b = (_a = projection.transaction.processing) == null ? void 0 : _a.meetellenVoorVerdeling) != null ? _b : projection.transaction.meetellenVoorVerdeling) === false;
   }
+  function forecastVariableExpense(row) {
+    return row.effects.realExpense > 0 && !row.fixedOccurrenceId ? row.effects.budgetImpact : 0;
+  }
   function financialForecastForMonth(state2, month, { compatibilityIncome, plannedIncome = null, fixedOccurrences = null, members = null, personalAllowance = 0 } = {}) {
     var _a, _b, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
     state2 = periodDependencyState(state2, month);
@@ -2781,7 +2784,7 @@
       const target = owners3[p.financialFor];
       if (!target) return;
       if (p.financialFor === "gezamenlijk" && !legacyOwners.has(p.id)) target.income = money(target.income + p.effects.incomeImpact);
-      target.variableBurden = money(target.variableBurden + (p.effects.realExpense > 0 && !p.fixedOccurrenceId ? p.effects.budgetImpact : 0));
+      target.variableBurden = money(target.variableBurden + forecastVariableExpense(p));
       for (const a of p.directBudgetAllocations || []) {
         const budgetOwner = owners3[a.budgetOwner || p.financialFor];
         if (budgetOwner) budgetOwner.variableBurden = money(budgetOwner.variableBurden - a.amount);
@@ -3353,10 +3356,33 @@
     }
     return { status: cursor > toDate ? "complete" : valid.some((row) => row.toDate >= from && row.fromDate <= toDate) ? "partial" : "unknown", basis: "bank-evidence" };
   }
-  function selectAccountBalance(state2, { accountProfileId, toDate, scope, imports = [], importsAvailable = true, coverage = [], checkpointId = null, historicalClosing = false } = {}) {
+  function prepareBalanceSources(state2, imports) {
+    const dates = /* @__PURE__ */ new Map(), selections = /* @__PURE__ */ new Map();
+    let aliases = null;
+    return { state: state2, imports, validDate(date2) {
+      if (!dates.has(date2)) dates.set(date2, validCalendarDate(date2));
+      return dates.get(date2);
+    }, selected(month = null) {
+      if (!selections.has(month)) selections.set(month, selectBankTransactions(state2, { month, imports }));
+      return selections.get(month);
+    }, importRows() {
+      if (aliases) return aliases;
+      const activeImports = imports.filter((batch) => !["withdrawn", "deleted"].includes(batch.lifecycle) && batch.status !== "teruggedraaid" && !(state2.importDeletionProofs || []).some((proof) => proof.id === batch.id) && (state2.importSummaries || []).some((summary) => summary.id === batch.id));
+      aliases = activeImports.flatMap((batch) => (batch.rows || []).map((row) => [
+        batch.id + ":" + row.id,
+        { ...row, accountProfileId: row.accountProfileId || batch.accountProfileId, accountOwner: row.accountOwner || batch.accountOwner }
+      ]));
+      return aliases;
+    } };
+  }
+  function selectAccountBalance(state2, { accountProfileId, toDate, scope, imports = [], importsAvailable = true, coverage = [], checkpointId = null, historicalClosing = false, bankSources = null } = {}) {
     var _a, _b, _c2, _d;
-    const reasons2 = [], add = (code, sourceId = "") => {
-      if (!reasons2.some((row) => row.code === code && row.sourceId === sourceId)) reasons2.push({ code, sourceId });
+    const reasons2 = [], seenReasons = /* @__PURE__ */ new Set();
+    const add = (code, sourceId = "") => {
+      const key = JSON.stringify([code, sourceId]);
+      if (seenReasons.has(key)) return;
+      seenReasons.add(key);
+      reasons2.push({ code, sourceId });
     };
     const history2 = checkpointHistory(state2, accountProfileId, scope);
     history2.issues.forEach((code) => add(code));
@@ -3417,34 +3443,33 @@
     result2.quality.coverage = cov.status;
     if (cov.status !== "complete") add(cov.status === "partial" ? "partial-bank-coverage" : "unknown-bank-coverage");
     const profile = profiles[0];
+    const sources = (bankSources == null ? void 0 : bankSources.state) === state2 && bankSources.imports === imports ? bankSources : prepareBalanceSources(state2, imports);
     const lastSync = (_b = state2.bankSyncStatus) == null ? void 0 : _b[accountProfileId];
     if ((lastSync == null ? void 0 : lastSync.complete) === false && (!historicalClosing || checkpoint.asOfDate !== toDate && providerBankDay(lastSync.fetchedAt) <= toDate)) add("provider-sync-incomplete");
     const relevant = (row) => row.accountProfileId ? row.accountProfileId === accountProfileId : !getTransactionAccountContext(row, { accountProfiles: state2.accountProfiles }) || getTransactionAccountContext(row, { accountProfiles: state2.accountProfiles }) === profile.accountOwner;
     const within = (row) => {
       var _a2;
       const date2 = ((_a2 = row.bankOriginal) == null ? void 0 : _a2.bankDate) || row.date || "";
-      return !validCalendarDate(date2) || date2 > checkpoint.asOfDate && date2 <= toDate;
+      return !sources.validDate(date2) || date2 > checkpoint.asOfDate && date2 <= toDate;
     };
-    const activeImports = imports.filter((batch) => !["withdrawn", "deleted"].includes(batch.lifecycle) && batch.status !== "teruggedraaid" && !(state2.importDeletionProofs || []).some((proof) => proof.id === batch.id) && (state2.importSummaries || []).some((summary) => summary.id === batch.id));
     const unusable = /* @__PURE__ */ new Set(), references2 = /* @__PURE__ */ new Map();
-    for (const batch of activeImports) for (const row of batch.rows || []) {
-      const candidate = { ...row, accountProfileId: row.accountProfileId || batch.accountProfileId, accountOwner: row.accountOwner || batch.accountOwner };
-      references2.set(batch.id + ":" + row.id, candidate);
-      if (!relevant(candidate) || !within(candidate) || row.duplicate) continue;
+    for (const [key, row] of sources.importRows()) {
+      references2.set(key, row);
+      if (!relevant(row) || !within(row) || row.duplicate) continue;
       if (row.possibleDuplicate && !row.identityDecision) {
-        unusable.add(batch.id + ":" + row.id);
+        unusable.add(key);
         if (row.bankSourceId) unusable.add(row.bankSourceId);
-        add("possible-duplicate", batch.id + ":" + row.id);
+        add("possible-duplicate", key);
       }
-      if (!candidate.accountProfileId || row.importError || !((_c2 = row.bankOriginal) == null ? void 0 : _c2.valid))
-        add(!candidate.accountProfileId ? "unresolved-account-profile" : "invalid-bank-source", batch.id + ":" + row.id);
+      if (!row.accountProfileId || row.importError || !((_c2 = row.bankOriginal) == null ? void 0 : _c2.valid))
+        add(!row.accountProfileId ? "unresolved-account-profile" : "invalid-bank-source", key);
     }
     const selected = /* @__PURE__ */ new Map();
     try {
       if (state2.__finizePartialHistory) {
         for (const month of months.filter((month2) => !missing.includes(month2)))
-          for (const row of selectBankTransactions(state2, { month, imports })) selected.set(sourceRecordKey(row), row);
-      } else for (const row of selectBankTransactions(state2, { imports })) selected.set(sourceRecordKey(row), row);
+          for (const row of sources.selected(month)) selected.set(sourceRecordKey(row), row);
+      } else for (const row of sources.selected()) selected.set(sourceRecordKey(row), row);
     } catch (e) {
       result2.quality.storage = "incomplete";
       add("bank-sources-unavailable");
@@ -3493,7 +3518,7 @@
         continue;
       }
       const original2 = row.bankOriginal, status2 = (_d = original2.bankStatus) != null ? _d : "booked";
-      if (!validCalendarDate(original2.bankDate) || !original2.valid || original2.currency !== "EUR" || !ref) {
+      if (!sources.validDate(original2.bankDate) || !original2.valid || original2.currency !== "EUR" || !ref) {
         add("invalid-bank-source", key);
         continue;
       }
@@ -4418,13 +4443,13 @@
   function buildLiquidityInput(state2, options = {}) {
     return withRenderTransactionProjections(() => buildLiquidityInputForBasis(state2, options));
   }
-  function buildLiquidityInputForBasis(state2, { accountProfileId, asOfDate, endDate, scope, imports = [], importsAvailable = true, coverage = [], monthlyForecast = financialForecastForMonth, salaryOnly = false, planningBasis = false, incomeOnly = false, includeReceipt = false, recapOpening = null, currentObservation = null, [budgetSources]: budgetBooks = /* @__PURE__ */ new Map(), [movementSources]: prepared = null } = {}) {
+  function buildLiquidityInputForBasis(state2, { accountProfileId, asOfDate, endDate, scope, imports = [], importsAvailable = true, coverage = [], monthlyForecast = financialForecastForMonth, salaryOnly = false, planningBasis = false, incomeOnly = false, includeReceipt = false, recapOpening = null, currentObservation = null, bankSources = prepareBalanceSources(state2, imports), [budgetSources]: budgetBooks = /* @__PURE__ */ new Map(), [movementSources]: prepared = null } = {}) {
     var _a, _b, _c2, _d, _e, _f, _g, _h;
     if (!validCalendarDate(asOfDate) || endDate !== void 0 && (!validCalendarDate(endDate) || endDate < asOfDate)) throw new Error("Kies geldige prognosedatums; de einddatum mag niet vóór de berekendatum liggen.");
     if (!planningBasis && endDate && balanceRequiredMonths(asOfDate, endDate).length > 24) throw new Error("Kies een prognose van maximaal 24 kalendermaanden.");
     const reasons2 = [], events = [], reservations = [], savingsPlans = [];
     const profile = (state2.accountProfiles || []).find((p) => p.id === accountProfileId);
-    const current = planningBasis || recapOpening ? null : (currentObservation == null ? void 0 : currentObservation.date) === asOfDate ? currentObservation.balance : selectCurrentAccountBalance(state2, { accountProfileId, toDate: asOfDate, scope, imports, importsAvailable, coverage });
+    const current = planningBasis || recapOpening ? null : (currentObservation == null ? void 0 : currentObservation.date) === asOfDate ? currentObservation.balance : selectCurrentAccountBalance(state2, { accountProfileId, toDate: asOfDate, scope, imports, importsAvailable, coverage, bankSources });
     const opening = recapOpening || ((current == null ? void 0 : current.source) === "external" ? {
       ...current,
       toDate: asOfDate,
@@ -4436,7 +4461,7 @@
       reasons: [],
       status: "observed",
       quality: { bankSources: "not-applied", coverage: "unknown", storage: "verified" }
-    } : current || selectAccountBalance(state2, { accountProfileId, toDate: asOfDate, scope, imports, importsAvailable, coverage }));
+    } : current || selectAccountBalance(state2, { accountProfileId, toDate: asOfDate, scope, imports, importsAvailable, coverage, bankSources }));
     const includeAsOfPlans = opening.source === "external" && opening.boundary === "timestamp" || !!opening.checkpoint && (opening.boundary === "timestamp" || opening.checkpoint.asOfDate < asOfDate);
     opening.reasons.forEach((row) => reasons2.push(issue(row.code, row.sourceId, opening.status === "incomplete" || opening.status === "unknown" ? "incomplete" : "provisional")));
     const { projections, available, sources, txById, projectedBySource, keysFor, planCandidates, ambiguousFixed, ambiguousIncome, replaced } = prepared != null ? prepared : prepareLiquidityMovements(state2);
@@ -4480,7 +4505,7 @@
     const requiredMonths = liquidityRequiredMonths(state2, { accountProfileId, asOfDate, endDate: horizonEnd2 || asOfDate, scope }).filter((month) => !planningBasis || month >= shiftLiquidityDay(asOfDate, 1).slice(0, 7));
     for (const month of requiredMonths) if (state2.__finizePartialHistory && !((_c2 = state2.verifiedPeriods) == null ? void 0 : _c2.includes(month))) reasons2.push(issue("missing-period", month));
     const last = horizonEnd2 || asOfDate;
-    const future = recapOpening || opening.source === "external" ? { mutations: [], reasons: [] } : selectAccountBalance(state2, { accountProfileId, toDate: last, scope, imports, importsAvailable, coverage, checkpointId: (_d = opening.checkpoint) == null ? void 0 : _d.id });
+    const future = recapOpening || opening.source === "external" ? { mutations: [], reasons: [] } : selectAccountBalance(state2, { accountProfileId, toDate: last, scope, imports, importsAvailable, coverage, checkpointId: (_d = opening.checkpoint) == null ? void 0 : _d.id, bankSources });
     const usableMovements = new Set(future.mutations.map((row) => row.sourceId));
     future.reasons.filter((row) => !["unknown-bank-coverage", "partial-bank-coverage"].includes(row.code)).forEach((row) => reasons2.push(issue(row.code, row.sourceId, ["awaiting-review", "intraday-provider-balance"].includes(row.code) ? "provisional" : "incomplete")));
     for (const row of future.mutations.filter((row2) => row2.date > asOfDate)) {
@@ -4908,8 +4933,12 @@
     return history2.find((row) => row.asOfDate < startDate) || history2.filter((row) => row.asOfDate >= startDate && row.asOfDate <= asOfDate).at(-1) || null;
   }
   function selectDailyLiquidity(state2, options) {
+    var _a;
+    const imports = (_a = options.imports) != null ? _a : [];
     return withRenderTransactionProjections(() => selectDailyLiquidityForBasis(state2, {
       ...options,
+      imports,
+      bankSources: prepareBalanceSources(state2, imports),
       [budgetSources]: /* @__PURE__ */ new Map(),
       [movementSources]: prepareLiquidityMovements(state2)
     }));
@@ -7520,7 +7549,8 @@
         return "retry";
       }
       const cache = tx.objectStore("periodCache");
-      cache.put(row);
+      if (key.kind === "account-month" || key.kind === "transactions") tx.rawObjectStore("periodCache").put(row);
+      else cache.put(row);
       if (key.kind === "dashboard") cache.put({
         id: primaryId(scope, key.month, key.variant),
         key,
@@ -10220,7 +10250,7 @@
         canonical: () => canonicalWriteBytes(book, pages, nextMeta),
         cache: { basis: { ...basis, pageSizes: pages.map((row) => row.ids.length), meta: nextMeta }, page, bytes: { book, pages } }
       } });
-      return receipt ? { receipt, value: next.value, index, existing: target == null ? void 0 : target.value } : null;
+      return receipt ? { receipt, value: next.value, index, existing: target == null ? void 0 : target.value, settings: { ...settings, meta: meta.value } } : null;
     }
     async function readManualForm(id, expectedHash) {
       var _a;
@@ -12706,9 +12736,9 @@
   function getTransactionExpenseImpact(tx) {
     return projectTransaction(tx, { state, materialized: !!tx.importBatchId }).effects.budgetImpact;
   }
-  function sumTransactions(owner = null, category = null, month = getSelectedMonth(), budgetItemId = "") {
-    if (category && owner) return budgetActual(state, month, owner, category, budgetItemId);
-    const actuals = categoryActuals(state, month, owner);
+  function sumTransactions(owner = null, category = null, month = getSelectedMonth(), budgetItemId = "", source = state) {
+    if (category && owner) return budgetActual(source, month, owner, category, budgetItemId);
+    const actuals = categoryActuals(source, month, owner);
     return round23(Object.entries(actuals).reduce((sum2, [label, amount]) => category && !budgetCategoryMatches({ category: label }, category) ? sum2 : sum2 + amount, 0));
   }
   function transactionsByCategory(owner, month = getSelectedMonth()) {
@@ -13103,6 +13133,10 @@
     return `<div class="card-head"><div class="card-head-title">${iconBadge(dashboardSectionIconName(title), tone, "card-head-icon")}<h2>${title}</h2></div>${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
   }
   var dashboardPreview = null, openingFinancialBook = null;
+  var previewHeadHash = () => {
+    var _a;
+    return (_a = dashboardPreview == null ? void 0 : dashboardPreview.accountChangeHash) != null ? _a : dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256;
+  };
   function ownerLabel(owner) {
     var _a, _b, _c2;
     const projected = (_a = dashboardPreview == null ? void 0 : dashboardPreview.result.ownerLabels) == null ? void 0 : _a[owner];
@@ -13180,9 +13214,9 @@
       imports: imports != null ? imports : [...((_d = (_c2 = (_b = (_a = window.FinizeUpdate4) == null ? void 0 : _a.importStore) == null ? void 0 : _b.bankReadCache) == null ? void 0 : _c2.values) == null ? void 0 : _d.call(_c2)) || []]
     });
   }
-  function transactionDisplayAmount(tx) {
+  function transactionDisplayAmount(tx, source = state) {
     if (tx.bankAmount !== void 0) return tx.bankAmount;
-    const p = projectTransaction(tx, { state, materialized: !!tx.importBatchId });
+    const p = projectTransaction(tx, { state: source, materialized: !!tx.importBatchId });
     const credit = p.transactionType === "inkomen" || INCOME_TRANSACTION_TYPES.includes(p.transactionType) || ["van-spaarrekening", "terugbetaling", "refund"].includes(p.transactionType) || tx.kind === "inkomen";
     return (credit ? 1 : -1) * p.amount;
   }
@@ -13223,13 +13257,13 @@
     });
     return parts2.join(" – ") || "Banktransactie";
   }
-  function transactionRowView(tx, imports) {
+  function transactionRowView(tx, imports, source = state) {
     return {
       id: tx.id,
       date: tx.date,
       category: tx.category,
       label: compactTransactionLabel(tx, imports),
-      amount: transactionDisplayAmount(tx),
+      amount: transactionDisplayAmount(tx, source),
       source: getTransactionSource(tx)
     };
   }
@@ -15848,7 +15882,7 @@
     root2.querySelectorAll("[data-remove-transaction]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const id = btn.dataset.removeTransaction;
-        const tx = (state.transactions || []).find((item) => item.id === id) || currentBankTransactions().find((item) => item.id === id);
+        const tx = state && ((state.transactions || []).find((item) => item.id === id) || currentBankTransactions().find((item) => item.id === id));
         if (routeImportedTransactionEdit(tx)) return;
         await removeWithUndo("transactions", id, "Transactie verwijderd");
       });
@@ -16203,7 +16237,7 @@
         } else if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot) return null;
         const result2 = await store.projections.readProjection(key);
         const hasHouseholdBasis = await matchesDashboardHouseholdBasis(result2.result);
-        const sourceHash = (_a = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _a : DataAdapter.verifiedBase === verified ? verified == null ? void 0 : verified.sha256 : null;
+        const sourceHash = (_a = previewHeadHash()) != null ? _a : DataAdapter.verifiedBase === verified ? verified == null ? void 0 : verified.sha256 : null;
         return hasHouseholdBasis && ((_b = result2.basis) == null ? void 0 : _b.sha256) === sourceHash ? result2 : null;
       },
       captureProjectionInput: async () => {
@@ -16409,8 +16443,7 @@
   }
   function accountMonthView(owner, imports) {
     const month = getSelectedMonth();
-    if (dashboardPreview && (projectedAccountMonth == null ? void 0 : projectedAccountMonth.owner) === owner && projectedAccountMonth.month === month)
-      return projectedAccountMonth.view;
+    if (dashboardPreview && (projectedAccountMonth == null ? void 0 : projectedAccountMonth.owner) === owner && projectedAccountMonth.month === month && projectedAccountMonth.sha256 === previewHeadHash()) return projectedAccountMonth.view;
     const joint = owner === "gezamenlijk", r = calcScenario(state, month), data = getMonthlyScenarioData()[owner];
     const { spaarpotDezeMaand, vasteLastenTotaal, overigeVasteLastenTotaal, variabelTotaal, variabelBudgetTotaal } = r;
     const scenario = {
@@ -16465,10 +16498,64 @@
     const preview = dashboardPreview, store = DataAdapter.store();
     if (!preview || !eligibleAccountMonth(owner)) return null;
     const { status: status2, basis, result: result2 } = await store.projections.readProjection(accountMonthProjectionKey(store, owner, month));
-    if (status2 !== "verified" || basis.sha256 !== preview.basis.sha256 || result2.owner !== owner || result2.month !== month || !await matchesDashboardHouseholdBasis(result2)) return null;
+    if (status2 !== "verified" || basis.sha256 !== previewHeadHash() || result2.owner !== owner || result2.month !== month || !await matchesDashboardHouseholdBasis(result2)) return null;
     await loadGoalViewImages({ groups: [{ goals: result2.view.goals }] }).catch(() => {
     });
     return dashboardPreview === preview && store === DataAdapter.store() ? result2 : null;
+  }
+  function updateAccountMonthExpense(previous, result2) {
+    return withRenderTransactionProjections(() => updateAccountMonthView(previous, result2));
+  }
+  function updateAccountMonthView(previous, { settings, existing, value, receipt }) {
+    const { owner, month, view } = previous;
+    const before = { ...settings, transactions: existing ? [existing] : [] };
+    const after = { ...settings, transactions: value ? [value] : [] };
+    const entries = (source) => administrativeBankTransactionPages(source, { month, account: owner }).slice(0);
+    const oldRow = entries(before)[0], nextRow = entries(after)[0];
+    const transactions = view.transactions.slice();
+    const index = transactions.findIndex((row) => row.id === (existing || value).id);
+    if (Boolean(oldRow) !== index >= 0) return null;
+    if ((oldRow == null ? void 0 : oldRow.date) === (nextRow == null ? void 0 : nextRow.date)) {
+      if (nextRow) transactions[index] = transactionRowView(nextRow, void 0, after);
+    } else {
+      if (index >= 0) transactions.splice(index, 1);
+      if (nextRow) {
+        if (existing && transactions.some((row) => row.date === nextRow.date)) return null;
+        const next = transactions.findIndex((row) => row.date.localeCompare(nextRow.date) < 0);
+        transactions.splice(next < 0 ? transactions.length : next, 0, transactionRowView(nextRow, void 0, after));
+      }
+    }
+    const real = (source) => sumTransactionEffects(source, "realExpense", { month, account: owner });
+    const used = round23(sumTransactions(owner, null, month, "", after) - sumTransactions(owner, null, month, "", before));
+    const budgets = (rows2, field, actual) => rows2.map((row) => {
+      const amount = (source) => actual(row, source);
+      return { ...row, [field]: round23(row[field] + amount(after) - amount(before)) };
+    });
+    const rows = budgets(view.mobileBudgets.rows, "amount", (row, source) => budgetActual(source, month, owner, row.label, row.id));
+    const usedDelta = rows.reduce((sum2, row, i) => sum2 + row.amount - view.mobileBudgets.rows[i].amount, 0);
+    const scenario = { ...view.scenario };
+    const variableBurden = (source) => selectTransactionProjections(source, { month, owner }).reduce((sum2, row) => sum2 + forecastVariableExpense(row), 0);
+    const availableDelta = round23(variableBurden(before) - variableBurden(after));
+    if (owner === "gezamenlijk") {
+      scenario.variabelTotaal = round23(scenario.variabelTotaal + used);
+      const joint = scenario.forecast.owners.gezamenlijk;
+      scenario.forecast = { owners: { gezamenlijk: { available: round23(joint.available + availableDelta) } } };
+    } else {
+      const person = scenario[owner];
+      scenario[owner] = {
+        ...person,
+        variabeleUitgaven: round23(person.variabeleUitgaven + used),
+        available: round23(person.available + availableDelta)
+      };
+    }
+    return { ...previous, sha256: receipt.sha256, view: {
+      ...view,
+      scenario,
+      transactions,
+      expenses: round23(view.expenses + real(after) - real(before)),
+      mobileBudgets: { rows, uncategorized: round23(view.mobileBudgets.uncategorized + used - usedDelta) },
+      desktopBudgets: budgets(view.desktopBudgets, "used", (row, source) => sumTransactions(owner, row.post, month, row.id, source))
+    } };
   }
   function renderFixedCategoryRows(data, total2, { cap = false } = {}) {
     const fixedByCategory = {};
@@ -17485,7 +17572,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     let workset = null;
     if (dashboardPreview) {
       const preview = dashboardPreview, store = DataAdapter.store(), sourceMonth = getSelectedMonth();
-      workset = await store.readManualForm(transactionId, preview.basis.sha256).catch(() => null);
+      workset = await store.readManualForm(transactionId, previewHeadHash()).catch(() => null);
       if (store !== DataAdapter.store() || getSelectedMonth() !== sourceMonth || dashboardPreview !== preview) return;
       if (!workset || transactionId && !isStandaloneExpense(workset.existing))
         return withFinancialBook(() => openContextTransactionModal(owner, transactionId, returnToList));
@@ -17671,7 +17758,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     showQuickToast._t = setTimeout(() => toast.classList.remove("show"), 6e3);
   }
   async function removeWithUndo(path, id, message, rerender = true) {
-    if (path === "transactions" && routeImportedTransactionEdit((state.transactions || []).find((tx) => tx.id === id))) return;
+    if (path === "transactions" && routeImportedTransactionEdit(((state == null ? void 0 : state.transactions) || []).find((tx) => tx.id === id))) return;
     let removed = null;
     let ok;
     if (path === "transactions") {
@@ -18392,7 +18479,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     if (dashboardPreview && !focusId && eligibleAccountMonth(owner)) {
       const preview = dashboardPreview, store = DataAdapter.store();
       const projection = await store.projections.readProjection(transactionPageKey(store, owner, offset)).catch(() => null);
-      if (dashboardPreview === preview && store === DataAdapter.store() && (projection == null ? void 0 : projection.status) === "verified" && projection.basis.sha256 === preview.basis.sha256 && projection.result.owner === owner && projection.result.offset === offset) {
+      if (dashboardPreview === preview && store === DataAdapter.store() && (projection == null ? void 0 : projection.status) === "verified" && projection.basis.sha256 === previewHeadHash() && projection.result.owner === owner && projection.result.offset === offset) {
         const { entries, count } = projection.result;
         return renderAccountTransactions(owner, trigger, {
           scrollTop,
@@ -18423,7 +18510,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     var _a, _b;
     const modal = document.getElementById("transactionModal");
     modal.innerHTML = `<div class="modal budget-transactions-modal" role="dialog" aria-modal="true" aria-labelledby="accountTransactionsTitle">
-    <div class="modal-head"><div><h2 id="accountTransactionsTitle">Alle transacties</h2><p>${textSafe(ownerLabel(owner))} · ${state.__finizePartialHistory ? "Geladen maanden" : "Alle maanden"}</p></div><button type="button" class="ghost" data-close-account-transactions>Sluiten</button></div>
+    <div class="modal-head"><div><h2 id="accountTransactionsTitle">Alle transacties</h2><p>${textSafe(ownerLabel(owner))} · ${(state == null ? void 0 : state.__finizePartialHistory) ? "Geladen maanden" : "Alle maanden"}</p></div><button type="button" class="ghost" data-close-account-transactions>Sluiten</button></div>
     <div class="budget-transactions-list"></div>
     <div class="modal-actions" data-transaction-pages aria-label="Transactiepagina’s">
       <button type="button" class="ghost" data-transaction-previous>Vorige</button>
@@ -18660,17 +18747,17 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   function renderActiveTab() {
     var _a;
     const navigation = ++dashboardNavigation;
-    const projectedAccount = activeTab === "settings" && bankAccountsSettingsOpen && getSelectedMonth() === (dashboardPreview == null ? void 0 : dashboardPreview.month) && (!((_a = window.FinizeAccounts) == null ? void 0 : _a.selectedId()) || projectedBankAccount(window.FinizeAccounts.selectedId()));
-    const projectedGoals = activeTab === "spaardoelen" && getSelectedMonth() === (dashboardPreview == null ? void 0 : dashboardPreview.month) && dashboardPreview.goalImagesReady;
-    const cachedAccount = dashboardPreview && (projectedAccountMonth == null ? void 0 : projectedAccountMonth.owner) === activeTab && projectedAccountMonth.month === getSelectedMonth() && projectedAccountMonth.sha256 === dashboardPreview.basis.sha256;
-    if (dashboardPreview && !projectedAccount && !projectedGoals && !cachedAccount && (activeTab !== "dashboard" || getSelectedMonth() !== dashboardPreview.month)) {
+    const projectedAccount = !(dashboardPreview == null ? void 0 : dashboardPreview.accountChangeHash) && activeTab === "settings" && bankAccountsSettingsOpen && getSelectedMonth() === (dashboardPreview == null ? void 0 : dashboardPreview.month) && (!((_a = window.FinizeAccounts) == null ? void 0 : _a.selectedId()) || projectedBankAccount(window.FinizeAccounts.selectedId()));
+    const projectedGoals = !(dashboardPreview == null ? void 0 : dashboardPreview.accountChangeHash) && activeTab === "spaardoelen" && getSelectedMonth() === (dashboardPreview == null ? void 0 : dashboardPreview.month) && dashboardPreview.goalImagesReady;
+    const cachedAccount = dashboardPreview && (projectedAccountMonth == null ? void 0 : projectedAccountMonth.owner) === activeTab && projectedAccountMonth.month === getSelectedMonth() && projectedAccountMonth.sha256 === previewHeadHash();
+    if (dashboardPreview && !projectedAccount && !projectedGoals && !cachedAccount && (activeTab !== "dashboard" || getSelectedMonth() !== dashboardPreview.month || dashboardPreview.accountChangeHash)) {
       const month = getSelectedMonth();
       const update2 = async () => {
         if (eligibleAccountMonth(activeTab)) {
           const account = await readAccountMonthView(activeTab, month);
           if (navigation !== dashboardNavigation) return;
           if (account) {
-            projectedAccountMonth = { ...account, sha256: dashboardPreview.basis.sha256 };
+            projectedAccountMonth = { ...account, sha256: previewHeadHash() };
             return renderActiveTab();
           }
         }
@@ -20327,19 +20414,27 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         if (dashboardPreview !== preview) return null;
         command != null ? command : command = await manualExpenseCommand(store.scope, removeId, intent, account);
         if (command.replay && await store.readManualReceipt(command.operationId, command.intentFingerprint)) return { unchanged: true };
-        if (command.formHash && preview.basis.sha256 !== command.formHash)
+        const expectedHash = previewHeadHash();
+        if (command.formHash && expectedHash !== command.formHash)
           throw new Error("De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.");
         const result2 = await store.commitTransactionFromBytes(
           id,
           (basis, existing) => prepareStandaloneExpense(basis, id, existing, intent, account),
           {
-            expectedHash: preview.basis.sha256,
+            expectedHash,
             ...command
           }
         );
-        if (result2 == null ? void 0 : result2.receipt) {
-          const indicator = document.querySelector("[data-p3-projection-error]");
-          if (indicator) indicator.textContent = "Financiële gegevens worden bijgewerkt…";
+        if ((result2 == null ? void 0 : result2.receipt) && dashboardPreview === preview) {
+          const previous = projectedAccountMonth;
+          const stableYears = [getSelectedMonth().slice(0, 4), monthKey().slice(0, 4)];
+          const anotherYear = [result2.existing, result2.value].some((row) => row && !stableYears.includes(getTransactionDate(row).slice(0, 4)));
+          const next = !anotherYear && (previous == null ? void 0 : previous.sha256) === expectedHash && updateAccountMonthExpense(previous, result2);
+          projectedAccountMonth = next || null;
+          dashboardPreview = { ...preview, firstPaint: false, accountChangeHash: result2.receipt.sha256 };
+          if (next) {
+            if (navigator.onLine && cloudConnectionAllowed()) setTimeout(() => void ensureFinancialBook().catch((error2) => console.warn("De lokale outbox wacht op cloudpublicatie.", error2)), 0);
+          }
         }
         return result2;
       });
@@ -20416,7 +20511,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const isCurrent = () => session === activeAuthSession && store === DataAdapter.store() && audience === projectionAudience() && toDate === localTransactionToday();
     const cached = await store.projections.readProjection(key).catch(() => null);
     if (!isCurrent()) throw new Error("De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.");
-    if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === ((_b = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _b : (_a = DataAdapter.verifiedBase) == null ? void 0 : _a.sha256)) return cached.result;
+    if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === ((_b = previewHeadHash()) != null ? _b : (_a = DataAdapter.verifiedBase) == null ? void 0 : _a.sha256)) return cached.result;
     await ensureFinancialBook();
     if (!isCurrent()) throw new Error("De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.");
     const candidate = state, verified = DataAdapter.verifiedBase;
@@ -20518,7 +20613,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const cached = await store.projections.readProjection(projectionKey).catch(() => null);
     if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth())
       throw new Error("De maand of rekening is gewijzigd. Open de maandrecap opnieuw.");
-    const currentHash = (_c2 = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _c2 : ((_a = DataAdapter.verifiedBase) == null ? void 0 : _a.state) === committedStateSnapshot ? (_b = DataAdapter.verifiedBase) == null ? void 0 : _b.sha256 : null;
+    const currentHash = (_c2 = previewHeadHash()) != null ? _c2 : ((_a = DataAdapter.verifiedBase) == null ? void 0 : _a.state) === committedStateSnapshot ? (_b = DataAdapter.verifiedBase) == null ? void 0 : _b.sha256 : null;
     if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === currentHash && audience === projectionAudience()) return cached.result;
     await ensureFinancialBook();
     const ensureContext = () => {
@@ -20849,6 +20944,14 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       var _a;
       const initial = dashboardPreview;
       if (!initial || document.hidden) return;
+      const store = DataAdapter.store();
+      if (initial.accountChangeHash && activeTab === (projectedAccountMonth == null ? void 0 : projectedAccountMonth.owner) && getSelectedMonth() === projectedAccountMonth.month) {
+        const [current, household] = await Promise.all([
+          store.matchesVerifiedHead(initial.accountChangeHash),
+          matchesDashboardHouseholdBasis(projectedAccountMonth)
+        ]);
+        if (dashboardPreview !== initial || store !== DataAdapter.store() || current && household) return;
+      }
       const next = await readWarmDashboard(activeAuthSession, initial.month);
       if (dashboardPreview !== initial || !["dashboard", "spaardoelen", "gezamenlijk", "dion", "dara"].includes(activeTab)) return;
       if (((_a = next == null ? void 0 : next.basis) == null ? void 0 : _a.sha256) === initial.basis.sha256 && JSON.stringify(next.result.householdBasis) === JSON.stringify(initial.result.householdBasis)) return;
@@ -21009,6 +21112,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     renderBankImportSection,
     renderTransactionsTable,
     safeImageUrl,
+    __finizeLoadFinancialBook: ensureFinancialBook,
     __finizeInstallUpdate4Hooks: installUpdate4Hooks
   });
 
@@ -24247,7 +24351,8 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       });
     }
     async function openDraft(root2, id, { month = selectedImportMonth(root2), rowId = "", returnToOverview = false, sourceBatch, trigger = document.activeElement, returnToList } = {}) {
-      var _a, _b, _c2, _d, _e, _f;
+      var _a, _b, _c2, _d, _e, _f, _g;
+      if (!root2.state) await ((_a = root2.__finizeLoadFinancialBook) == null ? void 0 : _a.call(root2));
       const request2 = UI.openSequence = (UI.openSequence || 0) + 1, sessionAtStart = ImportEditors.get(String(id)), revisionAtStart = sessionAtStart == null ? void 0 : sessionAtStart.revision, baseAtStart = sessionAtStart ? cloneState(sessionAtStart.base) : null;
       const scope = ImportStore.scope;
       let local;
@@ -24269,9 +24374,9 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
             if (local && latest2 && !sameEditorBase(local, latest2)) throw cloudImportError("import-conflict", "Een nieuwere lokale importkeuze blijft behouden.");
             return ImportStore.putImport(record);
           },
-          refresh: !returnToOverview && ((_b = (_a = root2.CloudAdapter) == null ? void 0 : _a.isConnected) == null ? void 0 : _b.call(_a)) === true,
+          refresh: !returnToOverview && ((_c2 = (_b = root2.CloudAdapter) == null ? void 0 : _b.isConnected) == null ? void 0 : _c2.call(_b)) === true,
           pendingRead: async (id2) => (await ImportStore.listSync()).some((row) => row.importId === id2),
-          pendingBaseMatches: (_d = (_c2 = root2.CloudAdapter) == null ? void 0 : _c2.recordSession) == null ? void 0 : _d.pendingImportBaseMatches,
+          pendingBaseMatches: (_e = (_d = root2.CloudAdapter) == null ? void 0 : _d.recordSession) == null ? void 0 : _e.pendingImportBaseMatches,
           onConflict: (local2, remote) => preserveImportConflict(root2, local2, remote)
         });
         if (request2 !== UI.openSequence || sessionAtStart && (sessionAtStart.revision !== revisionAtStart || sessionAtStart.committing || !sameEditorBase(sessionAtStart.base, baseAtStart))) return (sessionAtStart == null ? void 0 : sessionAtStart.draft) || UI.draft;
@@ -24279,7 +24384,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
           closeDraft();
           return resolved.record;
         }
-        resolved.record.syncConflict = ((_e = await ImportStore.getJournal(`conflict-${id}`)) == null ? void 0 : _e.status) === "conflict";
+        resolved.record.syncConflict = ((_f = await ImportStore.getJournal(`conflict-${id}`)) == null ? void 0 : _f.status) === "conflict";
         if (request2 !== UI.openSequence) return null;
         const finishEditor = profileStart("import.editor.prepare.wall");
         const opened = await beginImportEditor(root2, resolved.record);
@@ -24292,7 +24397,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         UI.returnToList = returnToList;
         editorSession(opened).requiresStoredSource = returnToOverview;
         const focusRow = rowId && UI.draft.rows.find((row) => row.id === rowId);
-        importViewMonths.set(UI.draft, focusRow ? String(((_f = focusRow.bankOriginal) == null ? void 0 : _f.bankDate) || "").slice(0, 7) : month);
+        importViewMonths.set(UI.draft, focusRow ? String(((_g = focusRow.bankOriginal) == null ? void 0 : _g.bankDate) || "").slice(0, 7) : month);
         renderDraftModal(root2, UI.draft);
         return UI.draft;
       } catch (error2) {
@@ -24939,6 +25044,8 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       modal.querySelectorAll("[data-u4-open-receipt]").forEach((item) => item.addEventListener("click", () => openDraft(root2, item.dataset.u4OpenReceipt, { month: "" })));
     }
     function openBankImportForOwner(root2, owner) {
+      if (!root2.state && root2.__finizeLoadFinancialBook)
+        return root2.__finizeLoadFinancialBook().then(() => openBankImportForOwner(root2, owner));
       if (!OWNERS2.includes(owner)) return;
       const modal = ensureModalRoot();
       modal.innerHTML = `<div class="u4-import-modal u4-entry-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport voor ${esc(ownerLabel2(owner))}"><header class="u4-modal-head"><div><h2>Bankimport</h2><p>${esc(ownerLabel2(owner))} · ${esc(importMonthLabel(selectedImportMonth(root2)))}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${renderImportPanel(root2, owner)}</main></div>`;
@@ -25736,7 +25843,8 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       return plan;
     }
     async function openTransactionSource(root2, txId, returnToList) {
-      var _a;
+      var _a, _b;
+      if (!root2.state) await ((_a = root2.__finizeLoadFinancialBook) == null ? void 0 : _a.call(root2));
       const trigger = document.activeElement;
       const request2 = UI.openSequence = (UI.openSequence || 0) + 1;
       const scope = ImportStore.scope;
@@ -25744,7 +25852,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       const tx = (root2.state.transactions || []).find((row) => row.id === txId);
       if (!tx) throw new Error("De oorspronkelijke banktransactie ontbreekt.");
       const source = tx.bankSourceId ? (root2.state.transactions || []).find((row) => isBankSource(row) && row.bankSourceId === tx.bankSourceId) : tx;
-      const live = (_a = source == null ? void 0 : source.importReferences) == null ? void 0 : _a.find((ref) => (root2.state.importSummaries || []).some((batch2) => batch2.id === ref.batchId && batch2.lifecycle !== "withdrawn"));
+      const live = (_b = source == null ? void 0 : source.importReferences) == null ? void 0 : _b.find((ref) => (root2.state.importSummaries || []).some((batch2) => batch2.id === ref.batchId && batch2.lifecycle !== "withdrawn"));
       const batchId = (live == null ? void 0 : live.batchId) || tx.importBatchId, rowId = (live == null ? void 0 : live.rowId) || tx.importTransactionId;
       const summary = (root2.state.importSummaries || []).find((item) => item.id === batchId);
       const cached = ImportStore.bankReadCache.get(String(batchId));

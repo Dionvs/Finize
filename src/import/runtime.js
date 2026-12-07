@@ -1951,6 +1951,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     });
   }
   async function openDraft(root,id,{month=selectedImportMonth(root),rowId='',returnToOverview=false,sourceBatch,trigger=document.activeElement,returnToList}={}){
+    if(!root.state)await root.__finizeLoadFinancialBook?.();
     const request=UI.openSequence=(UI.openSequence||0)+1,sessionAtStart=ImportEditors.get(String(id)),revisionAtStart=sessionAtStart?.revision,baseAtStart=sessionAtStart?clone(sessionAtStart.base):null;
     const scope=ImportStore.scope;
     let local;
@@ -2315,6 +2316,8 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     modal.classList.add('open');modal.querySelector('[data-u4-close]').addEventListener('click',closeDraft);modal.querySelectorAll('[data-u4-open-receipt]').forEach(item=>item.addEventListener('click',()=>openDraft(root,item.dataset.u4OpenReceipt,{month:''})));
   }
   function openBankImportForOwner(root,owner){
+    if(!root.state&&root.__finizeLoadFinancialBook)
+      return root.__finizeLoadFinancialBook().then(()=>openBankImportForOwner(root,owner));
     if(!OWNERS.includes(owner))return;
     const modal=ensureModalRoot();
     modal.innerHTML=`<div class="u4-import-modal u4-entry-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport voor ${esc(ownerLabel(owner))}"><header class="u4-modal-head"><div><h2>Bankimport</h2><p>${esc(ownerLabel(owner))} · ${esc(importMonthLabel(selectedImportMonth(root)))}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${renderImportPanel(root,owner)}</main></div>`;
@@ -2785,6 +2788,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     flushImportSync(root).catch(()=>{});return plan;
   }
   async function openTransactionSource(root,txId,returnToList){
+    if(!root.state)await root.__finizeLoadFinancialBook?.();
     const trigger=document.activeElement;
     const request=UI.openSequence=(UI.openSequence||0)+1;
     const scope=ImportStore.scope;

@@ -452,6 +452,10 @@ export function incomeExcludedFromAllowance(projection){
   return projection.effects.incomeImpact>0 && projection.transactionType!=='salaris' &&
     (projection.transaction.processing?.meetellenVoorVerdeling??projection.transaction.meetellenVoorVerdeling)===false;
 }
+export function forecastVariableExpense(row){
+  return row.effects.realExpense>0&&!row.fixedOccurrenceId?row.effects.budgetImpact:0;
+}
+
 export function financialForecastForMonth(state,month,{compatibilityIncome,plannedIncome=null,fixedOccurrences=null,members=null,personalAllowance=0}={}){
 
   state=periodDependencyState(state,month);
@@ -474,7 +478,7 @@ export function financialForecastForMonth(state,month,{compatibilityIncome,plann
   rows.filter(p=>p.calendarMonth===month).forEach(p=>{
     const target=owners[p.financialFor];if(!target)return;
     if(p.financialFor==='gezamenlijk'&&!legacyOwners.has(p.id))target.income=money(target.income+p.effects.incomeImpact);
-    target.variableBurden=money(target.variableBurden+(p.effects.realExpense>0&&!p.fixedOccurrenceId?p.effects.budgetImpact:0));
+    target.variableBurden=money(target.variableBurden+forecastVariableExpense(p));
     for(const a of p.directBudgetAllocations||[]){const budgetOwner=owners[a.budgetOwner||p.financialFor];if(budgetOwner)budgetOwner.variableBurden=money(budgetOwner.variableBurden-a.amount);}
     for(const field of ['savingsDeposit','savingsFunded','unusedSavings','refundCashflow'])target[field]=money(target[field]+p.effects[field]);
     if(p.effects.existingCapitalDeposit)target.existingCapitalDeposit=money((target.existingCapitalDeposit||0)+p.effects.existingCapitalDeposit);

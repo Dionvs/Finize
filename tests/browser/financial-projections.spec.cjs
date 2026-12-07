@@ -240,6 +240,73 @@ test('the dashboard opens from its verified durable results and loads the book o
   expect(await page.evaluate(()=>DataAdapter.store().head?.verified)).toBe(true);
 });
 
+test('a standalone expense recalculates the verified account view without loading the book',async({page,context})=>{
+  const seed=structuredClone(require('../fixtures/v50-visual-state.json'));
+  seed.meta.selectedMonth='2026-10';
+  seed.accountProfiles=[{id:'projection-account',name:'Synthetische betaalrekening',
+    accountOwner:'gezamenlijk',accountType:'payment',identifier:'NL91ABNA0417164300',status:'active',
+    liquidity:{primaryForOwner:true,bufferCents:25000}}];
+  await page.setViewportSize({width:1440,height:900});
+  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+  await page.clock.setFixedTime(new Date('2026-10-14T12:00:00Z'));
+  await page.addInitScript(seed=>{
+    if(!localStorage.getItem('finize-budget-planner-v1'))
+      localStorage.setItem('finize-budget-planner-v1',JSON.stringify(seed));
+  },seed);
+  await page.goto('/');
+  const joint=page.locator('#tab-gezamenlijk');
+  const tab=name=>page.locator('#tabs [data-tab="'+name+'"]').click();
+  const prepared=()=>page.evaluate(async()=>{
+    const store=DataAdapter.store(), key=JSON.stringify(['gezamenlijk','2026-10-14',null]);
+    return (await store.projections.readProjection({
+      scope:store.scope,accountProfileId:'',month:'2026-10',kind:'account-month',variant:key
+    })).status;
+  });
+  const result=()=>joint.locator('.overview-kpi-row .metric-value, .u5-joint-budget-card .progress-list, .joint-transaction-card .card-total, .scroll-area tbody')
+    .allTextContents();
+  const money=(text)=>Number(text.trim().match(/-?[\d.]+,\d{2}/)?.[0].replaceAll('.','').replace(',','.'));
+  await tab('gezamenlijk');
+  await expect(joint).toHaveClass(/active/);
+  const original=await result();
+  await expect.poll(prepared).toBe('verified');
+  await tab('dashboard');
+  await expect.poll(()=>page.evaluate(async()=>{
+    const key=JSON.stringify(['gezamenlijk','2026-10-14','month','']);
+    return (await DataAdapter.store().projections.readPrimaryDashboard('2026-10',key)).status;
+  })).toBe('verified');
+  await page.reload();
+  await tab('gezamenlijk');
+  await expect(joint).toHaveClass(/active/);
+  expect(await result()).toEqual(original);
+  await context.setOffline(true);
+  await joint.locator('[data-open-joint-transaction]').click();
+  await page.getByRole('button',{name:/Handmatig invoeren/}).click();
+  await page.locator('#jointTxDescription').fill('Gerichte uitgave');
+  await page.locator('#jointTxAmount').fill('18.47');
+  await page.locator('#btnSaveJointTransaction').click();
+  const row=joint.locator('tr').filter({hasText:'Gerichte uitgave'});
+  await expect(row).toContainText('18,47');
+  const added=await result();
+  expect(money(added[3])-money(original[3])).toBeCloseTo(18.47, 2);
+  expect(money(original[2])-money(added[2])).toBeCloseTo(18.47, 2);
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+  await row.locator('td').first().click();
+  await page.locator('#jointTxAmount').fill('20.93');
+  await page.locator('#btnSaveJointTransaction').click();
+  await expect(row).toContainText('20,93');
+  const edited=await result();
+  expect(money(edited[3])-money(original[3])).toBeCloseTo(20.93, 2);
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+  await row.locator('[data-remove-transaction]').click();
+  await expect(row).toHaveCount(0);
+  expect(await result()).toEqual(original);
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+  await page.evaluate(()=>window.__finizeLoadFinancialBook());
+  await tab('dashboard');
+  await tab('gezamenlijk');
+  expect(await result()).toEqual(original);
+});
+
 test('personal dashboard warm reads require the household allowance basis', async ({page}) => {
   const visual=require('../fixtures/v50-visual-state.json');
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());

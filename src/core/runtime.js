@@ -44,7 +44,7 @@ import { allowanceDivision, setAllowanceDivision, resolveRecurringAmount, resolv
 import { markManualTransaction, normalizeDataTransaction, assertOriginalBankDataUnchanged } from './transaction-model.mjs';
 import { describeMutationError } from './mutation-errors.mjs';
 import { plannedOccurrences, occurrenceDates } from './recurring-occurrences.mjs';
-import { projectTransaction, selectTransactionProjections, withRenderTransactionProjections, updateStandaloneExpenseProjection, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, financialForecastForMonth, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
+import { projectTransaction, selectTransactionProjections, withRenderTransactionProjections, updateStandaloneExpenseProjection, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, financialForecastForMonth, forecastVariableExpense, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
 import { getTransactionClassification, getTransactionFinancialDestination, getTransactionAccountContext, getTransactionSource, getTransactionDate, INCOME_TRANSACTION_TYPES } from './transaction-model.mjs';
 import { synchronizeChangedSavings, assertFinancialMutationSafe, prepareManualFinancialTransaction, manualExpenseDependencies, upsertManualFinancialTransaction, setSavingsCoverageAllocation, removeSavingsCoverageAllocation, correctGoalBalance, localTransactionToday, assertManualCandidateSafe } from './transaction-processing.mjs';
 import { DEFAULT_FIREBASE_CONFIG, FIREBASE_SDK_VERSION } from "../config/firebase.js";
@@ -636,9 +636,9 @@ function normalizedTransactionType(tx){return getTransactionClassification(tx);}
 function isBudgetExpenseTransaction(tx){const p=projectTransaction(tx,{state});return !p.fixedOccurrenceId&&(p.effects.realExpense>0||['sparen','naar-spaarrekening','van-spaarrekening','terugbetaling','refund'].includes(p.transactionType));}
 function getTransactionExpenseImpact(tx){return projectTransaction(tx,{state,materialized:!!tx.importBatchId}).effects.budgetImpact;}
 
-function sumTransactions(owner=null, category=null, month=getSelectedMonth(), budgetItemId=''){
-  if(category&&owner)return budgetActual(state,month,owner,category,budgetItemId);
-  const actuals=categoryActuals(state,month,owner);
+function sumTransactions(owner=null, category=null, month=getSelectedMonth(), budgetItemId='',source=state){
+  if(category&&owner)return budgetActual(source,month,owner,category,budgetItemId);
+  const actuals=categoryActuals(source,month,owner);
   return round2(Object.entries(actuals).reduce((sum,[label,amount])=>category&&!budgetCategoryMatches({category:label},category)?sum:sum+amount,0));
 }
 function transactionsByCategory(owner,month=getSelectedMonth()){return categoryActuals(state,month,owner);}
@@ -1013,6 +1013,7 @@ function renderDashboardCardHead(title, hint='', tone='green'){
 }
 
 let dashboardPreview=null, openingFinancialBook=null;
+const previewHeadHash=()=>dashboardPreview?.accountChangeHash??dashboardPreview?.basis.sha256;
 
 function ownerLabel(owner){
   const projected=dashboardPreview?.result.ownerLabels?.[owner];
@@ -1078,9 +1079,9 @@ function accountTransactionPages(account,month=getSelectedMonth(),imports){
   return administrativeBankTransactionPages(state,{account,month,
     imports:imports??[...(window.FinizeUpdate4?.importStore?.bankReadCache?.values?.()||[])]});
 }
-function transactionDisplayAmount(tx){
+function transactionDisplayAmount(tx,source=state){
   if(tx.bankAmount!==undefined)return tx.bankAmount;
-  const p=projectTransaction(tx,{state,materialized:!!tx.importBatchId});
+  const p=projectTransaction(tx,{state:source,materialized:!!tx.importBatchId});
   const credit=p.transactionType==='inkomen'||INCOME_TRANSACTION_TYPES.includes(p.transactionType)||['van-spaarrekening','terugbetaling','refund'].includes(p.transactionType)||tx.kind==='inkomen';
   return (credit?1:-1)*p.amount;
 }
@@ -1120,9 +1121,9 @@ function compactTransactionLabel(tx,imports=window.FinizeUpdate4?.importStore?.b
     return parts.join(' – ') || 'Banktransactie';
   }
 
-function transactionRowView(tx,imports){
+function transactionRowView(tx,imports,source=state){
   return {id:tx.id,date:tx.date,category:tx.category,label:compactTransactionLabel(tx,imports),
-    amount:transactionDisplayAmount(tx),source:getTransactionSource(tx)};
+    amount:transactionDisplayAmount(tx,source),source:getTransactionSource(tx)};
 }
 function renderOverviewTransactionRow(tx,owner){
   const {label,amount}=tx,separator=label.indexOf(' – ');
@@ -3496,7 +3497,7 @@ function handleTableClicks(root){
   root.querySelectorAll('[data-remove-transaction]').forEach(btn=>{
     btn.addEventListener('click', async ()=>{
       const id = btn.dataset.removeTransaction;
-      const tx=(state.transactions||[]).find(item=>item.id===id)||currentBankTransactions().find(item=>item.id===id);
+      const tx=state&&((state.transactions||[]).find(item=>item.id===id)||currentBankTransactions().find(item=>item.id===id));
       if(routeImportedTransactionEdit(tx))return;
 
       await removeWithUndo('transactions', id, 'Transactie verwijderd');
@@ -3825,7 +3826,7 @@ function renderDashboard(){
       }else if(verified?.store!==store||verified.state!==committedStateSnapshot)return null;
       const result=await store.projections.readProjection(key);
       const hasHouseholdBasis=await matchesDashboardHouseholdBasis(result.result);
-      const sourceHash=dashboardPreview?.basis.sha256??
+      const sourceHash=previewHeadHash()??
         (DataAdapter.verifiedBase===verified?verified?.sha256:null);
       return hasHouseholdBasis&&result.basis?.sha256===sourceHash?result:null;
     },
@@ -3977,8 +3978,8 @@ function accountMonthProjectionKey(store,owner,month){
 }
 function accountMonthView(owner,imports){
   const month=getSelectedMonth();
-  if(dashboardPreview&&projectedAccountMonth?.owner===owner&&projectedAccountMonth.month===month)
-    return projectedAccountMonth.view;
+  if(dashboardPreview&&projectedAccountMonth?.owner===owner&&projectedAccountMonth.month===month&&
+    projectedAccountMonth.sha256===previewHeadHash())return projectedAccountMonth.view;
   const joint=owner==='gezamenlijk',r=calcScenario(state,month),data=getMonthlyScenarioData()[owner];
   const {spaarpotDezeMaand,vasteLastenTotaal,overigeVasteLastenTotaal,variabelTotaal,variabelBudgetTotaal}=r;
   const scenario={spaarpotDezeMaand,vasteLastenTotaal,overigeVasteLastenTotaal,variabelTotaal,variabelBudgetTotaal,
@@ -4014,10 +4015,61 @@ async function readAccountMonthView(owner,month){
   const preview=dashboardPreview,store=DataAdapter.store();
   if(!preview||!eligibleAccountMonth(owner))return null;
   const {status,basis,result}=await store.projections.readProjection(accountMonthProjectionKey(store,owner,month));
-  if(status!=='verified'||basis.sha256!==preview.basis.sha256||result.owner!==owner||result.month!==month||
+  if(status!=='verified'||basis.sha256!==previewHeadHash()||result.owner!==owner||result.month!==month||
       !await matchesDashboardHouseholdBasis(result))return null;
   await loadGoalViewImages({groups:[{goals:result.view.goals}]}).catch(()=>{});
   return dashboardPreview===preview&&store===DataAdapter.store()?result:null;
+}
+
+function updateAccountMonthExpense(previous,result){
+  return withRenderTransactionProjections(()=>updateAccountMonthView(previous,result));
+}
+
+function updateAccountMonthView(previous,{settings,existing,value,receipt}){
+  const {owner,month,view}=previous;
+  const before={...settings,transactions:existing?[existing]:[]};
+  const after={...settings,transactions:value?[value]:[]};
+  const entries=source=>administrativeBankTransactionPages(source,{month,account:owner}).slice(0);
+  const oldRow=entries(before)[0],nextRow=entries(after)[0];
+  const transactions=view.transactions.slice();
+  const index=transactions.findIndex(row=>row.id===(existing||value).id);
+  if(Boolean(oldRow)!==(index>=0))return null;
+  if(oldRow?.date===nextRow?.date){
+    if(nextRow)transactions[index]=transactionRowView(nextRow,undefined,after);
+  }else{
+    if(index>=0)transactions.splice(index,1);
+    if(nextRow){
+      // Canonical additions are appended. A moved row with ties needs the original order.
+      if(existing&&transactions.some(row=>row.date===nextRow.date))return null;
+      const next=transactions.findIndex(row=>row.date.localeCompare(nextRow.date)<0);
+      transactions.splice(next<0?transactions.length:next,0,transactionRowView(nextRow,undefined,after));
+    }
+  }
+  const real=source=>sumTransactionEffects(source,'realExpense',{month,account:owner});
+  const used=round2(sumTransactions(owner,null,month,'',after)-sumTransactions(owner,null,month,'',before));
+  const budgets=(rows,field,actual)=>rows.map(row=>{
+    const amount=source=>actual(row,source);
+    return {...row,[field]:round2(row[field]+amount(after)-amount(before))};
+  });
+  const rows=budgets(view.mobileBudgets.rows,'amount',(row,source)=>budgetActual(source,month,owner,row.label,row.id));
+  const usedDelta=rows.reduce((sum,row,i)=>sum+row.amount-view.mobileBudgets.rows[i].amount,0);
+  const scenario={...view.scenario};
+  const variableBurden=source=>selectTransactionProjections(source,{month,owner}).reduce((sum,row)=>
+    sum+forecastVariableExpense(row),0);
+  const availableDelta=round2(variableBurden(before)-variableBurden(after));
+  if(owner==='gezamenlijk'){
+    scenario.variabelTotaal=round2(scenario.variabelTotaal+used);
+    const joint=scenario.forecast.owners.gezamenlijk;
+    scenario.forecast={owners:{gezamenlijk:{available:round2(joint.available+availableDelta)}}};
+  }else{
+    const person=scenario[owner];
+    scenario[owner]={...person,variabeleUitgaven:round2(person.variabeleUitgaven+used),
+      available:round2(person.available+availableDelta)};
+  }
+  return {...previous,sha256:receipt.sha256,view:{...view,scenario,transactions,
+    expenses:round2(view.expenses+real(after)-real(before)),
+    mobileBudgets:{rows,uncategorized:round2(view.mobileBudgets.uncategorized+used-usedDelta)},
+    desktopBudgets:budgets(view.desktopBudgets,'used',(row,source)=>sumTransactions(owner,row.post,month,row.id,source))}};
 }
 
 function renderFixedCategoryRows(data,total,{cap=false}={}){
@@ -4893,7 +4945,7 @@ async function openContextTransactionModal(owner,transactionId='',returnToList){
   let workset=null;
   if(dashboardPreview){
     const preview=dashboardPreview,store=DataAdapter.store(),sourceMonth=getSelectedMonth();
-    workset=await store.readManualForm(transactionId,preview.basis.sha256).catch(()=>null);
+    workset=await store.readManualForm(transactionId,previewHeadHash()).catch(()=>null);
     if(store!==DataAdapter.store()||getSelectedMonth()!==sourceMonth||dashboardPreview!==preview)return;
     if(!workset||transactionId&&!isStandaloneExpense(workset.existing))
       return withFinancialBook(()=>openContextTransactionModal(owner,transactionId,returnToList));
@@ -5036,7 +5088,7 @@ function showUndoToast(message, undo){
 }
 
 async function removeWithUndo(path, id, message, rerender=true){
-  if(path==='transactions'&&routeImportedTransactionEdit((state.transactions||[]).find(tx=>tx.id===id)))return;
+  if(path==='transactions'&&routeImportedTransactionEdit((state?.transactions||[]).find(tx=>tx.id===id)))return;
   let removed = null;
   let ok;
   if(path==='transactions'){
@@ -5708,7 +5760,7 @@ async function openAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset
     const preview=dashboardPreview,store=DataAdapter.store();
     const projection=await store.projections.readProjection(transactionPageKey(store,owner,offset)).catch(()=>null);
     if(dashboardPreview===preview&&store===DataAdapter.store()&&projection?.status==='verified'&&
-       projection.basis.sha256===preview.basis.sha256&&projection.result.owner===owner&&projection.result.offset===offset){
+       projection.basis.sha256===previewHeadHash()&&projection.result.owner===owner&&projection.result.offset===offset){
       const {entries,count}=projection.result;
       return renderAccountTransactions(owner,trigger,{scrollTop,offset,entries,count,
         navigate:next=>openAccountTransactions(owner,trigger,{offset:next})});
@@ -5729,7 +5781,7 @@ async function openAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset
 function renderAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset,entries,count,navigate}){
   const modal=document.getElementById('transactionModal');
   modal.innerHTML=`<div class="modal budget-transactions-modal" role="dialog" aria-modal="true" aria-labelledby="accountTransactionsTitle">
-    <div class="modal-head"><div><h2 id="accountTransactionsTitle">Alle transacties</h2><p>${textSafe(ownerLabel(owner))} · ${state.__finizePartialHistory?'Geladen maanden':'Alle maanden'}</p></div><button type="button" class="ghost" data-close-account-transactions>Sluiten</button></div>
+    <div class="modal-head"><div><h2 id="accountTransactionsTitle">Alle transacties</h2><p>${textSafe(ownerLabel(owner))} · ${state?.__finizePartialHistory?'Geladen maanden':'Alle maanden'}</p></div><button type="button" class="ghost" data-close-account-transactions>Sluiten</button></div>
     <div class="budget-transactions-list"></div>
     <div class="modal-actions" data-transaction-pages aria-label="Transactiepagina’s">
       <button type="button" class="ghost" data-transaction-previous>Vorige</button>
@@ -5932,20 +5984,21 @@ function renderSettings(){
 let dashboardNavigation=0;
 function renderActiveTab(){
   const navigation=++dashboardNavigation;
-  const projectedAccount=activeTab==='settings'&&bankAccountsSettingsOpen&&
+  const projectedAccount=!dashboardPreview?.accountChangeHash&&activeTab==='settings'&&bankAccountsSettingsOpen&&
     getSelectedMonth()===dashboardPreview?.month&&
     (!window.FinizeAccounts?.selectedId()||projectedBankAccount(window.FinizeAccounts.selectedId()));
-  const projectedGoals=activeTab==='spaardoelen'&&getSelectedMonth()===dashboardPreview?.month&&dashboardPreview.goalImagesReady;
+  const projectedGoals=!dashboardPreview?.accountChangeHash&&activeTab==='spaardoelen'&&getSelectedMonth()===dashboardPreview?.month&&dashboardPreview.goalImagesReady;
   const cachedAccount=dashboardPreview&&projectedAccountMonth?.owner===activeTab&&
-    projectedAccountMonth.month===getSelectedMonth()&&projectedAccountMonth.sha256===dashboardPreview.basis.sha256;
-  if(dashboardPreview&&!projectedAccount&&!projectedGoals&&!cachedAccount&&(activeTab!=='dashboard'||getSelectedMonth()!==dashboardPreview.month)){
+    projectedAccountMonth.month===getSelectedMonth()&&projectedAccountMonth.sha256===previewHeadHash();
+  if(dashboardPreview&&!projectedAccount&&!projectedGoals&&!cachedAccount&&
+    (activeTab!=='dashboard'||getSelectedMonth()!==dashboardPreview.month||dashboardPreview.accountChangeHash)){
     const month=getSelectedMonth();
     const update=async()=>{
       if(eligibleAccountMonth(activeTab)){
         const account=await readAccountMonthView(activeTab,month);
         if(navigation!==dashboardNavigation)return;
         if(account){
-          projectedAccountMonth={...account,sha256:dashboardPreview.basis.sha256};
+          projectedAccountMonth={...account,sha256:previewHeadHash()};
           return renderActiveTab();
         }
       }
@@ -7390,15 +7443,24 @@ async function changeWarmManualExpense(intent,account,{removeId=null,throwOnErro
       if(dashboardPreview!==preview)return null;
       command??=await manualExpenseCommand(store.scope,removeId,intent,account);
       if(command.replay&&await store.readManualReceipt(command.operationId,command.intentFingerprint))return {unchanged:true};
-      if(command.formHash&&preview.basis.sha256!==command.formHash)
+      const expectedHash=previewHeadHash();
+      if(command.formHash&&expectedHash!==command.formHash)
         throw new Error('De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.');
       const result=await store.commitTransactionFromBytes(id,
         (basis,existing)=>prepareStandaloneExpense(basis,id,existing,intent,account),{
-          expectedHash:preview.basis.sha256,...command
+          expectedHash,...command
         });
-      if(result?.receipt){
-        const indicator=document.querySelector('[data-p3-projection-error]');
-        if(indicator)indicator.textContent='Financiële gegevens worden bijgewerkt…';
+      if(result?.receipt&&dashboardPreview===preview){
+        const previous=projectedAccountMonth;
+        const stableYears=[getSelectedMonth().slice(0,4),monthKey().slice(0,4)];
+        const anotherYear=[result.existing,result.value].some(row=>row&&!stableYears.includes(getTransactionDate(row).slice(0,4)));
+        const next=!anotherYear&&previous?.sha256===expectedHash&&updateAccountMonthExpense(previous,result);
+        projectedAccountMonth=next||null;
+        dashboardPreview={...preview,firstPaint:false,accountChangeHash:result.receipt.sha256};
+        if(next){
+          if(navigator.onLine&&cloudConnectionAllowed())setTimeout(()=>void ensureFinancialBook().catch(error=>
+            console.warn('De lokale outbox wacht op cloudpublicatie.',error)),0);
+        }
       }
       return result;
     });
@@ -7461,7 +7523,7 @@ async function readBankAccountOverview(){
   const cached=await store.projections.readProjection(key).catch(()=>null);
   if(!isCurrent())throw new Error('De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.');
   if(cached?.status==='verified'&&
-    cached.basis.sha256===(dashboardPreview?.basis.sha256??DataAdapter.verifiedBase?.sha256))return cached.result;
+    cached.basis.sha256===(previewHeadHash()??DataAdapter.verifiedBase?.sha256))return cached.result;
 
   await ensureFinancialBook();
   if(!isCurrent())throw new Error('De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.');
@@ -7527,7 +7589,7 @@ async function loadDashboardRecap(profile,month,now){
   const cached=await store.projections.readProjection(projectionKey).catch(()=>null);
   if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||month!==getSelectedMonth())
     throw new Error('De maand of rekening is gewijzigd. Open de maandrecap opnieuw.');
-  const currentHash=dashboardPreview?.basis.sha256??
+  const currentHash=previewHeadHash()??
     (DataAdapter.verifiedBase?.state===committedStateSnapshot?DataAdapter.verifiedBase?.sha256:null);
   if(cached?.status==='verified'&&cached.basis.sha256===currentHash&&audience===projectionAudience())return cached.result;
   await ensureFinancialBook();
@@ -7816,6 +7878,12 @@ function observeDashboardBasis(){
   const refresh=async()=>{
     const initial=dashboardPreview;
     if(!initial||document.hidden)return;
+    const store=DataAdapter.store();
+    if(initial.accountChangeHash&&activeTab===projectedAccountMonth?.owner&&getSelectedMonth()===projectedAccountMonth.month){
+      const [current,household]=await Promise.all([store.matchesVerifiedHead(initial.accountChangeHash),
+        matchesDashboardHouseholdBasis(projectedAccountMonth)]);
+      if(dashboardPreview!==initial||store!==DataAdapter.store()||current&&household)return;
+    }
     const next=await readWarmDashboard(activeAuthSession,initial.month);
     if(dashboardPreview!==initial||!['dashboard','spaardoelen','gezamenlijk','dion','dara'].includes(activeTab))return;
     if(next?.basis?.sha256===initial.basis.sha256&&
@@ -7959,6 +8027,7 @@ Object.assign(window,{
   renderBankImportSection,
   renderTransactionsTable,
   safeImageUrl,
+  __finizeLoadFinancialBook:ensureFinancialBook,
   __finizeInstallUpdate4Hooks:installUpdate4Hooks
 });
 
