@@ -237,7 +237,7 @@ function buildLiquidityInputForBasis(state,{accountProfileId,asOfDate,endDate,sc
         if(!keys.size)return [row];
         // Historical as-of projections may already contain a later real receipt.
         // Its proven bank date replaces the planned date as the horizon boundary.
-        return projections.filter(p=>keys.has(sourceRecordKey(p.transaction))&&p.transaction.accountProfileId===accountProfileId)
+        return [...keys].flatMap(key=>projectedBySource.get(key)||[]).filter(p=>p.transaction.accountProfileId===accountProfileId)
           .filter(p=>p.transaction.bankOriginal?.valid&&p.transaction.bankOriginal.currency==='EUR'&&(p.transaction.bankOriginal.bankStatus??'booked')==='booked'&&validCalendarDate(p.transaction.bankOriginal.bankDate))
           .map(p=>({...row,accountProfileId,date:p.transaction.bankOriginal.bankDate,dateQuality:'confirmed',replacedBy:[]}));
       });
@@ -330,6 +330,7 @@ function buildLiquidityInputForBasis(state,{accountProfileId,asOfDate,endDate,sc
       // Read the existing financial meaning, including historical budget/refund/savings contracts.
       // Future bank rows after the horizon must not consume this horizon's budget reservation.
       if(!budgetBooks.has(last)){
+        if(budgetBooks.size>=8)budgetBooks.delete(budgetBooks.keys().next().value);
         const transactions=(state.transactions||[]).filter(tx=>String(tx.bankOriginal?.bankDate||tx.date||'')<=last);
         budgetBooks.set(last,!state.__finizePartialHistory&&transactions.length===state.transactions?.length
           ?state:{...state,__finizePartialHistory:false,transactions});
@@ -539,12 +540,32 @@ function planningAnchor(state,{accountProfileId,asOfDate,startDate,scope}) {
   const history=liquidityObservations(state,accountProfileId,asOfDate,scope);
   return history.find(row=>row.asOfDate<startDate) || history.filter(row=>row.asOfDate>=startDate&&row.asOfDate<=asOfDate).at(-1) || null;
 }
+export function createLiquiditySelector(state,imports){
+  const banks=prepareBalanceSources(state,imports), budgets=new Map();
+  let movements;
+  return options=>withRenderTransactionProjections(()=>{
+    movements??=prepareLiquidityMovements(state);
+    return selectDailyLiquidityForBasis(state,{
+      ...options,imports,bankSources:banks,[budgetSources]:budgets,[movementSources]:movements
+    });
+  });
+}
+
 export function selectDailyLiquidity(state, options) {
-  const imports=options.imports??[];
-  return withRenderTransactionProjections(()=>selectDailyLiquidityForBasis(state,{
-    ...options,imports,bankSources:prepareBalanceSources(state,imports),
-    [budgetSources]:new Map(),[movementSources]:prepareLiquidityMovements(state)
-  }));
+  return createLiquiditySelector(state,options.imports??[])(options);
+}
+
+function attachReplacedPlans(events){
+  const plans=new Map();
+  for(const plan of events){
+    if(plan.status!=='replaced')continue;
+    const {id,type,amountCents,date,planningSourceId,person}=plan;
+    for(const source of new Set(plan.replacedBy)){
+      if(!plans.has(source))plans.set(source,[]);
+      plans.get(source).push({id,type,amountCents,date,planningSourceId,person});
+    }
+  }
+  for(const row of events)if(row.type==='bank')row.replacedPlans=plans.get(row.sourceId)??[];
 }
 
 function selectDailyLiquidityForBasis(state,options){
@@ -588,7 +609,7 @@ function selectDailyLiquidityForBasis(state,options){
   input.horizon=horizon;
   if(!horizon.endDate)input.reasons.push(issue('missing-reliable-horizon'));
   const result=projectDailyLiquidity(input);
-  for(const row of result.events.filter(row=>row.type==='bank'))row.replacedPlans=result.events.filter(plan=>plan.status==='replaced'&&plan.replacedBy.includes(row.sourceId)).map(plan=>({id:plan.id,type:plan.type,amountCents:plan.amountCents,date:plan.date,planningSourceId:plan.planningSourceId,person:plan.person}));
+  attachReplacedPlans(result.events);
   if(origin>=startDate&&result.days[0]?.date===origin)result.days[0]={...result.days[0],openingBalanceCents:null,checkpointId:anchor.id};
   const reconciliations=result.events.filter(row=>row.type==='checkpoint'&&row.date>=startDate&&row.date<=horizon.endDate).map(row=>{
     return {checkpointId:row.id.slice('checkpoint:'.length),date:row.date,observedCents:row.observedBalanceCents,modeledCents:row.modeledBalanceCents,differenceCents:row.amountCents};
@@ -606,7 +627,7 @@ function selectDailyLiquidityForBasis(state,options){
   };
   const forwardInput=forwardInputFor(horizon.endDate);forwardInput.horizon=horizon;
   const forward=withAvailability(projectDailyLiquidity(forwardInput),forwardInput,availabilityFromDate,forwardInputFor);
-  for(const row of forward.events.filter(row=>row.type==='bank'))row.replacedPlans=forward.events.filter(plan=>plan.status==='replaced'&&plan.replacedBy.includes(row.sourceId)).map(plan=>({id:plan.id,type:plan.type,amountCents:plan.amountCents,date:plan.date,planningSourceId:plan.planningSourceId,person:plan.person}));
+  attachReplacedPlans(forward.events);
   const days=[...history.days.filter(row=>row.date<asOfDate),...forward.days.filter(row=>row.date>=startDate)];
   // Presentation only: explain the join from historical model to current cash.
   // This object never enters the input, financial events, checkpoints or storage.

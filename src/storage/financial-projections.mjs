@@ -1,6 +1,7 @@
 import { csvFileDigest } from '../import/import-identity.mjs';
 import { backupDigest } from './migration-backups.mjs';
 import { profileCount } from './performance.mjs';
+import { getTransactionAccountContext } from '../core/transaction-model.mjs';
 
 export const FINANCIAL_CHANGE_CHANNEL = 'finize-financial-change';
 const PROJECTION_VERSION = 1;
@@ -83,8 +84,11 @@ export function recordProjectionTransition(tx, before, after, changes, removed, 
     const accountProfileId = row.value?.accountProfileId || '';
     const key = JSON.stringify([row.id, accountProfileId]);
     const existing = affected.get(key);
+    const account=manualExpense&&row.collection==='transactions'?getTransactionAccountContext(row.value):null;
+    const accounts=manualExpense&&row.collection==='transactions'
+      ?[...new Set([...(existing?.accounts||[]),account])]:null;
     affected.set(key, {collection: row.collection, recordId: row.recordId, accountProfileId,
-      periods: [...new Set([...(existing?.periods || []), ...(row.periods || [])])]});
+      periods: [...new Set([...(existing?.periods || []), ...(row.periods || [])])],...(accounts?{accounts}:{})});
   }
   const proof = {from: revisionProof(parent), to: revisionProof(child), affected: [...affected.values()],
     ...(manualExpense?{manualExpense:true}:{})};
@@ -109,7 +113,10 @@ async function dependenciesStillCurrent(cache, scope, old, basis, dependencies) 
           const policy=filter.standaloneExpense;
           if(policy&&row.proof.manualExpense){
             const changes=row.proof.affected.filter(change=>change.collection==='transactions');
-            return !changes.length||changes.some(change=>!change.periods.length||change.periods.some(month=>
+            if(!changes.length)return true;
+            if(policy.physicalAccount)return changes.some(change=>
+              !change.accounts?.length||change.accounts.some(owner=>!owner||owner===policy.physicalAccount));
+            return changes.some(change=>!change.periods.length||change.periods.some(month=>
               policy.months.includes(month)||!policy.alwaysVisibleYears.includes(month.slice(0,4))));
           }
           return row.proof.affected.some(change=>intersects(filter,change));
@@ -201,6 +208,42 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     return 'stored';
   }
 
+  async function advanceAccountMonth(key,result,fromHash,toHash){
+    if(key.kind!=='account-month')throw new TypeError('Een maandoverzicht is vereist.');
+    const id=keyFor(scope,key),db=await openDatabase();
+    const tx=db.transaction([...stores,'imports','financialRecords'],'readwrite'),done=complete(tx);
+    const cache=tx.objectStore('periodCache');
+    const [basis,row,count]=await Promise.all([currentBasis(tx),read(cache.get(id)),read(tx.objectStore('financialRecords').count())]);
+    const proof=row?.proof;
+    const [dependency]=proof?.dependencies??[];
+    if(basis?.sha256!==toHash||!proof||row.scope!==scope||!equal(proof.key,key)||
+      proof.quality!=='verified'||proof.projectionVersion!==PROJECTION_VERSION||
+      proof.dependencies.length!==1||dependency?.filter.collection!=='*'||dependency.filter.workset||
+      proof.calculationVersion!==CALCULATION_VERSION||csvFileDigest(JSON.stringify(proof))!==row.sha256){
+      await done;
+      return 'retry';
+    }
+    const [transition,importBasis]=await Promise.all([read(cache.get(transitionId(basis.storageRevision))),
+      proof.importBasis?read(tx.objectStore('imports').fingerprint()):null]);
+    const change=transition?.proof;
+    if(transition?.scope!==scope||!change?.manualExpense||importBasis!==proof.importBasis||
+      csvFileDigest(JSON.stringify(change))!==transition.sha256||!equal(change.to,revisionProof(basis))||
+      change.from[0]!==basis.storageRevision-1||change.from[2]!==fromHash){
+      await done;
+      return 'retry';
+    }
+    const [storageRevision,financialRevision,sha256,operationId]=change.from;
+    const before={...basis,storageRevision,financialRevision,sha256,operationId};
+    if(!equal(proof.basis,before)&&!await dependenciesStillCurrent(cache,scope,proof.basis,before,proof.dependencies)){
+      await done;
+      return 'retry';
+    }
+    const next={...proof,basis,result,dependencies:[{...dependency,count,completenessProof:toHash}]};
+    tx.rawObjectStore('periodCache').put({id,scope,proof:next,sha256:csvFileDigest(JSON.stringify(next)),lastUsed:Date.now()});
+    await done;
+    return 'stored';
+  }
+
   async function readProjection(key, {includeWorkset = false, primary = false} = {}) {
     const db = await openDatabase();
     const tx = db.transaction([...stores, 'imports', ...(includeWorkset ? ['financialRecords'] : [])], 'readonly'), done = complete(tx);
@@ -254,6 +297,6 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     return {status: proof.quality, key: proof.key, basis, result: proof.result, ...(includeWorkset ? {records: found.flat()} : {})};
   }
 
-  return {getBasis, readSourceImports, saveProjection, readProjection,
+  return {getBasis, readSourceImports, saveProjection, readProjection, advanceAccountMonth,
     readPrimaryDashboard: (month, variant) => readProjection({month, variant}, {primary: true}), readWorkset: key => readProjection(key, {includeWorkset: true})};
 }

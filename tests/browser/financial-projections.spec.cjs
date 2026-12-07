@@ -214,6 +214,12 @@ test('the dashboard opens from its verified durable results and loads the book o
   await page.locator('#tabs [data-tab="spaardoelen"]').click();
   await expect(page.locator('#tab-spaardoelen')).toHaveClass(/active/);
   await expect(page.locator('#tab-spaardoelen')).toContainText('Totaal gespaard');
+  const goal=seed.spaardoelen.gezamenlijk[0];
+  await page.locator('[data-open-goal-editor="gezamenlijk:'+goal.id+'"]:visible').first().click();
+  await expect(page.locator('#goalEditName')).toHaveValue(goal.naam);
+  await expect(page.locator('#goalEditCalculation')).toContainText('Inleg deze maand');
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+  await page.locator('[data-close-goal-editor]').click();
   expect(await page.evaluate(()=>({head:DataAdapter.store().head,bookLoaded:!!window.state})))
     .toEqual({head:null,bookLoaded:false});
   await page.locator('#tabs [data-tab="dashboard"]').click();
@@ -290,6 +296,15 @@ test('a standalone expense recalculates the verified account view without loadin
   expect(money(added[3])-money(original[3])).toBeCloseTo(18.47, 2);
   expect(money(original[2])-money(added[2])).toBeCloseTo(18.47, 2);
   expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+  await expect.poll(prepared).toBe('verified');
+  await context.setOffline(false);
+  // This account reopens from its own verified view while the dashboard still
+  // needs work for the new financial revision.
+  await page.reload();
+  await expect(row).toContainText('18,47');
+  expect(await result()).toEqual(added);
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+  await context.setOffline(true);
   await row.locator('td').first().click();
   await page.locator('#jointTxAmount').fill('20.93');
   await page.locator('#btnSaveJointTransaction').click();

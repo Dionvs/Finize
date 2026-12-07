@@ -10,6 +10,19 @@ export async function backupByteDigest(payload,cryptoApi=globalThis.crypto){
   return [...new Uint8Array(hash)].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 
+export function splitUtf8Bytes(bytes,maxBytes){
+  if(!Number.isSafeInteger(maxBytes)||maxBytes<4)throw new RangeError('Ongeldige UTF-8-deellengte.');
+  const parts=[];
+  for(let start=0;start<bytes.length;){
+    let end=Math.min(start+maxBytes,bytes.length);
+    // A continuation byte belongs to the code point in the next part.
+    while((bytes[end]&0xc0)===0x80)end--;
+    parts.push(bytes.subarray(start,end));
+    start=end;
+  }
+  return parts;
+}
+
 export function createMigrationBackupStore({ indexedDB = globalThis.indexedDB, crypto = globalThis.crypto, now = () => new Date().toISOString() } = {}) {
   let database;
   function open() {

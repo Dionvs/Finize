@@ -5,8 +5,12 @@ import { protectedStorageUsage } from './storage-inventory.mjs';
 import { PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE, decodePayloadRow, createPayloadDecoder, payloadReferences } from './payload-parts.mjs';
 
 export const PERIOD_CACHE_TARGET = 64 * 1024 * 1024;
-export const storageBytes = value => new TextEncoder().encode(JSON.stringify(value)).length+
-  (value?.bytes instanceof Blob?value.bytes.size:0);
+export const storageBytes = value => {
+  const data=value?.bytes;
+  const length=data instanceof Blob?data.size:
+    data instanceof ArrayBuffer||ArrayBuffer.isView(data)?data.byteLength:0;
+  return new TextEncoder().encode(JSON.stringify(length?{...value,bytes:undefined}:value)).length+length;
+};
 const clone = value => structuredClone(value);
 const error = (code,message) => Object.assign(new Error(message),{code,storageFailure:true});
 
@@ -148,7 +152,8 @@ export function createPeriodCache({scope,openDatabase}) {
     const openImports=imports.filter(row=>!['completed','processed','verwerkt'].includes(row.status)).length;
     if(!head?.verified||outbox.some(row=>['pending','conflict'].includes(row.status))||queue.length||openImports||journal.some(row=>['conflict','pending','prepared','processing','uncertain'].includes(row.status))){await done;return {removed:[],blocked:true};}
     const meta=await decodeRow(await request(tx.objectStore('financialRecords').get(JSON.stringify(['meta','']))));
-    const plan=planCacheEviction(entries,{selectedMonth:meta?.value?.selectedMonth||selectedMonth,targetBytes});
+    const plan=planCacheEviction(entries.filter(row=>!row.id.startsWith('financial-projection:revision:')),
+      {selectedMonth:meta?.value?.selectedMonth||selectedMonth,targetBytes});
     for(const row of plan.remove)tx.objectStore('periodCache').delete(row.id);
     // Remove only cache-created parts with no remaining reference and no
     // financial protection. The root checks and removals share this transaction.

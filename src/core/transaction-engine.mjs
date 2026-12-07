@@ -93,23 +93,31 @@ export function updateStandaloneExpenseProjection(cache,state,id,value){
   }else if(after)basis.rows[index]=after;
   else basis.rows.splice(index,1);
   for(const [dimension,months] of basis.months){
-    const changed=new Set([before,after].filter(Boolean).map(row=>projectionMonth(row,dimension)));
-    if(!changed.size)continue;
-    for(const month of changed)months.set(month,[]);
-    for(const row of basis.rows){
-      const month=projectionMonth(row,dimension);
-      if(changed.has(month))months.get(month).push(row);
-    }
+    const from=before&&projectionMonth(before,dimension),to=after&&projectionMonth(after,dimension);
+    const previous=before&&months.get(from),position=previous?previous.indexOf(before):-1;
+    if(position>=0)previous.splice(position,1,...(after&&from===to?[after]:[]));
+    if(!after||before&&from===to)continue;
+    if(!before){
+      if(!months.has(to))months.set(to,[]);
+      months.get(to).push(after);
+    }else months.set(to,basis.rows.filter(row=>projectionMonth(row,dimension)===to));
   }
+  if(before)basis.activeById?.delete(id);
+  if(after?.active)basis.activeById?.set(id,after);
 }
 
-export function selectTransactionProjections(state,{month=null,dimension='calendar',account=null,owner=null,includeInactive=false}={}) {
-  if(state?.__finizePartialHistory)state=periodDependencyState(state,month);
+function transactionBasis(state){
   let basis=renderProjections?.get(state);
   if(!basis){
     basis={rows:projectAllTransactions(state),months:new Map()};
     renderProjections?.set(state,basis);
   }
+  return basis;
+}
+
+export function selectTransactionProjections(state,{month=null,dimension='calendar',account=null,owner=null,includeInactive=false}={}) {
+  if(state?.__finizePartialHistory)state=periodDependencyState(state,month);
+  const basis=transactionBasis(state);
   let rows=basis.rows;
   if(month&&renderProjections){
     if(!basis.months.has(dimension)){
@@ -380,9 +388,16 @@ export function projectTransaction(tx,{state={},...options}={}){
   for(const dimension of Object.keys(projected[0]?.effects||{}))base.effects[dimension]=money(projected.reduce((sum,line)=>sum+Number(line.effects[dimension]||0),0));
   return base;
 }
-export function coverageAllocationStatus(state,rows=selectDependencyProjections(state,{includeInactive:true})){
-  const statuses=new Map(rows.flatMap(p=>p.coverageAllocations||[]).map(a=>[a.id,a]));
-  return (state.savingsCoverageAllocations||[]).map(a=>a.active===false?{id:a.id,active:false,reason:'removed',amountCents:a.amountCents}:statuses.get(a.id)||{id:a.id,active:false,reason:'coverage-missing-reference',amountCents:a.amountCents});
+export function coverageAllocationStatus(state,rows){
+  const allocations=state.savingsCoverageAllocations||[];
+  if(!allocations.length){
+    if(!rows&&state.__finizePartialHistory&&!state.__finizePeriodContext?.periods?.length)selectDependencyProjections(state);
+    return [];
+  }
+  const statuses=new Map();
+  for(const p of rows??selectDependencyProjections(state,{includeInactive:true}))
+    for(const allocation of p.coverageAllocations||[])statuses.set(allocation.id,allocation);
+  return allocations.map(a=>a.active===false?{id:a.id,active:false,reason:'removed',amountCents:a.amountCents}:statuses.get(a.id)||{id:a.id,active:false,reason:'coverage-missing-reference',amountCents:a.amountCents});
 }
 export function validateSavingsCoverageAllocation(state,allocation){
   const rows=selectDependencyProjections(state,{includeInactive:true}),withdrawal=allocationEndpoint(rows,allocation,'withdrawal'),expense=allocationEndpoint(rows,allocation,'expense');
@@ -456,17 +471,20 @@ export function forecastVariableExpense(row){
   return row.effects.realExpense>0&&!row.fixedOccurrenceId?row.effects.budgetImpact:0;
 }
 
-export function financialForecastForMonth(state,month,{compatibilityIncome,plannedIncome=null,fixedOccurrences=null,members=null,personalAllowance=0}={}){
+export function financialForecastForMonth(state,month,options={}){
+  return withRenderTransactionProjections(()=>forecastForMonth(state,month,options));
+}
 
+function forecastForMonth(state,month,{compatibilityIncome,plannedIncome=null,fixedOccurrences=null,members=null,personalAllowance=0}){
   state=periodDependencyState(state,month);
   if(!validMonth(month))throw new Error('Ongeldige prognosemaand.');
   const planned=Object.fromEntries(['dion','dara'].map(owner=>{
     const config=plannedIncome?.[owner]||resolvePlannedIncomeForMonth(state,month,owner),manual=state.monthlyIncomeOverrides?.[month]?.[owner];
     return [owner,{...config,salary:manual!==undefined?money(manual):money(config.salary)}];
   }));
-  const rows=selectTransactionProjections(state);
+  const basis=transactionBasis(state),rows=selectTransactionProjections(state,{month});
   if(!compatibilityIncome){
-    const transactions=rows.filter(row=>row.calendarMonth===month).map(row=>row.transaction);
+    const transactions=rows.map(row=>row.transaction);
     compatibilityIncome=Object.fromEntries(ACCOUNT_CONTEXTS.map(owner=>{
       const override=state.monthlyRefundOverrides?.[month]?.[owner];
       const refund=owner==='gezamenlijk'?0:Number.isFinite(Number(override))?Number(override):planned[owner].refund;
@@ -475,7 +493,7 @@ export function financialForecastForMonth(state,month,{compatibilityIncome,plann
   }
   const legacyOwners=legacySalaryForecastOwners(state,month,planned),owners=Object.fromEntries(ACCOUNT_CONTEXTS.map(owner=>[owner,{owner,income:money(compatibilityIncome[owner]),salary:0,salarySource:'none',extraIncome:0,fixedBurden:0,variableBurden:0,savingsDeposit:0,savingsFunded:0,unusedSavings:0,refundCashflow:0,available:0}]));
   ['dion','dara'].forEach(owner=>{const income=incomeProjectionForMonth(state,month,owner,planned[owner],{legacyOwners});owners[owner].salary=income.salary;owners[owner].salarySource=income.salaryActual?'transactions':state.monthlyIncomeOverrides?.[month]?.[owner]!==undefined?'manual':'planned';owners[owner].extraIncome=income.extra;owners[owner].income=money(owners[owner].income+income.salary+income.extra);});
-  rows.filter(p=>p.calendarMonth===month).forEach(p=>{
+  rows.forEach(p=>{
     const target=owners[p.financialFor];if(!target)return;
     if(p.financialFor==='gezamenlijk'&&!legacyOwners.has(p.id))target.income=money(target.income+p.effects.incomeImpact);
     target.variableBurden=money(target.variableBurden+forecastVariableExpense(p));
@@ -486,8 +504,15 @@ export function financialForecastForMonth(state,month,{compatibilityIncome,plann
   const occurrences=fixedOccurrences||plannedOccurrences(resolveFixedExpensesForMonth(state,month),month);
   const allowanceOwners=Object.fromEntries(ACCOUNT_CONTEXTS.map(owner=>[owner,{fixedReserve:0,budgetReserve:money(resolveVariableBudgetsForMonth(state,month,owner).reduce((sum,row)=>sum+Number(row.bedrag||0),0)),savingsReserve:0,totalReserve:0}]));
   let equalJointReserve=0;
+  if(occurrences.length&&!basis.fixedRealizations){
+    basis.fixedRealizations=new Map();
+    for(const row of basis.rows)if(row.active&&row.fixedOccurrenceId){
+      const id=row.fixedOccurrenceId;
+      basis.fixedRealizations.set(id,(basis.fixedRealizations.get(id)||0)+row.effects.fixedRegularImpact);
+    }
+  }
   occurrences.forEach(occurrence=>{
-    const actualRows=rows.filter(p=>p.active&&p.fixedOccurrenceId===occurrence.id),amount=actualRows.length?money(actualRows.reduce((sum,p)=>sum+p.effects.fixedRegularImpact,0)):money(occurrence.amount);
+    const amount=money(basis.fixedRealizations.get(occurrence.id)??occurrence.amount);
     const owner=owners[occurrence.financialFor];if(!owner)return;owner.fixedBurden=money(owner.fixedBurden+amount);
     allowanceOwners[occurrence.financialFor].fixedReserve=money(allowanceOwners[occurrence.financialFor].fixedReserve+Number(occurrence.amount));
     if(occurrence.financialFor==='gezamenlijk'&&occurrence.source?.distributionMode==='equal')equalJointReserve=money(equalJointReserve+Number(occurrence.amount));
@@ -495,13 +520,13 @@ export function financialForecastForMonth(state,month,{compatibilityIncome,plann
   // Keep all income in the household forecast; only explicitly opted-out extra income
   // stays on the joint account instead of increasing either allowance.
   const allowanceIncome=Object.fromEntries(ACCOUNT_CONTEXTS.map(owner=>[owner,owners[owner].income]));
-  for(const p of rows)if(p.calendarMonth===month&&incomeExcludedFromAllowance(p)&&owners[p.financialFor])allowanceIncome[p.financialFor]=money(allowanceIncome[p.financialFor]-p.effects.incomeImpact);
+  for(const p of rows)if(incomeExcludedFromAllowance(p)&&owners[p.financialFor])allowanceIncome[p.financialFor]=money(allowanceIncome[p.financialFor]-p.effects.incomeImpact);
   // A linked saving funded by explicitly joint-retained income consumes that joint
   // money, including when the saving itself belongs to a personal goal.
   const jointFundedSavings=Object.fromEntries(ACCOUNT_CONTEXTS.map(owner=>[owner,0]));
-  const byId=new Map(rows.map(p=>[p.id,p]));
-  for(const p of rows)if(p.calendarMonth===month&&p.financialFor!=='gezamenlijk'&&p.savingsContribution?.kind==='income'){
-    const source=byId.get(p.savingsContribution.sourceId);
+  for(const p of rows)if(p.financialFor!=='gezamenlijk'&&p.savingsContribution?.kind==='income'){
+    basis.activeById??=new Map(basis.rows.filter(row=>row.active).map(row=>[row.id,row]));
+    const source=basis.activeById.get(p.savingsContribution.sourceId);
     if(source?.transactionType!=='salaris'&&(source?.transaction.processing?.meetellenVoorVerdeling??source?.transaction.meetellenVoorVerdeling)===false)jointFundedSavings[p.financialFor]=money(jointFundedSavings[p.financialFor]+p.savingsContribution.amountCents/100);
   }
   const jointSavingFunding=money(jointFundedSavings.dion+jointFundedSavings.dara);
@@ -522,7 +547,7 @@ export function financialForecastForMonth(state,month,{compatibilityIncome,plann
   const legacyPersonal=usesLegacyPersonalPlanning(state,month);
   if (state.meta?.book==='personal') {
     const personalRole=state.meta.personalRole || 'dion';
-    const receipts=rows.filter(p=>p.active && p.calendarMonth===month && p.accountContext===personalRole &&
+    const receipts=rows.filter(p=>p.accountContext===personalRole &&
       p.transactionType==='maandelijkse-bijdrage' && p.effects.accountCashflow!==0);
     dion.allowance=0;
     dara.allowance=0;

@@ -17,7 +17,8 @@ const failure=(code,message)=>Object.assign(new Error(message),{code,storageFail
 const isRef=value=>value&&typeof value==='object'&&!Array.isArray(value)&&value[refKey]===PAYLOAD_FORMAT&&typeof value.hash==='string'&&Object.keys(value).length===2;
 export function payloadReferences(value,found=new Set()){
   if(isRef(value))found.add(value.hash);
-  else if(value&&typeof value==='object')for(const child of Object.values(value))payloadReferences(child,found);
+  else if(value&&typeof value==='object'&&!ArrayBuffer.isView(value))
+    for(const child of Object.values(value))payloadReferences(child,found);
   return found;
 }
 

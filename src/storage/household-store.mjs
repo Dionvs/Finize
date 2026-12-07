@@ -115,6 +115,20 @@ function canonicalWriteBytes(book,pages,meta){
   return joinWriteBytes(parts);
 }
 
+function storedWriteBytes(bytes){
+  return bytes instanceof ArrayBuffer||bytes instanceof Uint8Array||bytes instanceof Blob;
+}
+
+function persistedWritePage(page){
+  return {...page,bytes:page.bytes.buffer};
+}
+
+async function materializeWritePage(page){
+  if(!page||page.bytes instanceof Uint8Array)return page;
+  const bytes=page.bytes instanceof Blob?await page.bytes.arrayBuffer():page.bytes;
+  return {...page,bytes:new Uint8Array(bytes)};
+}
+
 function transactionPeriods(row){
   const lines=[row,...(row.processing?.splits||row.splits||[]).map(split=>({...row,...split,processing:{...row.processing,...split}}))];
   return [...new Set([String(row.bankOriginal?.bankDate||row.date||'').slice(0,7),
@@ -276,7 +290,7 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
       cache.delete(writeCacheRange());
       cache.put(book);
       cache.put(basis);
-      for(const row of pages)cache.put({...row,bytes:new Blob([row.bytes])});
+      for(const row of pages)cache.put(persistedWritePage(row));
     }
     await done;
     if(live?.sha256===sha256&&live.storageRevision===head.storageRevision&&cachedHead===head)
@@ -313,7 +327,10 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
         assertHistoricalSavingsRetained(before.value,record.value);
     }
     const removed=prepared?.removed??[...cachedRecords].filter(([id])=>!desired.has(id)).map(([,value])=>JSON.parse(value));
-    profileCount('commit.recordsChanged',changes.length);profileCount('commit.recordsUnchanged',cachedRecords.size-changes.filter(change=>change.before).length-removed.length);
+    profileCount('commit.recordsChanged',changes.length);
+    const previousCount=prepared?.head?Object.values(encoded.layout).reduce((count,entry)=>
+      count+(entry.kind==='list'?entry.ids.length:1),0)-changes.filter(change=>!change.before).length+removed.length:cachedRecords.size;
+    profileCount('commit.recordsUnchanged',previousCount-changes.filter(change=>change.before).length-removed.length);
     if(!durableBasis?.partialHistory&&!next.partialHistory){
       const removedMonthRecords=removed.find(record=>record.collection==='monthRecords');
       if(removedMonthRecords)assertHistoricalSavingsRetained(removedMonthRecords.value,null);
@@ -376,7 +393,7 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
             if(prepared?.cache){
               const {basis,page}=prepared.cache,cache=tx.rawObjectStore('periodCache');
               cache.put({...basis,sha256,storageRevision:next.storageRevision});
-              cache.put({...page,bytes:new Blob([page.bytes])});
+              cache.put(persistedWritePage(page));
             }
             if(generationBase)tx.objectStore('financialOutbox').put(generationBase);
             if(generationResolution){
@@ -546,9 +563,9 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
       }
     }else position=pageSizes.at(-1)<writePageSize?pageSizes.length-1:pageSizes.length;
     const row=memory?memory.pages[position]:position<pageSizes.length?await requestResult(cache.get(writeCacheId(position))):null;
-    if(row&&(!(row.bytes instanceof Blob||memory&&row.bytes instanceof Uint8Array)||row.ids.length!==pageSizes[position]))return null;
+    if(row&&(!storedWriteBytes(row.bytes)||row.ids.length!==pageSizes[position]))return null;
     if(index>=0&&row?.ids[localIndex]!==id||!row&&position<pageSizes.length)return null;
-    const previous=memory?row:row&&{...row,bytes:new Uint8Array(await row.bytes.arrayBuffer())};
+    const previous=await materializeWritePage(row);
     if(before&&writeDecoder.decode(writePageRecord(previous,localIndex))!==JSON.stringify(before.value))return null;
     const page=updateWritePage(previous,id,value,localIndex,position);
     pageSizes[position]=page.ids.length;
@@ -574,14 +591,15 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     if(!head?.verified||head.partialHistory||head.sha256!==expectedHash||basis?.format!==writeCacheFormat||basis.sha256!==expectedHash||
        basis.storageRevision!==head.storageRevision||book?.scope!==scope||!meta||basis.meta!==JSON.stringify(meta.value)||
        !book.dependencies||book.dependencies.requiresFullBook||!Array.isArray(book.dependencies.aliases)||
-       book.dependencies.aliases.includes(id)||storedPages.some(row=>!(row.bytes instanceof Blob))){
+       book.dependencies.aliases.includes(id)||storedPages.some(row=>!storedWriteBytes(row.bytes))){
       await done;
       finish();
       return null;
     }
     // Read settings and link-bearing collections independently of the byte cache.
     // Each selected layout entry is addressed by its existing canonical key.
-    const pagesRead=Promise.all(storedPages.map(async row=>({...row,bytes:new Uint8Array(await row.bytes.arrayBuffer())})));
+    const finishPages=profileStart('storage.manualWritePages.wall');
+    const pagesRead=Promise.all(storedPages.map(materializeWritePage)).finally(finishPages);
     const settings=await readWriteSettings(records,book,writeCollections);
     await done;
     const pages=await pagesRead;
@@ -621,7 +639,12 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
       canonical:()=>canonicalWriteBytes(book,pages,nextMeta),
       cache:{basis:{...basis,pageSizes:pages.map(row=>row.ids.length),meta:nextMeta},page,bytes:{book,pages}}
     }});
-    return receipt?{receipt,value:next.value,index,existing:target?.value,settings:{...settings,meta:meta.value}}:null;
+    if(!receipt)return null;
+    // The verified canonical bytes also bind the legacy income definitions
+    // used to decide whether the current view can be recomputed in isolation.
+    for(const [name,value] of book.fields)
+      if(name==='monthlyTeruggaven'||name==='recurringIncomeSources')settings[name]=JSON.parse(value);
+    return {receipt,value:next.value,index,existing:target?.value,settings:{...settings,meta:meta.value}};
   }
 
   async function readManualForm(id,expectedHash){

@@ -2,11 +2,19 @@ import { encodeHouseholdState, decodeHouseholdState } from './household-store.mj
 import { canonical, digest, storageError, financialPeriods, transactionPeriodDependencies, periodFinancials, cumulativeFinancials } from './period-projections.mjs';
 import { recordManifests } from './record-manifest.mjs';
 import { assertProviderRestartParent } from '../import/bank-import-generation.mjs';
+import { withRenderTransactionProjections } from '../core/transaction-engine.mjs';
+import { splitUtf8Bytes } from './migration-backups.mjs';
 export const RECORD_STORAGE_VERSION=2;
 export const MAX_RECORD_PAYLOAD=180000;
 export const clone=value=>structuredClone(value);
 
-function parts(text){const result=[];let part='',bytes=0;for(const char of text){const n=new TextEncoder().encode(char).length;if(bytes+n>MAX_RECORD_PAYLOAD){result.push(part);part='';bytes=0;}part+=char;bytes+=n;}result.push(part);return result;}
+const recordEncoder=new TextEncoder(),recordDecoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+function parts(text){
+  if(text.length*3<=MAX_RECORD_PAYLOAD)return [text];
+  const bytes=recordEncoder.encode(text);
+  if(bytes.length<=MAX_RECORD_PAYLOAD)return [text];
+  return splitUtf8Bytes(bytes,MAX_RECORD_PAYLOAD).map(part=>recordDecoder.decode(part));
+}
 const rawSource=value=>value?.bankOriginal??(value?.originalCsv!==undefined?{originalCsv:value.originalCsv,sourceFile:value.sourceFile??null}:null);
 
 export async function buildRecordSnapshot(state,imports=[],options={}){
@@ -16,19 +24,42 @@ export async function buildRecordSnapshot(state,imports=[],options={}){
     assertProviderRestartParent(batch.providerRestartFrom,(state.importDeletionProofs||[]).find(parent=>parent.id===batch.providerRestartFrom.id));
   }
   const expanded=clone(state);expanded['@imports']=imports.map(batch=>{const {rows,...header}=clone(batch);expanded['@rows:'+batch.id]=rows||[];return header;});
-  const encoded=encodeHouseholdState(expanded),months=options.onlyPeriods||financialPeriods(state,options.periods),dependencies=transactionPeriodDependencies(state,months),records=[],ordinals=new Map();
-  for(const record of encoded.records){
-    const ordinal=ordinals.get(record.collection)||0;ordinals.set(record.collection,ordinal+1);
-    const payload=canonical(record.value),chunks=parts(payload),key=await digest(record.id),source=rawSource(record.value),sourceHash=source?await digest(source):'';
-    const periods=record.collection==='transactions'?months.filter(month=>dependencies.get(month).has(record.recordId)):record.periods;
-    for(let part=0;part<chunks.length;part++)records.push({id:key+'-'+part,logicalId:key,recordKey:record.id,collection:record.collection,recordId:record.recordId,kind:encoded.layout[record.collection].kind,ordinal,part,partCount:chunks.length,logicalHash:await digest(payload),payload:chunks[part],hash:await digest(chunks[part]),sourceHash,periods,removed:false});
+  const encoded=encodeHouseholdState(expanded);
+  const months=options.onlyPeriods||financialPeriods(state,options.periods,encoded.records.filter(row=>!row.collection.startsWith('@')));
+  const transactions=encoded.records.filter(record=>record.collection==='transactions');
+  const projectionCache=new WeakMap();
+  const dependencies=withRenderTransactionProjections(()=>transactionPeriodDependencies(state,months,transactions),projectionCache);
+  const transactionMonths=new Map(),records=[],ordinals=new Map();
+  const byPeriod=new Map(months.map(month=>[month,[]]));
+  for(const month of months)for(const id of dependencies.get(month)){
+    if(!transactionMonths.has(id))transactionMonths.set(id,[]);
+    transactionMonths.get(id).push(month);
   }
-  const periodDocuments=[];
-  for(const month of months){
-    const selected=records.filter(row=>row.periods.includes(month)),payload=canonical(periodFinancials(state,month,options));
-    periodDocuments.push({id:month,month,projectionVersion:1,payload,dependencies:selected.map(row=>({id:row.id,hash:row.hash})).sort((a,b)=>a.id.localeCompare(b.id))});
+  for(let offset=0;offset<encoded.records.length;offset+=32){
+    const group=encoded.records.slice(offset,offset+32).map(async record=>{
+      const ordinal=ordinals.get(record.collection)||0;
+      ordinals.set(record.collection,ordinal+1);
+      const payload=canonical(record.value),chunks=parts(payload),source=rawSource(record.value);
+      const [key,sourceHash,logicalHash]=await Promise.all([digest(record.id),source?digest(source):'',digest(payload)]);
+      const periods=record.collection==='transactions'?transactionMonths.get(record.recordId)||[]:record.periods;
+      return Promise.all(chunks.map(async(chunk,part)=>({
+        id:key+'-'+part,logicalId:key,recordKey:record.id,collection:record.collection,recordId:record.recordId,
+        kind:encoded.layout[record.collection].kind,ordinal,part,partCount:chunks.length,logicalHash,
+        payload:chunk,hash:chunks.length===1?logicalHash:await digest(chunk),sourceHash,periods,removed:false
+      })));
+    });
+    for(const entries of await Promise.all(group))for(const row of entries){
+      records.push(row);
+      for(const month of new Set(row.periods))byPeriod.get(month)?.push({id:row.id,hash:row.hash});
+    }
   }
-  const global={id:'financial',projectionVersion:1,payload:canonical(cumulativeFinancials(state))};
+  const [periodDocuments,global]=withRenderTransactionProjections(()=>[
+    months.map(month=>({
+      id:month,month,projectionVersion:1,payload:canonical(periodFinancials(state,month,options)),
+      dependencies:byPeriod.get(month).sort((a,b)=>a.id.localeCompare(b.id))
+    })),
+    {id:'financial',projectionVersion:1,payload:canonical(cumulativeFinancials(state))}
+  ],projectionCache);
   const layout=Object.fromEntries(Object.entries(encoded.layout).map(([key,value])=>[key,value.kind]));
   const settings={id:'settings',dependencies:records.filter(row=>row.collection!=='transactions'&&!row.collection.startsWith('@')&&!row.periods.length).map(row=>({id:row.id,hash:row.hash})).sort((a,b)=>a.id.localeCompare(b.id))};
   return {records,periods:periodDocuments,global,settings,settingsHash:await digest(settings),...await recordManifests(records),layout,stateHash:await digest(state),importsHash:await digest(imports),recordCount:records.length,importCount:imports.length,periodHashes:Object.fromEntries(await Promise.all(periodDocuments.map(async row=>[row.month,await digest(row)]))),globalHash:await digest(global)};

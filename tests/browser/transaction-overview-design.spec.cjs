@@ -1,12 +1,21 @@
 const {test,expect}=require('@playwright/test');const visual=require('../fixtures/v50-visual-state.json');const {state}=require('../helpers/package5-fixture.cjs');
 test('all transaction pages keep date order and return focus to an edited row',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
   const seed=fixture();
   seed.transactions=Array.from({length:107},(_,index)=>({...seed.transactions[1],id:'page-row-'+index,
-    description:'Paginaregel '+index,date:`2026-${index<50?'10':index<100?'09':'08'}-15`}));
+    description:'Paginaregel '+index,date:`2026-${index<60?'10':index<100?'09':'08'}-15`}));
   await page.route('https://**',route=>route.abort());
   await page.addInitScript(s=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s)),seed);
   await page.goto('/');
   await page.locator('#tabs [data-tab="dion"]').click();
+  const monthly=page.locator('#tab-dion.active');
+  const controls=monthly.locator('[data-account-month-page]');
+  await expect(monthly.locator('tbody tr[data-edit-personal-transaction]')).toHaveCount(50);
+  await controls.getByRole('button',{name:'Volgende'}).click();
+  await expect(controls.locator('[data-transaction-range]')).toHaveText('51–60 van 60');
+  await expect(monthly.locator('tbody tr[data-edit-personal-transaction]')).toHaveCount(10);
+  await expect(monthly.locator('tbody tr[data-edit-personal-transaction]').first()).toContainText('Paginaregel 50');
+  await expect(monthly.locator('tbody tr[data-edit-personal-transaction]').first().locator('[data-remove-transaction]')).toBeVisible();
   await page.getByRole('button',{name:'Alle transacties bekijken'}).first().click();
   const list=page.getByRole('dialog',{name:'Alle transacties'});
   const range=list.locator('[data-transaction-range]');
