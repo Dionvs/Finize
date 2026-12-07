@@ -27,4 +27,8 @@ De bankbroncontrole was alleen-lezen. De uitvoering van het afzonderlijk goedgek
 
 - Reproduceerbare build met het nieuwe cachekenmerk. Testhelpers vergelijken de feitelijke HTML- en workermarker en ondersteunen zowel de bestaande r-reeks als de nieuwe versienaam.
 - 1.419 Node-tests op de kandidaat geslaagd. De eerste controle vond oude versiepatronen in zeven testgevallen en een verouderde statische vergelijking voor serialisatie uit P2.1. Die testverwachtingen zijn aangepast met behoud van hun inhoudelijke controles.
-- De lopende releasecontrole en productie-uitkomsten worden na verificatie toegevoegd.
+- De brede browserreeks op de eerste releasekandidaat telde 632 geslaagde, 49 mislukte en 6 overgeslagen gevallen. De hertests gebruiken de werkelijke maandkiezer of zetten de maandvoorkeur vóór opstart. De opslagproef wacht op dezelfde duurzame schrijfactie die zij controleert. De rekeningfixture levert nu een banksaldo met bron en tijdstip.
+- Gerichte releasecorrecties. Het rekeningformulier en de import gebruiken de actieve maandvoorkeur. De regressiecontrole controleert het behoud van juli en de apart opgeslagen waarde voor augustus. Het geopende banksaldopaneel actualiseert bedrag, type en ophaaltijdstip samen vanuit de nieuwste geldige bankwaarneming.
+- De bekende dubbele salarisimportmelding blijft open. De afzonderlijke financiële proef bevestigde vijf bankbronnen, vijf effecten en dezelfde stand op het tweede apparaat.
+- De r56→119.0-proef in Chromium controleerde behoud van IndexedDB, uitstaande operatie, ontvangstbewijs, overname van de nieuwe service worker en offline heropening. De gesimuleerde herstelproef met Firestore controleerde duurzame lokale opslag, cloudbevestiging, afwijzing van een verouderde schrijver en herhaalbaarheid.
+- Opstart en duurzame reguliere wijzigingen gebruiken nog de bestaande volledige financiële routes. De structurele verbetering en gepaarde schaalmetingen horen bij P4.1 en P4.2.

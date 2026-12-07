@@ -1,4 +1,4 @@
-import { selectCurrentAccountBalance } from '../core/current-account-balance.mjs';
+import { selectCurrentAccountBalance, selectStoredProviderBalance } from '../core/current-account-balance.mjs';
 import { selectAccountBalance, checkpointHistory, prepareBalanceCheckpoint, applyBalanceCheckpoint } from '../core/balance-checkpoints.mjs';
 import { decimalAmountToCents } from '../import/bank-input-contract.mjs';
 import { accountIsArchived } from '../core/account-profiles.mjs';
@@ -34,6 +34,10 @@ const reasons = {
   'unsafe-balance-amount':'Dit bedrag is te groot om exact te berekenen.',
   'invalid-balance-date':'De gevraagde datum is ongeldig.'
 };
+function externalBalanceNote(balance) {
+  const type = balance.balanceType==='expected'?'Verwacht saldo':balance.balanceType==='available'?'Beschikbaar saldo':'Geboekt saldo';
+  return 'Rechtstreeks van de bank · '+type+' · opgehaald '+recordedAt(balance.fetchedAt);
+}
 function reasonMarkup(rows) {
   return [...new Set(rows.map(row => reasons[row.code] || 'De rekeningstand is nog niet volledig controleerbaar.'))]
     .map(message => `<li>${escape(message)}</li>`).join('');
@@ -42,6 +46,21 @@ function reasonMarkup(rows) {
 /** Small extension of the existing bank-account/import interface. */
 export function createAccountBalanceUI({ getState, getScope, getImports, commit, today, actor }) {
   const bound = new WeakSet();
+  let activeBalancePanel;
+  globalThis.addEventListener?.('finize:bank-sync-status',()=>{
+    const panel=activeBalancePanel?.panel,scope=getScope();
+    if(!panel?.isConnected||activeBalancePanel.householdId!==scope.householdId)return;
+    const state=getState(),toDate=today();
+    for(const account of panel.querySelectorAll('[data-balance-account]')){
+      const accountProfileId=account.dataset.balanceAccount;
+      const balance=selectStoredProviderBalance(state,{accountProfileId,scope,toDate,
+        additionalObservations:globalThis.FinizeBank?.latestObservations(accountProfileId)});
+      if(!balance)continue;
+      account.querySelector('[data-balance-value]').textContent=euro(balance.balanceCents);
+      account.querySelector('[data-balance-status]').textContent='Banksaldo · '+balance.providerType;
+      account.querySelector('[data-balance-source]').textContent=externalBalanceNote(balance);
+    }
+  });
   const render = () => '<section class="balance-panel" data-balance-panel aria-label="Rekeningstanden"><h3>Rekeningstanden</h3><p role="status">Rekeningstanden laden…</p></section>';
   async function bind(rootElement, owner, selectedProfileId='') {
     const panel = rootElement.querySelector('[data-balance-panel]');
@@ -51,6 +70,7 @@ export function createAccountBalanceUI({ getState, getScope, getImports, commit,
     let imports = [], importsAvailable = true;
     try { imports = await getImports(); } catch { importsAvailable = false; }
     if (!panel.isConnected || householdId !== getScope().householdId) return;
+    activeBalancePanel={panel,householdId};
     const options = () => ({ scope: getScope(), imports, importsAvailable, today: today() });
     const ensureScope = () => { if (householdId !== getScope().householdId) throw new Error('Het huishouden is gewijzigd. Open de rekening opnieuw.'); };
     const refresh = () => {
@@ -62,7 +82,7 @@ export function createAccountBalanceUI({ getState, getScope, getImports, commit,
         const history = checkpointHistory(state,profile.id,getScope());
         const active = new Set(history.active.map(row=>row.id));
         return `<article class="balance-account" data-balance-account="${escape(profile.id)}"><div class="u4-receipt-head"><div><h4>${escape(profile.name || profile.bank || 'Bankrekening')}</h4><p class="hint balance-identifier">${escape(profile.identifier || '')}</p></div><div><strong class="balance-amount" data-balance-value>${euro(current.balanceCents)}</strong><span class="balance-status" data-balance-status>${current.source==='external'?'Banksaldo · '+escape(current.providerType):'Reconstructie · '+statusLabels[projection.status]}</span></div></div>
-          <p class="hint">${current.source==='external'?`Rechtstreeks van de bank · ${current.balanceType==='expected'?'Verwacht saldo':current.balanceType==='available'?'Beschikbaar saldo':'Geboekt saldo'} · ${escape(recordedAt(current.observedAt||current.fetchedAt))}`:projection.checkpoint ? `${projection.checkpoint.source==='provider-observation'?'Vanaf providersaldo':'Vanaf ijkpunt'} ${dateNL(projection.checkpoint.asOfDate)}${projection.observedAt?' · '+escape(recordedAt(projection.observedAt)):''} · ${euro(projection.openingCents)}` : 'Nog geen saldo-ijkpunt.'}</p>
+          <p class="hint" data-balance-source>${current.source==='external'?escape(externalBalanceNote(current)):projection.checkpoint ? `${projection.checkpoint.source==='provider-observation'?'Vanaf providersaldo':'Vanaf ijkpunt'} ${dateNL(projection.checkpoint.asOfDate)}${projection.observedAt?' · '+escape(recordedAt(projection.observedAt)):''} · ${euro(projection.openingCents)}` : 'Nog geen saldo-ijkpunt.'}</p>
           <details class="balance-explanation"><summary>Controle en herkomst</summary>${current.source==='external'?'<p>Onderstaande controle betreft de afzonderlijke reconstructie. Deze mutaties worden niet op het externe banksaldo toegepast.</p>':''}<p>Bankbronnen: ${statusLabels[projection.quality.bankSources] || 'Onzeker'}. Dekking: ${{complete:'bekend compleet',partial:'gedeeltelijk',unknown:'onbekend'}[projection.quality.coverage]}. Opslag: ${projection.quality.storage === 'verified' ? 'gegevens beschikbaar' : 'afhankelijkheden ontbreken'}.</p><ul>${reasonMarkup(projection.reasons)}</ul><p>Bevestigde mutaties: ${euro(projection.confirmedCents)} · Voorlopige mutaties: ${euro(projection.provisionalCents)}.</p></details>
           <div class="balance-actions"><button type="button" class="primary small" data-balance-add ${accountIsArchived(profile)?'disabled':''}>${projection.checkpoint?'Banksaldo bijwerken':'Banksaldo invoeren'}</button>${accountIsArchived(profile)?'<p class="hint">Heractiveer de rekening voor een nieuw banksaldo. Eerdere ijkpunten blijven raadpleegbaar en corrigeerbaar.</p>':''}</div>
           <details class="balance-history"><summary>Eerdere ijkpunten (${history.rows.length})</summary>${history.rows.map(row=>`<div class="balance-history-row"><div><strong>${dateNL(row.asOfDate)} · ${euro(row.amountCents)}</strong><p class="hint">Revisie ${row.revision} · ${row.id===projection.checkpoint?.id?'Huidig ijkpunt':active.has(row.id)?'Eerder ijkpunt':'Vervangen'}<br>Vastgelegd ${escape(recordedAt(row.createdAt))}${row.actor && row.actor===actor() ? ' · Door jou' : ''}${row.supersedesId ? `<br>Correctie van revisie ${history.rows.find(previous=>previous.id===row.supersedesId)?.revision || '?'}` : ''}${row.note ? `<br>${escape(row.note)}` : ''}</p></div>${active.has(row.id)?`<button type="button" class="ghost small" data-balance-correct="${escape(row.id)}">Corrigeren</button>`:''}</div>`).join('') || '<p class="hint">Nog geen waarnemingen.</p>'}</details><div data-balance-editor></div></article>`;

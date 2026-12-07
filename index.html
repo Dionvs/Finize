@@ -14077,11 +14077,36 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     "unsafe-balance-amount": "Dit bedrag is te groot om exact te berekenen.",
     "invalid-balance-date": "De gevraagde datum is ongeldig."
   };
+  function externalBalanceNote(balance) {
+    const type = balance.balanceType === "expected" ? "Verwacht saldo" : balance.balanceType === "available" ? "Beschikbaar saldo" : "Geboekt saldo";
+    return "Rechtstreeks van de bank · " + type + " · opgehaald " + recordedAt(balance.fetchedAt);
+  }
   function reasonMarkup(rows) {
     return [...new Set(rows.map((row) => reasons[row.code] || "De rekeningstand is nog niet volledig controleerbaar."))].map((message) => `<li>${escape3(message)}</li>`).join("");
   }
   function createAccountBalanceUI({ getState, getScope, getImports, commit, today, actor }) {
+    var _a2;
     const bound = /* @__PURE__ */ new WeakSet();
+    let activeBalancePanel;
+    (_a2 = globalThis.addEventListener) == null ? void 0 : _a2.call(globalThis, "finize:bank-sync-status", () => {
+      var _a3;
+      const panel = activeBalancePanel == null ? void 0 : activeBalancePanel.panel, scope = getScope();
+      if (!(panel == null ? void 0 : panel.isConnected) || activeBalancePanel.householdId !== scope.householdId) return;
+      const state2 = getState(), toDate = today();
+      for (const account of panel.querySelectorAll("[data-balance-account]")) {
+        const accountProfileId = account.dataset.balanceAccount;
+        const balance = selectStoredProviderBalance(state2, {
+          accountProfileId,
+          scope,
+          toDate,
+          additionalObservations: (_a3 = globalThis.FinizeBank) == null ? void 0 : _a3.latestObservations(accountProfileId)
+        });
+        if (!balance) continue;
+        account.querySelector("[data-balance-value]").textContent = euro(balance.balanceCents);
+        account.querySelector("[data-balance-status]").textContent = "Banksaldo · " + balance.providerType;
+        account.querySelector("[data-balance-source]").textContent = externalBalanceNote(balance);
+      }
+    });
     const render2 = () => '<section class="balance-panel" data-balance-panel aria-label="Rekeningstanden"><h3>Rekeningstanden</h3><p role="status">Rekeningstanden laden…</p></section>';
     async function bind(rootElement, owner, selectedProfileId = "") {
       const panel = rootElement.querySelector("[data-balance-panel]");
@@ -14095,6 +14120,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         importsAvailable = false;
       }
       if (!panel.isConnected || householdId !== getScope().householdId) return;
+      activeBalancePanel = { panel, householdId };
       const options = () => ({ scope: getScope(), imports, importsAvailable, today: today() });
       const ensureScope = () => {
         if (householdId !== getScope().householdId) throw new Error("Het huishouden is gewijzigd. Open de rekening opnieuw.");
@@ -14108,18 +14134,18 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           const history2 = checkpointHistory(state2, profile.id, getScope());
           const active2 = new Set(history2.active.map((row) => row.id));
           return `<article class="balance-account" data-balance-account="${escape3(profile.id)}"><div class="u4-receipt-head"><div><h4>${escape3(profile.name || profile.bank || "Bankrekening")}</h4><p class="hint balance-identifier">${escape3(profile.identifier || "")}</p></div><div><strong class="balance-amount" data-balance-value>${euro(current.balanceCents)}</strong><span class="balance-status" data-balance-status>${current.source === "external" ? "Banksaldo · " + escape3(current.providerType) : "Reconstructie · " + statusLabels[projection.status]}</span></div></div>
-          <p class="hint">${current.source === "external" ? `Rechtstreeks van de bank · ${current.balanceType === "expected" ? "Verwacht saldo" : current.balanceType === "available" ? "Beschikbaar saldo" : "Geboekt saldo"} · ${escape3(recordedAt(current.observedAt || current.fetchedAt))}` : projection.checkpoint ? `${projection.checkpoint.source === "provider-observation" ? "Vanaf providersaldo" : "Vanaf ijkpunt"} ${dateNL(projection.checkpoint.asOfDate)}${projection.observedAt ? " · " + escape3(recordedAt(projection.observedAt)) : ""} · ${euro(projection.openingCents)}` : "Nog geen saldo-ijkpunt."}</p>
+          <p class="hint" data-balance-source>${current.source === "external" ? escape3(externalBalanceNote(current)) : projection.checkpoint ? `${projection.checkpoint.source === "provider-observation" ? "Vanaf providersaldo" : "Vanaf ijkpunt"} ${dateNL(projection.checkpoint.asOfDate)}${projection.observedAt ? " · " + escape3(recordedAt(projection.observedAt)) : ""} · ${euro(projection.openingCents)}` : "Nog geen saldo-ijkpunt."}</p>
           <details class="balance-explanation"><summary>Controle en herkomst</summary>${current.source === "external" ? "<p>Onderstaande controle betreft de afzonderlijke reconstructie. Deze mutaties worden niet op het externe banksaldo toegepast.</p>" : ""}<p>Bankbronnen: ${statusLabels[projection.quality.bankSources] || "Onzeker"}. Dekking: ${{ complete: "bekend compleet", partial: "gedeeltelijk", unknown: "onbekend" }[projection.quality.coverage]}. Opslag: ${projection.quality.storage === "verified" ? "gegevens beschikbaar" : "afhankelijkheden ontbreken"}.</p><ul>${reasonMarkup(projection.reasons)}</ul><p>Bevestigde mutaties: ${euro(projection.confirmedCents)} · Voorlopige mutaties: ${euro(projection.provisionalCents)}.</p></details>
           <div class="balance-actions"><button type="button" class="primary small" data-balance-add ${accountIsArchived(profile) ? "disabled" : ""}>${projection.checkpoint ? "Banksaldo bijwerken" : "Banksaldo invoeren"}</button>${accountIsArchived(profile) ? '<p class="hint">Heractiveer de rekening voor een nieuw banksaldo. Eerdere ijkpunten blijven raadpleegbaar en corrigeerbaar.</p>' : ""}</div>
           <details class="balance-history"><summary>Eerdere ijkpunten (${history2.rows.length})</summary>${history2.rows.map((row) => {
-            var _a2, _b;
-            return `<div class="balance-history-row"><div><strong>${dateNL(row.asOfDate)} · ${euro(row.amountCents)}</strong><p class="hint">Revisie ${row.revision} · ${row.id === ((_a2 = projection.checkpoint) == null ? void 0 : _a2.id) ? "Huidig ijkpunt" : active2.has(row.id) ? "Eerder ijkpunt" : "Vervangen"}<br>Vastgelegd ${escape3(recordedAt(row.createdAt))}${row.actor && row.actor === actor() ? " · Door jou" : ""}${row.supersedesId ? `<br>Correctie van revisie ${((_b = history2.rows.find((previous) => previous.id === row.supersedesId)) == null ? void 0 : _b.revision) || "?"}` : ""}${row.note ? `<br>${escape3(row.note)}` : ""}</p></div>${active2.has(row.id) ? `<button type="button" class="ghost small" data-balance-correct="${escape3(row.id)}">Corrigeren</button>` : ""}</div>`;
+            var _a3, _b;
+            return `<div class="balance-history-row"><div><strong>${dateNL(row.asOfDate)} · ${euro(row.amountCents)}</strong><p class="hint">Revisie ${row.revision} · ${row.id === ((_a3 = projection.checkpoint) == null ? void 0 : _a3.id) ? "Huidig ijkpunt" : active2.has(row.id) ? "Eerder ijkpunt" : "Vervangen"}<br>Vastgelegd ${escape3(recordedAt(row.createdAt))}${row.actor && row.actor === actor() ? " · Door jou" : ""}${row.supersedesId ? `<br>Correctie van revisie ${((_b = history2.rows.find((previous) => previous.id === row.supersedesId)) == null ? void 0 : _b.revision) || "?"}` : ""}${row.note ? `<br>${escape3(row.note)}` : ""}</p></div>${active2.has(row.id) ? `<button type="button" class="ghost small" data-balance-correct="${escape3(row.id)}">Corrigeren</button>` : ""}</div>`;
           }).join("") || '<p class="hint">Nog geen waarnemingen.</p>'}</details><div data-balance-editor></div></article>`;
         }).join("") : '<p class="hint">Nog geen rekeningprofiel. Gebruik de bestaande CSV-import om een rekeningprofiel te koppelen.</p>'}`;
       };
       refresh();
       panel.addEventListener("click", (event2) => {
-        var _a2;
+        var _a3;
         const button = event2.target.closest("[data-balance-add],[data-balance-correct]");
         if (!button) return;
         try {
@@ -14184,7 +14210,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             }
           };
           confirm2.onclick = async () => {
-            var _a3;
+            var _a4;
             if (!command || locked) return;
             locked = true;
             [...form.elements].forEach((input) => input.disabled = true);
@@ -14202,7 +14228,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
               if (!saved) throw new Error("Opslaan is afgebroken. De waarneming is niet bevestigd.");
               ensureScope();
               refresh();
-              (_a3 = panel.querySelector(`[data-balance-account="${CSS.escape(accountProfileId)}"] [data-balance-add]`)) == null ? void 0 : _a3.focus();
+              (_a4 = panel.querySelector(`[data-balance-account="${CSS.escape(accountProfileId)}"] [data-balance-add]`)) == null ? void 0 : _a4.focus();
             } catch (e) {
               uncertain = e.commitOutcome === "uncertain";
               error2.textContent = uncertain ? "Opslaguitkomst onzeker. Herlaad de app voordat je opnieuw probeert; een bevestigde waarneming blijft bewaard." : e.message;
@@ -14215,7 +14241,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             }
           };
         } catch (e) {
-          (_a2 = panel.querySelector("[data-balance-panel-error]")) == null ? void 0 : _a2.remove();
+          (_a3 = panel.querySelector("[data-balance-panel-error]")) == null ? void 0 : _a3.remove();
           panel.insertAdjacentHTML("beforeend", `<p role="alert" data-balance-panel-error>${escape3(e.message)}</p>`);
         }
       });
@@ -14329,7 +14355,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   var euro2 = (value) => value === null ? "Onbekend" : new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(value / 100);
   var readableIban = (value) => String(value || "").replace(/\s/g, "").replace(/(.{4})/g, "$1 ").trim();
   var maskedIban = (value) => value ? `${String(value).replace(/\s/g, "").slice(0, 4)} •••• ${String(value).replace(/\s/g, "").slice(-4)}` : "Rekeningkenmerk ontbreekt";
-  function createBankAccountsUI({ getState, getScope, getImports, balances, save, ownerLabel: ownerLabel2, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
+  function createBankAccountsUI({ getState, getScope, getSelectedMonth: getSelectedMonth2, getImports, balances, save, ownerLabel: ownerLabel2, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
     let selected = "", showArchived = false, editing = false;
     const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
     function open(id = "") {
@@ -14363,13 +14389,14 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         return;
       }
       if (profile) {
+        const month = getSelectedMonth2();
         panel.innerHTML = `${overviewButton()}<div class="bank-accounts-heading"><h2>${escape5(profile.name)}</h2><span>${accountIsArchived(profile) ? "Gearchiveerd" : "Actief"}</span></div>
         <section class="card bank-account-details"><div class="card-head"><h3>Rekeninggegevens</h3></div><dl class="u6-settings-list">
         <div><dt>Bank</dt><dd>${escape5(profile.bank || "Onbekend")}</dd></div><div><dt>IBAN / kenmerk</dt><dd>${escape5(readableIban(profile.identifier))}</dd></div>
         <div><dt>Eigenaar</dt><dd>${escape5(ownerLabel2(profile.accountOwner))}</dd></div><div><dt>Type</dt><dd>${labels[profile.accountType] || "Nog niet ingesteld"}</dd></div></dl>
         <div class="bank-account-actions"><button type="button" class="primary" data-account-edit>Rekening bewerken</button><button type="button" class="ghost" data-account-status>${accountIsArchived(profile) ? "Rekening heractiveren" : "Rekening archiveren"}</button></div>
         <p role="alert" data-account-error></p><div data-account-archive-confirm hidden><p>De rekening blijft met alle historie bewaard. Voor nieuwe imports en banksaldo’s moet je haar eerst heractiveren.</p><button type="button" class="primary" data-account-archive>Bevestig archiveren</button><button type="button" class="ghost" data-account-archive-cancel>Annuleren</button></div></section>
-        ${renderLiquiditySettings(profile, state2.meta.selectedMonth)}${((_a2 = globalThis.FinizeBank) == null ? void 0 : _a2.render(profile)) || ""}${balances.render()}`;
+        ${renderLiquiditySettings(profile, month)}${((_a2 = globalThis.FinizeBank) == null ? void 0 : _a2.render(profile)) || ""}${balances.render()}`;
         (_b = globalThis.FinizeBank) == null ? void 0 : _b.bind(panel, profile);
         panel.querySelector("[data-accounts-back]").onclick = () => open();
         panel.querySelector("[data-account-edit]").onclick = () => {
@@ -14398,7 +14425,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         panel.querySelector("[data-account-status]").onclick = () => accountIsArchived(profile) ? changeStatus() : panel.querySelector("[data-account-archive-confirm]").hidden = false;
         panel.querySelector("[data-account-archive]").onclick = changeStatus;
         panel.querySelector("[data-account-archive-cancel]").onclick = () => panel.querySelector("[data-account-archive-confirm]").hidden = true;
-        bindLiquiditySettings(panel, profile, { save, ensureScope, onOpen, month: state2.meta.selectedMonth });
+        bindLiquiditySettings(panel, profile, { save, ensureScope, onOpen, month });
         bindConflicts();
         await balances.bind(panel, null, profile.id);
         return;
@@ -26314,6 +26341,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   window.FinizeAccounts = createBankAccountsUI({
     getState: () => state,
     getScope: () => CloudAdapter.importScope(),
+    getSelectedMonth,
     getImports: () => window.FinizeUpdate4.importStore.listImports(),
     balances: window.FinizeBalances,
     ownerLabel,
@@ -28073,8 +28101,8 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const UI = { draft: null, visibleRows: 60, root: null, conflicts: /* @__PURE__ */ new Map(), focusRow: "", focusFromOverview: false };
     const importViewMonths = /* @__PURE__ */ new WeakMap();
     function selectedImportMonth(root2) {
-      var _a2;
-      return String(((_a2 = root2.state.meta) == null ? void 0 : _a2.selectedMonth) || "").slice(0, 7);
+      var _a2, _b;
+      return String(((_a2 = root2.getSelectedMonth) == null ? void 0 : _a2.call(root2)) || ((_b = root2.state.meta) == null ? void 0 : _b.selectedMonth) || "").slice(0, 7);
     }
     function importViewRows(draft, month = importViewMonths.get(draft) || "") {
       return (draft.rows || []).filter((row) => {
@@ -29303,15 +29331,14 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       return ((_a2 = (root2.state.accountProfiles || []).find((profile) => profile.id === summary.accountProfileId)) == null ? void 0 : _a2.accountOwner) || summary.accountOwner || "";
     }
     function renderImportPanel(root2, owner = "") {
-      var _a2;
       const active2 = root2.state.activeImportId;
       const allSummaries = [...root2.state.importSummaries || [], ...[...UI.conflicts.values()].filter((c) => {
-        var _a3;
-        return ((_a3 = c.localChoice) == null ? void 0 : _a3.rows) && !(root2.state.importSummaries || []).some((s) => s.id === c.importId);
+        var _a2;
+        return ((_a2 = c.localChoice) == null ? void 0 : _a2.rows) && !(root2.state.importSummaries || []).some((s) => s.id === c.importId);
       }).map((c) => ({ ...compactSummary(c.localChoice), status: "synchronisatieconflict" }))].sort((a, b) => String(b.updatedAt || b.importDate).localeCompare(String(a.updatedAt || a.importDate)));
       const summaries = owner ? allSummaries.filter((summary) => importSummaryOwner(root2, summary) === owner) : allSummaries;
       const current = summaries.find((item) => item.id === active2);
-      const selectedMonth = String(((_a2 = root2.state.meta) == null ? void 0 : _a2.selectedMonth) || "").slice(0, 7);
+      const selectedMonth = selectedImportMonth(root2);
       const selectedSummaries = summaries.filter((summary) => summaryIncludesMonth(summary, selectedMonth));
       return `<div class="u4-import-panel">
       <button type="button" class="ghost small" data-u4-bank-accounts>Bankrekeningen en banksaldo’s beheren</button>
@@ -29335,7 +29362,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       return modal;
     }
     function categoryOptions(root2, owner, current, month) {
-      const contextMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : root2.state.meta.selectedMonth;
+      const contextMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : selectedImportMonth(root2);
       const categories = ["Ongecategoriseerd", ...expenseCategoriesForMonth(root2.state, contextMonth, owner, { existingCategory: current || "" }), "Vaste lasten"];
       return [...new Set(categories)].map((value) => option(value, value, current)).join("");
     }
@@ -30601,10 +30628,9 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       modal.querySelectorAll("[data-u4-open-receipt]").forEach((item) => item.addEventListener("click", () => openDraft(root2, item.dataset.u4OpenReceipt, { month: "" })));
     }
     function openBankImportForOwner(root2, owner) {
-      var _a2;
       if (!OWNERS2.includes(owner)) return;
       const modal = ensureModalRoot();
-      modal.innerHTML = `<div class="u4-import-modal u4-entry-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport voor ${esc(ownerLabel2(owner))}"><header class="u4-modal-head"><div><h2>Bankimport</h2><p>${esc(ownerLabel2(owner))} · ${esc(importMonthLabel(String(((_a2 = root2.state.meta) == null ? void 0 : _a2.selectedMonth) || "").slice(0, 7)))}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${renderImportPanel(root2, owner)}</main></div>`;
+      modal.innerHTML = `<div class="u4-import-modal u4-entry-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport voor ${esc(ownerLabel2(owner))}"><header class="u4-modal-head"><div><h2>Bankimport</h2><p>${esc(ownerLabel2(owner))} · ${esc(importMonthLabel(selectedImportMonth(root2)))}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${renderImportPanel(root2, owner)}</main></div>`;
       modal.classList.add("open");
       modal.querySelector("[data-u4-close]").addEventListener("click", closeDraft);
       bindImportPanel(modal, root2, owner);

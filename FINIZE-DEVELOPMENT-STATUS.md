@@ -1,10 +1,10 @@
 # Finize ontwikkelstatus
 
-Bijgewerkt op 6 december 2026.
+Bijgewerkt op 7 december 2026.
 
 | Onderdeel | Stand |
 | --- | --- |
-| GitHub-main en productie | V118-r56, d0320d8063727cb686a10020fd04ca402a686171. GitHub-main bij aanvang van P3 gecontroleerd. De P1-audit verifieerde Pages-run 47631093176 en de geserveerde bestanden. |
+| GitHub-main en productie | V118-r56, d0320d8063727cb686a10020fd04ca402a686171. GitHub-main op 7 december opnieuw gecontroleerd. De P1-audit verifieerde Pages-run 47631093176 en de geserveerde bestanden. |
 | V119-P1 | Beoordeeld en door de eigenaar goedgekeurd. De audit, nulmeting, architectuurbesluiten en het implementatieplan staan in de lokale P1-auditmap. |
 | V119-P2 | Afzonderlijk goedgekeurd. Uitvoering in geïsoleerde worktree op codex/finize-v119-p2. Lokaal opgeleverd voor beoordeling. Runtimekandidaat 0b0bc894382bb7b805eb435f398953e5784c430e. |
 | V119-P2.1 | Geaccepteerd als technische tussenstap. Lokaal opgeleverd op `codex/finize-v119-p2-1` met runtimekandidaat `5f2cdd49bdf7dc9974b3c84889eb242ebb22e5f2`. Zie het [V119-P2.1-eindrapport](FINIZE-V119-P2.1-EINDRAPPORT.md). |
@@ -14,6 +14,9 @@ Bijgewerkt op 6 december 2026.
 | V119-P4.3 en P5 tot en met P7 | Zie de [V119-roadmap](FINIZE-V119-ROADMAP.md). |
 
 ## Onderzoek en voortgang
+
+- De V119.0-releasevalidatie vond dat het bankrekeningformulier de oude financiële maand gebruikte. Het formulier en de import volgen nu de actieve maandvoorkeur. Het zichtbare rekeningpaneel volgt de actuele bankwaarneming via de bestaande bankstatusmelding.
+- De regressieproef vanaf r56 behield IndexedDB, openstaande operatie, ontvangstbewijs en offline heropening. Git-herstelpunt en bronartefacten voor beide actieve Functions zijn beschikbaar. Productiepublicatie, novemberherstel en P4.1 volgen in die volgorde.
 
 - Hergebruikt uit P1: actuele brontopologie, r56-meetprofiel, transactiefixtures en SDK-proeven. De P1-resultaten dienen als nulmeting.
 - Maand/tab zijn voorkeuren per gebruiker en boek. De maandkiezer opent een reeds beschikbare maand rechtstreeks. Financiële inkomenoverrides materialiseren pas bij de betreffende opslagactie.

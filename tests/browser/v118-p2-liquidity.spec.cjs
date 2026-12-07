@@ -25,7 +25,9 @@ for(const width of [1440,390])for(const owner of ['gezamenlijk','dion'])test(`Bu
  await expect.poll(()=>page.evaluate(()=>state.accountProfiles[0].liquidity?.budgetBeforeIncomeHistory)).toEqual([{effectiveFrom:'2026-07',amountCents:12345}]);
  await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await page.evaluate(()=>openBankAccountDetails('p2-joint'));await expect(input).toHaveValue('123.45');
  await page.locator('#monthPickerButton').click();await page.locator('[data-month-value="2026-08"]').click();await page.evaluate(()=>openBankAccountDetails('p2-joint'));await expect(input).toHaveValue('123.45');
- await input.fill('200');await submit(page);await expect.poll(()=>page.evaluate(()=>state.accountProfiles[0].liquidity?.budgetBeforeIncomeHistory?.length)).toBe(2);
+ await input.fill('200');await submit(page);await expect.poll(()=>page.evaluate(()=>state.accountProfiles[0].liquidity?.budgetBeforeIncomeHistory)).toEqual([
+  {effectiveFrom:'2026-07',amountCents:12345},{effectiveFrom:'2026-08',amountCents:20000}
+ ]);
  await page.locator('#monthPickerButton').click();await page.locator('[data-month-value="2026-07"]').click();await page.evaluate(()=>openBankAccountDetails('p2-joint'));await expect(input).toHaveValue('123.45');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(errors).toEqual([]);
  fs.mkdirSync(path.join(__dirname,'../../.cache/budget-before-income'),{recursive:true});
