@@ -4,19 +4,19 @@ Bijgewerkt op 7 december 2026.
 
 | Onderdeel | Stand |
 | --- | --- |
-| GitHub-main en productie | V118-r56, d0320d8063727cb686a10020fd04ca402a686171. GitHub-main op 7 december opnieuw gecontroleerd. De P1-audit verifieerde Pages-run 47631093176 en de geserveerde bestanden. |
+| GitHub-main en productie | V119.0, 2759947d4cf60d78ca97aaf48109ef175135c0a0. Pages-run 47784793283, service worker finize-v119.0 en beide nieuwe bankrevisies zijn in productie geverifieerd. |
 | V119-P1 | Beoordeeld en door de eigenaar goedgekeurd. De audit, nulmeting, architectuurbesluiten en het implementatieplan staan in de lokale P1-auditmap. |
 | V119-P2 | Afzonderlijk goedgekeurd. Uitvoering in geïsoleerde worktree op codex/finize-v119-p2. Lokaal opgeleverd voor beoordeling. Runtimekandidaat 0b0bc894382bb7b805eb435f398953e5784c430e. |
 | V119-P2.1 | Geaccepteerd als technische tussenstap. Lokaal opgeleverd op `codex/finize-v119-p2-1` met runtimekandidaat `5f2cdd49bdf7dc9974b3c84889eb242ebb22e5f2`. Zie het [V119-P2.1-eindrapport](FINIZE-V119-P2.1-EINDRAPPORT.md). |
 | V119-P3 | Geaccepteerd. Lokaal opgeleverd op `codex/finize-v119-p3`. Zie het [V119-P3-eindrapport](FINIZE-V119-P3-EINDRAPPORT.md). |
-| V119.0 | Releasekandidaat op `codex/finize-v119-release`. Zie het [releaseverslag](FINIZE-V119.0-RELEASEVERSLAG.md). |
-| V119-P4.1 en P4.2 | [Technisch uitgewerkt](docs/FINIZE-V119-P4-VOORBEREIDING.md). P4.1 is goedgekeurd na succesvolle productiecontrole. Implementatie van P4.2 vraagt afzonderlijk akkoord. |
+| V119.0 | Gepubliceerd op 7 december 2026 vanaf `codex/finize-v119-release`. Zie het [releaseverslag](FINIZE-V119.0-RELEASEVERSLAG.md). |
+| V119-P4.1 en P4.2 | [Technisch uitgewerkt](docs/FINIZE-V119-P4-VOORBEREIDING.md). P4.1 loopt lokaal op codex/finize-v119-p4-1 vanaf de live releasecommit. Implementatie van P4.2 vraagt afzonderlijk akkoord. |
 | V119-P4.3 en P5 tot en met P7 | Zie de [V119-roadmap](FINIZE-V119-ROADMAP.md). |
 
 ## Onderzoek en voortgang
 
 - De V119.0-releasevalidatie vond dat het bankrekeningformulier de oude financiële maand gebruikte. Het formulier en de import volgen nu de actieve maandvoorkeur. Het zichtbare rekeningpaneel volgt de actuele bankwaarneming via de bestaande bankstatusmelding.
-- De regressieproef vanaf r56 behield IndexedDB, openstaande operatie, ontvangstbewijs en offline heropening. Git-herstelpunt en bronartefacten voor beide actieve Functions zijn beschikbaar. Productiepublicatie, novemberherstel en P4.1 volgen in die volgorde.
+- De regressieproef vanaf r56 behield IndexedDB, openstaande operatie, ontvangstbewijs en offline heropening. Git-herstelpunt en bronartefacten voor beide actieve Functions zijn beschikbaar. Publicatie en productiecontrole zijn afgerond. P4.1 start vanaf de getagde release.
 
 - Hergebruikt uit P1: actuele brontopologie, r56-meetprofiel, transactiefixtures en SDK-proeven. De P1-resultaten dienen als nulmeting.
 - Maand/tab zijn voorkeuren per gebruiker en boek. De maandkiezer opent een reeds beschikbare maand rechtstreeks. Financiële inkomenoverrides materialiseren pas bij de betreffende opslagactie.
@@ -31,7 +31,7 @@ Bijgewerkt op 7 december 2026.
 - Validatie op de vastgelegde P2.1-runtime. Reproduceerbare build, syntax, 48 Node-tests, 48 browsertests en 12 SDK-emulatortests geslaagd. De financiële A/B-vergelijking met r56 levert gelijke uitkomsten op. Lokale terugrol via r56 behoudt beide operaties en hun ontvangstbewijzen.
 - P3 haalt actuele bankobservaties voor de actieve rekeningen op vóór de importverwerking. Per rekening worden achterstallige snapshots gebundeld. Bronidentiteit, bestaande gebruikerskeuzes, transactiebeoordeling, duurzame outbox en afzonderlijke bronbewijzen blijven behouden.
 - In de gepaarde browserproef met 14 snapshots daalden de duurzame importcommits van 14 naar 2 en de IndexedDB-reads van 6.459 naar 1.256. De bestaande opstart- en schrijfdoelen blijven open. Zie het P3-eindrapport voor condities en schaalgrenzen.
-- De alleen-lezen novembercontrole vond voor beide gekoppelde rekeningen het directe XPCD-planningsbewijs. Het historische slotlabel ontbreekt in de live state. Eenmalige herstelopslag is goedgekeurd en wacht op uitvoering via het bestaande opslagcontract. De oorspronkelijke decemberplanbasis is nog onvoldoende aangetoond.
+- De alleen-lezen novembercontrole vond voor beide gekoppelde rekeningen het directe XPCD-planningsbewijs. Beide oorspronkelijke waarnemingen zijn append-only hersteld. Cloudrevisies 5825 en 5879 bleven bij herhaling gelijk. De oorspronkelijke decemberplanbasis is onvoldoende aangetoond.
 
 
 ## Historische r55-overdracht
