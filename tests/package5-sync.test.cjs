@@ -17,7 +17,9 @@ test('SY13 reproduced older upload cannot erase newer queued approval',async()=>
 test('SY14 immutable original CSV, bank rows, processing and metadata preserved',async()=>{const x=await setup();try{x.batch.originalCsv='Exact original UTF8 €\n';x.batch.rows[0].sourceIdentityProof={kind:'file-row',rowOrdinal:1};x.batch.rows[0].processing.refundMonth='2026-08';x.batch.rows[0].processing.note='saved choice';x.mem.imports.set(x.batch.id,copy(x.batch));await publish(x.root);const reloaded=await u.fetchImportFromCloud(x.root,x.batch.id);assert.equal(reloaded.originalCsv,x.batch.originalCsv);assert.deepEqual(reloaded.rows,x.batch.rows);}finally{x.mem.restore();}});
 test('Atomic publication is wired into existing compact-state transaction',()=>{
  const source=fs.readFileSync('src/core/runtime.js','utf8');
- const publish=source.slice(source.indexOf('const nextVersion = await firestore.runTransaction'),source.indexOf('return version;',source.indexOf('const nextVersion = await firestore.runTransaction')));
+ const publishStart=source.indexOf('await firestore.runTransaction(targetDb, async transaction=>{');
+ const publishEnd=source.indexOf('transaction.set(targetRef,publishedManifest);',publishStart);
+ const publish=source.slice(publishStart,publishEnd+'transaction.set(targetRef,publishedManifest);'.length);
  assert.match(source,/targetRef=this\.docRef/);
  assert.match(publish,/await importStage\?\.readAndValidate\(transaction\)[\s\S]*importStage\?\.publish\(transaction\)/);
  assert.match(publish,/publishedManifest=cloudStateManifest[\s\S]*transaction\.set\(targetRef,publishedManifest\)/);

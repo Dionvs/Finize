@@ -1,9 +1,10 @@
 import { profileSync, profileStart, profileCount } from './performance.mjs';
 import { backupDigest } from './migration-backups.mjs';
 import { assertOriginalBankDataUnchanged } from '../core/transaction-model.mjs';
+import { assertHistoricalSavingsRetained } from '../core/historical-savings.mjs';
 import { getTransactionFinancialMonth } from '../core/transaction-engine.mjs';
 import { assertProviderRestartState, assertProviderRestartParent } from '../import/bank-import-generation.mjs';
-import { createFinancialProjections, recordProjectionTransition } from './financial-projections.mjs';
+import { createFinancialProjections, FINANCIAL_CHANGE_CHANNEL, recordProjectionTransition } from './financial-projections.mjs';
 import { createPeriodCache } from './period-cache.mjs';
 import { PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE, migratePayloadRepresentation, payloadDatabase, preparationSignature } from './payload-parts.mjs';
 
@@ -157,8 +158,16 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     const finishDiff=profileStart('commit.recordDiff');
     const desired=new Set(encoded.records.map(record=>record.id));
     const changes=encoded.records.filter(record=>!encoded.reused.has(record.id)&&cachedRecords.get(record.id)!==JSON.stringify(record)).map(record=>({record,before:cachedRecords.has(record.id)?JSON.parse(cachedRecords.get(record.id)):null}));
+    for(const {record,before} of changes){
+      if(record.collection==='monthRecords'&&before&&!durableBasis?.partialHistory&&!next.partialHistory)
+        assertHistoricalSavingsRetained(before.value,record.value);
+    }
     profileCount('commit.recordsChanged',changes.length);profileCount('commit.recordsUnchanged',encoded.records.length-changes.length);
     const removed=[...cachedRecords].filter(([id])=>!desired.has(id)).map(([,value])=>JSON.parse(value));
+    if(!durableBasis?.partialHistory&&!next.partialHistory){
+      const removedMonthRecords=removed.find(record=>record.collection==='monthRecords');
+      if(removedMonthRecords)assertHistoricalSavingsRetained(removedMonthRecords.value,null);
+    }
     finishDiff();
     const db=await openHouseholdDatabase(scope);
     const receipt={id:operationId,outcome:'committed',storageRevision:next.storageRevision,revision:next.revision,sha256,importId:importMutation?.batch?.id||'',importVersion:importMutation?.batch?.version??null,committedAt:new Date().toISOString()};
@@ -293,7 +302,15 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     for(const record of removed)cachedRecords.delete(record.id);
     for(const {record}of changes)cachedRecords.set(record.id,JSON.stringify(record));
     encodingBasis=encoded.entries;
-    finishCache();return confirmedReceipt;
+    finishCache();
+    if(globalThis.window&&globalThis.BroadcastChannel&&confirmedHead.storageRevision!==durableBasis?.storageRevision){
+      try{
+        const channel=new BroadcastChannel(FINANCIAL_CHANGE_CHANNEL);
+        channel.postMessage({scope});
+        channel.close();
+      }catch{/* The financial commit is already durable. */}
+    }
+    return confirmedReceipt;
   }
   async function verifyAndActivate({verifySource}={}){
     const state=await load({allowUnverified:true});
@@ -338,11 +355,24 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     }
     await done;
   }
-  async function readGenerationBase(){
+  async function readGenerationBase({metadataOnly=false}={}){
     const db=await openHouseholdDatabase(scope);
     const tx=db.transaction('financialOutbox','readonly'),done=completed(tx);
-    const [base]=await Promise.all([requestResult(tx.objectStore('financialOutbox').get('generation-base')),done]);
+    const outbox=tx.objectStore('financialOutbox');
+    const baseRequest=metadataOnly?outbox.getFields('generation-base',[
+      'id','path','project','version','commitId','sha256','identity','revision','signature'
+    ]):outbox.get('generation-base');
+    const [base]=await Promise.all([requestResult(baseRequest),done]);
     return base||null;
+  }
+  async function needsProjectionRecovery({online=false}={}){
+    const db=await openHouseholdDatabase(scope);
+    const tx=db.transaction(['journal','syncQueue'],'readonly'),done=completed(tx);
+    const [journal,queued]=await Promise.all([
+      requestResult(tx.objectStore('journal').getAllMatching({status:['pending','uncertain','conflict']},['id'])),
+      online&&requestResult(tx.objectStore('syncQueue').count()),done
+    ]);
+    return journal.length>0||Number(queued)>0;
   }
   async function hasPendingCloudReceipt(hash){
     const db=await openHouseholdDatabase(scope);
@@ -440,5 +470,5 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
   const cache=createPeriodCache({scope,openDatabase:()=>openHouseholdDatabase(scope)});
   const projections=createFinancialProjections({scope,openDatabase:()=>openHouseholdDatabase(scope),
     verifiedInventory:()=>({head:cachedHead,records:cachedRecords})});
-  return {scope,cache,projections,load,commit,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,hasPendingCloudReceipt,matchesVerifiedHead,pendingCloud,readLegacyPending,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
+  return {scope,cache,projections,load,commit,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,needsProjectionRecovery,hasPendingCloudReceipt,matchesVerifiedHead,pendingCloud,readLegacyPending,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
 }

@@ -2889,7 +2889,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     installUI(root);
     if(!root.__finizeUpdate4CloudListener){
       root.__finizeUpdate4CloudListener=true;
-      root.addEventListener?.('finize:cloud-connected',()=>recoverJournal(root).then(()=>flushImportSync(root)).catch(error=>console.warn('Importsynchronisatie uitgesteld.',error)));
+      root.addEventListener?.('finize:cloud-connected',()=>Promise.resolve(root.__finizeDataReady).then(()=>recoverJournal(root)).then(()=>flushImportSync(root)).catch(error=>console.warn('Importsynchronisatie uitgesteld.',error)));
     }
     Promise.resolve(root.__finizeDataReady)
       .then(async()=>{root.FinizeImportSync.setScope();for(const entry of await ImportStore.listJournal({status:'conflict',operation:'conflict'}))if(entry.status==='conflict'&&entry.operation==='conflict'){UI.conflicts.set(entry.importId,entry);if(entry.importId==='account-profiles'&&root.CloudAdapter){root.CloudAdapter.conflict=true;root.CloudAdapter.lastFailureRetryable=false;root.CloudAdapter.status='Rekeningconflict — beide versies bewaard';}}await recoverJournal(root);})

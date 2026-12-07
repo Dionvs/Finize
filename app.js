@@ -3633,6 +3633,7 @@
   function installBankConnection(root2, { enabled: enabled2 = BANK_API_ENABLED, baseUrl = BANK_BACKEND_URL, refresh = () => {
     var _a2;
     return (_a2 = root2.renderActiveTab) == null ? void 0 : _a2.call(root2);
+  }, projectedProfiles = () => [], loadBook = async () => {
   } } = {}) {
     var _a2;
     const production = new URL(BANK_BACKEND_URL), target = new URL(baseUrl);
@@ -3643,6 +3644,10 @@
     const automaticReads = /* @__PURE__ */ new Map(), latestBalances = /* @__PURE__ */ new Map();
     const retries = /* @__PURE__ */ new Map(), failedAccounts = /* @__PURE__ */ new Set(), deferredScopes = /* @__PURE__ */ new Set(), manualPulls = /* @__PURE__ */ new Set();
     let lastFailure = null;
+    const profiles = () => {
+      var _a3;
+      return ((_a3 = root2.state) == null ? void 0 : _a3.accountProfiles) || projectedProfiles();
+    };
     const accountKey3 = (id) => {
       var _a3, _b;
       return JSON.stringify([root2.CloudAdapter.importScope(), (_b = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.user) == null ? void 0 : _b.uid, id]);
@@ -3838,6 +3843,8 @@
           if (!sameScope()) break;
           const page = response.snapshots || (response.snapshot ? [response] : []);
           if (!page.length) break;
+          if (!root2.state) await loadBook();
+          if (!sameScope() || !root2.state) break;
           const snapshots = page.filter((item) => !proved(item)).map(({ snapshot: snapshot2, slot, balanceOnly }) => ({
             ...snapshot2,
             balanceOnly,
@@ -3894,7 +3901,7 @@
       return operation;
     }
     async function catchUpBook() {
-      var _a3, _b, _c;
+      var _a3, _b;
       const scope = root2.CloudAdapter.importScope();
       if (((_b = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b.bankAccess) !== true || root2.CloudAdapter.initialSyncComplete === false) return;
       if (root2.CloudAdapter.conflict) {
@@ -3902,13 +3909,12 @@
         return;
       }
       deferredScopes.delete(scope);
-      const results = await Promise.all((((_c = root2.state) == null ? void 0 : _c.accountProfiles) || []).map(catchUp));
+      const results = await Promise.all(profiles().map(catchUp));
       return results.some(Boolean);
     }
     function resumeCatchUp() {
-      var _a3;
       const scope = root2.CloudAdapter.importScope();
-      if (deferredScopes.has(scope) || (((_a3 = root2.state) == null ? void 0 : _a3.accountProfiles) || []).some((profile) => retries.has(accountKey3(profile.id)))) return catchUpBook();
+      if (deferredScopes.has(scope) || profiles().some((profile) => retries.has(accountKey3(profile.id)))) return catchUpBook();
     }
     function automaticStatus(result2) {
       var _a3;
@@ -4998,6 +5004,166 @@
     });
   }
 
+  // src/storage/migration-backups.mjs
+  var MIGRATION_BACKUP_DB = "finize-migration-backups";
+  var STORE = "originals";
+  var bytes = (text2) => new TextEncoder().encode(text2);
+  async function backupDigest(text2, cryptoApi = globalThis.crypto) {
+    const hash2 = await cryptoApi.subtle.digest("SHA-256", bytes(text2));
+    return [...new Uint8Array(hash2)].map((value) => value.toString(16).padStart(2, "0")).join("");
+  }
+  function createMigrationBackupStore({ indexedDB: indexedDB2 = globalThis.indexedDB, crypto: crypto2 = globalThis.crypto, now = () => (/* @__PURE__ */ new Date()).toISOString() } = {}) {
+    let database;
+    function open() {
+      if (!indexedDB2) return Promise.reject(new Error("IndexedDB is niet beschikbaar; migratie gestopt."));
+      if (!database) database = new Promise((resolve, reject) => {
+        const request2 = indexedDB2.open(MIGRATION_BACKUP_DB, 1);
+        request2.onupgradeneeded = () => request2.result.createObjectStore(STORE, { keyPath: "id" });
+        request2.onerror = () => reject(request2.error);
+        request2.onblocked = () => reject(new Error("Migratieback-upopslag is geblokkeerd."));
+        request2.onsuccess = () => {
+          const db = request2.result;
+          db.onversionchange = () => {
+            db.close();
+            database = void 0;
+          };
+          resolve(db);
+        };
+      }).catch((error2) => {
+        database = void 0;
+        throw error2;
+      });
+      return database;
+    }
+    async function operation(mode2, action2) {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(STORE, mode2);
+        let result2;
+        const request2 = action2(transaction.objectStore(STORE));
+        request2.onsuccess = () => {
+          result2 = request2.result;
+        };
+        transaction.oncomplete = () => resolve(result2);
+        transaction.onabort = transaction.onerror = () => reject(transaction.error || request2.error || new Error("Migratieback-uptransactie mislukt."));
+      });
+    }
+    async function verify(record, scope, expectedPayload) {
+      if (!record || record.scope !== scope || record.id !== `${scope}:${record.sha256}` || record.migrationId !== "finize-schema-v11" || record.storageVersion !== 1 || typeof record.payload !== "string" || record.byteLength !== bytes(record.payload).length || record.sha256 !== await backupDigest(record.payload, crypto2) || expectedPayload !== void 0 && record.payload !== expectedPayload) {
+        throw new Error("Migratieback-up is niet volledig teruggelezen; migratie gestopt.");
+      }
+      const envelope = JSON.parse(record.payload);
+      const original2 = envelope.package2Original || envelope.package2CloudOriginal;
+      if (!(original2 == null ? void 0 : original2.state) || original2.fromVersion !== record.sourceSchema || record.targetSchema !== 11) throw new Error("Migratieback-upmetadata is ongeldig.");
+      return record;
+    }
+    async function get(scope, id) {
+      if (!scope || !id) throw new Error("Migratieback-upcontext ontbreekt.");
+      return verify(await operation("readonly", (store) => store.get(id)), scope);
+    }
+    async function list2(scope) {
+      if (!scope) return [];
+      const records = await operation("readonly", (store) => store.getAll());
+      return Promise.all(records.filter((record) => record.scope === scope).map((record) => verify(record, scope)));
+    }
+    async function persist(scope, envelope, metadata) {
+      if (!scope) throw new Error("Migratieback-upcontext ontbreekt.");
+      const payload = JSON.stringify(envelope);
+      const sha256 = await backupDigest(payload, crypto2);
+      const id = `${scope}:${sha256}`;
+      const previous = await operation("readonly", (store) => store.get(id));
+      if (previous) return { record: await verify(previous, scope, payload), created: false };
+      const record = { ...metadata, id, scope, storageVersion: 1, migrationId: "finize-schema-v11", targetSchema: 11, createdAt: now(), payload, sha256, byteLength: bytes(payload).length };
+      try {
+        await operation("readwrite", (store) => store.add(record));
+      } catch (error2) {
+        if ((error2 == null ? void 0 : error2.name) !== "ConstraintError") throw error2;
+      }
+      return { record: await verify(await operation("readonly", (store) => store.get(id)), scope, payload), created: true };
+    }
+    return Object.freeze({ persist, get, list: list2 });
+  }
+  function readLegacyMigrationBackup(storage, key) {
+    const text2 = key && storage.getItem(key);
+    return text2 ? JSON.parse(text2) : null;
+  }
+
+  // src/core/historical-savings.mjs
+  var version = 1;
+  var shaPattern = /^[a-f0-9]{64}$/;
+  var monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
+  var formatDutch = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Amsterdam",
+    dateStyle: "short",
+    timeStyle: "medium",
+    hourCycle: "h23"
+  });
+  function readHistoricalSavings(state2, month, accountProfileId, scope) {
+    var _a2, _b, _c, _d, _e, _f, _g;
+    const row = (_c = (_b = (_a2 = state2.monthRecords) == null ? void 0 : _a2[month]) == null ? void 0 : _b.historicalSavings) == null ? void 0 : _c[accountProfileId];
+    if (!row || row.version !== version || row.month !== month || row.scope !== (scope == null ? void 0 : scope.householdId) || row.accountProfileId !== accountProfileId || !Number.isSafeInteger(row.balanceCents) || !Number.isSafeInteger(row.requiredCents) || !Number.isSafeInteger(row.spaceCents) || row.spaceCents !== row.balanceCents - row.requiredCents) return null;
+    const slot = shiftLiquidityDay(monthEnd(month), 1) + "T0001";
+    if (((_d = row.bank) == null ? void 0 : _d.scheduledSlot) !== slot || !row.bank.observationId || !row.bank.fetchedAt || !row.bank.providerType || !row.bank.accountHash || !shaPattern.test((_e = row.plan) == null ? void 0 : _e.canonicalSha256) || !((_f = row.plan) == null ? void 0 : _f.generation) || !((_g = row.plan) == null ? void 0 : _g.capturedAt)) return null;
+    return row;
+  }
+  async function prepareHistoricalSavings(state2, { month, accountProfileId, scope, planState, source, options = {} }) {
+    var _a2;
+    if (!monthPattern.test(month) || !planState || !source || source.scope !== (scope == null ? void 0 : scope.householdId) || !shaPattern.test(source.canonicalSha256) || !source.generation || !Number.isSafeInteger(source.revision) || source.revision !== Number((_a2 = planState.meta) == null ? void 0 : _a2.revision) || source.referenceMonth !== month || await backupDigest(JSON.stringify(planState)) !== source.canonicalSha256) return null;
+    const captured = new Date(source.capturedAt), confirmed = new Date(source.confirmedAt);
+    if (!Number.isFinite(captured.getTime()) || !Number.isFinite(confirmed.getTime())) return null;
+    const toDate = monthEnd(month), nextDay2 = shiftLiquidityDay(toDate, 1), slot = nextDay2 + "T0001";
+    if (formatDutch.format(captured) > nextDay2 + " 00:01:00" || formatDutch.format(confirmed) < nextDay2 + " 00:01:00" || captured > confirmed) return null;
+    const balance = selectMonthBoundaryBalance(state2, { accountProfileId, scope, toDate, scheduledSlot: slot });
+    if (!balance || !Number.isSafeInteger(balance.balanceCents)) return null;
+    const result2 = selectRecapSavings(planState, { ...options, accountProfileId, scope, toDate, balance, historical: true });
+    if (!Number.isSafeInteger(result2.required) || !Number.isSafeInteger(balance.balanceCents - result2.required)) return null;
+    return {
+      version,
+      month,
+      scope: scope.householdId,
+      accountProfileId,
+      balanceCents: balance.balanceCents,
+      requiredCents: result2.required,
+      spaceCents: balance.balanceCents - result2.required,
+      bank: {
+        scheduledSlot: slot,
+        observationId: balance.observationId,
+        providerType: balance.providerType,
+        fetchedAt: balance.fetchedAt,
+        accountHash: balance.accountHash
+      },
+      plan: {
+        generation: source.generation,
+        revision: source.revision,
+        canonicalSha256: source.canonicalSha256,
+        capturedAt: source.capturedAt,
+        confirmedAt: source.confirmedAt
+      }
+    };
+  }
+  function assertHistoricalSavingsRetained(before, after) {
+    var _a2, _b;
+    for (const [month, entry] of Object.entries(before || {})) {
+      for (const [accountId, record] of Object.entries(entry.historicalSavings || {})) {
+        if (JSON.stringify(record) !== JSON.stringify((_b = (_a2 = after == null ? void 0 : after[month]) == null ? void 0 : _a2.historicalSavings) == null ? void 0 : _b[accountId])) {
+          throw Object.assign(new Error("De vastgelegde historische spaarruimte moet behouden blijven."), { code: "historical-savings-conflict" });
+        }
+      }
+    }
+  }
+  function recordHistoricalSavings(state2, record) {
+    var _a2, _b, _c;
+    const { month, accountProfileId } = record;
+    const scoped = { monthRecords: { [month]: { historicalSavings: { [accountProfileId]: record } } } };
+    if (!readHistoricalSavings(scoped, month, accountProfileId, { householdId: record.scope })) return false;
+    const target = (_a2 = state2.monthRecords) != null ? _a2 : state2.monthRecords = {};
+    const monthRecord = (_b = target[month]) != null ? _b : target[month] = { month, status: "open" };
+    const snapshots = (_c = monthRecord.historicalSavings) != null ? _c : monthRecord.historicalSavings = {};
+    if (snapshots[accountProfileId]) return false;
+    snapshots[accountProfileId] = structuredClone(record);
+    return true;
+  }
+
   // src/core/data-normalization.mjs
   var OWNERS = ACCOUNT_CONTEXTS;
   var plain2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -5038,9 +5204,9 @@
     if (candidate.meta !== void 0 && !plain2(candidate.meta)) throw new Error("meta: ongeldig object; oorspronkelijke data behouden.");
     const raw = (_a2 = candidate.meta) == null ? void 0 : _a2.schemaVersion;
     if (raw === void 0) return 1;
-    const version = Number(raw);
-    if (!Number.isSafeInteger(version) || version < 1 || version > CURRENT_SCHEMA_VERSION) throw new Error(`Niet-ondersteunde schemaVersion: ${String(raw)}`);
-    return version;
+    const version2 = Number(raw);
+    if (!Number.isSafeInteger(version2) || version2 < 1 || version2 > CURRENT_SCHEMA_VERSION) throw new Error(`Niet-ondersteunde schemaVersion: ${String(raw)}`);
+    return version2;
   }
   function allGoals(state2) {
     return OWNERS.flatMap((owner) => {
@@ -5303,15 +5469,22 @@
     }));
     const balance = current ? selectCurrentAccountBalance(state2, { ...options, toDate }) : monthlyObservation || selectAccountBalance(state2, { ...options, toDate, historicalClosing: true });
     const reliable = Number.isSafeInteger(balance.balanceCents) && (current ? balance.source === "external" ? balance.asOfDate === toDate : ["confirmed", "provisional"].includes(balance.status) : !!monthlyObservation || !linkedHistory && balance.quality.coverage === "complete" && balance.quality.storage === "verified" && ["confirmed", "provisional"].includes(balance.status) && ((_b = balance.checkpoint) == null ? void 0 : _b.boundary) === "end-of-bank-day");
-    const view = current ? selectRecapSavings(state2, { ...options, toDate, balance: reliable ? balance : null, historical: false }) : { balance: reliable ? balance.balanceCents : null, required: null, space: null, shortage: null, reasons: [] };
+    const frozen = current ? null : readHistoricalSavings(state2, month, accountProfileId, options.scope);
+    const view = current ? selectRecapSavings(state2, { ...options, toDate, balance: reliable ? balance : null, historical: false }) : frozen ? {
+      balance: frozen.balanceCents,
+      required: frozen.requiredCents,
+      space: Math.max(0, frozen.spaceCents),
+      shortage: Math.max(0, -frozen.spaceCents),
+      reasons: []
+    } : { balance: reliable ? balance.balanceCents : null, required: null, space: null, shortage: null, reasons: [] };
     const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) || (state2.bankBalanceObservations || []).some((row) => {
       var _a3, _b2;
       return row.accountProfileId === accountProfileId && row.householdId === ((_a3 = options.scope) == null ? void 0 : _a3.householdId) && ((_b2 = row.facts) == null ? void 0 : _b2.asOfDate) === toDate;
     }));
-    const balanceStatus = monthlyObservation && monthlyObservation.boundary !== "end-of-bank-day" ? "planning" : reliable ? "confirmed" : provisionalClose ? "provisional" : "unknown";
+    const balanceStatus = frozen ? frozen.bank.providerType === "XPCD" ? "planning" : "confirmed" : monthlyObservation && monthlyObservation.boundary !== "end-of-bank-day" ? "planning" : reliable ? "confirmed" : provisionalClose ? "provisional" : "unknown";
     const messages2 = [.../* @__PURE__ */ new Set([
       ...linkedHistory && !monthlyObservation ? ["Maandgrensstand ontbreekt. De bankstand van de geplande ophaling om 00:01 is niet beschikbaar."] : provisionalClose ? ["Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs."] : !reliable ? ["Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar."] : [],
-      ...!current && reliable ? ["De benodigde planbasis bij de oorspronkelijke maandafsluiting ontbreekt."] : [],
+      ...!current && reliable && !frozen ? ["De benodigde planbasis bij de oorspronkelijke maandafsluiting ontbreekt."] : [],
       ...balance.source === "external" && balance.balanceType === "expected" ? ["De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt."] : [],
       ...current && (sync == null ? void 0 : sync.complete) === false ? ["De laatste banksynchronisatie is onvolledig."] : [],
       ...(balance.reasons || []).map(liquidityReasonMessage),
@@ -5369,6 +5542,7 @@
       balanceStatus,
       messages: messages2,
       balanceObservation: monthlyObservation,
+      historicalSavings: frozen,
       syncedAt: current ? balance.fetchedAt || (sync == null ? void 0 : sync.fetchedAt) || null : null
     };
   }
@@ -5988,7 +6162,7 @@
       icon.classList.toggle("is-syncing", status2 === "refreshing");
     }
     async function load(root2, retry = 0, refresh = false) {
-      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
+      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
       const token = ++generation;
       if (!refresh) projection = null;
       const profile = primaryAccount(deps.profiles(), owner());
@@ -6005,20 +6179,20 @@
         accountProfileId: profile.id,
         month,
         kind: "dashboard",
-        variant: JSON.stringify([owner(), asOfDate, filter, custom])
+        variant: ((_a2 = deps.projectionVariant) == null ? void 0 : _a2.call(deps, owner(), asOfDate, filter, custom)) || JSON.stringify([owner(), asOfDate, filter, custom])
       };
       const current = () => token === generation && root2.isConnected && deps.scope() === scope;
-      if (key && deps.readProjection && !((_b = (_a2 = deps.latestBankObservations) == null ? void 0 : _a2.call(deps, profile.id)) == null ? void 0 : _b.length)) {
+      if (key && deps.readProjection && !((_c = (_b = deps.latestBankObservations) == null ? void 0 : _b.call(deps, profile.id)) == null ? void 0 : _c.length)) {
         const recorded = await deps.readProjection(key).catch(() => null);
         if (!current()) return;
         if ((recorded == null ? void 0 : recorded.status) === "verified" && recorded.result && candidate === deps.state() && balanceBasis === deps.balanceBasis()) {
           const { kpis, chart: chart2, summary } = recorded.result;
           projection = chart2;
           outlookBasis = { state: candidate, scope, accountProfileId: profile.id, month, asOfDate, balanceBasis, kpis };
-          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_c = deps.bankMarkup) == null ? void 0 : _c.call(deps, profile)) || "", !!deps.recap));
+          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_d = deps.bankMarkup) == null ? void 0 : _d.call(deps, profile)) || "", !!deps.recap));
           updateRecapLink(root2);
           updateBankSync(root2, profile);
-          (_d = deps.bindBank) == null ? void 0 : _d.call(deps, outlook, profile);
+          (_e = deps.bindBank) == null ? void 0 : _e.call(deps, outlook, profile);
           renderLower(root2, summary);
           stats.innerHTML = chartStatsHtml(kpis, deps.iconSvg);
           error2.textContent = "";
@@ -6028,7 +6202,7 @@
           return;
         }
       }
-      if ((_e = deps.hasPreview) == null ? void 0 : _e.call(deps)) {
+      if ((_f = deps.hasPreview) == null ? void 0 : _f.call(deps)) {
         try {
           await deps.loadBook();
           if (current()) {
@@ -6040,7 +6214,7 @@
         }
         return;
       }
-      const local = profile && ((_f = deps.localBalance) == null ? void 0 : _f.call(deps, profile.id, asOfDate));
+      const local = profile && ((_g = deps.localBalance) == null ? void 0 : _g.call(deps, profile.id, asOfDate));
       const keepView = refresh && profile && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.scope === scope && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate;
       updatingProjection = !!keepView;
       if (!retain && !keepView) {
@@ -6050,7 +6224,7 @@
         stats.innerHTML = "";
       } else if (local && keepView) {
         const next = document.createElement("template");
-        next.innerHTML = balanceHtml(local, deps.iconSvg, ((_g = deps.bankMarkup) == null ? void 0 : _g.call(deps, profile)) || "", !!deps.recap);
+        next.innerHTML = balanceHtml(local, deps.iconSvg, ((_h = deps.bankMarkup) == null ? void 0 : _h.call(deps, profile)) || "", !!deps.recap);
         patchBalance(outlook.querySelector(".p3-savings-balance"), next.content.firstElementChild);
       }
       if (!keepView) {
@@ -6073,8 +6247,8 @@
         const accountProfileId = profile.id;
         let basis = retain && !refresh && outlookBasis.dashboardImports ? outlookBasis : null;
         if (!basis) {
-          const projectionInput = key && await ((_h = deps.captureProjectionInput) == null ? void 0 : _h.call(deps).catch(() => null));
-          const imports = await deps.readImports();
+          const projectionInput = key && await ((_i = deps.captureProjectionInput) == null ? void 0 : _i.call(deps).catch(() => null));
+          const imports = (_j = projectionInput == null ? void 0 : projectionInput.imports) != null ? _j : await deps.readImports();
           if (!current()) return;
           if (candidate !== deps.state() || balanceBasis !== deps.balanceBasis()) {
             if (retry < 1) return load(root2, retry + 1, refresh);
@@ -6085,7 +6259,7 @@
           if (balance) {
             const host = outlook.querySelector(".p3-savings-balance");
             const next = document.createElement("template");
-            next.innerHTML = balanceHtml(balance, deps.iconSvg, ((_i = deps.bankMarkup) == null ? void 0 : _i.call(deps, profile)) || "", !!deps.recap);
+            next.innerHTML = balanceHtml(balance, deps.iconSvg, ((_k = deps.bankMarkup) == null ? void 0 : _k.call(deps, profile)) || "", !!deps.recap);
             if (host) patchBalance(host, next.content.firstElementChild);
             updateRecapLink(root2);
             await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -6099,12 +6273,12 @@
           }
           basis = { state: deps.state(), scope, accountProfileId, month, asOfDate, balanceBasis: deps.balanceBasis(), kpis, dashboardImports, projectionInput };
           outlookBasis = basis;
-          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_j = deps.bankMarkup) == null ? void 0 : _j.call(deps, profile)) || "", !!deps.recap));
+          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_l = deps.bankMarkup) == null ? void 0 : _l.call(deps, profile)) || "", !!deps.recap));
           updateRecapLink(root2);
           updateBankSync(root2, profile);
           const nextStats = chartStatsHtml(kpis, deps.iconSvg);
           if (stats.innerHTML !== nextStats) stats.innerHTML = nextStats;
-          (_k = deps.bindBank) == null ? void 0 : _k.call(deps, outlook, profile);
+          (_m = deps.bindBank) == null ? void 0 : _m.call(deps, outlook, profile);
         }
         const p = await deps.project({ accountProfileId, asOfDate, withFinancialBasis: true, chartOnly: true, dashboardImports: basis.dashboardImports, ...period });
         if (!current()) return;
@@ -6125,7 +6299,7 @@
             label: deps.eventLabel(event2),
             canOpen: deps.canOpenEvent(event2)
           }]));
-          (_l = deps.saveProjection) == null ? void 0 : _l.call(deps, key, { kpis: basis.kpis, chart: p, summary, profile, display }, basis.projectionInput);
+          (_n = deps.saveProjection) == null ? void 0 : _n.call(deps, key, { kpis: basis.kpis, chart: p, summary, profile, display }, basis.projectionInput);
         }
       } catch (e) {
         if (!current()) return;
@@ -6837,90 +7011,6 @@
     return { open, render: render2, bind };
   }
 
-  // src/storage/migration-backups.mjs
-  var MIGRATION_BACKUP_DB = "finize-migration-backups";
-  var STORE = "originals";
-  var bytes = (text2) => new TextEncoder().encode(text2);
-  async function backupDigest(text2, cryptoApi = globalThis.crypto) {
-    const hash2 = await cryptoApi.subtle.digest("SHA-256", bytes(text2));
-    return [...new Uint8Array(hash2)].map((value) => value.toString(16).padStart(2, "0")).join("");
-  }
-  function createMigrationBackupStore({ indexedDB: indexedDB2 = globalThis.indexedDB, crypto: crypto2 = globalThis.crypto, now = () => (/* @__PURE__ */ new Date()).toISOString() } = {}) {
-    let database;
-    function open() {
-      if (!indexedDB2) return Promise.reject(new Error("IndexedDB is niet beschikbaar; migratie gestopt."));
-      if (!database) database = new Promise((resolve, reject) => {
-        const request2 = indexedDB2.open(MIGRATION_BACKUP_DB, 1);
-        request2.onupgradeneeded = () => request2.result.createObjectStore(STORE, { keyPath: "id" });
-        request2.onerror = () => reject(request2.error);
-        request2.onblocked = () => reject(new Error("Migratieback-upopslag is geblokkeerd."));
-        request2.onsuccess = () => {
-          const db = request2.result;
-          db.onversionchange = () => {
-            db.close();
-            database = void 0;
-          };
-          resolve(db);
-        };
-      }).catch((error2) => {
-        database = void 0;
-        throw error2;
-      });
-      return database;
-    }
-    async function operation(mode2, action2) {
-      const db = await open();
-      return new Promise((resolve, reject) => {
-        const transaction = db.transaction(STORE, mode2);
-        let result2;
-        const request2 = action2(transaction.objectStore(STORE));
-        request2.onsuccess = () => {
-          result2 = request2.result;
-        };
-        transaction.oncomplete = () => resolve(result2);
-        transaction.onabort = transaction.onerror = () => reject(transaction.error || request2.error || new Error("Migratieback-uptransactie mislukt."));
-      });
-    }
-    async function verify(record, scope, expectedPayload) {
-      if (!record || record.scope !== scope || record.id !== `${scope}:${record.sha256}` || record.migrationId !== "finize-schema-v11" || record.storageVersion !== 1 || typeof record.payload !== "string" || record.byteLength !== bytes(record.payload).length || record.sha256 !== await backupDigest(record.payload, crypto2) || expectedPayload !== void 0 && record.payload !== expectedPayload) {
-        throw new Error("Migratieback-up is niet volledig teruggelezen; migratie gestopt.");
-      }
-      const envelope = JSON.parse(record.payload);
-      const original2 = envelope.package2Original || envelope.package2CloudOriginal;
-      if (!(original2 == null ? void 0 : original2.state) || original2.fromVersion !== record.sourceSchema || record.targetSchema !== 11) throw new Error("Migratieback-upmetadata is ongeldig.");
-      return record;
-    }
-    async function get(scope, id) {
-      if (!scope || !id) throw new Error("Migratieback-upcontext ontbreekt.");
-      return verify(await operation("readonly", (store) => store.get(id)), scope);
-    }
-    async function list2(scope) {
-      if (!scope) return [];
-      const records = await operation("readonly", (store) => store.getAll());
-      return Promise.all(records.filter((record) => record.scope === scope).map((record) => verify(record, scope)));
-    }
-    async function persist(scope, envelope, metadata) {
-      if (!scope) throw new Error("Migratieback-upcontext ontbreekt.");
-      const payload = JSON.stringify(envelope);
-      const sha256 = await backupDigest(payload, crypto2);
-      const id = `${scope}:${sha256}`;
-      const previous = await operation("readonly", (store) => store.get(id));
-      if (previous) return { record: await verify(previous, scope, payload), created: false };
-      const record = { ...metadata, id, scope, storageVersion: 1, migrationId: "finize-schema-v11", targetSchema: 11, createdAt: now(), payload, sha256, byteLength: bytes(payload).length };
-      try {
-        await operation("readwrite", (store) => store.add(record));
-      } catch (error2) {
-        if ((error2 == null ? void 0 : error2.name) !== "ConstraintError") throw error2;
-      }
-      return { record: await verify(await operation("readonly", (store) => store.get(id)), scope, payload), created: true };
-    }
-    return Object.freeze({ persist, get, list: list2 });
-  }
-  function readLegacyMigrationBackup(storage, key) {
-    const text2 = key && storage.getItem(key);
-    return text2 ? JSON.parse(text2) : null;
-  }
-
   // src/storage/state-backups.mjs
   var STATE_BACKUP_DB = "finize-state-backups";
   function createStateBackupStore({ indexedDB: indexedDB2 = globalThis.indexedDB, crypto: crypto2 = globalThis.crypto, now = () => (/* @__PURE__ */ new Date()).toISOString() } = {}) {
@@ -7003,6 +7093,7 @@
   }
 
   // src/storage/financial-projections.mjs
+  var FINANCIAL_CHANGE_CHANNEL = "finize-financial-change";
   var PROJECTION_VERSION = 1;
   var CALCULATION_VERSION = "v119.0";
   var NS = "financial-projection:";
@@ -7010,7 +7101,7 @@
   var MAX_TRANSITION_RECORDS = 256;
   var transitionId = (revision) => NS + "revision:" + revision;
   var primaryId = (scope, month, variant) => NS + "primary:" + JSON.stringify([scope, month, variant]);
-  var monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
+  var monthPattern2 = /^\d{4}-(0[1-9]|1[0-2])$/;
   var kinds = /* @__PURE__ */ new Set(["dashboard", "actuals", "liquidity", "month-recap", "savings-goal"]);
   var headFields = ["verified", "partialHistory", "storageVersion", "schemaVersion", "storageRevision", "revision", "sha256", "operationId", "migration"];
   var read = (request2) => new Promise((resolve, reject) => {
@@ -7029,7 +7120,7 @@
   var hash = (value) => backupDigest(JSON.stringify(value));
   var equal2 = (left, right) => JSON.stringify(left) === JSON.stringify(right);
   function keyFor(scope, key) {
-    if (key.scope !== scope || !monthPattern.test(key.month) || !kinds.has(key.kind) || typeof key.accountProfileId !== "string" || typeof key.variant !== "string") {
+    if (key.scope !== scope || !monthPattern2.test(key.month) || !kinds.has(key.kind) || typeof key.accountProfileId !== "string" || typeof key.variant !== "string") {
       throw new TypeError("Ongeldige scope of sleutel voor de financiële projectie.");
     }
     return NS + JSON.stringify([key.scope, key.accountProfileId, key.month, key.kind, key.variant]);
@@ -7056,22 +7147,26 @@
     return basisFor(head2, cloud);
   }
   function intersects(filter, row) {
-    return (filter.collection === "*" || filter.collection === row.collection) && (filter.recordId === void 0 || filter.recordId === row.recordId) && (!filter.months || (row.periods || []).some((month) => filter.months.includes(month)));
+    return (filter.collection === "*" || filter.collection === row.collection) && (filter.recordId === void 0 || filter.recordId === row.recordId) && (!filter.months || (row.periods || []).some((month) => filter.months.includes(month))) && (!filter.accountProfileId || !row.accountProfileId || filter.accountProfileId === row.accountProfileId);
   }
   function revisionProof(basis) {
     return [basis.storageRevision, basis.financialRevision, basis.sha256, basis.operationId];
   }
   function recordProjectionTransition(tx, before, after, changes, removed, scope) {
+    var _a2;
     if (changes.length + removed.length > MAX_TRANSITION_RECORDS) return;
     const parent = basisFor(before), child = basisFor(after);
     if (!parent || !child || parent.migrationBinding !== child.migrationBinding) return;
     const affected = /* @__PURE__ */ new Map();
     for (const row of [...changes.flatMap((change) => [change.before, change.record]), ...removed]) {
       if (!row) continue;
-      const existing = affected.get(row.id);
-      affected.set(row.id, {
+      const accountProfileId = ((_a2 = row.value) == null ? void 0 : _a2.accountProfileId) || "";
+      const key = JSON.stringify([row.id, accountProfileId]);
+      const existing = affected.get(key);
+      affected.set(key, {
         collection: row.collection,
         recordId: row.recordId,
+        accountProfileId,
         periods: [.../* @__PURE__ */ new Set([...(existing == null ? void 0 : existing.periods) || [], ...row.periods || []])]
       });
     }
@@ -7093,7 +7188,8 @@
     return equal2(cursor, revisionProof(basis));
   }
   function selectionFor(filter, records) {
-    if (typeof filter.collection !== "string" || filter.months && (!Array.isArray(filter.months) || !filter.months.length || !filter.months.every((month) => monthPattern.test(month))) || filter.recordId !== void 0 && typeof filter.recordId !== "string") {
+    var _a2;
+    if (typeof filter.collection !== "string" || filter.months && (!Array.isArray(filter.months) || !filter.months.length || !filter.months.every((month) => monthPattern2.test(month))) || filter.recordId !== void 0 && typeof filter.recordId !== "string" || filter.accountProfileId !== void 0 && typeof filter.accountProfileId !== "string") {
       throw new TypeError("Ongeldige bronselectie voor de financiële projectie.");
     }
     const matches = [];
@@ -7101,9 +7197,9 @@
       const [collection, recordId] = JSON.parse(id);
       if (filter.collection !== "*" && filter.collection !== collection) continue;
       if (filter.recordId !== void 0 && filter.recordId !== recordId) continue;
-      if (filter.months) {
+      if (filter.months || filter.accountProfileId) {
         const row = JSON.parse(encoded);
-        if (!(row.periods || []).some((month) => filter.months.includes(month))) continue;
+        if (!intersects(filter, { ...row, accountProfileId: (_a2 = row.value) == null ? void 0 : _a2.accountProfileId })) continue;
       }
       matches.push([id, encoded]);
     }
@@ -7116,10 +7212,10 @@
       const [basis] = await Promise.all([currentBasis(tx), done]);
       return basis;
     }
-    async function getImportBasis() {
-      const db = await openDatabase(), tx = db.transaction("imports", "readonly"), done = complete(tx);
-      const [basis] = await Promise.all([read(tx.objectStore("imports").fingerprint()), done]);
-      return basis;
+    async function readSourceImports() {
+      const db = await openDatabase(), tx = db.transaction([...stores2, "imports"], "readonly"), done = complete(tx);
+      const [basis, source] = await Promise.all([currentBasis(tx), read(tx.objectStore("imports").readWithFingerprint()), done]);
+      return { basis, importBasis: source.fingerprint, imports: source.records };
     }
     async function saveProjection({ key, result: result2, filters, importBasis = null, quality = "verified" }, expectedBasis) {
       const id = keyFor(scope, key);
@@ -7224,7 +7320,7 @@
     }
     return {
       getBasis,
-      getImportBasis,
+      readSourceImports,
       saveProjection,
       readProjection,
       readPrimaryDashboard: (month, variant) => readProjection({ month, variant }, { primary: true }),
@@ -8171,6 +8267,10 @@
             Object.fromEntries(fields2.map((field) => [field, row[field]]))
           ));
           if (key2 === "fingerprint" && target2.name === "imports") return () => bridge(target2.getAll(), (rows) => csvFileDigest2(json(rows)));
+          if (key2 === "readWithFingerprint" && target2.name === "imports") return () => bridge(target2.getAll(), async (rows) => ({
+            fingerprint: csvFileDigest2(json(rows)),
+            records: await Promise.all(rows.map((row) => decodeRow(row)))
+          }));
           if (key2 === "getAllMatching") return (criteria, fields2) => {
             const entries = Object.entries(criteria);
             if (entries.some(([field, values]) => !["status", "operation", "importId"].includes(field) || (Array.isArray(values) ? values : [values]).some((value2) => typeof value2 !== "string"))) throw failure("storage-query", "Ongeldige opslagmetadataquery.");
@@ -8704,9 +8804,17 @@
       const finishDiff = profileStart("commit.recordDiff");
       const desired = new Set(encoded.records.map((record) => record.id));
       const changes = encoded.records.filter((record) => !encoded.reused.has(record.id) && cachedRecords.get(record.id) !== JSON.stringify(record)).map((record) => ({ record, before: cachedRecords.has(record.id) ? JSON.parse(cachedRecords.get(record.id)) : null }));
+      for (const { record, before } of changes) {
+        if (record.collection === "monthRecords" && before && !(durableBasis == null ? void 0 : durableBasis.partialHistory) && !next.partialHistory)
+          assertHistoricalSavingsRetained(before.value, record.value);
+      }
       profileCount("commit.recordsChanged", changes.length);
       profileCount("commit.recordsUnchanged", encoded.records.length - changes.length);
       const removed = [...cachedRecords].filter(([id]) => !desired.has(id)).map(([, value]) => JSON.parse(value));
+      if (!(durableBasis == null ? void 0 : durableBasis.partialHistory) && !next.partialHistory) {
+        const removedMonthRecords = removed.find((record) => record.collection === "monthRecords");
+        if (removedMonthRecords) assertHistoricalSavingsRetained(removedMonthRecords.value, null);
+      }
       finishDiff();
       const db = await openHouseholdDatabase(scope);
       const receipt = { id: operationId, outcome: "committed", storageRevision: next.storageRevision, revision: next.revision, sha256, importId: ((_d = importMutation == null ? void 0 : importMutation.batch) == null ? void 0 : _d.id) || "", importVersion: (_f = (_e = importMutation == null ? void 0 : importMutation.batch) == null ? void 0 : _e.version) != null ? _f : null, committedAt: (/* @__PURE__ */ new Date()).toISOString() };
@@ -8907,6 +9015,14 @@
       for (const { record } of changes) cachedRecords.set(record.id, JSON.stringify(record));
       encodingBasis = encoded.entries;
       finishCache();
+      if (globalThis.window && globalThis.BroadcastChannel && confirmedHead.storageRevision !== (durableBasis == null ? void 0 : durableBasis.storageRevision)) {
+        try {
+          const channel = new BroadcastChannel(FINANCIAL_CHANGE_CHANNEL);
+          channel.postMessage({ scope });
+          channel.close();
+        } catch (e) {
+        }
+      }
       return confirmedReceipt;
     }
     async function verifyAndActivate({ verifySource: verifySource2 } = {}) {
@@ -8963,11 +9079,33 @@
       }
       await done;
     }
-    async function readGenerationBase() {
+    async function readGenerationBase({ metadataOnly: metadataOnly2 = false } = {}) {
       const db = await openHouseholdDatabase(scope);
       const tx = db.transaction("financialOutbox", "readonly"), done = completed(tx);
-      const [base] = await Promise.all([requestResult(tx.objectStore("financialOutbox").get("generation-base")), done]);
+      const outbox = tx.objectStore("financialOutbox");
+      const baseRequest = metadataOnly2 ? outbox.getFields("generation-base", [
+        "id",
+        "path",
+        "project",
+        "version",
+        "commitId",
+        "sha256",
+        "identity",
+        "revision",
+        "signature"
+      ]) : outbox.get("generation-base");
+      const [base] = await Promise.all([requestResult(baseRequest), done]);
       return base || null;
+    }
+    async function needsProjectionRecovery({ online = false } = {}) {
+      const db = await openHouseholdDatabase(scope);
+      const tx = db.transaction(["journal", "syncQueue"], "readonly"), done = completed(tx);
+      const [journal, queued] = await Promise.all([
+        requestResult(tx.objectStore("journal").getAllMatching({ status: ["pending", "uncertain", "conflict"] }, ["id"])),
+        online && requestResult(tx.objectStore("syncQueue").count()),
+        done
+      ]);
+      return journal.length > 0 || Number(queued) > 0;
     }
     async function hasPendingCloudReceipt(hash2) {
       const db = await openHouseholdDatabase(scope);
@@ -9115,7 +9253,7 @@
       openDatabase: () => openHouseholdDatabase(scope),
       verifiedInventory: () => ({ head: cachedHead, records: cachedRecords })
     });
-    return { scope, cache, projections, load, commit, migrate, verifyAndActivate, acknowledgeCloud, readGenerationBase, hasPendingCloudReceipt, matchesVerifiedHead, pendingCloud, readLegacyPending, inspectOperation, readCloudSnapshot, acknowledgeRecordCloud, preserveRecordConflict, markRecordResolution, get head() {
+    return { scope, cache, projections, load, commit, migrate, verifyAndActivate, acknowledgeCloud, readGenerationBase, needsProjectionRecovery, hasPendingCloudReceipt, matchesVerifiedHead, pendingCloud, readLegacyPending, inspectOperation, readCloudSnapshot, acknowledgeRecordCloud, preserveRecordConflict, markRecordResolution, get head() {
       return cachedHead && clone6(cachedHead);
     } };
   }
@@ -9149,9 +9287,9 @@
       proof = await askCloud(distinct);
     } catch (e) {
     }
-    const covered = (id, version, operationId) => distinct.some((row, index) => {
+    const covered = (id, version2, operationId) => distinct.some((row, index) => {
       var _a3;
-      return row.id === id && row.version === (Number(version) || 0) && row.operationId === (operationId || "") && ((_a3 = proof == null ? void 0 : proof.matchedImports) == null ? void 0 : _a3.includes(index));
+      return row.id === id && row.version === (Number(version2) || 0) && row.operationId === (operationId || "") && ((_a3 = proof == null ? void 0 : proof.matchedImports) == null ? void 0 : _a3.includes(index));
     });
     const operations = financial.filter((row) => row.id !== "current");
     const current = financial.find((row) => row.id === "current");
@@ -9314,8 +9452,8 @@
       const encoded = writes.map(({ path, data }) => {
         const write = { update: { name: root2 + "/" + path, fields: toValue(data).mapValue.fields } };
         if (expected.has(path)) {
-          const version = expected.get(path);
-          write.currentDocument = version ? { updateTime: version } : { exists: false };
+          const version2 = expected.get(path);
+          write.currentDocument = version2 ? { updateTime: version2 } : { exists: false };
         }
         return write;
       });
@@ -13537,7 +13675,7 @@
       }
     },
     async generationBase(documentData, remote) {
-      var _a2, _b;
+      var _a2, _b, _c;
       return {
         id: "generation-base",
         path: ((_a2 = this.docRef) == null ? void 0 : _a2.path) || "",
@@ -13545,7 +13683,10 @@
         version: cloudDocumentVersion(documentData),
         commitId: String(documentData.commitId || ""),
         sha256: await backupDigest(JSON.stringify(remote)),
-        state: remote
+        state: remote,
+        identity: cloudManifestIdentity(documentData),
+        revision: Number((_c = remote.meta) == null ? void 0 : _c.revision) || 0,
+        signature: cloudStateSignature(remote)
       };
     },
     useGenerationBase(documentData, remote) {
@@ -13852,13 +13993,15 @@
       const { firestore } = this.modules;
       const subscriptionRef = this.docRef, receiving = /* @__PURE__ */ new Set();
       this.unsubscribe = firestore.onSnapshot(this.docRef, { includeMetadataChanges: true }, async (snap) => {
-        var _a2, _b, _c, _d, _e, _f;
+        var _a2, _b, _c, _d, _e, _f, _g;
         let receivingIdentity = "";
         try {
           if (this.docRef !== subscriptionRef || ((_a2 = snap.metadata) == null ? void 0 : _a2.fromCache) || ((_b = snap.metadata) == null ? void 0 : _b.hasPendingWrites) || this.conflict) return;
           if (this.generationRecovery) await this.generationRecovery;
           if (this.docRef !== subscriptionRef || this.conflict) return;
           if (!snap.exists()) {
+            if (dashboardPreview) await ensureFinancialBook();
+            if (this.docRef !== subscriptionRef) return;
             if (this.initialSyncComplete && this.cloudVersion > 0) return;
             const base = await DataAdapter.store().readGenerationBase();
             if (this.docRef !== subscriptionRef || this.initialSyncComplete) return;
@@ -13885,6 +14028,32 @@
           if (identity) {
             receivingIdentity = identity;
             receiving.add(identity);
+          }
+          if (dashboardPreview) {
+            const preview = dashboardPreview, store = DataAdapter.store();
+            const [base, pending, recovery] = await Promise.all([
+              store.readGenerationBase({ metadataOnly: true }),
+              store.pendingCloud(),
+              store.needsProjectionRecovery({ online: true })
+            ]);
+            if (this.docRef !== subscriptionRef || store !== DataAdapter.store()) return;
+            const isCurrent = (base == null ? void 0 : base.identity) && base.identity === identity && base.sha256 === preview.basis.sha256 && await store.matchesVerifiedHead(base.sha256);
+            if (this.docRef !== subscriptionRef || store !== DataAdapter.store()) return;
+            if (preview === dashboardPreview && !pending && !recovery && isCurrent && base.path === subscriptionRef.path && base.project === ((_f = this.app) == null ? void 0 : _f.options.projectId)) {
+              this.cloudVersion = base.version;
+              this.lastCloudSignature = base.signature;
+              this.lastConfirmedCommitId = base.commitId;
+              this.lastConfirmedRevision = base.revision;
+              this.confirmedManifest = identity;
+              this.initialSyncComplete = true;
+              this.status = "Cloud opgeslagen";
+              renderCloudStatus();
+              profileCount("cloud.hydrate.projectedEcho");
+              window.dispatchEvent(new Event("finize:cloud-ready"));
+              return;
+            }
+            await ensureFinancialBook();
+            if (this.docRef !== subscriptionRef) return;
           }
           const publication = this.activePublication;
           const ownCommitAtArrival = !!identity && (publication == null ? void 0 : publication.ref) === subscriptionRef && publication.identity === identity;
@@ -13947,7 +14116,7 @@
             return;
           }
           const accepted = await this.acceptRemote(documentData, normalizedRemote);
-          if (!accepted && this.docRef === subscriptionRef && ((_f = this.remoteStateWaiting) == null ? void 0 : _f.documentData.commitId) === documentData.commitId) {
+          if (!accepted && this.docRef === subscriptionRef && ((_g = this.remoteStateWaiting) == null ? void 0 : _g.documentData.commitId) === documentData.commitId) {
             await this.resumePendingSnapshot(documentData, normalizedRemote);
           }
         } catch (error2) {
@@ -14114,7 +14283,7 @@
         }
         const descriptor = await cloudStore.prepare(cloudSnapshot, commitId);
         console.info("Finize cloudgeneration bevestigd: " + JSON.stringify({ schema: descriptor.schema, generation: commitId, chunkCount: descriptor.chunkCount, totalByteLength: descriptor.totalByteLength, totalSha256: descriptor.totalSha256, integrity: "readback-sha256-ok", components: Object.entries(cloudSnapshot).map(([field, value]) => ({ field, byteLength: new TextEncoder().encode(JSON.stringify(value)).length })).sort((a, b) => b.byteLength - a.byteLength) }));
-        const nextVersion = await firestore.runTransaction(targetDb, async (transaction) => {
+        await firestore.runTransaction(targetDb, async (transaction) => {
           var _a3;
           if (this.docRef !== targetRef) throw new Error("De administratie is intussen gewisseld.");
           const currentSnapshot = await transaction.get(targetRef);
@@ -14124,21 +14293,20 @@
           if (!sealed.exists() || !sealed.data().complete || sealed.data().totalSha256 !== descriptor.totalSha256) throw new Error("Cloudgeneration is niet volledig bevestigd.");
           await (importStage == null ? void 0 : importStage.readAndValidate(transaction));
           importStage == null ? void 0 : importStage.publish(transaction);
-          const version = currentVersion + 1;
+          const version2 = currentVersion + 1;
           if (this.docRef !== targetRef) throw new Error("De administratie is intussen gewisseld.");
           publishedManifest = cloudStateManifest(descriptor, {
             updatedAt: firestore.serverTimestamp(),
             updatedBy: ((_a3 = cloudSnapshot.meta) == null ? void 0 : _a3.updatedBy) || getDeviceId(),
-            syncVersion: version,
+            syncVersion: version2,
             commitId
           });
           this.activePublication = { ref: targetRef, identity: cloudManifestIdentity(publishedManifest), state: cloudSnapshot };
           transaction.set(targetRef, publishedManifest);
-          return version;
         });
         if (this.docRef !== targetRef) return false;
         await (importStage == null ? void 0 : importStage.acknowledge());
-        const generationBase = await this.generationBase({ syncVersion: nextVersion, commitId }, cloudSnapshot);
+        const generationBase = await this.generationBase(publishedManifest, cloudSnapshot);
         if (this.docRef !== targetRef) return false;
         try {
           await DataAdapter.confirmCloudSnapshot(snapshot2, generationBase, targetStore);
@@ -15032,6 +15200,16 @@
     });
   }
   var p3Dashboard, dashboardPreview = null, openingFinancialBook = null;
+  function projectionAudience() {
+    var _a2, _b, _c;
+    if (!currentBook()) return null;
+    const members = (((_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.householdMembers) || []).map((member) => [member.uid, member.role, member.fromMonth, member.displayName]).sort(([a], [b]) => String(a).localeCompare(String(b)));
+    return JSON.stringify([(_b = activeAuthSession == null ? void 0 : activeAuthSession.user) == null ? void 0 : _b.uid, (_c = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _c.role, members]);
+  }
+  function dashboardProjectionVariant(owner, date2, filter, custom) {
+    const audience = projectionAudience();
+    return JSON.stringify([owner, date2, filter, custom, ...audience ? [audience] : []]);
+  }
   function refreshFinancialView(previous = null) {
     var _a2;
     if (activeTab === "dashboard") {
@@ -15095,21 +15273,24 @@
         return ((_a2 = result2.basis) == null ? void 0 : _a2.sha256) === verified.sha256 && DataAdapter.verifiedBase === verified ? result2 : null;
       },
       captureProjectionInput: async () => {
+        var _a2, _b;
+        if (currentBook() === "personal" && ((_a2 = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _a2.householdId)) return null;
         const store = DataAdapter.store(), verified = DataAdapter.verifiedBase;
         if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot) return null;
-        const [basis, importBasis] = await Promise.all([store.projections.getBasis(), store.projections.getImportBasis()]);
-        return (basis == null ? void 0 : basis.sha256) === verified.sha256 && DataAdapter.verifiedBase === verified ? { basis, importBasis, store } : null;
+        const audience = projectionAudience(), source = await store.projections.readSourceImports();
+        return ((_b = source.basis) == null ? void 0 : _b.sha256) === verified.sha256 && DataAdapter.verifiedBase === verified ? { ...source, store, audience } : null;
       },
-      saveProjection: (key, result2, { basis, importBasis, store }) => {
+      saveProjection: (key, result2, { basis, importBasis, store, audience }) => {
         const session = activeAuthSession;
         setTimeout(() => {
-          if (session !== activeAuthSession || DataAdapter.store() !== store) return;
-          const durableResult = JSON.parse(JSON.stringify(result2));
+          if (session !== activeAuthSession || DataAdapter.store() !== store || audience !== projectionAudience()) return;
+          const durableResult = JSON.parse(JSON.stringify({ ...result2, bankProfiles: state.accountProfiles || [] }));
           void store.projections.saveProjection({ key, result: durableResult, importBasis, filters: [{ collection: "*" }] }, basis).catch((error2) => console.warn("Dashboardprojectie lokaal bewaren mislukt", error2));
         }, 0);
       },
       state: () => state,
       scope: () => CloudAdapter.importScope(),
+      projectionVariant: dashboardProjectionVariant,
       balanceBasis: () => {
         var _a2;
         return (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _a2 : JSON.stringify([state.balanceCheckpoints, state.bankBalanceObservations]);
@@ -15126,12 +15307,17 @@
         var _a2;
         return (_a2 = window.FinizeBank) == null ? void 0 : _a2.syncStatus(id);
       },
-      localBalance: (accountProfileId, toDate, additionalObservations) => selectStoredProviderBalance(state, {
-        accountProfileId,
-        toDate,
-        additionalObservations,
-        scope: { householdId: CloudAdapter.importScope(), accountProfiles: state.accountProfiles || [] }
-      }),
+      localBalance: (accountProfileId, toDate, additionalObservations) => {
+        const profiles = (dashboardPreview == null ? void 0 : dashboardPreview.result.bankProfiles) || state.accountProfiles || [];
+        const calculated = selectStoredProviderBalance(dashboardPreview ? { accountProfiles: profiles } : state, {
+          accountProfileId,
+          toDate,
+          additionalObservations,
+          scope: { householdId: CloudAdapter.importScope(), accountProfiles: profiles }
+        });
+        const previous = dashboardPreview == null ? void 0 : dashboardPreview.result.kpis.externalCurrentBalance;
+        return previous && (!calculated || previous.sortAt > calculated.sortAt) ? previous : calculated;
+      },
       latestBankObservations: (id) => {
         var _a2;
         return (_a2 = window.FinizeBank) == null ? void 0 : _a2.latestObservations(id);
@@ -15143,7 +15329,7 @@
         importsAvailable: true,
         scope: { householdId: CloudAdapter.importScope(), accountProfiles: state.accountProfiles || [] }
       })),
-      recap: (...args) => withFinancialBook(() => loadDashboardRecap(...args)),
+      recap: loadDashboardRecap,
       categoryIconName,
       goalIconName,
       bankMarkup: (profile) => {
@@ -17420,9 +17606,25 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       await globalThis.FinizeAuth.signOut();
     });
   }
+  var dashboardNavigation = 0;
   function renderActiveTab() {
+    const navigation = ++dashboardNavigation;
     if (dashboardPreview && (activeTab !== "dashboard" || getSelectedMonth() !== dashboardPreview.month)) {
-      void withFinancialBook(() => renderActiveTab()).catch(() => {
+      const month = getSelectedMonth();
+      const update2 = async () => {
+        if (activeTab === "dashboard") {
+          const next = await readWarmDashboard(activeAuthSession, month);
+          if (navigation !== dashboardNavigation) return;
+          if (next && dashboardPreview) {
+            dashboardPreview = next;
+            return renderActiveTab();
+          }
+        }
+        await withFinancialBook(() => {
+          if (navigation === dashboardNavigation) renderActiveTab();
+        });
+      };
+      void update2().catch(() => {
       });
       return;
     }
@@ -18937,15 +19139,18 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     var _a2, _b;
     return ((_b = (_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.user) == null ? void 0 : _b.uid) || null;
   } });
-  window.FinizeBank = installBankConnection(window, { refresh: refreshFinancialView });
+  window.FinizeBank = installBankConnection(window, {
+    refresh: refreshFinancialView,
+    projectedProfiles: () => (dashboardPreview == null ? void 0 : dashboardPreview.result.bankProfiles) || [],
+    loadBook: ensureFinancialBook
+  });
   window.addEventListener("finize:cloud-idle", () => {
     void window.FinizeBank.resumeCatchUp();
   });
   for (const event2 of ["finize:cloud-ready", "online"]) {
     window.addEventListener(event2, () => {
-      if (dashboardPreview) {
-        if (event2 === "online" && cloudConnectionAllowed()) void withFinancialBook(() => window.FinizeBank.catchUpBook()).catch(() => {
-        });
+      if (event2 === "online" && dashboardPreview && !CloudAdapter.isConnected() && cloudConnectionAllowed()) {
+        void CloudAdapter.connect();
         return;
       }
       void window.FinizeBank.catchUpBook();
@@ -18998,9 +19203,24 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   window.FinizeAccountView = { ownerLabel, financialPeople, book: currentBook, owners: () => currentBook() ? manageableGoalOwnerKeys() : U3_ACCOUNTS };
   window.openBankAccountDetails = openBankAccountDetails;
   async function loadDashboardRecap(profile, month, now) {
-    var _a2, _b, _c, _d;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
     const householdId = CloudAdapter.importScope();
     const book = currentBook();
+    if (!recapAvailable(month, now)) throw new Error("De maandrecap is nog niet beschikbaar.");
+    const store = DataAdapter.store(), today = recapDate(now);
+    const projectionKey = {
+      scope: householdId,
+      accountProfileId: profile.id,
+      month,
+      kind: "month-recap",
+      variant: JSON.stringify([today.slice(0, 7) === month ? today : "historical", projectionAudience()])
+    };
+    const cached = await store.projections.readProjection(projectionKey).catch(() => null);
+    if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth())
+      throw new Error("De maand of rekening is gewijzigd. Open de maandrecap opnieuw.");
+    const currentHash = (_c = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _c : ((_a2 = DataAdapter.verifiedBase) == null ? void 0 : _a2.state) === committedStateSnapshot ? (_b = DataAdapter.verifiedBase) == null ? void 0 : _b.sha256 : null;
+    if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === currentHash) return cached.result;
+    await ensureFinancialBook();
     const ensureContext = () => {
       if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth() || !state.accountProfiles.some((row) => row.id === profile.id && row.accountOwner === profile.accountOwner))
         throw new Error("De maand of rekening is gewijzigd. Open de maandrecap opnieuw.");
@@ -19028,31 +19248,35 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         }
       }
     }
-    let imports = [], importsAvailable = true;
+    const originalState = state, verifiedBase = DataAdapter.verifiedBase;
+    let imports = [], importsAvailable = true, source = null;
     try {
-      imports = await window.FinizeUpdate4.importStore.listImports();
+      if (!state.__finizePartialHistory && !(currentBook() === "personal" && ((_d = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _d.householdId))) {
+        source = await store.projections.readSourceImports();
+        imports = source.imports;
+      } else imports = await window.FinizeUpdate4.importStore.listImports();
     } catch (e) {
       importsAvailable = false;
     }
     ensureContext();
     const owner = profile.accountOwner;
-    const knownGoals = new Map((((_a2 = state.spaardoelen) == null ? void 0 : _a2[owner]) || []).map((goal) => [goal.id, goal]));
+    const knownGoals = new Map((((_e = state.spaardoelen) == null ? void 0 : _e[owner]) || []).map((goal) => [goal.id, goal]));
     const historicalGoals = /* @__PURE__ */ new Map();
-    for (const entry of ((_c = (_b = state.spaardoelGeschiedenis) == null ? void 0 : _b[u2HistoryKey(owner, month)]) == null ? void 0 : _c.transacties) || [])
+    for (const entry of ((_g = (_f = state.spaardoelGeschiedenis) == null ? void 0 : _f[u2HistoryKey(owner, month)]) == null ? void 0 : _g.transacties) || [])
       historicalGoals.set(entry.doelId, { id: entry.doelId, naam: entry.doelNaam });
     for (const entry of state.savingsGoalLedger || []) {
       if (entry.month === month && entry.transactionId && knownGoals.has(entry.goalId) && !historicalGoals.has(entry.goalId))
         historicalGoals.set(entry.goalId, knownGoals.get(entry.goalId));
     }
     const reference = /* @__PURE__ */ new Date(month + "-01T12:00:00");
-    return selectMonthRecap(state, {
+    const recapOptions = {
       month,
       now,
       accountProfileId: profile.id,
       scope: scope(),
       imports,
       importsAvailable,
-      primary: ((_d = profile.liquidity) == null ? void 0 : _d.primaryForOwner) === true,
+      primary: ((_h = profile.liquidity) == null ? void 0 : _h.primaryForOwner) === true,
       monthlyForecast: (candidate, period) => monthlyFinancialForecast(period, candidate),
       allocate: (goals, pot) => calcGroep(goals, pot, reference),
       goalTarget: u2GoalTarget,
@@ -19060,7 +19284,43 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       expectedDate: (goal, monthly) => u2ExpectedDate(goal, monthly, reference),
       distribute: u2DistributeCents,
       historicalGoals: [...historicalGoals.values()]
-    });
+    };
+    const closure = (_i = state.monthRecords) == null ? void 0 : _i[month];
+    const savedClosure = (_j = closure == null ? void 0 : closure.closureHistory) == null ? void 0 : _j.find((entry) => entry.id === closure.activeClosureId);
+    const proof = (_k = savedClosure == null ? void 0 : savedClosure.financialSnapshot) == null ? void 0 : _k.historicalPlanBasis;
+    if (month !== today.slice(0, 7) && (proof == null ? void 0 : proof.manifest) && CloudAdapter.isConnected() && !state.__finizePartialHistory && !readHistoricalSavings(state, month, profile.id, recapOptions.scope)) {
+      try {
+        const original2 = await CloudAdapter.cloudStore().hydrate(proof.manifest);
+        ensureContext();
+        if (original2.activeGeneration !== proof.generation) throw new Error("Afsluitgeneratie wijkt af van het planbewijs.");
+        const sealed = await prepareHistoricalSavings(state, {
+          month,
+          accountProfileId: profile.id,
+          scope: recapOptions.scope,
+          planState: original2.state,
+          source: proof,
+          options: { ...recapOptions, imports: [], importsAvailable: false }
+        });
+        if (sealed) await commitChange(() => {
+          ensureContext();
+          recordHistoricalSavings(state, sealed);
+        }, { render: false });
+      } catch (error2) {
+        console.warn("Oorspronkelijke planbasis voor de maandrecap niet bevestigd", error2);
+      }
+    }
+    ensureContext();
+    const result2 = selectMonthRecap(state, recapOptions);
+    if (importsAvailable && originalState === state && (verifiedBase == null ? void 0 : verifiedBase.state) === committedStateSnapshot && verifiedBase === DataAdapter.verifiedBase && ((_l = source == null ? void 0 : source.basis) == null ? void 0 : _l.sha256) === (verifiedBase == null ? void 0 : verifiedBase.sha256) && (source == null ? void 0 : source.basis)) {
+      const held = JSON.parse(JSON.stringify(result2));
+      setTimeout(() => void store.projections.saveProjection({
+        key: projectionKey,
+        result: held,
+        importBasis: source.importBasis,
+        filters: [{ collection: "*" }]
+      }, source.basis).catch((error2) => console.warn("Maandrecap lokaal bewaren mislukt", error2)), 0);
+    }
+    return result2;
   }
   window.FinizeLiquidity = Object.freeze({
     select: (options) => selectDailyLiquidity(state, { importsAvailable: Array.isArray(options.imports), ...options, monthlyForecast: (_, month) => monthlyFinancialForecast(month), scope: { householdId: CloudAdapter.importScope(), accountProfiles: state.accountProfiles || [] } }),
@@ -19207,12 +19467,13 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       }
     }
   }
-  async function readWarmDashboard(session) {
-    var _a2, _b, _c;
-    if (navigator.onLine && cloudConnectionAllowed()) return null;
+  async function readWarmDashboard(session, selectedMonth = null) {
+    var _a2, _b, _c, _d;
+    if (currentBook() === "personal" && ((_a2 = session.assignment) == null ? void 0 : _a2.householdId)) return null;
     const view = readBookView(localStorage, bookViewKey());
-    const entry = readBookView(sessionStorage, ((_a2 = session == null ? void 0 : session.user) == null ? void 0 : _a2.uid) && "finize-view:" + session.user.uid);
-    const tab = entry.book === currentBook() && entry.tab ? entry.tab : view.tab;
+    const entry = readBookView(sessionStorage, ((_b = session == null ? void 0 : session.user) == null ? void 0 : _b.uid) && "finize-view:" + session.user.uid);
+    const tab = selectedMonth ? "dashboard" : entry.book === currentBook() && entry.tab ? entry.tab : view.tab;
+    if (selectedMonth) view.month = selectedMonth;
     if (tab !== "dashboard" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) || /^#uitnodiging=/.test(location.hash)) return null;
     const preference = readBookView(localStorage, "finize-dashboard-context");
     const scope = normalizeAccountSession(session);
@@ -19223,9 +19484,9 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       const store = DataAdapter.store();
       const recorded = await store.projections.readPrimaryDashboard(
         view.month,
-        JSON.stringify([owner, localTransactionToday(), filter, custom])
+        dashboardProjectionVariant(owner, localTransactionToday(), filter, custom)
       );
-      if (recorded.status !== "verified" || !((_b = recorded.result) == null ? void 0 : _b.profile) || recorded.result.profile.accountOwner !== owner || !((_c = recorded.result) == null ? void 0 : _c.display)) return null;
+      if (recorded.status !== "verified" || !((_c = recorded.result) == null ? void 0 : _c.profile) || recorded.result.profile.accountOwner !== owner || !((_d = recorded.result) == null ? void 0 : _d.display)) return null;
       const keys = activeStorageKeys(), migration = JSON.parse(recorded.basis.migrationBinding);
       if (!keys || !migration || migration.sourceKey !== keys.state) return null;
       await DataAdapter.verifyLegacySource(migration);
@@ -19253,6 +19514,40 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       if (status2) status2.textContent = error2.message;
       throw error2;
     });
+  }
+  function observeDashboardBasis() {
+    const controller = new AbortController(), { signal } = controller;
+    const refresh = async () => {
+      var _a2;
+      const initial = dashboardPreview;
+      if (!initial || document.hidden) return;
+      const next = await readWarmDashboard(activeAuthSession, initial.month);
+      if (dashboardPreview !== initial || activeTab !== "dashboard") return;
+      if (((_a2 = next == null ? void 0 : next.basis) == null ? void 0 : _a2.sha256) === initial.basis.sha256) return;
+      const indicator = document.querySelector("[data-p3-projection-error]");
+      if (indicator) indicator.textContent = "Financiële gegevens worden bijgewerkt…";
+      await ensureFinancialBook();
+      controller.abort();
+      if (activeTab === "dashboard") refreshFinancialView();
+    };
+    const report = () => void refresh().catch((error2) => {
+      const indicator = document.querySelector("[data-p3-projection-error]");
+      if (indicator) indicator.textContent = error2.message;
+    });
+    document.addEventListener("visibilitychange", report, { signal });
+    window.addEventListener("focus", report, { signal });
+    if (globalThis.BroadcastChannel) {
+      const channel = new BroadcastChannel(FINANCIAL_CHANGE_CHANNEL);
+      channel.addEventListener("message", (event2) => {
+        var _a2;
+        if (!dashboardPreview) {
+          controller.abort();
+          return;
+        }
+        if (((_a2 = event2.data) == null ? void 0 : _a2.scope) === CloudAdapter.importScope()) report();
+      }, { signal });
+      signal.addEventListener("abort", () => channel.close(), { once: true });
+    }
   }
   window.__finizeMaybeFinishBootstrap = function() {
     var _a2, _b;
@@ -19319,13 +19614,20 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     document.body.classList.remove("finize-book-loading");
     if (!dashboardPreview && !((_a2 = window.FinizeAuth) == null ? void 0 : _a2.assignmentPending)) void openLegacyReview(bootstrap.authSession);
     if (CloudAdapter.initialSyncComplete) void ((_b = window.FinizeBank) == null ? void 0 : _b.catchUpBook());
-    if (!dashboardPreview && cloudConnectionAllowed()) CloudAdapter.connect();
+    if (navigator.onLine && cloudConnectionAllowed()) void CloudAdapter.connect();
+    if (dashboardPreview) {
+      observeDashboardBasis();
+      const store = DataAdapter.store();
+      void store.needsProjectionRecovery().then((recovery) => {
+        if (recovery && dashboardPreview && store === DataAdapter.store()) return ensureFinancialBook();
+      }).catch((error2) => console.warn("Lokaal importherstel vereist aandacht.", error2));
+    }
     return true;
   };
   window.addEventListener("finize:assignment-verified", () => {
     if (window.__finizeBootstrap.rendered) {
       void openLegacyReview(window.__finizeBootstrap.authSession);
-      if (!dashboardPreview && cloudConnectionAllowed()) void CloudAdapter.connect();
+      if (navigator.onLine && cloudConnectionAllowed()) void CloudAdapter.connect();
     }
   });
   async function initializeApp() {
@@ -24259,7 +24561,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       installUI(root2);
       if (!root2.__finizeUpdate4CloudListener) {
         root2.__finizeUpdate4CloudListener = true;
-        (_c = root2.addEventListener) == null ? void 0 : _c.call(root2, "finize:cloud-connected", () => recoverJournal(root2).then(() => flushImportSync(root2)).catch((error2) => console.warn("Importsynchronisatie uitgesteld.", error2)));
+        (_c = root2.addEventListener) == null ? void 0 : _c.call(root2, "finize:cloud-connected", () => Promise.resolve(root2.__finizeDataReady).then(() => recoverJournal(root2)).then(() => flushImportSync(root2)).catch((error2) => console.warn("Importsynchronisatie uitgesteld.", error2)));
       }
       Promise.resolve(root2.__finizeDataReady).then(async () => {
         root2.FinizeImportSync.setScope();

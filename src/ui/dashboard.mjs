@@ -305,7 +305,7 @@ export function createDashboard(deps){
     const retain=profile&&outlookBasis?.state===candidate&&outlookBasis?.accountProfileId===profile.id
       &&outlookBasis.scope===scope&&outlookBasis.month===month&&outlookBasis.asOfDate===asOfDate&&outlookBasis.balanceBasis===balanceBasis;
     const key=profile&&{scope,accountProfileId:profile.id,month,kind:'dashboard',
-      variant:JSON.stringify([owner(),asOfDate,filter,custom])};
+      variant:deps.projectionVariant?.(owner(),asOfDate,filter,custom)||JSON.stringify([owner(),asOfDate,filter,custom])};
     const current=()=>token===generation&&root.isConnected&&deps.scope()===scope;
     if(key&&deps.readProjection&&!deps.latestBankObservations?.(profile.id)?.length){
       const recorded=await deps.readProjection(key).catch(()=>null);
@@ -372,7 +372,7 @@ export function createDashboard(deps){
       let basis=retain&&!refresh&&outlookBasis.dashboardImports?outlookBasis:null;
       if(!basis){
         const projectionInput=key&&await deps.captureProjectionInput?.().catch(()=>null);
-        const imports=await deps.readImports();
+        const imports=projectionInput?.imports??await deps.readImports();
         if(!current())return;
         if(candidate!==deps.state()||balanceBasis!==deps.balanceBasis()){
           if(retry<1)return load(root,retry+1,refresh);

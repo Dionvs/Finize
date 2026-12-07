@@ -15,6 +15,9 @@ Bijgewerkt op 7 december 2026.
 
 ## Onderzoek en voortgang
 
+- P4.1 lokaal. Herstelpunt projectiecontract f945049, eerste werkende gerichte opstart 6663eed. De route volgt een lokale geldige dashboardprojectie en kan een identiek cloudmanifest bevestigen zonder historische reconstructie. Bij 10.000 bankbronnen daalt het aantal IndexedDB-reads in de opstartproef van 175.103 naar 229. De bestaande volledige route is nog nodig voor verschillende eerste tab-, transactie- en rekeninghandelingen.
+- [P4.1-rapport](FINIZE-V119-P4.1-EINDRAPPORT.md) en [P4.2-implementatieplan](FINIZE-V119-P4.2-IMPLEMENTATIEPLAN.md) liggen lokaal. Volgende P4.1-stap is het vervangen van de volledige leesroutes voor reguliere gebruikershandelingen en het borgen van de precieze afhankelijkheden van de meermaandse berekeningen. Voor afgesloten maanden zonder bewezen oorspronkelijke planbasis blijft historische spaarruimte onbekend.
+
 - De V119.0-releasevalidatie vond dat het bankrekeningformulier de oude financiële maand gebruikte. Het formulier en de import volgen nu de actieve maandvoorkeur. Het zichtbare rekeningpaneel volgt de actuele bankwaarneming via de bestaande bankstatusmelding.
 - De regressieproef vanaf r56 behield IndexedDB, openstaande operatie, ontvangstbewijs en offline heropening. Git-herstelpunt en bronartefacten voor beide actieve Functions zijn beschikbaar. Publicatie en productiecontrole zijn afgerond. P4.1 start vanaf de getagde release.
 

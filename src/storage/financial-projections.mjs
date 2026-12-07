@@ -2,6 +2,7 @@ import { csvFileDigest } from '../import/import-identity.mjs';
 import { backupDigest } from './migration-backups.mjs';
 import { profileCount } from './performance.mjs';
 
+export const FINANCIAL_CHANGE_CHANNEL = 'finize-financial-change';
 const PROJECTION_VERSION = 1;
 const CALCULATION_VERSION = 'v119.0';
 const NS = 'financial-projection:';
@@ -64,7 +65,8 @@ async function currentBasis(tx) {
 function intersects(filter, row) {
   return (filter.collection === '*' || filter.collection === row.collection) &&
     (filter.recordId === undefined || filter.recordId === row.recordId) &&
-    (!filter.months || (row.periods || []).some(month => filter.months.includes(month)));
+    (!filter.months || (row.periods || []).some(month => filter.months.includes(month))) &&
+    (!filter.accountProfileId || !row.accountProfileId || filter.accountProfileId === row.accountProfileId);
 }
 
 function revisionProof(basis) {
@@ -78,8 +80,10 @@ export function recordProjectionTransition(tx, before, after, changes, removed, 
   const affected = new Map();
   for (const row of [...changes.flatMap(change => [change.before, change.record]), ...removed]) {
     if (!row) continue;
-    const existing = affected.get(row.id);
-    affected.set(row.id, {collection: row.collection, recordId: row.recordId,
+    const accountProfileId = row.value?.accountProfileId || '';
+    const key = JSON.stringify([row.id, accountProfileId]);
+    const existing = affected.get(key);
+    affected.set(key, {collection: row.collection, recordId: row.recordId, accountProfileId,
       periods: [...new Set([...(existing?.periods || []), ...(row.periods || [])])]});
   }
   const proof = {from: revisionProof(parent), to: revisionProof(child), affected: [...affected.values()]};
@@ -109,7 +113,8 @@ async function dependenciesStillCurrent(cache, scope, old, basis, dependencies) 
 function selectionFor(filter, records) {
   if (typeof filter.collection !== 'string' ||
       (filter.months && (!Array.isArray(filter.months) || !filter.months.length || !filter.months.every(month => monthPattern.test(month)))) ||
-      (filter.recordId !== undefined && typeof filter.recordId !== 'string')) {
+      (filter.recordId !== undefined && typeof filter.recordId !== 'string') ||
+      (filter.accountProfileId !== undefined && typeof filter.accountProfileId !== 'string')) {
     throw new TypeError('Ongeldige bronselectie voor de financiële projectie.');
   }
   const matches = [];
@@ -117,9 +122,9 @@ function selectionFor(filter, records) {
     const [collection, recordId] = JSON.parse(id);
     if (filter.collection !== '*' && filter.collection !== collection) continue;
     if (filter.recordId !== undefined && filter.recordId !== recordId) continue;
-    if (filter.months) {
+    if (filter.months || filter.accountProfileId) {
       const row = JSON.parse(encoded);
-      if (!(row.periods || []).some(month => filter.months.includes(month))) continue;
+      if (!intersects(filter, {...row, accountProfileId: row.value?.accountProfileId})) continue;
     }
     matches.push([id, encoded]);
   }
@@ -135,10 +140,10 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     return basis;
   }
 
-  async function getImportBasis() {
-    const db = await openDatabase(), tx = db.transaction('imports', 'readonly'), done = complete(tx);
-    const [basis] = await Promise.all([read(tx.objectStore('imports').fingerprint()), done]);
-    return basis;
+  async function readSourceImports() {
+    const db = await openDatabase(), tx = db.transaction([...stores, 'imports'], 'readonly'), done = complete(tx);
+    const [basis, source] = await Promise.all([currentBasis(tx), read(tx.objectStore('imports').readWithFingerprint()), done]);
+    return {basis, importBasis: source.fingerprint, imports: source.records};
   }
 
   async function saveProjection({key, result, filters, importBasis = null, quality = 'verified'}, expectedBasis) {
@@ -146,8 +151,8 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     if (!Array.isArray(filters) || filters.length === 0 || !['verified', 'provisional', 'incomplete'].includes(quality)) {
       throw new TypeError('Projectie vereist expliciete bronselecties en een geldigheidsstatus.');
     }
-    // Capture immutable references to the inventory of this read/commit. A
-    // later adoption replaces the map rather than mutating its entries.
+    // Snapshot the selected signatures before awaiting any digest. Saving
+    // then checks that the head and the import basis still match.
     const {head, records} = verifiedInventory();
     if (!expectedBasis || !equal(basisFor(head, {epoch: expectedBasis.cloudEpoch}), expectedBasis)) return 'retry';
     const dependencies = await Promise.all(filters.map(async filter => {
@@ -234,6 +239,6 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     return {status: proof.quality, basis, result: proof.result, ...(includeWorkset ? {records: found.flat()} : {})};
   }
 
-  return {getBasis, getImportBasis, saveProjection, readProjection,
+  return {getBasis, readSourceImports, saveProjection, readProjection,
     readPrimaryDashboard: (month, variant) => readProjection({month, variant}, {primary: true}), readWorkset: key => readProjection(key, {includeWorkset: true})};
 }

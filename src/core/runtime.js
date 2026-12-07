@@ -6,7 +6,8 @@ import { installBankConnection } from '../ui/bank-connection.mjs';
 import { personalMonthRemaining } from './personal-month-summary.mjs';
 import { fixedPaymentDay, fixedCashDate } from './liquidity-settings.mjs';
 import { createDashboard } from '../ui/dashboard.mjs';
-import { recapMonths, selectMonthRecap } from './month-recap.mjs';
+import { prepareHistoricalSavings, readHistoricalSavings, recordHistoricalSavings } from './historical-savings.mjs';
+import { recapAvailable, recapDate, recapMonths, selectMonthRecap } from './month-recap.mjs';
 import { balanceRequiredMonths } from './balance-checkpoints.mjs';
 import { providerBalanceAnchor } from './provider-balances.mjs';
 import { profileSync, profileStart, profileCount } from '../storage/performance.mjs';
@@ -19,6 +20,7 @@ import { createBankAccountsUI } from '../ui/bank-accounts.mjs';
 import { selectDailyLiquidity, liquidityRequiredMonths, monthEnd } from './daily-liquidity.mjs';
 import { applyAccountProfileCommand, assertAccountProfileMutation } from './account-profiles.mjs';
 import { createStateBackupStore, readLegacyStateBackup } from '../storage/state-backups.mjs';
+import { FINANCIAL_CHANGE_CHANNEL } from '../storage/financial-projections.mjs';
 import { createHouseholdStore } from '../storage/household-store.mjs';
 import { reviewLegacyChanges, showLegacyReview } from '../ui/legacy-review.mjs';
 import { installRecordSessions } from '../storage/record-session.mjs';
@@ -2283,7 +2285,8 @@ const CloudAdapter = {
   },
   async generationBase(documentData,remote){
     return {id:'generation-base',path:this.docRef?.path||'',project:this.app?.options.projectId||'',version:cloudDocumentVersion(documentData),
-      commitId:String(documentData.commitId||''),sha256:await backupDigest(JSON.stringify(remote)),state:remote};
+      commitId:String(documentData.commitId||''),sha256:await backupDigest(JSON.stringify(remote)),state:remote,
+      identity:cloudManifestIdentity(documentData),revision:Number(remote.meta?.revision)||0,signature:cloudStateSignature(remote)};
   },
   useGenerationBase(documentData,remote){
     this.cloudVersion=cloudDocumentVersion(documentData);
@@ -2552,6 +2555,8 @@ const CloudAdapter = {
       if(this.generationRecovery)await this.generationRecovery;
       if(this.docRef!==subscriptionRef||this.conflict)return;
       if (!snap.exists()){
+        if(dashboardPreview)await ensureFinancialBook();
+        if(this.docRef!==subscriptionRef)return;
         if(this.initialSyncComplete&&this.cloudVersion>0)return;
         const base=await DataAdapter.store().readGenerationBase();
         if(this.docRef!==subscriptionRef||this.initialSyncComplete)return;
@@ -2576,6 +2581,31 @@ const CloudAdapter = {
         return;
       }
       if(identity){receivingIdentity=identity;receiving.add(identity);}
+      if(dashboardPreview){
+        const preview=dashboardPreview,store=DataAdapter.store();
+        const [base,pending,recovery]=await Promise.all([
+          store.readGenerationBase({metadataOnly:true}),store.pendingCloud(),store.needsProjectionRecovery({online:true})
+        ]);
+        if(this.docRef!==subscriptionRef||store!==DataAdapter.store())return;
+        const isCurrent=base?.identity&&base.identity===identity&&base.sha256===preview.basis.sha256&&
+          await store.matchesVerifiedHead(base.sha256);
+        if(this.docRef!==subscriptionRef||store!==DataAdapter.store())return;
+        if(preview===dashboardPreview&&!pending&&!recovery&&isCurrent&&base.path===subscriptionRef.path&&base.project===this.app?.options.projectId){
+          this.cloudVersion=base.version;
+          this.lastCloudSignature=base.signature;
+          this.lastConfirmedCommitId=base.commitId;
+          this.lastConfirmedRevision=base.revision;
+          this.confirmedManifest=identity;
+          this.initialSyncComplete=true;
+          this.status='Cloud opgeslagen';
+          renderCloudStatus();
+          profileCount('cloud.hydrate.projectedEcho');
+          window.dispatchEvent(new Event('finize:cloud-ready'));
+          return;
+        }
+        await ensureFinancialBook();
+        if(this.docRef!==subscriptionRef)return;
+      }
       const publication=this.activePublication;
       const ownCommitAtArrival=!!identity&&publication?.ref===subscriptionRef&&publication.identity===identity;
       profileCount(ownCommitAtArrival?'cloud.hydrate.verifiedPublication':'cloud.hydrate');
@@ -2792,7 +2822,7 @@ const CloudAdapter = {
       }
       const descriptor=await cloudStore.prepare(cloudSnapshot,commitId);
       console.info('Finize cloudgeneration bevestigd: '+JSON.stringify({schema:descriptor.schema,generation:commitId,chunkCount:descriptor.chunkCount,totalByteLength:descriptor.totalByteLength,totalSha256:descriptor.totalSha256,integrity:'readback-sha256-ok',components:Object.entries(cloudSnapshot).map(([field,value])=>({field,byteLength:new TextEncoder().encode(JSON.stringify(value)).length})).sort((a,b)=>b.byteLength-a.byteLength)}));
-      const nextVersion = await firestore.runTransaction(targetDb, async transaction=>{
+      await firestore.runTransaction(targetDb, async transaction=>{
         if(this.docRef!==targetRef)throw new Error('De administratie is intussen gewisseld.');
         const currentSnapshot = await transaction.get(targetRef);
         const currentData = currentSnapshot.exists() ? currentSnapshot.data() : null;
@@ -2809,11 +2839,10 @@ const CloudAdapter = {
         });
         this.activePublication={ref:targetRef,identity:cloudManifestIdentity(publishedManifest),state:cloudSnapshot};
         transaction.set(targetRef,publishedManifest);
-        return version;
       });
       if(this.docRef!==targetRef)return false;
       await importStage?.acknowledge();
-      const generationBase=await this.generationBase({syncVersion:nextVersion,commitId},cloudSnapshot);
+      const generationBase=await this.generationBase(publishedManifest,cloudSnapshot);
       if(this.docRef!==targetRef)return false;
       try{await DataAdapter.confirmCloudSnapshot(snapshot,generationBase,targetStore);}catch(error){console.warn('Cloud bevestigd; lokale outboxbevestiging wordt later herhaald.',error);}
       if(this.docRef!==targetRef)return false;
@@ -3632,6 +3661,18 @@ function handleGoalClicks(root){
 
 /* ---------- dashboard ---------- */
 let p3Dashboard, dashboardPreview=null, openingFinancialBook=null;
+
+function projectionAudience(){
+  if(!currentBook())return null;
+  const members=(globalThis.FinizeAuth?.householdMembers||[]).map(member=>
+    [member.uid,member.role,member.fromMonth,member.displayName]).sort(([a],[b])=>String(a).localeCompare(String(b)));
+  return JSON.stringify([activeAuthSession?.user?.uid,activeAuthSession?.assignment?.role,members]);
+}
+
+function dashboardProjectionVariant(owner,date,filter,custom){
+  const audience=projectionAudience();
+  return JSON.stringify([owner,date,filter,custom,...(audience?[audience]:[])]);
+}
 function refreshFinancialView(previous=null){
   if(activeTab==='dashboard'){
     try{
@@ -3685,21 +3726,22 @@ function renderDashboard(){
       return result.basis?.sha256===verified.sha256&&DataAdapter.verifiedBase===verified?result:null;
     },
     captureProjectionInput:async()=>{
+      if(currentBook()==='personal'&&activeAuthSession?.assignment?.householdId)return null;
       const store=DataAdapter.store(),verified=DataAdapter.verifiedBase;
       if(verified?.store!==store||verified.state!==committedStateSnapshot)return null;
-      const [basis,importBasis]=await Promise.all([store.projections.getBasis(),store.projections.getImportBasis()]);
-      return basis?.sha256===verified.sha256&&DataAdapter.verifiedBase===verified?{basis,importBasis,store}:null;
+      const audience=projectionAudience(),source=await store.projections.readSourceImports();
+      return source.basis?.sha256===verified.sha256&&DataAdapter.verifiedBase===verified?{...source,store,audience}:null;
     },
-    saveProjection:(key,result,{basis,importBasis,store})=>{
+    saveProjection:(key,result,{basis,importBasis,store,audience})=>{
       const session=activeAuthSession;
       setTimeout(()=>{
-        if(session!==activeAuthSession||DataAdapter.store()!==store)return;
-        const durableResult=JSON.parse(JSON.stringify(result));
+        if(session!==activeAuthSession||DataAdapter.store()!==store||audience!==projectionAudience())return;
+        const durableResult=JSON.parse(JSON.stringify({...result,bankProfiles:state.accountProfiles||[]}));
         void store.projections.saveProjection({key,result:durableResult,importBasis,filters:[{collection:'*'}]},basis)
           .catch(error=>console.warn('Dashboardprojectie lokaal bewaren mislukt',error));
       },0);
     },
-    state:()=>state,scope:()=>CloudAdapter.importScope(),
+    state:()=>state,scope:()=>CloudAdapter.importScope(),projectionVariant:dashboardProjectionVariant,
     balanceBasis:()=>dashboardPreview?.basis.sha256??JSON.stringify([state.balanceCheckpoints,state.bankBalanceObservations]),
     readImports:async()=>{
       const finish=profileStart('dashboard.importRead.wall');
@@ -3707,13 +3749,19 @@ function renderDashboard(){
       finally{finish();}
     },
     bankSyncStatus:id=>window.FinizeBank?.syncStatus(id),
-    localBalance:(accountProfileId,toDate,additionalObservations)=>selectStoredProviderBalance(state,{accountProfileId,toDate,additionalObservations,
-      scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}}),
+    localBalance:(accountProfileId,toDate,additionalObservations)=>{
+      const profiles=dashboardPreview?.result.bankProfiles||state.accountProfiles||[];
+      const calculated=selectStoredProviderBalance(dashboardPreview?{accountProfiles:profiles}:state,{
+        accountProfileId,toDate,additionalObservations,scope:{householdId:CloudAdapter.importScope(),accountProfiles:profiles}
+      });
+      const previous=dashboardPreview?.result.kpis.externalCurrentBalance;
+      return previous&&(!calculated||previous.sortAt>calculated.sortAt)?previous:calculated;
+    },
     latestBankObservations:id=>window.FinizeBank?.latestObservations(id),
     selectBalance:(accountProfileId,toDate,imports)=>state.__finizePartialHistory?null:profileSync('dashboard.currentBalance',()=>selectCurrentAccountBalance(state,{
       accountProfileId,toDate,imports,importsAvailable:true,scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}
     })),
-    recap:(...args)=>withFinancialBook(()=>loadDashboardRecap(...args)),categoryIconName,goalIconName,
+    recap:loadDashboardRecap,categoryIconName,goalIconName,
     bankMarkup:profile=>window.FinizeBank?.render(profile,{compact:true})||'',
     bindBank:(panel,profile)=>{
       if(!dashboardPreview)return window.FinizeBank?.bind(panel,profile);
@@ -5682,9 +5730,23 @@ function renderSettings(){
   root.querySelector('[data-u6-signout]')?.addEventListener('click',async()=>{await CloudAdapter.signOut();await globalThis.FinizeAuth.signOut();});
 }
 
+let dashboardNavigation=0;
 function renderActiveTab(){
+  const navigation=++dashboardNavigation;
   if(dashboardPreview&&(activeTab!=='dashboard'||getSelectedMonth()!==dashboardPreview.month)){
-    void withFinancialBook(()=>renderActiveTab()).catch(()=>{});
+    const month=getSelectedMonth();
+    const update=async()=>{
+      if(activeTab==='dashboard'){
+        const next=await readWarmDashboard(activeAuthSession,month);
+        if(navigation!==dashboardNavigation)return;
+        if(next&&dashboardPreview){
+          dashboardPreview=next;
+          return renderActiveTab();
+        }
+      }
+      await withFinancialBook(()=>{if(navigation===dashboardNavigation)renderActiveTab();});
+    };
+    void update().catch(()=>{});
     return;
   }
   return profileSync('ui.activeTabRender',()=>renderActiveTabMeasured());
@@ -7004,12 +7066,13 @@ window.FinizePlanning=Object.freeze({
 });
 window.FinizeManual=Object.freeze({open:(owner,id='')=>openContextTransactionModal(owner,id),categories:(owner,month)=>expenseCategoriesForMonth(state,month,owner),save:async (tx,account)=>{upsertManualFinancialTransaction(clone(state),tx,account);return await commitChange(()=>upsertManualFinancialTransaction(state,tx,account),{render:false});}});
 window.FinizeBalances=createAccountBalanceUI({getState:()=>state,getScope:()=>({householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}),getImports:()=>window.FinizeUpdate4.importStore.listImports(),commit:(change,options)=>commitChange(change,options),today:localTransactionToday,actor:()=>globalThis.FinizeAuth?.user?.uid||null});
-window.FinizeBank=installBankConnection(window,{refresh:refreshFinancialView});
+window.FinizeBank=installBankConnection(window,{refresh:refreshFinancialView,
+  projectedProfiles:()=>dashboardPreview?.result.bankProfiles||[],loadBook:ensureFinancialBook});
 window.addEventListener('finize:cloud-idle',()=>{void window.FinizeBank.resumeCatchUp();});
 for(const event of ['finize:cloud-ready','online']){
   window.addEventListener(event,()=>{
-    if(dashboardPreview){
-      if(event==='online'&&cloudConnectionAllowed())void withFinancialBook(()=>window.FinizeBank.catchUpBook()).catch(()=>{});
+    if(event==='online'&&dashboardPreview&&!CloudAdapter.isConnected()&&cloudConnectionAllowed()){
+      void CloudAdapter.connect();
       return;
     }
     void window.FinizeBank.catchUpBook();
@@ -7046,6 +7109,17 @@ window.openBankAccountDetails=openBankAccountDetails;
 async function loadDashboardRecap(profile,month,now){
   const householdId=CloudAdapter.importScope();
   const book=currentBook();
+  if(!recapAvailable(month,now))throw new Error('De maandrecap is nog niet beschikbaar.');
+  const store=DataAdapter.store(),today=recapDate(now);
+  const projectionKey={scope:householdId,accountProfileId:profile.id,month,kind:'month-recap',
+    variant:JSON.stringify([today.slice(0,7)===month?today:'historical',projectionAudience()])};
+  const cached=await store.projections.readProjection(projectionKey).catch(()=>null);
+  if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||month!==getSelectedMonth())
+    throw new Error('De maand of rekening is gewijzigd. Open de maandrecap opnieuw.');
+  const currentHash=dashboardPreview?.basis.sha256??
+    (DataAdapter.verifiedBase?.state===committedStateSnapshot?DataAdapter.verifiedBase?.sha256:null);
+  if(cached?.status==='verified'&&cached.basis.sha256===currentHash)return cached.result;
+  await ensureFinancialBook();
   const ensureContext=()=>{
     if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||
       month!==getSelectedMonth()||!state.accountProfiles.some(row=>row.id===profile.id&&row.accountOwner===profile.accountOwner))
@@ -7065,9 +7139,14 @@ async function loadDashboardRecap(profile,month,now){
       catch(error){if(!error.storageFailure&&!['cloud-conflict','cloud-offline','firestore-error','cloud-pending'].includes(error.code))throw error;}
     }
   }
-  let imports=[],importsAvailable=true;
-  try{imports=await window.FinizeUpdate4.importStore.listImports();}
-  catch{importsAvailable=false;}
+  const originalState=state,verifiedBase=DataAdapter.verifiedBase;
+  let imports=[],importsAvailable=true,source=null;
+  try{
+    if(!state.__finizePartialHistory&&!(currentBook()==='personal'&&activeAuthSession?.assignment?.householdId)){
+      source=await store.projections.readSourceImports();
+      imports=source.imports;
+    }else imports=await window.FinizeUpdate4.importStore.listImports();
+  }catch{importsAvailable=false;}
   ensureContext();
   const owner=profile.accountOwner;
   const knownGoals=new Map((state.spaardoelen?.[owner]||[]).map(goal=>[goal.id,goal]));
@@ -7079,12 +7158,38 @@ async function loadDashboardRecap(profile,month,now){
       historicalGoals.set(entry.goalId,knownGoals.get(entry.goalId));
   }
   const reference=new Date(month+'-01T12:00:00');
-  return selectMonthRecap(state,{month,now,accountProfileId:profile.id,scope:scope(),imports,importsAvailable,
+  const recapOptions={month,now,accountProfileId:profile.id,scope:scope(),imports,importsAvailable,
     primary:profile.liquidity?.primaryForOwner===true,
     monthlyForecast:(candidate,period)=>monthlyFinancialForecast(period,candidate),
     allocate:(goals,pot)=>calcGroep(goals,pot,reference),goalTarget:u2GoalTarget,goalSaved:u2GoalSaved,
     expectedDate:(goal,monthly)=>u2ExpectedDate(goal,monthly,reference),
-    distribute:u2DistributeCents,historicalGoals:[...historicalGoals.values()]});
+    distribute:u2DistributeCents,historicalGoals:[...historicalGoals.values()]};
+  const closure=state.monthRecords?.[month];
+  const savedClosure=closure?.closureHistory?.find(entry=>entry.id===closure.activeClosureId);
+  const proof=savedClosure?.financialSnapshot?.historicalPlanBasis;
+  if(month!==today.slice(0,7)&&proof?.manifest&&CloudAdapter.isConnected()&&!state.__finizePartialHistory&&
+      !readHistoricalSavings(state,month,profile.id,recapOptions.scope)){
+    try{
+      const original=await CloudAdapter.cloudStore().hydrate(proof.manifest);
+      ensureContext();
+      if(original.activeGeneration!==proof.generation)throw new Error('Afsluitgeneratie wijkt af van het planbewijs.');
+      const sealed=await prepareHistoricalSavings(state,{month,accountProfileId:profile.id,scope:recapOptions.scope,
+        planState:original.state,source:proof,options:{...recapOptions,imports:[],importsAvailable:false}});
+      if(sealed)await commitChange(()=>{ensureContext();recordHistoricalSavings(state,sealed);},{render:false});
+    }catch(error){
+      console.warn('Oorspronkelijke planbasis voor de maandrecap niet bevestigd',error);
+    }
+  }
+  ensureContext();
+  const result=selectMonthRecap(state,recapOptions);
+  if(importsAvailable&&originalState===state&&verifiedBase?.state===committedStateSnapshot&&
+    verifiedBase===DataAdapter.verifiedBase&&source?.basis?.sha256===verifiedBase?.sha256&&source?.basis){
+    const held=JSON.parse(JSON.stringify(result));
+    setTimeout(()=>void store.projections.saveProjection({key:projectionKey,result:held,
+      importBasis:source.importBasis,filters:[{collection:'*'}]},source.basis).catch(error=>
+        console.warn('Maandrecap lokaal bewaren mislukt',error)),0);
+  }
+  return result;
 }
 
 window.FinizeLiquidity=Object.freeze({
@@ -7221,13 +7326,13 @@ async function loadFinancialBook(session){
   }
 }
 
-async function readWarmDashboard(session){
-  // Online generation/receipt recovery still requires the existing shared
-  // synchronization route. An offline projection can be used without it.
-  if(navigator.onLine && cloudConnectionAllowed())return null;
+async function readWarmDashboard(session, selectedMonth=null){
+  // A personal book that inherits household allowances needs two proven book bases.
+  if(currentBook()==='personal'&&session.assignment?.householdId)return null;
   const view=readBookView(localStorage,bookViewKey());
   const entry=readBookView(sessionStorage,session?.user?.uid&&'finize-view:'+session.user.uid);
-  const tab=entry.book===currentBook()&&entry.tab?entry.tab:view.tab;
+  const tab=selectedMonth?'dashboard':entry.book===currentBook()&&entry.tab?entry.tab:view.tab;
+  if(selectedMonth)view.month=selectedMonth;
   if(tab!=='dashboard'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month)||
     /^#uitnodiging=/.test(location.hash))return null;
   const preference=readBookView(localStorage,'finize-dashboard-context');
@@ -7239,7 +7344,7 @@ async function readWarmDashboard(session){
   try{
     const store=DataAdapter.store();
     const recorded=await store.projections.readPrimaryDashboard(view.month,
-      JSON.stringify([owner,localTransactionToday(),filter,custom]));
+      dashboardProjectionVariant(owner,localTransactionToday(),filter,custom));
     if(recorded.status!=='verified'||!recorded.result?.profile||recorded.result.profile.accountOwner!==owner||
       !recorded.result?.display)return null;
     const keys=activeStorageKeys(),migration=JSON.parse(recorded.basis.migrationBinding);
@@ -7267,6 +7372,36 @@ function withFinancialBook(action){
     if(status)status.textContent=error.message;
     throw error;
   });
+}
+
+function observeDashboardBasis(){
+  const controller=new AbortController(),{signal}=controller;
+  const refresh=async()=>{
+    const initial=dashboardPreview;
+    if(!initial||document.hidden)return;
+    const next=await readWarmDashboard(activeAuthSession,initial.month);
+    if(dashboardPreview!==initial||activeTab!=='dashboard')return;
+    if(next?.basis?.sha256===initial.basis.sha256)return;
+    const indicator=document.querySelector('[data-p3-projection-error]');
+    if(indicator)indicator.textContent='Financiële gegevens worden bijgewerkt…';
+    await ensureFinancialBook();
+    controller.abort();
+    if(activeTab==='dashboard')refreshFinancialView();
+  };
+  const report=()=>void refresh().catch(error=>{
+    const indicator=document.querySelector('[data-p3-projection-error]');
+    if(indicator)indicator.textContent=error.message;
+  });
+  document.addEventListener('visibilitychange',report,{signal});
+  window.addEventListener('focus',report,{signal});
+  if(globalThis.BroadcastChannel){
+    const channel=new BroadcastChannel(FINANCIAL_CHANGE_CHANNEL);
+    channel.addEventListener('message',event=>{
+      if(!dashboardPreview){controller.abort();return;}
+      if(event.data?.scope===CloudAdapter.importScope())report();
+    },{signal});
+    signal.addEventListener('abort',()=>channel.close(),{once:true});
+  }
 }
 
 window.__finizeMaybeFinishBootstrap=function(){
@@ -7320,13 +7455,20 @@ window.__finizeMaybeFinishBootstrap=function(){
   document.body.classList.remove('finize-book-loading');
   if(!dashboardPreview&&!window.FinizeAuth?.assignmentPending)void openLegacyReview(bootstrap.authSession);
   if(CloudAdapter.initialSyncComplete)void window.FinizeBank?.catchUpBook();
-  if (!dashboardPreview&&cloudConnectionAllowed()) CloudAdapter.connect();
+  if (navigator.onLine&&cloudConnectionAllowed()) void CloudAdapter.connect();
+  if(dashboardPreview){
+    observeDashboardBasis();
+    const store=DataAdapter.store();
+    void store.needsProjectionRecovery().then(recovery=>{
+      if(recovery&&dashboardPreview&&store===DataAdapter.store())return ensureFinancialBook();
+    }).catch(error=>console.warn('Lokaal importherstel vereist aandacht.',error));
+  }
   return true;
 };
 window.addEventListener('finize:assignment-verified',()=>{
   if(window.__finizeBootstrap.rendered){
     void openLegacyReview(window.__finizeBootstrap.authSession);
-    if(!dashboardPreview&&cloudConnectionAllowed())void CloudAdapter.connect();
+    if(navigator.onLine&&cloudConnectionAllowed())void CloudAdapter.connect();
   }
 });
 async function initializeApp(){

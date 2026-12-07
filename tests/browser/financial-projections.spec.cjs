@@ -3,14 +3,15 @@ const { test, expect } = require('@playwright/test');
 test('a projection and a proven empty workset reopen with no canonical hydrate', async ({page}) => {
   await page.goto('/src/storage/financial-projections.mjs');
   const result = await page.evaluate(async () => {
-    const {createHouseholdStore} = await import('/src/storage/household-store.mjs');
+    const {createHouseholdStore,openHouseholdDatabase} = await import('/src/storage/household-store.mjs');
     const scope = 'synthetic-projection';
     const store = createHouseholdStore(scope);
     const state = {
       meta: {schemaVersion: 11, revision: 1},
       transactions: [
-        {id: 'december', date: '2026-12-03', amount: -20},
-        {id: 'november', date: '2026-11-15', amount: -50}
+        {id: 'december', date: '2026-12-03', amount: -20, accountProfileId:'synthetic-account'},
+        {id: 'november', date: '2026-11-15', amount: -50, accountProfileId:'synthetic-account'},
+        {id: 'other', date: '2026-12-03', amount: -75, accountProfileId:'other-account'}
       ]
     };
     await store.commit(state, {operationId: 'original', queueCloud: false});
@@ -19,7 +20,7 @@ test('a projection and a proven empty workset reopen with no canonical hydrate',
     const january = {...key, month: '2027-01'};
     const make = async key => store.projections.saveProjection({
       key, result: {outgoingCents: key.month === '2026-12' ? 2000 : 0},
-      filters: [{collection: 'transactions', months: [key.month], workset: true}]
+      filters: [{collection: 'transactions', months: [key.month], accountProfileId:key.accountProfileId, workset: true}]
     }, basis);
     const saved = await make(key);
     const savedEmpty = await make(january);
@@ -34,8 +35,29 @@ test('a projection and a proven empty workset reopen with no canonical hydrate',
     const after = await cold.projections.readProjection(key);
     const untouched = await cold.projections.readWorkset(january);
     const lateSave = await make(key);
+    const db=await openHouseholdDatabase(scope);
+    await new Promise((resolve,reject)=>{
+      const tx=db.rawDatabase.transaction('periodCache','readwrite');
+      tx.oncomplete=resolve;
+      tx.onerror=tx.onabort=()=>reject(tx.error);
+      tx.objectStore('periodCache').delete('financial-projection:revision:2');
+    });
+    const unknown=await cold.projections.readWorkset(january);
+    const current=await store.projections.getBasis();
+    await store.projections.saveProjection({key, result:{outgoingCents:0},
+      filters:[{collection:'transactions',months:[key.month],workset:true}]},current);
+    await new Promise((resolve,reject)=>{
+      const tx=db.rawDatabase.transaction('periodCache','readwrite');
+      tx.oncomplete=resolve;
+      tx.onerror=tx.onabort=()=>reject(tx.error);
+      const cache=tx.objectStore('periodCache');
+      const id='financial-projection:'+JSON.stringify([scope,key.accountProfileId,key.month,key.kind,key.variant]);
+      const request=cache.get(id);
+      request.onsuccess=()=>cache.put({...request.result,sha256:'invalid'});
+    });
+    const corrupted=await cold.projections.readProjection(key);
     return {saved, savedEmpty, coldResult, ids: december.records?.map(row => row.recordId), empty,
-      absent, canonicalInventoryUnloaded, after, untouched, lateSave};
+      absent, canonicalInventoryUnloaded, after, untouched, lateSave, unknown, corrupted};
   });
   expect(result.saved).toBe('stored');
   expect(result.savedEmpty).toBe('stored');
@@ -47,6 +69,8 @@ test('a projection and a proven empty workset reopen with no canonical hydrate',
   expect(result.after.status).toBe('stale');
   expect(result.untouched).toMatchObject({status: 'verified', records: []});
   expect(result.lateSave).toBe('retry');
+  expect(result.unknown.status).toBe('stale');
+  expect(result.corrupted.status).toBe('corrupt');
 });
 test('the dashboard opens from its verified durable results and loads the book on demand', async ({page}) => {
   const visual = require('../fixtures/v50-visual-state.json');
@@ -68,10 +92,24 @@ test('the dashboard opens from its verified durable results and loads the book o
   },seed);
   await page.goto('/');
   const key = JSON.stringify(['gezamenlijk','2026-10-14','month','']);
-  await expect.poll(()=>page.evaluate(async key=>
-    (await DataAdapter.store().projections.readPrimaryDashboard('2026-10',key)).status,key),
+  const awaitProjection=month=>expect.poll(()=>page.evaluate(async ({month,key})=>
+    (await DataAdapter.store().projections.readPrimaryDashboard(month,key)).status,{month,key}),
     {timeout:20_000}).toBe('verified');
+  const selectMonth=async month=>{
+    await page.locator('#monthPickerButton').click();
+    await page.locator('[data-month-value="'+month+'"]').click();
+    await expect(page.locator('#monthPickerButton')).toContainText(month==='2026-09'?'september':'oktober');
+  };
+  await awaitProjection('2026-10');
+  await selectMonth('2026-09');
+  await awaitProjection('2026-09');
+  await selectMonth('2026-10');
+  await awaitProjection('2026-10');
   const balance=page.locator('.p3-savings-balance button strong');
+  await page.evaluate(async () => {
+    const store=DataAdapter.store(), pending=await store.pendingCloud();
+    if(pending)await store.acknowledgeCloud(pending.sha256);
+  });
   const previous = await balance.textContent();
   expect(previous).not.toBe('');
   await page.reload();
@@ -80,6 +118,11 @@ test('the dashboard opens from its verified durable results and loads the book o
     .toEqual({head:null,bookLoaded:false});
   await page.waitForTimeout(300);
   expect(await page.evaluate(()=>DataAdapter.store().head)).toBeNull();
+  await selectMonth('2026-09');
+  await expect(page.locator('.p3-savings-balance button strong')).toBeVisible();
+  expect(await page.evaluate(()=>DataAdapter.store().head)).toBeNull();
+  await selectMonth('2026-10');
+  await expect(balance).toHaveText(previous);
   await page.locator('.p3-savings-balance [data-p3-action="balance"]').click();
   await expect(page.locator('.bank-account-details')).toBeVisible();
   expect(await page.evaluate(()=>DataAdapter.store().head?.verified)).toBe(true);

@@ -146,3 +146,38 @@ test('november gebruikt alleen het bewezen slot voor de planning en behoudt gebo
   assert.equal(selectAccountBalance(state,{...opts,toDate:'2026-11-30',historicalClosing:true}).balanceCents,247550);
   assert.equal(state.bankBalanceObservations.length,7);
 });
+test('the frozen proven month-end inputs survive actuals and later planning changes',async()=>{
+  const {assertHistoricalSavingsRetained,prepareHistoricalSavings,recordHistoricalSavings}=require('../src/core/historical-savings.mjs');
+  const {normalizeProviderBalances,applyProviderObservations}=require('../src/import/enable-banking-adapter.mjs');
+  const {backupDigest}=require('../src/storage/migration-backups.mjs');
+  const state=fixture({asOf:'2026-10-31'});
+  state.meta={...state.meta,revision:7};
+  const frozenPlan=structuredClone(state);
+  const scope=options(state).scope;
+  const fetch='2026-10-31T23:01:07Z';
+  applyProviderObservations(state,{channel:'bank-api',balanceObservations:normalizeProviderBalances({
+    householdId:scope.householdId,accountProfileId:'joint',account:{identificationHash:'synthetic-closure'},
+    fetchedAt:fetch,scheduledSlot:'2026-11-01T0001',balances:[{
+      balance_type:'XPCD',balance_amount:{amount:'2500.00',currency:'EUR'},last_change_date_time:fetch
+    }]
+  },scope)});
+  const source={scope:scope.householdId,referenceMonth:'2026-10',generation:'synthetic-original',
+    capturedAt:'2026-10-31T22:59:51Z',confirmedAt:fetch,revision:7,
+    canonicalSha256:await backupDigest(JSON.stringify(frozenPlan))};
+  const inputs={month:'2026-10',accountProfileId:'joint',scope,planState:frozenPlan,source,options:options(state)};
+  assert.equal(await prepareHistoricalSavings(state,{...inputs,planState:{...frozenPlan,transactions:[{id:'later'}]}}),null);
+  const historical=await prepareHistoricalSavings(state,inputs);
+  assert.deepEqual([historical.balanceCents,historical.requiredCents,historical.spaceCents],[250000,200000,50000]);
+  assert.equal(recordHistoricalSavings(state,historical),true);
+  assert.equal(recordHistoricalSavings(state,{...historical,balanceCents:300000,spaceCents:100000}),false);
+  state.transactions.push(transaction('late','2026-10-07','uitgave',71));
+  state.recurringFixedExpenses[0].bedrag=3300;
+  const after=select(state,{now:new Date('2026-11-10T12:00:00Z')});
+  assert.equal(after.actual.expense,7100);
+  assert.deepEqual(after.savings,{balance:250000,required:200000,space:50000,shortage:0,reasons:[]});
+  assert.deepEqual(after.historicalSavings,historical);
+  const damaged=structuredClone(state.monthRecords);
+  damaged['2026-10'].historicalSavings.joint.requiredCents=0;
+  assert.throws(()=>assertHistoricalSavingsRetained(state.monthRecords,damaged),{code:'historical-savings-conflict'});
+  assert.doesNotThrow(()=>assertHistoricalSavingsRetained(state.monthRecords,structuredClone(state.monthRecords)));
+});
