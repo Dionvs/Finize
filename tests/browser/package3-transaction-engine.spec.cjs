@@ -37,10 +37,10 @@ async function boot(page,width){
  await page.setViewportSize({width,height:900});
  await page.route('https://www.gstatic.com/firebasejs/**',route=>route.abort());
  await page.route('https://firestore.googleapis.com/**',route=>route.abort());
- await page.addInitScript(input=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify({...input,accountProfiles:['gezamenlijk','dion','dara'].map(owner=>({id:owner,name:owner,accountOwner:owner,identifier:'NL01'+owner.toUpperCase()}))}));},fixture);
+ await page.addInitScript(input=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify({...input,meta:{...input.meta,selectedMonth:'2026-10'},accountProfiles:['gezamenlijk','dion','dara'].map(owner=>({id:owner,name:owner,accountOwner:owner,identifier:'NL01'+owner.toUpperCase()}))}));},fixture);
  await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
  await page.evaluate(()=>commitChange(()=>{
-  state.meta.selectedMonth='2026-10';state.transactions=[];
+  state.transactions=[];
   state.recurringFixedExpenses=[{id:'p3-hyp',naam:'Hypotheek test',bedrag:100,categorie:'Wonen',financialFor:'gezamenlijk',rekening:'gezamenlijk',actief:true,begindatum:'2026-01-01',frequentieAantal:1,frequentieEenheid:'maanden',amountHistory:[{effectiveFrom:'2026-01-01',amount:100}],monthOverrides:{}}];
   state.importSummaries=[];state.activeImportId='';
  },{render:true}));
@@ -106,7 +106,9 @@ for(const width of [390,1440])test(`Pakket 3 transacties, splits, fixed actuals,
  const incomeCard=width===390?page.locator('#tab-gezamenlijk .mt-income'):page.locator('#tab-gezamenlijk .overview-kpi-row .icon-kpi').filter({hasText:'Totaal gezamenlijk inkomen'});await expect(incomeCard).toContainText('5.655,00'); // actual salary and extra income; purchase refund is not salary or income
  await page.locator('[data-u4-close]').first().click();await expect(page.locator('#u4ImportModalRoot')).not.toHaveClass(/open/);
  const before=await page.evaluate(()=>({tx:structuredClone(state.transactions),ledger:structuredClone(state.savingsGoalLedger),planning:structuredClone(state.planning),revision:state.meta.revision}));
- await page.setViewportSize({width:width===390?1440:390,height:900});await page.evaluate(()=>{state.meta.selectedMonth='2026-09';renderActiveTab();});
+ await page.setViewportSize({width:width===390?1440:390,height:900});await page.locator('#monthPickerButton').click();
+ await page.locator('[data-month-value="2026-09"]').click();
+ expect(await page.evaluate(()=>getSelectedMonth())).toBe('2026-09');
  expect(await page.evaluate(()=>FinizeUpdate3.actualIncome('2026-09'))).toBe(0);
  await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);expect(await fixed()).toMatchObject({actual:120,status:'Betaald'});
  expect(await page.evaluate(()=>({tx:state.transactions,ledger:state.savingsGoalLedger,planning:state.planning,revision:state.meta.revision}))).toEqual(before);

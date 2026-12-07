@@ -507,3 +507,89 @@ test('r56 actieve moderne clients bewaren een overlappende wijziging na netwerkh
     expect(await snapshot(f.other,true)).toMatchObject({rows:[['r55-base',5678]],version:2});
   }finally{await f.close();}
 });
+
+test('P3 SDK heropent een gebundelde bankimport en bevestigt pas na cloudpublicatie',async({browser})=>{
+  const f=await household(browser);
+  try{
+    const profile={id:'p3-bank-restart',identifier:'NL91ABNA0417164300'};
+    const setup=page=>page.evaluate(()=>{
+      Object.defineProperty(FinizeAuth,'assignment',{configurable:true,value:{...FinizeAuth.assignment,bankAccess:true}});
+    });
+    const providerHousehold=await f.page.evaluate(async profile=>{
+      await FinizeAccountsSave({type:'create',id:profile.id,
+        values:{name:'P3 heropenen',identifier:profile.identifier,accountOwner:'gezamenlijk',accountType:'payment'},
+        operationId:'p3-bank-fixture-account',createdAt:'2026-11-30T12:00:00Z'});
+      return FinizeAuth.assignment.householdId;
+    },profile);
+    await synced(f.page);
+    const before=(await snapshot(f.other,true)).version;
+    const queue=[1,2].map(day=>{
+      const date='2026-12-0'+day;
+      const fetchedAt=new Date(Date.parse(date+'T00:01:07+01:00')).toISOString();
+      return {slot:date+'T0001',balanceOnly:false,snapshot:{version:1,runId:'p3-fictief-'+day,householdId:providerHousehold,
+        accountProfileId:profile.id,account:{iban:profile.identifier,identificationHash:'p3-fictieve-rekening'},
+        fetchedAt,fromDate:'2026-11-20',toDate:date,complete:true,
+        balances:[{balance_type:'XPCD',balance_amount:{amount:(1200+day)+'.00',currency:'EUR'}}],
+        transactions:[{entry_reference:'dezelfde-bankbron',status:'BOOK',booking_date:'2026-11-30',
+          transaction_amount:{amount:'12.34',currency:'EUR'},credit_debit_indicator:'DBIT',remittance_information:['Fictieve P3-bron']}]}
+      };
+    });
+    const received=[];
+    const bankUrl='https://europe-west4-financien-7dd43.cloudfunctions.net/enableBanking';
+    await f.context.route(bankUrl+'/**',async route=>{
+      const {pathname}=new URL(route.request().url()), body=route.request().postDataJSON();
+      const items=body.accountProfileId===profile.id ? queue.filter(row=>!received.includes(row.snapshot.runId)) : [];
+      if(pathname.endsWith('/auto/next')){
+        const latest=items.at(-1)?.snapshot;
+        return route.fulfill({json:body.mode==='latest'?{balance:latest?{...latest,transactions:[]}:null}:{snapshots:items}});
+      }
+      if(pathname.endsWith('/auto/ack')){
+        const proofs=await f.other.evaluate(async()=>{
+          const remote=await CloudAdapter.modules.firestore.getDocFromServer(CloudAdapter.docRef);
+          const hydrated=await CloudAdapter.cloudStore().hydrate(remote.data());
+          return hydrated.state.bankCoverage.map(row=>row.id);
+        });
+        expect(body.receipts.map(row=>'provider-coverage-'+row.runId).every(id=>proofs.includes(id))).toBe(true);
+        received.push(...body.receipts.map(row=>row.runId));
+        return route.fulfill({json:{acknowledged:true}});
+      }
+      return route.fulfill({json:{connected:true,backendReady:true}});
+    });
+    await setup(f.page);
+    await f.page.evaluate(()=>{
+      const runtime=FinizeUpdate4Runtime, persist=runtime.persistImportDraft;
+      runtime.persistImportDraft=async(...args)=>{
+        await CloudAdapter.modules.firestore.disableNetwork(CloudAdapter.db);
+        return persist(...args);
+      };
+      window.p3Saving=FinizeBank.catchUpBook();
+    });
+    await expect.poll(()=>f.page.evaluate(()=>({coverage:state.bankCoverage?.length||0,failure:FinizeBank.lastFailure})),{timeout:15000})
+      .toEqual({coverage:2,failure:null});
+    const durable=await f.page.evaluate(async()=>{
+      const store=DataAdapter.store(), pending=await store.pendingCloud();
+      const {receipt,state}=await store.inspectOperation(pending.operationId);
+      return {revision:state.meta.revision,operationId:receipt.id,coverage:state.bankCoverage.length,
+        own:state.transactions.filter(row=>row.recordRole==='bank-source').length};
+    });
+    expect(durable).toMatchObject({coverage:2,own:1});
+    expect(received).toHaveLength(0);
+    expect((await snapshot(f.other,true)).version).toBe(before);
+    await f.page.close();
+    const restarted=await f.context.newPage();
+    await open(restarted);
+    await restarted.waitForFunction(()=>CloudAdapter.initialSyncComplete);
+    await setup(restarted);
+    await restarted.evaluate(()=>FinizeBank.catchUpBook());
+    await expect.poll(()=>received.length,{timeout:15000}).toBe(2);
+    await synced(restarted);
+    const final=await restarted.evaluate(async id=>{
+      const {receipt,state}=await DataAdapter.store().inspectOperation(id);
+      const importQueue=await FinizeUpdate4Runtime.ImportStore.listSync();
+      return {revision:state.meta.revision,operationId:receipt.id,coverage:state.bankCoverage.length,
+        own:state.transactions.filter(row=>row.recordRole==='bank-source').length,importQueue:importQueue.length};
+    },durable.operationId);
+    expect(final).toEqual({...durable,importQueue:0});
+    expect((await snapshot(f.other,true)).version).toBe(before+1);
+  }finally{await f.close();}
+});

@@ -24,7 +24,7 @@ async function boot(page,width=390){
       if(gate&&id==='profile-dion')await gate();
       const target=wrongResponse?'profile-gezamenlijk':id,profile=profiles.find(p=>p.id===target);
       syncTimes.set(target,'2026-10-25T12:00:00Z');
-      result={version:1,runId:'synthetic-'+target,householdId:'legacy',accountProfileId:target,fetchedAt:'2026-10-25T12:00:00Z',account:{iban:profile.identifier,identificationHash:'hash-'+target},fromDate:'2026-10-24',toDate:'2026-10-25',complete:true,balances:[],transactions:[{entry_reference:'same-bank-reference',status:'BOOK',booking_date:'2026-10-25',transaction_amount:{amount:'10.00',currency:'EUR'},credit_debit_indicator:'DBIT',remittance_information:['Synthetische mutatie '+profile.name]}]};
+      result={version:1,runId:'synthetic-'+target,householdId:'legacy',accountProfileId:target,fetchedAt:'2026-10-25T12:00:00Z',account:{iban:profile.identifier,identificationHash:'hash-'+target},fromDate:'2026-10-24',toDate:'2026-10-25',complete:true,balances:[{balance_type:'ITBD',balance_amount:{amount:'990.00',currency:'EUR'},last_change_date_time:'2026-10-25T11:59:00Z'}],transactions:[{entry_reference:'same-bank-reference',status:'BOOK',booking_date:'2026-10-25',transaction_amount:{amount:'10.00',currency:'EUR'},credit_debit_indicator:'DBIT',remittance_information:['Synthetische mutatie '+profile.name]}]};
     }
     if(!result)throw Error('Unexpected synthetic route');
     await route.fulfill({contentType:'application/json',body:JSON.stringify(result)});

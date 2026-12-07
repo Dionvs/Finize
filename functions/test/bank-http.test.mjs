@@ -24,7 +24,17 @@ test('actual Functions HTTP entry enforces each configured identity and profile;
       return {get:async()=>({data:()=>migration})};
     }};
     assert.equal(path,'finizeBankPrivate/ing/metadata');
-    return {doc:document,where(){let prefix='',limit=6;const query={orderBy:()=>query,startAt:value=>(prefix=value,query),endAt:()=>query,limit:value=>(limit=value,query),get:async()=>({docs:[...f.records].filter(([k,v])=>k.startsWith(prefix)&&v?.revokePending).slice(0,limit).map(([id,value])=>({id,data:()=>({value})}))})};return query;}};},
+    function query(field) {
+      let lower='',upper='\uf8ff',size=6;
+      const builder={
+        orderBy:()=>builder,startAt:value=>(lower=value,builder),endAt:value=>(upper=value,builder),
+        limit:value=>(size=value,builder),get:async()=>({docs:[...f.records]
+          .filter(([id,value])=>id>=lower&&id<=upper&&(!field||value?.[field]))
+          .sort(([a],[b])=>a.localeCompare(b)).slice(0,size).map(([id,value])=>({id,data:()=>({value})}))})
+      };
+      return builder;
+    }
+    return {doc:document,orderBy:()=>query(),where:field=>query(field.split('.').at(-1))};},
     doc(path){if(path.startsWith('accountLinks/'))return {get:async()=>({data:()=>f.assignments.get(path.slice('accountLinks/'.length))})};
       assert.equal(path,'households/synthetic-house/budgetState/current');return {get:async()=>({updateTime:{toMillis:()=>1},data:()=>({state:{accountProfiles:[...f.profiles.values()]}})})};},
     runTransaction:null};
@@ -90,6 +100,14 @@ test('actual Functions HTTP entry enforces each configured identity and profile;
   assert.equal(run.status,200);assert.equal(run.body.partial,1);assert.equal(run.body.skipped,1);
   assert.equal((await scheduledCall(BANK_SCHEDULER_JOB,eventTime)).body.skipped,2);
   assert.equal((await call('/auto/next',{accountProfileId:'profile-dion'},'dara')).status,403);
+  const accountProfileId='profile-dion';
+  assert.deepEqual((await call('/auto/next',{accountProfileId,mode:'latest'})).body,{balance:null});
+  const page=(await call('/auto/next',{accountProfileId,mode:'batch'})).body.snapshots;
+  assert.equal(page.length,1);
+  assert.equal(page[0].snapshot.scheduledSlot,'2026-10-26T0001');
+  const receipts=page.map(({slot,snapshot})=>({slot,runId:snapshot.runId}));
+  assert.deepEqual((await call('/auto/ack',{accountProfileId,receipts})).body,{acknowledged:true});
+  assert.deepEqual((await call('/auto/next',{accountProfileId,mode:'batch'})).body,{snapshots:[]});
   time=clock;
   // Directly changed HTTP integration: legacy mode plus the separately enabled bootstrap.
   const joint='account-388ed1e4',dionBefore=structuredClone(f.records.get('connection'));

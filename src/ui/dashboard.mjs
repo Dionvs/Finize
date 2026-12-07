@@ -151,7 +151,7 @@ function yearHtml(year,getMonth){
 }
 export function createDashboard(deps){
   let controller=null,chartObserver=null,chartFrame=0,recapTimer=0,selectedDay=null,lastChartWidth=0;
-  let outlookBasis=null,chartMarkup='',lowerMarkup='';
+  let outlookBasis=null,chartMarkup='',lowerMarkup='',updatingProjection=false;
   let generation=0,projection=null,filter='month',custom='',context='gezamenlijk',year=null,localPerson='dion',selectedMonth=null;
   try{const pref=JSON.parse(localStorage.getItem('finize-dashboard-context')||'null');if(pref?.context==='persoonlijk')context=pref.context;if(['dion','dara'].includes(pref?.person))localPerson=pref.person;if(['month','7','14','custom','salary'].includes(pref?.filter))filter=pref.filter;if(pref?.month===deps.month())custom=pref.custom || '';else filter='month';if(filter==='custom'){try{dashboardPeriod({month:deps.month(),today:deps.today(),filter,custom});}catch{custom='';filter='month';}}}catch{}
   function owner(){return context==='gezamenlijk'?'gezamenlijk':deps.personalRole()||localPerson;}
@@ -188,7 +188,7 @@ export function createDashboard(deps){
   }
   function unmount(){
     ++generation;controller?.abort();clearTimeout(recapTimer);chartObserver?.disconnect();chartObserver=null;
-    if(chartFrame)cancelAnimationFrame(chartFrame);chartFrame=0;lastChartWidth=0;projection=null;outlookBasis=null;chartMarkup='';lowerMarkup='';
+    if(chartFrame)cancelAnimationFrame(chartFrame);chartFrame=0;lastChartWidth=0;projection=null;outlookBasis=null;chartMarkup='';lowerMarkup='';updatingProjection=false;
   }
   function drawChart(root,force=false){
     const host=root.querySelector('[data-p3-chart]');
@@ -265,7 +265,24 @@ export function createDashboard(deps){
   function updateBankSync(root,profile=primaryAccount(deps.profiles(),owner())){
     const icon=root.querySelector('[data-p3-balance-sync]');
     if(!icon)return;
+    const preview=profile&&deps.latestBankObservations?.(profile.id);
+    const latest=preview&&deps.localBalance(profile.id,deps.today(),preview);
+    if(latest){
+      const host=icon.closest('.p3-savings-balance');
+      const next=document.createElement('template');
+      next.innerHTML=balanceHtml(latest,deps.iconSvg,deps.bankMarkup?.(profile)||'',!!deps.recap);
+      patchBalance(host,next.content.firstElementChild);
+    }
     const status=profile&&deps.bankSyncStatus?.(profile.id);
+    const savingStatus = root.querySelector('.p3-savings-date');
+    if(savingStatus){
+      const message = status === 'refreshing' ? ' · Bankgegevens worden bijgewerkt' :
+        status === 'failed' ? ' · Bankgegevens konden niet volledig worden bijgewerkt' :
+        updatingProjection ? ' · Prognose wordt bijgewerkt' : '';
+      const original = savingStatus.dataset.beforeBankUpdate ?? savingStatus.textContent;
+      savingStatus.dataset.beforeBankUpdate = original;
+      if(savingStatus.textContent !== original+message) savingStatus.textContent = original+message;
+    }
     const message=status==='refreshing'?'Banksaldo wordt bijgewerkt':status==='failed'?'Banksaldo kon niet opnieuw worden bevestigd':'';
     if(icon.getAttribute('aria-label')!==message){
       icon.setAttribute('aria-label',message);
@@ -291,6 +308,7 @@ export function createDashboard(deps){
     const local=profile&&deps.localBalance?.(profile.id,asOfDate);
     const keepView=refresh&&profile&&outlookBasis?.accountProfileId===profile.id&&outlookBasis.scope===scope
       &&outlookBasis.month===month&&outlookBasis.asOfDate===asOfDate;
+    updatingProjection=!!keepView;
     if(!retain&&!keepView){
       outlookBasis=null;
       updateOutlook(outlook,outlookHtml(null,profile,deps.eventLabel,deps.iconSvg,'',!!deps.recap,local));
@@ -380,6 +398,8 @@ export function createDashboard(deps){
       periodLabel.textContent=forecastPeriod(null);
       chart.innerHTML=chartHtml(null);
       payments.innerHTML='<li class="p3-empty">Betalingen konden niet worden geladen.</li>';
+    }finally{
+      if(current()&&updatingProjection){updatingProjection=false;updateBankSync(root,profile);}
     }
   }
   return {unmount,refresh(root){

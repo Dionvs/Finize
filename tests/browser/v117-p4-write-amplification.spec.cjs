@@ -37,7 +37,10 @@ test('P4 repeated edits: ten commits on the same bank source with 20 and 100 mov
       await page.evaluate(async imports=>{for(const batch of imports)await FinizeUpdate4Runtime.ImportStore.putImport(batch);},seed.imports);
       await attach(page,f,{initialize:true});
       // Load history in both fixtures; the target, import, planning and ten edits are identical.
-      await page.evaluate(()=>p4.openMonth('2025-02'));await page.evaluate(()=>p4.openMonth('2026-10'));
+      await page.evaluate(()=>p4.openMonth('2025-02'));
+      expect(await page.evaluate(()=>getSelectedMonth())).toBe('2025-02');
+      await page.evaluate(()=>p4.openMonth('2026-10'));
+      expect(await page.evaluate(()=>getSelectedMonth())).toBe('2026-10');
       const baseline=await page.evaluate(async()=>({usage:await DataAdapter.store().cache.usage(),original:state.transactions.find(row=>row.recordRole==='bank-source'&&row.importTransactionId==='edit-0').bankOriginal,total:FinizeTransactions.total('budgetImpact'),sources:JSON.parse((await p4.cloudStore.verifyIntegrity()).global.payload).bankSourceCount}));
       await installWriteMeter(page);const commits=[];
       for(let i=0;i<10;i++){

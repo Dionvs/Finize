@@ -7,12 +7,12 @@ for(const width of [390,1440])test(`older CSV opens from history without changin
   await page.setViewportSize({width,height:900});
   await page.clock.setFixedTime(new Date('2026-10-07T12:00:00Z'));
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
-  await page.addInitScript(input=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(input));},{...fixture,accountProfiles:[{id:'history-dion',name:'Dion testrekening',identifier:'NL01TEST',accountOwner:'dion'}]});
+  await page.addInitScript(input=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(input));},{...fixture,meta:{...fixture.meta,selectedMonth:'2026-10'},accountProfiles:[{id:'history-dion',name:'Dion testrekening',identifier:'NL01TEST',accountOwner:'dion'}]});
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await page.evaluate(async()=>{
     const u=FinizeUpdate4Runtime;
     if(!await commitChange(()=>{
-      state.meta.selectedMonth='2026-10';state.importSummaries=[];state.activeImportId='';
+      state.importSummaries=[];state.activeImportId='';
     },{render:false}))throw Error('Historiefixture moet vóór openen duurzaam zijn opgeslagen.');
     const draft=u.createImportDraft({id:'history-july',text:'Datum;Omschrijving;Rekening;Bedrag\n2026-07-24;Historische testregel A;NL01TEST;-10\n2026-07-28;Historische testregel B;NL01TEST;-20',profiles:state.accountProfiles,existingImports:[],entryOwner:'dion'});
     // A stored legacy processed batch may still contain review rows; viewing it never approves them.

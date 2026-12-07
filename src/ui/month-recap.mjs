@@ -58,21 +58,25 @@ function recapScenes(data, {escape, money, iconSvg, categoryIconName, goalIconNa
   }).join('') + pending;
 
   const {balance, required, space, shortage} = data.savings;
+  const dateTime = new Intl.DateTimeFormat('nl-NL', {dateStyle:'short',timeStyle:'short',timeZone:'Europe/Amsterdam'});
   const synced = data.syncedAt && Number.isFinite(Date.parse(data.syncedAt))
-    ? 'Laatste banksynchronisatie ' + new Intl.DateTimeFormat('nl-NL', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Amsterdam'}).format(new Date(data.syncedAt))
-    : 'Laatste banksynchronisatie onbekend.';
+    ? 'Rekeningstand opgehaald op ' + dateTime.format(new Date(data.syncedAt))
+    : 'Ophaaltijd rekeningstand onbekend.';
+  const observation = data.balanceObservation;
   const savingsScene = hero('Daadwerkelijk beschikbaar om te sparen', space, {
     style: 'recap-dark', icon: 'wallet',
     text: space === null ? 'De spaarruimte is niet vast te stellen.' : shortage ? 'Tekort van ' + money(shortage) :
-      data.current ? 'Op basis van de laatst beschikbare rekeningstand.' : 'Op basis van het eindsaldo van deze maand.'
+      data.current ? 'Op basis van de laatst beschikbare rekeningstand.' :
+        observation ? 'Op basis van de bankstand bij de maandgrens.' : 'Op basis van het eindsaldo van deze maand.'
   }) + card(`<h3>Zo is het opgebouwd</h3>
-    ${line('Saldo ' + month.toLowerCase(), money(balance))}
+    ${line((data.balanceStatus === 'planning' ? 'Planningssaldo ' : 'Saldo ') + month.toLowerCase(), money(balance))}
     ${line('Nodig voor ' + monthName(nextPlanningMonth(data.month)).toLowerCase(), required === null ? money(null) : '− ' + money(required))}
     ${space !== null && balance > 0 ? `<div class="recap-stack" aria-hidden="true">
       <span class="recap-old" style="--recap-share:${ratio(required, balance)}%"></span>
       <span style="--recap-share:${ratio(space, balance)}%"></span></div>` : ''}
     ${note('Ongebruikt budget van deze maand wordt niet meer gereserveerd.')}
-    ${data.current ? note(synced) : ''}
+    ${data.current ? note(synced) : observation ? note('Bankstand ' + observation.providerType + ' · opgehaald op ' +
+      dateTime.format(new Date(observation.fetchedAt))) : ''}
     ${data.messages.length ? `<details class="recap-quality" open><summary>Aandachtspunten bij deze berekening</summary>
       <ul>${data.messages.map(message => `<li>${escape(message)}</li>`).join('')}</ul></details>` : ''}`);
 

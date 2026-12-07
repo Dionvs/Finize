@@ -382,3 +382,144 @@ test('r56 lokale categorisatie loopt door terwijl een automatische bankbundel bi
   expect(acknowledgements).toBe(1);
   console.log('R56_BANK_TIMING '+JSON.stringify(metrics));
 });
+
+test('P3 meetproef verwerkt zeven snapshots per rekening en toont het saldo vóór opslag',async({page})=>{
+  const baseline=process.env.FINIZE_P3_BASELINE==='1';
+  const {installPerformanceMeter}=require('../helpers/indexeddb-performance-meter.cjs');
+  await installPerformanceMeter(page);
+  await page.addInitScript(()=>{
+    window.p3Measures={longTasks:[],fullSerializations:0};
+    new PerformanceObserver(list=>p3Measures.longTasks.push(...list.getEntries().map(row=>({at:row.startTime,ms:row.duration}))))
+      .observe({type:'longtask',buffered:true});
+    const stringify=JSON.stringify;
+    JSON.stringify=function(value,...args){
+      if(window.p3Started && !p3Measures.finished && value?.meta && Array.isArray(value.transactions))p3Measures.fullSerializations++;
+      return stringify.call(JSON,value,...args);
+    };
+  });
+  const bankUrl='https://europe-west4-financien-7dd43.cloudfunctions.net/enableBanking';
+  await page.route(bankUrl+'/**',route=>{
+    expect(new URL(route.request().url()).pathname).toBe('/enableBanking/status');
+    return route.fulfill({json:{connected:true,backendReady:true,accountProfileId:'joint'}});
+  });
+  const snapshot=await boot(page,390,null,true);
+  const profiles=await page.evaluate(async()=>{
+    const personal={...state.accountProfiles[0],id:'personal',accountOwner:'dion',name:'Persoonlijk synthetisch',identifier:'NL91ABNA0417164300'};
+    await commitChange(s=>{
+      s.accountProfiles[0].liquidity={version:1,primaryForOwner:true,bufferCents:0,salaryDays:{dion:25}};
+      s.accountProfiles.push(personal);
+    },{render:false,throwOnError:true});
+    document.querySelector('#incomeEditModal')?.classList.remove('open');
+    return state.accountProfiles.map(p=>({id:p.id,identifier:p.identifier}));
+  });
+  await page.locator('[data-tab="dashboard"]:visible').first().click();
+  await expect(page.locator('.p3-savings-amount')).toBeVisible();
+  const snapshots=new Map(profiles.map(profile=>[profile.id,Array.from({length:7},(_,i)=>{
+    const date='2026-10-'+(17+i);
+    const original={...snapshot.transactions[0],entry_reference:'weekly-'+i,booking_date:date,value_date:date};
+    return {slot:date+'T0001',balanceOnly:false,snapshot:{...snapshot,accountProfileId:profile.id,
+      account:{iban:profile.identifier,identificationHash:'weekly-'+profile.id},fromDate:'2026-10-10',toDate:date,runId:profile.id+'-run-'+i,
+      fetchedAt:date+'T10:00:00Z',
+      balances:[{balance_type:'ITBD',balance_amount:{amount:(1200+i)+'.00',currency:'EUR'},last_change_date_time:date+'T09:59:00Z'}],
+      transactions:i===0?[original]:[original,{...original,entry_reference:'weekly-'+(i-1),booking_date:'2026-10-'+(16+i),value_date:'2026-10-'+(16+i)}]}};
+  })]));
+  const acknowledged=new Set(),requests=[],release=[];
+  let paused=true, ackRequests=0;
+  await page.route(bankUrl+'/auto/next',async route=>{
+    const {mode,accountProfileId}=route.request().postDataJSON();
+    requests.push(mode||'legacy');
+    const items=snapshots.get(accountProfileId).filter(x=>!acknowledged.has(x.snapshot.runId));
+    if(mode==='latest'){
+      const newest=snapshots.get(accountProfileId).at(-1).snapshot;
+      return route.fulfill({json:{balance:{...newest,transactions:[]}}});
+    }
+    if(paused)await new Promise(resolve=>release.push(resolve));
+    await route.fulfill({json:mode==='batch'?{snapshots:items}:items[0]||{snapshot:null}});
+  });
+  await page.route(bankUrl+'/auto/ack',async route=>{
+    const body=route.request().postDataJSON();
+    ackRequests++;
+    for(const reply of body.receipts||[body]){
+      const item=snapshots.get(body.accountProfileId).find(x=>x.slot===reply.slot);
+      expect(reply.runId).toBe(item.snapshot.runId);
+      acknowledged.add(reply.runId);
+    }
+    await route.fulfill({json:{acknowledged:true}});
+  });
+  await page.evaluate(async()=>{
+    FinizeAuth.assignment={bankAccess:true,householdId:CloudAdapter.importScope()};
+    CloudAdapter.isConnected=()=>true;
+    CloudAdapter.initialSyncComplete=true;
+    CloudAdapter.db={};
+    const cloudImports=new Map();
+    CloudAdapter.modules={firestore:{
+      doc:(_, ...path)=>path,
+      getDoc:async path=>{
+        const offset=path.indexOf('imports');
+        const record=cloudImports.get(path[offset+1]);
+        const data=path[offset+2]==='chunks'?record?.chunks[Number(path[offset+3].slice(-4))]:record?.header;
+        return {exists:()=>!!data,data:()=>structuredClone(data)};
+      }
+    }};
+    const runtime=FinizeUpdate4Runtime;
+    window.p3Counts={commits:0,flushes:0,importReads:0};
+    const save=runtime.persistImportDraft, read=runtime.ImportStore.listImports.bind(runtime.ImportStore);
+    runtime.persistImportDraft=(...args)=>{p3Counts.commits++;return save(...args);};
+    runtime.ImportStore.listImports=(...args)=>{p3Counts.importReads++;return read(...args);};
+    runtime.flushImportSync=async root=>{
+      p3Counts.flushes++;
+      for(const row of await runtime.ImportStore.listSync()){
+        const record=await runtime.ImportStore.getImport(row.importId);
+        cloudImports.set(row.importId,runtime.buildCloudImportEnvelope(record));
+        await runtime.ImportStore.deleteSync(row.id);
+      }
+      return true;
+    };
+    window.p3DashboardNode=document.querySelector('[data-p3-outlook-content]');
+    idbPerformanceMeter.start('bank');
+    window.p3Started=performance.now();
+    const observer=new MutationObserver(()=>{
+      if(!p3Measures.visible && document.querySelector('[data-p3-action="balance"] strong')?.textContent.includes('1.206,00')){
+        p3Measures.visible=Math.round(performance.now()-p3Started);
+        observer.disconnect();
+      }
+    });
+    observer.observe(p3DashboardNode,{childList:true,subtree:true,characterData:true});
+    window.p3CatchUp=FinizeBank.catchUpBook();
+  });
+  await expect.poll(()=>release.length).toBe(baseline?1:2);
+  if(!baseline){
+    await expect(page.locator('[data-p3-action="balance"] strong')).toContainText('1.206,00');
+    expect(await page.evaluate(()=>p3Counts.commits)).toBe(0);
+    expect(await page.evaluate(()=>state.bankCoverage?.length||0)).toBe(0);
+    expect(requests.slice(0,2)).toEqual(['latest','latest']);
+  }
+  paused=false;
+  for(const resolve of release)resolve();
+  const result=await page.evaluate(async()=>{
+    await p3CatchUp;
+    const elapsed=Math.round(performance.now()-p3Started);
+    idbPerformanceMeter.stop();
+    p3Measures.finished=true;
+    await new Promise(resolve=>setTimeout(resolve,0));
+    const tasks=p3Measures.longTasks.filter(row=>row.at>=p3Started && row.at<=p3Started+elapsed);
+    const meter=idbPerformanceMeter.report('bank');
+    const durable=await DataAdapter.readDurableState();
+    const sources=durable.transactions.filter(r=>r.recordRole==='bank-source');
+    const reads=Object.values(meter.stores).reduce((sum,store)=>sum+(store.methods.get||0)+(store.methods.getAll||0),0);
+    return {elapsed,visibleTime:p3Measures.visible,reads,counts:p3Counts,fullSerializations:p3Measures.fullSerializations,
+      longTasks:tasks.length,longestTask:Math.max(0,...tasks.map(row=>row.ms)),
+      fullReconstructions:meter.spans['storage.assembleState']?.calls||0,
+      validations:meter.spans['commit.financialValidation']?.calls||0,recordComparisons:meter.spans['commit.recordsCompared']?.count||0,
+      projections:meter.spans['financial.projectionCalls']?.calls||0,graphs:meter.spans['dashboard.graph']?.calls||0,
+      tabRenders:meter.spans['ui.activeTabRender']?.calls||0,failure:FinizeBank.lastFailure,
+      unchangedDashboard:p3DashboardNode===document.querySelector('[data-p3-outlook-content]'),
+      cover:durable.bankCoverage?.length,sources:sources.length,observations:durable.bankBalanceObservations?.length,
+      review:sources.every(r=>r.processingStatus==='nakijken')};
+  });
+  console.log('P3_PAIRED '+JSON.stringify({baseline,requests,ackRequests,acknowledgements:acknowledged.size,...result}));
+  expect(result).toMatchObject({cover:14,sources:14,observations:14,review:true,failure:null});
+  if(!baseline)expect(result.unchangedDashboard).toBe(true);
+  expect(result.counts.commits).toBe(baseline?14:2);
+  expect(acknowledged.size).toBe(14);
+});

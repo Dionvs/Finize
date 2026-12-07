@@ -10,7 +10,7 @@ async function boot(page){
 async function cloudFixture(page,{delay=true,orphan=true,initialDocs=null}={}){
  await page.evaluate(async({delay,orphan,initialDocs})=>{
   const cloud=CloudAdapter,u=FinizeUpdate4Runtime,copy=structuredClone,docs=new Map(initialDocs||[]),ref={path:'households/isolated/budgetState/current'};
-  const metrics={coreWrites:0,adoptions:0,acceptedCallbacks:0,backups:0,events:[]},echoes=[];
+  const metrics={hydrates:0,coreWrites:0,adoptions:0,acceptedCallbacks:0,backups:0,events:[]},echoes=[];
   const snap=(reference,value=docs.get(reference.path))=>({exists:()=>value!==undefined,data:()=>copy(value),metadata:{hasPendingWrites:false}});
   let listener;
   const f={doc:(_,path)=>({path}),getDoc:async r=>snap(r),setDoc:async(r,data)=>docs.set(r.path,copy(data)),updateDoc:async(r,data)=>docs.set(r.path,{...docs.get(r.path),...copy(data)}),serverTimestamp:()=> 'isolated-time',
@@ -23,7 +23,7 @@ async function cloudFixture(page,{delay=true,orphan=true,initialDocs=null}={}){
   const initial=await cloud.cloudStore().hydrate(docs.get(ref.path));await cloud.acceptRemote(initial,migrateBudgetState(initial.state),null);
   metrics.coreWrites=0;
   const store=cloud.cloudStore(),originalHydrate=store.hydrate.bind(store);
-  const controlledStore={...store,hydrate:async data=>{const echo=echoes.find(e=>e.data.commitId===data.commitId);if(echo&&delay){metrics.events.push('hydrate-start:'+data.syncVersion);await new Promise(resolve=>echo.release=resolve);metrics.events.push('hydrate-release:'+data.syncVersion);}return originalHydrate(data);}};cloud.cloudStore=()=>controlledStore;
+  const controlledStore={...store,hydrate:async data=>{metrics.hydrates++;const echo=echoes.find(e=>e.data.commitId===data.commitId);if(echo&&delay){metrics.events.push('hydrate-start:'+data.syncVersion);await new Promise(resolve=>echo.release=resolve);metrics.events.push('hydrate-release:'+data.syncVersion);}return originalHydrate(data);}};cloud.cloudStore=()=>controlledStore;
   const accept=cloud.acceptRemote.bind(cloud);cloud.acceptRemote=async(...args)=>{metrics.adoptions++;metrics.events.push('remote-adopt');return accept(...args);};
   const accepted=window.FinizeImportSync.onCloudAccepted;window.FinizeImportSync.onCloudAccepted=async()=>{metrics.acceptedCallbacks++;metrics.events.push('onCloudAccepted');return accepted();};
   const backup=DataAdapter.backup.bind(DataAdapter);DataAdapter.backup=async(...args)=>{metrics.backups++;return backup(...args);};
@@ -32,20 +32,19 @@ async function cloudFixture(page,{delay=true,orphan=true,initialDocs=null}={}){
   window.__sync3={cloud,u,docs,ref,metrics,echoes,originalHydrate,initial:copy(state),emit:async data=>{const echo={data:copy(data)};echoes.push(echo);echo.promise=listener(snap(ref,data));return echo;},current:()=>docs.get(ref.path)};
  },{delay,orphan,initialDocs});
 }
-test('S6/S8 integrated delayed own echo plus unpublishable queue never repeats identical commits',async({page})=>{
+test('S6/S8 verified own echo before and after the writer resolves plus unpublishable queue never repeats identical commits',async({page})=>{
  await boot(page);await cloudFixture(page);
  page.on('console',message=>{if(message.type()==='error')console.log('FIXTURE_ERROR '+message.text());});
  const saved=await page.evaluate(async()=>{state.unknownSyncChoice='explicit-isolated-choice';state.meta.revision++;const x=__sync3;const ok=await x.cloud.saveNow(structuredClone(state));x.metrics.events.push('save-finished-active:'+x.cloud.activeCommitId);return {ok,status:x.cloud.status,events:x.metrics.events,echoes:x.echoes.length};});console.log('SYNC3_SAVE '+JSON.stringify(saved));expect(saved.ok).toBe(true);
- await page.waitForFunction(()=>__sync3.echoes[0]?.release);
- // Release after saveNow finally cleared activeCommitId. Repeat only if the old bug generated another echo.
- for(let cycle=0;cycle<3;cycle++){
-  const released=await page.evaluate(async index=>{const x=__sync3,e=x.echoes[index];if(!e?.release)return false;e.release();await e.promise;return true;},cycle);
-  if(!released)break;
-  await page.waitForTimeout(150);
- }
+ await page.evaluate(async()=>{
+  const x=__sync3;
+  await Promise.all(x.echoes.map(e=>e.promise));
+  const duplicate=await x.emit(x.current());
+  await duplicate.promise;
+ });
  const result=await page.evaluate(async()=>{const x=__sync3;clearTimeout(x.cloud.saveTimer);return {...x.metrics,queue:await x.u.ImportStore.listSync(),activeCommitId:x.cloud.activeCommitId,current:x.current(),hashes:[...new Set(x.echoes.map(e=>e.data.totalSha256))]};});
  console.log('SYNC3_INTEGRATED '+JSON.stringify(result));
- expect(result.coreWrites).toBe(1);expect(result.adoptions).toBe(0);expect(result.acceptedCallbacks).toBe(0);expect(result.backups).toBe(0);expect(result.queue).toHaveLength(1);expect(result.hashes).toHaveLength(1);
+ expect(result.coreWrites).toBe(1);expect(result.hydrates).toBe(0);expect(result.adoptions).toBe(0);expect(result.acceptedCallbacks).toBe(0);expect(result.backups).toBe(0);expect(result.queue).toHaveLength(1);expect(result.hashes).toHaveLength(1);
 });
 module.exports={boot,cloudFixture};
 
@@ -85,7 +84,7 @@ test('S12 reload accepts existing chunked v11 without a new cloud generation',as
 test('S9/S13 already atomically published import receipt retries without another core generation',async({page})=>{
  await boot(page);await cloudFixture(page,{delay:false,orphan:false});
  const result=await page.evaluate(async()=>{const x=__sync3,u=x.u,cloud=x.cloud;cloud.importRef=id=>({path:'imports/'+id});cloud.importChunkRef=(id,chunk)=>({path:'imports/'+id+'/chunks/'+chunk});
-  const record={id:'confirmed-import',version:1,baseVersion:0,operationId:'confirmed-operation',lifecycle:'active',status:'concept',rows:[],summary:{}};u.updateDraftSummary(record);state.importSummaries.push(u.compactSummary(record));await u.ImportStore.putImport(record);await u.queueImportSync(record);await cloud.saveNow(structuredClone(state));await Promise.all(x.echoes.map(e=>e.promise));
+  const record={id:'confirmed-import',version:1,baseVersion:0,operationId:'confirmed-operation',lifecycle:'active',status:'concept',rows:[],summary:{}};u.updateDraftSummary(record);await commitChange(()=>state.importSummaries.push(u.compactSummary(record)));clearTimeout(cloud.saveTimer);await u.ImportStore.putImport(record);await u.queueImportSync(record);await cloud.saveNow(structuredClone(state));await Promise.all(x.echoes.map(e=>e.promise));
   const current=structuredClone(x.current()),writes=x.metrics.coreWrites;await u.queueImportSync(await u.ImportStore.getImport(record.id));await u.flushImportSync(window);
   return {current,after:x.current(),writes,afterWrites:x.metrics.coreWrites,queue:await u.ImportStore.listSync(),retained:!!await u.ImportStore.getImport(record.id)};
  });expect(result.after).toEqual(result.current);expect(result.afterWrites).toBe(result.writes);expect(result.queue).toEqual([]);expect(result.retained).toBe(true);
@@ -159,4 +158,94 @@ test('definitief importconflict bewaart de bron en laat lokale verwerking toe',a
     const journal=await FinizeUpdate4Runtime.ImportStore.getJournal('conflict-stability-conflict');
     return {journal:journal.status,count:state.transactions.filter(row=>row.id==='stability-conflict-after').length};
   })).toEqual({journal:'conflict',count:1});
+});
+
+test('P2 opens an empty month without any financial write, even on a connected idle book',async({page})=>{
+ await boot(page);await cloudFixture(page,{delay:false,orphan:false});
+ const read=()=>page.evaluate(async()=>({
+  head:(await DataAdapter.store().load()).meta,
+  visible:getSelectedMonth(),writes:__sync3.metrics.coreWrites,
+  operations:(await DataAdapter.store().readCloudSnapshot()).operations,
+  defaults:[state.monthlyIncome,state.monthlyBudgets,state.monthlyTeruggaven]
+ }));
+ const before=await read();
+ const other=before.visible.endsWith('-01')?before.visible.slice(0,4)+'-02':before.visible.slice(0,4)+'-01';
+ await page.locator('#monthPickerButton').click();
+ await page.locator('[data-month-value="'+other+'"]').click();
+ await page.evaluate(()=>CloudAdapter.flushQueue());
+ expect(await read()).toEqual({...before,visible:other});
+ await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ expect(await page.evaluate(()=>getSelectedMonth())).toBe(other);
+});
+
+test('P2 bundles ordered durable operations into one publication and skips a verified head reload',async({page})=>{
+ await boot(page);await cloudFixture(page,{delay:false,orphan:false});
+ const result=await page.evaluate(async()=>{
+  const counters={};
+  window.__finizePerformance=(name,ms,details)=>counters[name]=(counters[name]||0)+(details?.count||1);
+  const ids=Array.from({length:5},(_,i)=>'p2-burst-'+i);
+  const commits=await Promise.all(ids.map((id,i)=>commitChange(target=>{
+    target.p2SafeBurst={...target.p2SafeBurst,[id]:i};
+  },{operationId:id,render:false})));
+  const workset=await DataAdapter.readDurableState();
+  const before=await DataAdapter.store().readCloudSnapshot();
+  // Drop the transient wakeup to prove the durable outbox drives the drain.
+  clearTimeout(CloudAdapter.saveTimer);
+  CloudAdapter.pendingState=null;
+  const flushed=await CloudAdapter.flushQueue();
+  const after=await DataAdapter.store().readCloudSnapshot();
+  const receipts=await Promise.all(ids.map(id=>DataAdapter.store().inspectOperation(id)));
+  await CloudAdapter.flushQueue();
+  return {commits,workset:workset.p2SafeBurst,flushed,writes:__sync3.metrics.coreWrites,counters,
+    operations:before.operations.map(row=>row.receipt.id),after:after.operations.length,
+    retained:receipts.map(row=>row.receipt?.id)};
+ });
+ const ids=Array.from({length:5},(_,i)=>'p2-burst-'+i);
+ expect(result).toMatchObject({
+  commits:ids.map(()=>true),workset:Object.fromEntries(ids.map((id,i)=>[id,i])),
+  flushed:true,writes:1,operations:ids,after:0,retained:ids
+ });
+ expect(result.counters['storage.workset.hit']).toBe(1);
+ expect(result.counters['cloud.drain.idle']).toBe(1);
+});
+
+test('P2 overlapping server notifications hydrate and adopt a new pointer once',async({page})=>{
+ await boot(page);await cloudFixture(page,{orphan:false});
+ const result=await page.evaluate(async()=>{
+  const x=__sync3,next=structuredClone(state);
+  next.unknownOtherDevice='shared receive';
+  next.meta.revision++;
+  next.meta.updatedBy='other-device';
+  const id='external-shared-receive',descriptor=await x.cloud.cloudStore().prepare(next,id);
+  const manifest={...descriptor,activeGeneration:id,commitId:id,syncVersion:x.current().syncVersion+1,revision:next.meta.revision};
+  delete manifest.complete;delete manifest.generation;
+  x.docs.set(x.ref.path,manifest);
+  const first=await x.emit(manifest);
+  const duplicate=await x.emit(manifest);
+  if(!first.release)throw new Error('Hydratatie moest nog lopen.');
+  await duplicate.promise;
+  first.release();
+  await first.promise;
+  const late=await x.emit(manifest);
+  await late.promise;
+  return {hydrates:x.metrics.hydrates,adoptions:x.metrics.adoptions,value:state.unknownOtherDevice};
+ });
+ expect(result).toEqual({hydrates:1,adoptions:1,value:'shared receive'});
+});
+
+test('P2 stale second tab cannot overwrite the first durable receipt',async({page,context})=>{
+ await boot(page);
+ const second=await context.newPage();await boot(second);
+ const initial=await page.evaluate(async()=>(await DataAdapter.store().readCloudSnapshot()).operations.map(row=>row.receipt.id));
+ const save=(tab,name)=>tab.evaluate(operationId=>commitChange(target=>{
+  target.tabProof={...target.tabProof,[operationId]:true};
+ },{operationId}),name);
+ expect(await save(page,'p2-first-tab')).toBe(true);
+ expect(await save(second,'p2-second-tab')).toBe(false);
+ await second.reload();await second.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ expect(await save(second,'p2-second-tab')).toBe(true);
+ expect(await second.evaluate(async()=>{
+  const upload=await DataAdapter.store().readCloudSnapshot();
+  return {stand:upload.state.tabProof,operaties:upload.operations.map(row=>row.receipt.id)};
+ })).toMatchObject({stand:{'p2-first-tab':true,'p2-second-tab':true},operaties:[...initial,'p2-first-tab','p2-second-tab']});
 });

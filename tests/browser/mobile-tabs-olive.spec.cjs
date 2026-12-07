@@ -75,7 +75,7 @@ test('maandwissel gebruikt de bestaande maandbediening in alle nieuwe tabs',asyn
     for(const month of ['2026-11','2026-10']){
       await page.locator('#monthPickerButton').click();await page.locator(`[data-month-value="${month}"]`).click();
       await expect(page.locator('#tab-'+name+' .mt-surface')).toBeVisible();
-      await expect.poll(()=>page.evaluate(()=>state.meta.selectedMonth)).toBe(month);
+      await expect.poll(()=>page.evaluate(()=>getSelectedMonth())).toBe(month);
     }
   }
   expect(await page.evaluate(()=>JSON.stringify({transactions:state.transactions,fixed:state.recurringFixedExpenses,goals:state.spaardoelen}))).toBe(before);

@@ -20,7 +20,7 @@ De actieve V118-runtime wordt reproduceerbaar gebouwd naar `app.js` en `app.css`
 
 De maandrecap leest dezelfde transactieprojecties, historische planning en saldobewijzen als het dashboard. Het bijbehorende Inter-lettertype staat lokaal in `fonts/`, met de OFL-licentie.
 
-De [technische documentatie voor automatische banksynchronisatie](docs/v118-automatische-banksynchronisatie.md) beschrijft de scheduler, historische saldobewijzen en voorwaarden voor activering.
+De [technische documentatie voor automatische banksynchronisatie](docs/v118-automatische-banksynchronisatie.md) beschrijft de scheduler en voorwaarden voor activering. De [V119-roadmap](FINIZE-V119-ROADMAP.md) en het [P3-eindrapport](FINIZE-V119-P3-EINDRAPPORT.md) documenteren de voorrangsroute voor saldo-observaties, maandgrensbewijs en gebundelde ontvangstbevestiging.
 
 ## PWA installeren
 
@@ -32,6 +32,10 @@ De [technische documentatie voor automatische banksynchronisatie](docs/v118-auto
 Gegevens worden lokaal opgeslagen in localStorage en IndexedDB. Als Firebase/Firestore is verbonden, kan de app synchroniseren tussen apparaten. De hoofdstate gebruikt schema v11 met een backwards-compatible migratie vanaf bestaande state, inclusief v9. De bestaande accountkoppelingen blijven hun oorspronkelijke opslagpaden gebruiken totdat een gecontroleerde migratie is geactiveerd. Nieuwe persoonlijke boeken krijgen Firestore-opslag onder `accounts/{uid}`. Gezamenlijke boeken gebruiken `householdBooks/{householdId}`. De lokale opslag is per persoonlijk account of huishouden gescheiden. ImportStore gebruikt vanaf P5 dezelfde stores met lokale huishoudenisolatie. Vaste lasten, budgetten en geplande inkomsten gebruiken één historische tijdlijn. Zie [Pakket 2](docs/package-2-planning-timeline.md) voor de v11-migratie en [Pakket 1](docs/package-1-data-foundation.md) voor het datamodelfundament.
 
 Gewone wijzigingen en importcommits delen per geopende app dezelfde lokale commitvolgorde. De database bewaart de revisie, het operatiebewijs en de duurzame outbox. Netwerkverzoeken vinden buiten die volgorde plaats. Bij een eerder geverifieerd boek opent Finize de lokale administratie terwijl het de actuele cloudtoegang controleert.
+
+Maand en tab blijven als voorkeur per gebruiker en boek op het apparaat bewaard. Een maandwissel schrijft geen financiële revisie. De laatst geverifieerde werkset kan binnen dezelfde sessie opnieuw gebruikt worden als de lokale hoofdrevisie nog dezelfde SHA-256 heeft. Heropening zonder werkset, herstel en migratie blijven de volledige financiële stand controleren.
+
+Bij gewone generatiepublicatie controleert Finize de duurzame outbox en het bijbehorende lokale operatiebewijs. Opeenvolgende lokale wijzigingen kunnen gezamenlijk worden gepubliceerd. Elk lokaal operatiebewijs blijft bewaard. Een exact bekende serverpointer wordt overgeslagen en onbekende generaties krijgen opnieuw de volledige integriteitscontrole.
 
 De transactiesemantiek en source-verwerking gebruiken één gedeelde pure engine. Zie [Pakket 3](docs/package-3-transaction-engine.md) voor approval, splits, actuals, compatibility en testresultaten.
 

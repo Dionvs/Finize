@@ -141,8 +141,18 @@ export const enableBanking = onRequest({
     if (!token) throw failure('unauthenticated', 401);
     const body = req.body || {};
     const routes = {
-      '/auto/next': () => service.automaticSnapshot(token, body.accountProfileId),
-      '/auto/ack': () => service.automaticSnapshot(token, body.accountProfileId, {slot:body.slot, runId:body.runId}),
+      '/auto/next': () => ['latest','batch'].includes(body.mode)
+        ? service.readAutomatic(token, body.accountProfileId, body.mode)
+        : service.automaticSnapshot(token, body.accountProfileId),
+      '/auto/ack': async () => {
+        if (body.receipts === undefined)
+          return service.automaticSnapshot(token, body.accountProfileId, {slot:body.slot, runId:body.runId});
+        if (!Array.isArray(body.receipts) || !body.receipts.length || body.receipts.length > 8)
+          throw failure('invalid-automatic-slot');
+        for (const receipt of body.receipts)
+          await service.automaticSnapshot(token, body.accountProfileId, receipt || {});
+        return {acknowledged:true};
+      },
       '/auth/start': () => service.start(token, body.accountProfileId),
       '/status': async () => {
         if(jointBootstrap.isTarget(body.accountProfileId)) {

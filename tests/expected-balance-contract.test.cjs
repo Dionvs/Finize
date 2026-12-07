@@ -13,7 +13,14 @@ test('XPCD retains amount, provider evidence and expected classification; never 
  assert.equal(providerBalanceAnchor({bankBalanceObservations:rows},'joint','2026-11-01',scope),null);
  assert.equal(JSON.stringify(snapshot),before);
 });
-test('XPCD without a bank observation timestamp remains unusable',()=>{
+test('XPCD without a bank timestamp uses retrieval provenance for planning only',()=>{
  const input=structuredClone(snapshot);input.balances[0].last_change_date_time=null;
+ const [row]=normalizeProviderBalances(input,scope);
+ assert.equal(row.facts.observedAt,input.fetchedAt);
+ assert.equal(row.facts.asOfDate,'2026-11-01');
+ assert.equal(row.provenance.observationTimeBasis,'retrieval');
+ assert.equal(row.provenance.payload.last_change_date_time,null);
+ assert.equal(providerBalanceAnchor({bankBalanceObservations:[row]},'joint','2026-11-01',scope),null);
+ input.fetchedAt=null;
  assert.equal(normalizeProviderBalances(input,scope)[0].unusable,true);
 });

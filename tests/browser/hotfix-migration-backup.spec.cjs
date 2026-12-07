@@ -81,7 +81,7 @@ test('overlapping cloud acceptances serialize durable commits without weakening 
  expect(result).toEqual({outcomes:[true,true],stale:false,maximum:1,writesBeforeRelease:1,version:800,visible:'second',durable:'second'});
 });
 
-for(const boundary of ['backup','images'])test(`a durable local approval during remote ${boundary} preparation retains its state and outbox`,async({page})=>{
+for(const boundary of ['backup','images'])test(`a local approval during remote ${boundary} preparation retains its state and outbox`,async({page})=>{
  if(boundary==='images')await page.route('**/',async route=>{
   const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../../index.html'),'utf8'),marker='async initializeState(target, { legacySource = null } = {}) {';
   expect(source).toContain(marker);
@@ -96,12 +96,23 @@ for(const boundary of ['backup','images'])test(`a durable local approval during 
   try{
    const operation=CloudAdapter.acceptRemote({state:remote,syncVersion:900},remote);
    await started;
-   const localCommitted=await commitChange(()=>state.transactions.push({id:'overlap-local',source:'manual',approvalSource:'manual',processingStatus:'goedgekeurd',accountContext:'gezamenlijk',owner:'gezamenlijk',financialFor:'gezamenlijk',budgetOwner:'gezamenlijk',date:'2026-10-03',transactionType:'uitgave',kind:'uitgave',amount:12.34,category:'Overig',description:'Concurrent local approval'}),{render:false});
+   const localWrite=commitChange(()=>state.transactions.push({id:'overlap-local',source:'manual',approvalSource:'manual',processingStatus:'goedgekeurd',accountContext:'gezamenlijk',owner:'gezamenlijk',financialFor:'gezamenlijk',budgetOwner:'gezamenlijk',date:'2026-10-03',transactionType:'uitgave',kind:'uitgave',amount:12.34,category:'Overig',description:'Concurrent local approval'}),{render:false});
+   if(boundary==='images'){
+    // Image preparation already holds the financial writer. Confirm the later local write waits for it.
+    const committedBeforeRelease=await Promise.race([localWrite.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),30))]);
+    release();
+    const remoteAccepted=await operation,localCommitted=await localWrite;
+    return {committedBeforeRelease,remoteAccepted,localCommitted,
+     durableLocal:(await DataAdapter.readDurableState()).transactions.some(t=>t.id==='overlap-local'),
+     outbox:Boolean(await DataAdapter.store().pendingCloud())};
+   }
+   const localCommitted=await localWrite;
    const hash=DataAdapter.store().head.sha256;release();const remoteAccepted=await operation;
    return {localCommitted,remoteAccepted,visibleLocal:state.transactions.some(t=>t.id==='overlap-local'),durableLocal:(await DataAdapter.readDurableState()).transactions.some(t=>t.id==='overlap-local'),unchangedHash:hash===DataAdapter.store().head.sha256,pending:CloudAdapter.pendingState.transactions.some(t=>t.id==='overlap-local'),outbox:Boolean(await DataAdapter.store().pendingCloud()),waiting:CloudAdapter.remoteStateWaiting.documentData.syncVersion};
   }finally{release();target[key]=original;}
  },boundary);
- expect(result).toEqual({localCommitted:true,remoteAccepted:false,visibleLocal:true,durableLocal:true,unchangedHash:true,pending:true,outbox:true,waiting:900});
+ if(boundary==='images')expect(result).toEqual({committedBeforeRelease:false,remoteAccepted:true,localCommitted:true,durableLocal:true,outbox:true});
+ else expect(result).toEqual({localCommitted:true,remoteAccepted:false,visibleLocal:true,durableLocal:true,unchangedHash:true,pending:true,outbox:true,waiting:900});
  await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
  expect(await page.evaluate(async()=>({local:state.transactions.some(t=>t.id==='overlap-local'),outbox:Boolean(await DataAdapter.store().pendingCloud())}))).toEqual({local:true,outbox:true});
 });

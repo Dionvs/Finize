@@ -4,10 +4,10 @@ async function boot(page,width){
  const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
  await page.setViewportSize({width,height:900});await page.clock.setFixedTime(new Date('2026-10-06T12:00:00Z'));
  await page.route('https://www.gstatic.com/firebasejs/**',r=>r.abort());await page.route('https://firestore.googleapis.com/**',r=>r.abort());
- await page.addInitScript(s=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s));},fixture);
+ await page.addInitScript(s=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify({...s,meta:{...s.meta,selectedMonth:'2026-10'}}));},fixture);
  await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
  await page.evaluate(()=>commitChange(()=>{
-  state.meta.selectedMonth='2026-10';state.transactions=[];state.monthRecords={};state.recurringIncomeSources=[];state.recurringFixedExpenses=[];state.monthlyIncomeOverrides={};state.monthlyRefundOverrides={};state.monthlyBudgets={};state.monthlySavingOverrides={};state.manualTransactionReplacements=[];state.internalTransferPairs=[];state.advanceLedger=[];state.advanceRepayments=[];state.savingsCoverageAllocations=[];
+  state.transactions=[];state.monthRecords={};state.recurringIncomeSources=[];state.recurringFixedExpenses=[];state.monthlyIncomeOverrides={};state.monthlyRefundOverrides={};state.monthlyBudgets={};state.monthlySavingOverrides={};state.manualTransactionReplacements=[];state.internalTransferPairs=[];state.advanceLedger=[];state.advanceRepayments=[];state.savingsCoverageAllocations=[];
   state.planning.spaarpotDezeMaand=250;state.budgetDefaultsHistory=Object.fromEntries(['dion','dara','gezamenlijk'].map(owner=>[owner,[{id:owner+'-history',effectiveFrom:'0000-01',rows:[{id:owner+'-clothing',post:'Kleding',categorie:'Variabel',bedrag:owner==='gezamenlijk'?500:100}]}]]));
   state.incomeDefaultsHistory={dion:[{id:'salary-dion',effectiveFrom:'0000-01',salary:3000,refund:0}],dara:[{id:'salary-dara',effectiveFrom:'0000-01',salary:2000,refund:0}]};
   state.spaardoelen={gezamenlijk:[{id:'goal-p6',naam:'Buffer P6',algespaard:1000,doelbedrag:2000}],dion:[],dara:[]};state.savingsGoalLedger=[{id:'opening-p6',goalId:'goal-p6',source:'legacy-opening',effectiveAmount:1000,active:true}];

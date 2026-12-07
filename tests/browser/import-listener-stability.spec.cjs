@@ -31,10 +31,16 @@ test('vijftig importrenders houden één gedelegeerde click- en change-handler',
   expect(counts).toEqual({ click: 1, change: 1 });
 });
 
+async function selectAugust(page){
+  await page.locator('#monthPickerButton').click();
+  if(!await page.locator('[data-month-value="2026-08"]').count())
+    await page.locator('[data-month-year="2026"]').click();
+  await page.locator('[data-month-value="2026-08"]').click();
+}
 test('vaste lasten volgen de budgeteigenaar en datums zijn Nederlands', async ({ page }) => {
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await selectAugust(page);
   await page.evaluate(() => {
-    state.meta.selectedMonth='2026-08';
     state.recurringFixedExpenses = [
       {id:'fixed-joint',begindatum:'2026-01-01',actief:true,naam:'Gezamenlijke verzekering',financialFor:'gezamenlijk',rekening:'gezamenlijk'},
       {id:'fixed-dion',begindatum:'2026-01-01',actief:true,naam:'Dion telefoon',financialFor:'dion',rekening:'dion'},
@@ -58,8 +64,8 @@ test('vaste lasten volgen de budgeteigenaar en datums zijn Nederlands', async ({
 
 test('importkaart toont geselecteerde maand en historie heeft maandkoppen', async ({ page }) => {
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await selectAugust(page);
   const result=await page.evaluate(() => {
-    state.meta.selectedMonth='2026-08';
     state.accountProfiles=[{id:'account-dion',name:'Betaalrekening',identifier:'NL01TEST0000000001',accountOwner:'dion'}];
     state.importSummaries=[
       {id:'aug',accountProfileId:'account-dion',status:'verwerkt',periodFrom:'2026-08-01',periodTo:'2026-08-31',importDate:'2026-08-31',newCount:3,duplicateCount:0,totalExpenses:30},
@@ -83,8 +89,8 @@ test('importkaart toont geselecteerde maand en historie heeft maandkoppen', asyn
 
 test('bankimport en historie blijven beperkt tot de gekozen rekeninghouder', async ({ page }) => {
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await selectAugust(page);
   await page.evaluate(() => {
-    state.meta.selectedMonth='2026-08';
     state.accountProfiles=[
       {id:'account-dion',name:'Dion rekening',identifier:'NL01DION',accountOwner:'dion'},
       {id:'account-dara',name:'Dara rekening',identifier:'NL01DARA',accountOwner:'dara'}

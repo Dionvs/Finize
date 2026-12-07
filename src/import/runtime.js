@@ -672,7 +672,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
 
   const UI={draft:null,visibleRows:60,root:null,conflicts:new Map(),focusRow:'',focusFromOverview:false};
   const importViewMonths=new WeakMap();
-  function selectedImportMonth(root){return String(root.state.meta?.selectedMonth||'').slice(0,7);}
+  function selectedImportMonth(root){return String(root.getSelectedMonth?.()||root.state.meta?.selectedMonth||'').slice(0,7);}
   function importViewRows(draft,month=importViewMonths.get(draft)||''){
     return (draft.rows||[]).filter(row=>!month||String(row.bankOriginal?.bankDate||'').slice(0,7)===month);
   }
@@ -1510,7 +1510,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     const allSummaries=[...(root.state.importSummaries||[]),...[...UI.conflicts.values()].filter(c=>c.localChoice?.rows&&!(root.state.importSummaries||[]).some(s=>s.id===c.importId)).map(c=>({...compactSummary(c.localChoice),status:'synchronisatieconflict'}))].sort((a,b)=>String(b.updatedAt||b.importDate).localeCompare(String(a.updatedAt||a.importDate)));
     const summaries=owner?allSummaries.filter(summary=>importSummaryOwner(root,summary)===owner):allSummaries;
     const current=summaries.find(item=>item.id===active);
-    const selectedMonth=String(root.state.meta?.selectedMonth||'').slice(0,7);
+    const selectedMonth=selectedImportMonth(root);
     const selectedSummaries=summaries.filter(summary=>summaryIncludesMonth(summary,selectedMonth));
     return `<div class="u4-import-panel">
       <button type="button" class="ghost small" data-u4-bank-accounts>Bankrekeningen en banksaldo’s beheren</button>
@@ -1530,7 +1530,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     return modal;
   }
   function categoryOptions(root,owner,current,month){
-    const contextMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(month)?month:root.state.meta.selectedMonth;
+    const contextMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(month)?month:selectedImportMonth(root);
     const categories=['Ongecategoriseerd',...expenseCategoriesForMonth(root.state,contextMonth,owner,{existingCategory:current||''}),'Vaste lasten'];
     return [...new Set(categories)].map(value=>option(value,value,current)).join('');
   }
@@ -2314,7 +2314,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   function openBankImportForOwner(root,owner){
     if(!OWNERS.includes(owner))return;
     const modal=ensureModalRoot();
-    modal.innerHTML=`<div class="u4-import-modal u4-entry-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport voor ${esc(ownerLabel(owner))}"><header class="u4-modal-head"><div><h2>Bankimport</h2><p>${esc(ownerLabel(owner))} · ${esc(importMonthLabel(String(root.state.meta?.selectedMonth||'').slice(0,7)))}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${renderImportPanel(root,owner)}</main></div>`;
+    modal.innerHTML=`<div class="u4-import-modal u4-entry-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport voor ${esc(ownerLabel(owner))}"><header class="u4-modal-head"><div><h2>Bankimport</h2><p>${esc(ownerLabel(owner))} · ${esc(importMonthLabel(selectedImportMonth(root)))}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${renderImportPanel(root,owner)}</main></div>`;
     modal.classList.add('open');
     modal.querySelector('[data-u4-close]').addEventListener('click',closeDraft);
     bindImportPanel(modal,root,owner);
@@ -2681,7 +2681,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
         for(const item of await ImportStore.listSync()){if((await ImportStore.getJournal(`conflict-${item.importId}`))?.status==='conflict')continue;const legacy=await ImportStore.getImport(item.importId);if(legacy&&!legacy.operationId){await persistImportDraftImmediate(root,legacy,{syncCloud:false});await queueImportSync(legacy);}}
         // A preserved orphan/conflict is not a publishable operation. Never commit core just to retry it.
         if(!(await collectImportCloudIntents(root.state)).length)return !ImportPerformance.syncDiagnostics.length;
-        cloud.queueSave(root.state);const ok=await cloud.flushQueue();return ok;
+        cloud.queueSave(root.state,{imports:true});return cloud.flushQueue();
       }
       // Connector/test compatibility without compact-state adapter: still require guarded headers.
       if(!cloud.modules?.firestore?.runTransaction)return false;

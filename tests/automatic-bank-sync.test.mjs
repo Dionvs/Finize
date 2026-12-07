@@ -233,7 +233,7 @@ test('failed staging has no success receipt and never erases a prior snapshot',a
   assert.equal(f.records.get('sync-status').lastAutomaticAttempt.issue,'automatic-sync-failed');
 });
 
-test('late retrieval of a dated closing proves month-end and repeated identical observations are compacted',()=>{
+test('late retrieval of a dated closing proves month-end and a replay does not add an observation',()=>{
   const profile={id:'pay',identifier:'NL20INGB0001234567',status:'active',accountOwner:'gezamenlijk'};
   const state={accountProfiles:[profile],transactions:[],bankSyncStatus:{pay:{complete:false,fetchedAt:'2026-12-04T11:00:00Z'}}};
   const scope={householdId:'fake',accountProfiles:[profile]};
@@ -251,7 +251,8 @@ test('late retrieval of a dated closing proves month-end and repeated identical 
   assert.equal(monthEnd().balanceCents,12501);
   assert.equal(monthEnd().status,'confirmed');
   observe('2026-12-01T23:01:00Z',[closing('2026-11-30')]);
-  assert.equal(state.bankBalanceObservations.length,3);
+  observe('2026-12-01T23:01:00Z',[closing('2026-11-30')]);
+  assert.equal(state.bankBalanceObservations.length,4);
   assert.equal(state.bankSyncStatus.pay.fetchedAt,'2026-12-04T11:00:00Z');
   observe('2026-12-02T23:01:00Z',[closing('2026-11-30','120.01')]);
   assert.equal(monthEnd().balanceCents,12001);
@@ -350,16 +351,145 @@ test('historical recap uses closing proof and never the January bank balance',as
     account:{iban:profile.identifier,identificationHash:'synthetic-joint'},fromDate:'2026-12-20',toDate:'2027-01-01',
     complete:true,transactions:[]};
   const get=()=>selectMonthRecap(state,{...options(state),month:'2026-12',now:new Date('2027-01-02T12:00:00Z'),primary:true});
-  const observe=(fetchedAt,balances)=>applyProviderObservations(state,
-    stageProviderSnapshot({...base,runId:fetchedAt,fetchedAt,balances},state,null,[],()=>{}));
+  const observe=(fetchedAt,balances,scheduledSlot)=>applyProviderObservations(state,
+    stageProviderSnapshot({...base,runId:fetchedAt,fetchedAt,balances,scheduledSlot},state,null,[],()=>{}));
   assert.equal(get().balanceStatus,'unknown');
   observe('2026-12-31T22:55:00Z',[closing('2026-12-31','2845.00')]);
   assert.equal(get().balanceStatus,'provisional');
   assert.equal(get().savings.space,null);
   observe('2026-12-31T23:01:00Z',[closing('2026-12-31','2845.00'),
-    {...closing('2027-01-01','9999.00'),balance_type:'XPCD',last_change_date_time:'2026-12-31T23:00:58Z'}]);
+    {...closing('2027-01-01','9999.00'),balance_type:'XPCD',last_change_date_time:'2026-12-31T23:00:58Z'}],'2027-01-01T0001');
   assert.equal(get().balanceStatus,'confirmed');
   assert.equal(get().savings.balance,284500);
-  assert.equal(get().savings.required,216000);
-  assert.equal(get().savings.space,68500);
+  assert.equal(get().savings.required,null);
+  assert.equal(get().savings.space,null);
+});
+
+test('latest observations bypass seven queued days for two accounts and retain the month boundary',async()=>{
+  const f=await connected({startAt:Date.parse('2026-11-30T23:01:07Z')});
+  for(const [key,value] of f.records) if(key.endsWith('connection'))value.validUntil='2026-12-15T00:00:00Z';
+  for(const session of f.sessions.values()) session.validUntil='2026-12-15T00:00:00Z';
+  const profiles=['profile-dion','profile-gezamenlijk'];
+  let amount='600.00';
+  const provider=f.dependencies.provider;
+  f.dependencies.provider=(method,path,...rest)=>path.endsWith('/balances')
+    ? Promise.resolve({balances:[{balance_type:'XPCD',balance_amount:{amount,currency:'EUR'}}]})
+    : provider(method,path,...rest);
+  const service=f.service();
+  for(let day=1;day<=7;day++){
+    amount=(600+day)+'.00';
+    const slot=automaticBankSlot(new Date(f.dependencies.now()).toISOString(), f.dependencies.now());
+    // Scheduler start is kept at 00:01; provider retrieval is seven seconds later.
+    assert.equal(slot.date,'2026-12-0'+day);
+    assert.deepEqual(await runAutomaticBankSync(service,slot),{eligible:2,complete:2,partial:0,skipped:0,failed:0});
+    if(day<7)f.advance(86400000);
+  }
+  const {selectMonthBoundaryBalance,selectStoredProviderBalance}=await import('../src/core/current-account-balance.mjs');
+  const {stageProviderSnapshots}=await import('../src/import/enable-banking-adapter.mjs');
+  const reads=f.calls.length;
+  const latest=await Promise.all(profiles.map(id=>service.readAutomatic('dion',id,'latest')));
+  assert.equal(f.calls.length,reads);
+  assert.deepEqual(latest.map(x=>[x.balance.balances[0].balance_amount.amount,x.balance.fetchedAt,x.balance.transactions.length]),[
+    ['607.00','2026-12-06T23:01:07.000Z',0],['607.00','2026-12-06T23:01:07.000Z',0]
+  ]);
+  assert.equal((await f.store.listAutomatic(10)).length,7);
+  for(const id of profiles){
+    const {snapshots}=await service.readAutomatic('dion',id,'batch');
+    assert.equal(snapshots.length,7);
+    assert.equal(snapshots[0].snapshot.scheduledSlot,'2026-12-01T0001');
+    const profile=f.profiles.get(id),scope={householdId:'synthetic-house',accountProfiles:[profile]};
+    const state={accountProfiles:[profile],transactions:[]};
+    const classify=()=>({processing:{category:'Voorgesteld'}});
+    const rows=snapshots.map(x=>x.snapshot);
+    const previous=stageProviderSnapshot(rows[0],state,null,[],classify);
+    previous.rows[0].processing.category='Eigen keuze';
+    previous.rows[0].approvalSource='manual';
+    const grouped=stageProviderSnapshots(rows,state,previous,[],classify);
+    applyProviderObservations(state,grouped);
+    assert.equal(grouped.rows.length,1);
+    assert.equal(grouped.rows[0].processing.category,'Eigen keuze');
+    assert.equal(grouped.rows[0].approvalSource,'manual');
+    assert.equal(state.bankCoverage.length,7);
+    assert.equal(state.bankBalanceObservations.length,7);
+    const boundaryOptions={accountProfileId:id,scope,toDate:'2026-11-30',scheduledSlot:'2026-12-01T0001'};
+    const boundary=selectMonthBoundaryBalance(state,boundaryOptions);
+    assert.equal(boundary.balanceCents,60100);
+    assert.equal(boundary.providerType,'XPCD');
+    assert.equal(boundary.fetchedAt,rows[0].fetchedAt);
+    assert.equal(selectStoredProviderBalance(state,{...boundaryOptions,toDate:'2026-12-07'}).balanceCents,60700);
+    for(const {snapshot,slot} of snapshots)
+      await service.automaticSnapshot('dion',id,{slot,runId:snapshot.runId});
+    assert.deepEqual(await service.readAutomatic('dion',id,'batch'),{snapshots:[]});
+    assert.equal((await service.readAutomatic('dion',id,'latest')).balance.fetchedAt,rows.at(-1).fetchedAt);
+    assert.equal(selectMonthBoundaryBalance(state,boundaryOptions).observationId,boundary.observationId);
+  }
+  f.advance(45*60000);
+  amount='609.00';
+  const manual=await service.sync('dion',{accountProfileId:profiles[0],fromDate:'2026-12-01',toDate:'2026-12-06'});
+  const manualLatest=(await service.readAutomatic('dion',profiles[0],'latest')).balance;
+  assert.equal(manualLatest.balances[0].balance_amount.amount,'609.00');
+  assert.equal(manualLatest.fetchedAt,manual.fetchedAt);
+  assert.equal((await service.readAutomatic('dion',profiles[1],'latest')).balance.balances[0].balance_amount.amount,'607.00');
+});
+
+test('November recap uses the original scheduled expected balance and leaves missing evidence unknown',async()=>{
+  const {createRequire}=await import('node:module');
+  const require=createRequire(import.meta.url);
+  const {fixture,options}=require('./helpers/month-end-savings.cjs');
+  const {selectMonthRecap}=await import('../src/core/month-recap.mjs');
+  const state=fixture({asOf:'2026-11-30',first:1960});
+  state.balanceCheckpoints=[];
+  const profile=state.accountProfiles[0];
+  const base={version:1,householdId:'legacy',accountProfileId:'joint',
+    account:{iban:profile.identifier,identificationHash:'synthetic-joint'},fromDate:'2026-11-20',toDate:'2026-12-01',
+    complete:true,transactions:[]};
+  const get=()=>selectMonthRecap(state,{...options(state),month:'2026-11',now:new Date('2026-12-03T12:00:00Z'),primary:true});
+  const observe=(fetchedAt,amount,scheduledSlot)=>applyProviderObservations(state,stageProviderSnapshot({
+    ...base,fetchedAt,runId:fetchedAt,scheduledSlot,balances:[{balance_type:'XPCD',balance_amount:{amount,currency:'EUR'}}]
+  },state,null,[],()=>{}));
+  observe('2026-12-01T12:00:00Z','9900.00');
+  const before = get();
+  assert.equal(before.savings.balance,null);
+  assert(before.messages.some(message=>message.includes('Maandgrensstand ontbreekt')));
+  observe('2026-11-30T23:05:07Z','2845.00','2026-12-01T0001');
+  const after=get();
+  assert.equal(after.balanceStatus,'planning');
+  assert.equal(after.savings.balance,284500);
+  assert.equal(after.balanceObservation.fetchedAt,'2026-11-30T23:05:07Z');
+  assert(after.messages.some(message=>message.includes('verwachte stand')));
+  assert.deepEqual(after.actual,before.actual);
+  assert.deepEqual(after.budgets,before.budgets);
+  assert.deepEqual(after.goals,before.goals);
+});
+
+test('unusable queued transaction cannot discard the verified recent balance or acknowledge a run',async()=>{
+  const {installBankConnection}=await import('../src/ui/bank-connection.mjs');
+  const profile={id:'joint',identifier:'NL91ABNA0417164300',status:'active'};
+  const scope='synthetic';
+  const snapshot={version:1,runId:'synthetic-run',householdId:scope,accountProfileId:profile.id,
+    account:{iban:profile.identifier,identificationHash:'synthetic-account'},
+    fetchedAt:'2026-12-01T00:01:00+01:00',fromDate:'2026-11-20',toDate:'2026-12-01',
+    balances:[{balance_type:'XPCD',balance_amount:{amount:'1000.19',currency:'EUR'}}],
+    transactions:[{entry_reference:'invalid-amount',transaction_amount:{amount:'invalid',currency:'EUR'}}]};
+  const state={accountProfiles:[profile],transactions:[]};
+  let saved=0;
+  const root={state,CloudAdapter:{importScope:()=>scope,isConnected:()=>true,initialSyncComplete:true},
+    FinizeAuth:{assignment:{bankAccess:true,householdId:scope},user:{getIdToken:async()=>'synthetic'}},
+    FinizeUpdate4Runtime:{resolveProviderImportBase:async()=>null,ImportStore:{listImports:async()=>[]},
+      persistImportDraft:async()=>assert.fail('Ongeldige import kreeg toch een schrijfopdracht'),
+      flushImportSync:async()=>assert.fail('Publicatie zonder importbewijs')},
+    commitChange:async change=>{change(state);saved++;return true;},renderActiveTab(){},
+    fetch:async(url,request)=>{
+      const {mode}=JSON.parse(request.body);
+      if(mode==='latest')return Response.json({balance:{...snapshot,transactions:[]}});
+      if(mode==='batch')return Response.json({snapshots:[{slot:'2026-12-01T0001',snapshot,balanceOnly:false}]});
+      assert.fail('ACK zonder opgeslagen import');
+    }};
+  const ui=installBankConnection(root);
+  await ui.catchUpBook();
+  await ui.catchUpBook();
+  assert.equal(saved,1);
+  assert.equal(state.bankBalanceObservations[0].facts.amountCents,100019);
+  assert.equal(state.bankCoverage,undefined);
+  assert.equal(ui.syncStatus(profile.id),'failed');
 });
