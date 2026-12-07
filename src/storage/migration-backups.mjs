@@ -3,7 +3,10 @@ export const MIGRATION_BACKUP_DB = 'finize-migration-backups';
 const STORE = 'originals';
 const bytes = text => new TextEncoder().encode(text);
 export async function backupDigest(text, cryptoApi = globalThis.crypto) {
-  const hash = await cryptoApi.subtle.digest('SHA-256', bytes(text));
+  return backupByteDigest(bytes(text),cryptoApi);
+}
+export async function backupByteDigest(payload,cryptoApi=globalThis.crypto){
+  const hash = await cryptoApi.subtle.digest('SHA-256', payload);
   return [...new Uint8Array(hash)].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 

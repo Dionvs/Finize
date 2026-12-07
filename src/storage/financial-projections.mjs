@@ -11,7 +11,7 @@ const MAX_TRANSITION_RECORDS = 256;
 const transitionId = revision => NS + 'revision:' + revision;
 const primaryId = (scope, month, variant) => NS + 'primary:' + JSON.stringify([scope, month, variant]);
 const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
-const kinds = new Set(['dashboard', 'account-overview', 'actuals', 'liquidity', 'month-recap', 'savings-goal']);
+const kinds = new Set(['dashboard', 'account-overview', 'account-month', 'transactions', 'actuals', 'liquidity', 'month-recap', 'savings-goal']);
 const headFields = ['verified', 'partialHistory', 'storageVersion', 'schemaVersion', 'storageRevision', 'revision', 'sha256', 'operationId', 'migration'];
 
 const read = request => new Promise((resolve, reject) => {
@@ -73,7 +73,7 @@ function revisionProof(basis) {
   return [basis.storageRevision, basis.financialRevision, basis.sha256, basis.operationId];
 }
 
-export function recordProjectionTransition(tx, before, after, changes, removed, scope) {
+export function recordProjectionTransition(tx, before, after, changes, removed, scope,{manualExpense=false}={}) {
   if (changes.length + removed.length > MAX_TRANSITION_RECORDS) return;
   const parent = basisFor(before), child = basisFor(after);
   if (!parent || !child || parent.migrationBinding !== child.migrationBinding) return;
@@ -86,7 +86,8 @@ export function recordProjectionTransition(tx, before, after, changes, removed, 
     affected.set(key, {collection: row.collection, recordId: row.recordId, accountProfileId,
       periods: [...new Set([...(existing?.periods || []), ...(row.periods || [])])]});
   }
-  const proof = {from: revisionProof(parent), to: revisionProof(child), affected: [...affected.values()]};
+  const proof = {from: revisionProof(parent), to: revisionProof(child), affected: [...affected.values()],
+    ...(manualExpense?{manualExpense:true}:{})};
   const store = tx.objectStore('periodCache');
   const id = transitionId(child.storageRevision);
   store.put({id, scope, proof, sha256: csvFileDigest(JSON.stringify(proof)), lastUsed: Date.now()});
@@ -104,7 +105,15 @@ async function dependenciesStillCurrent(cache, scope, old, basis, dependencies) 
   for (const row of chain) {
     if (!row || row.scope !== scope || csvFileDigest(JSON.stringify(row.proof)) !== row.sha256 ||
         !equal(cursor, row.proof.from) ||
-        row.proof.affected.some(change => dependencies.some(({filter}) => intersects(filter, change)))) return false;
+        dependencies.some(({filter})=>{
+          const policy=filter.standaloneExpense;
+          if(policy&&row.proof.manualExpense){
+            const changes=row.proof.affected.filter(change=>change.collection==='transactions');
+            return !changes.length||changes.some(change=>!change.periods.length||change.periods.some(month=>
+              policy.months.includes(month)||!policy.alwaysVisibleYears.includes(month.slice(0,4))));
+          }
+          return row.proof.affected.some(change=>intersects(filter,change));
+        })) return false;
     cursor = row.proof.to;
   }
   return equal(cursor, revisionProof(basis));
@@ -133,6 +142,7 @@ function selectionFor(filter, records) {
 
 export function createFinancialProjections({scope, openDatabase, verifiedInventory}) {
   const stores = ['financialHead', 'financialOutbox', 'periodCache'];
+  let verifiedImports=null;
 
   async function getBasis() {
     const db = await openDatabase(), tx = db.transaction(stores, 'readonly'), done = complete(tx);
@@ -142,7 +152,9 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
 
   async function readSourceImports() {
     const db = await openDatabase(), tx = db.transaction([...stores, 'imports'], 'readonly'), done = complete(tx);
-    const [basis, source] = await Promise.all([currentBasis(tx), read(tx.objectStore('imports').readWithFingerprint()), done]);
+    const [basis, source] = await Promise.all([currentBasis(tx),
+      read(tx.objectStore('imports').readWithFingerprint(verifiedImports)), done]);
+    verifiedImports=source;
     return {basis, importBasis: source.fingerprint, imports: source.records};
   }
 
@@ -156,6 +168,8 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     const {head, records} = verifiedInventory();
     if (!expectedBasis || !equal(basisFor(head, {epoch: expectedBasis.cloudEpoch}), expectedBasis)) return 'retry';
     const dependencies = await Promise.all(filters.map(async filter => {
+      if(!filter.workset&&filter.collection==='*'&&!filter.months&&!filter.accountProfileId&&filter.recordId===undefined)
+        return {filter,count:records.size,completenessProof:expectedBasis.sha256};
       const selection = selectionFor(filter, records);
       return {
         filter,

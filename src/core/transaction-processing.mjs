@@ -264,8 +264,8 @@ export function assertManualCandidateSafe(previous,candidate,id){
   if(invalid)throw new Error(coverageMessage(invalid.reason));
   for(const pair of candidate.internalTransferPairs||[])if(pair.active!==false&&['bevestigd','confirmed','uitgevoerd'].includes(pair.status)&&(pair.transactionIds||[]).includes(id))confirmInternalTransferPair(copy(candidate),pair.id);
 }
-export function upsertManualFinancialTransaction(state,tx,accountContext,options={}){
-  const existing=(state.transactions||[]).find(row=>row.id===tx.id),next={...copy(existing||{}),...copy(tx)};
+export function prepareManualFinancialTransaction(state,tx,accountContext,{existing=null,...options}={}){
+  const next={...copy(existing||{}),...copy(tx)};
   if(Object.hasOwn(tx,'date')&&Object.hasOwn(tx,'transactionDate')&&tx.date!==tx.transactionDate)throw new Error('De handmatige transactiedatums spreken elkaar tegen.');
   if(Object.hasOwn(tx,'date'))next.transactionDate=tx.date;
   else if(Object.hasOwn(tx,'transactionDate'))next.date=tx.transactionDate;
@@ -306,6 +306,28 @@ export function upsertManualFinancialTransaction(state,tx,accountContext,options
   }
   markManualTransaction(next,accountContext);
   next.account=accountContext;next.accountOwner=accountContext;
+  return next;
+}
+
+export function manualExpenseDependencies(transactions,id=null){
+  const aliases=new Set();
+  for(const row of transactions){
+    if(row.processing?.directBudgetAllocations?.length||row.directBudgetAllocations?.length||
+      row.processing?.splits?.some(split=>split.directBudgetAllocations?.length)||
+      row.splits?.some(split=>split.directBudgetAllocations?.length))return {requiresFullBook:true,aliases:[]};
+    for(const key of [row.sourceTransactionId,row.bankSourceId,row.processing?.savingsContributionId,
+      row.importBatchId&&row.importBatchId+':'+row.importTransactionId]){
+      if(!key)continue;
+      if(key===id)return {requiresFullBook:true,aliases:[]};
+      if(id===null)aliases.add(key);
+    }
+  }
+  return {requiresFullBook:false,aliases:[...aliases]};
+}
+
+export function upsertManualFinancialTransaction(state,tx,accountContext,options={}){
+  const existing=(state.transactions||[]).find(row=>row.id===tx.id);
+  const next=prepareManualFinancialTransaction(state,tx,accountContext,{...options,existing});
   const candidate=copy(state);candidate.transactions=candidate.transactions||[];const index=candidate.transactions.findIndex(row=>row.id===next.id);
   if(index>=0)candidate.transactions[index]=next;else candidate.transactions.push(next);
   synchronizeChangedSavings(candidate,state);assertManualCandidateSafe(state,candidate,next.id);applyFinancialCandidate(state,candidate);return next;

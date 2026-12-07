@@ -20,7 +20,8 @@ assert.match(html, /data-personal-saving-edit/);
 assert.match(html, /Spaargeld deze maand <strong>\$\{eur\(pot\)\}<\/strong>/);
 assert.match(html, /'Over deze maand'/);
 assert.match(html, /r\.forecast\.owners\[key\]\.available/);
-assert.match(html, /dashboardIncomeBreakdown\(getSelectedMonth\(\)\)\.total/);
+assert.match(js, /income:joint\?dashboardIncomeBreakdown\(month\):personalIncomeOverview\(owner,r\[owner\]\.zakgeld\)/);
+assert.match(js, /const income=view\.income\.total/);
 assert.doesNotMatch(html, /renderManageSection\('Sparen'/);
 assert.match(html, /function openPersonalSavingEditModal\(owner\)/);
 assert.match(html, /Gebruik Over deze maand/);
@@ -69,7 +70,8 @@ for (const marker of ['u5-goal-master','Tabelweergave','goalImageSource','render
 }
 assert.match(js, /let selectedGoalRef = ''/);
 assert.match(js, /let goalOwnerFilter = 'alle'/);
-assert.match(js, /function goalListContent\(items\)/);
+assert.match(js, /function goalListContent\(items,groups\)/);
+assert.match(js, /goalListContent\(selection\.visible,groups\)/);
 assert.match(js, /class="u5-goal-owner-group"/);
 assert.match(css, /\.u5-goal-owner-group\+\.u5-goal-owner-group/);
 assert.doesNotMatch(presentationJs, /localStorage\.setItem|DataAdapter\.save|CloudAdapter\.saveNow/, 'Tijdelijke weergavestatus mag niet worden opgeslagen');

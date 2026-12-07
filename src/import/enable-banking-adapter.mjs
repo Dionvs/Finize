@@ -113,6 +113,7 @@ export function stageProviderSnapshots(snapshots, state, previous, imports, clas
   const otherImports = imports.filter(item => item.id !== id && !['deleted', 'withdrawn'].includes(item.lifecycle));
   const coverageRecords = [];
   batch.balanceObservations = [];
+  delete batch.historicalPlanBases;
   for (const snapshot of snapshots) {
     const seen = new Map();
     for (const raw of snapshot.transactions) {
@@ -158,6 +159,10 @@ export function stageProviderSnapshots(snapshots, state, previous, imports, clas
       rows.set(row.id, row);
     }
     batch.balanceObservations.push(...normalizeProviderBalances(snapshot, scope));
+    const basis=snapshot.historicalPlanBasis;
+    if(basis?.scope===scope.householdId&&basis.accountProfileId===profile.id&&basis.runId===snapshot.runId&&
+       basis.scheduledSlot===snapshot.scheduledSlot&&basis.accountHash===snapshot.account.identificationHash&&
+       basis.fetchedAt===snapshot.fetchedAt)(batch.historicalPlanBases??=[]).push(copy(basis));
     const coverage = normalizeBankInput({
       version: 1, recordType: 'coverage', channel: 'bank-api', authority, householdId: scope.householdId, accountProfileId: profile.id,
       identity: { kind: 'observation-id', id: providerCoverageId(snapshot.runId) },

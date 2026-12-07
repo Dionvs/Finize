@@ -1,5 +1,50 @@
 const { test, expect } = require('@playwright/test');
 
+test('directed writes after an offline reopen preserve canonical bytes, receipts and layout order',async({page,context})=>{
+  await page.goto('/src/storage/financial-projections.mjs');
+  await page.evaluate(async()=>{
+    const {createHouseholdStore}=await import('/src/storage/household-store.mjs');
+    const store=createHouseholdStore('directed-expense');
+    const transactions=Array.from({length:257},(_,index)=>({
+      id:'tx-'+index,date:'2026-10-14',source:'manual',transactionType:'uitgave',amount:index+1
+    }));
+    const state={meta:{schemaVersion:11,revision:1},transactions,accountProfiles:[],monthlyBudgets:{}};
+    await store.migrate(state,{sourceKey:'directed-expense'});
+    await store.rememberWriteBasis(state,store.head.sha256);
+  });
+  await context.setOffline(true);
+  const result=await page.evaluate(async()=>{
+    const {createHouseholdStore}=await import('/src/storage/household-store.mjs');
+    const {backupDigest}=await import('/src/storage/migration-backups.mjs');
+    const writer=createHouseholdStore('directed-expense'),other=createHouseholdStore('directed-expense');
+    const basis=await writer.projections.getBasis(),applied=[];
+    let expectedHash=basis.sha256;
+    for(const [operationId,id,amount] of [['add','new',16.23],['edit','tx-7',19.03],['remove','tx-0',null]]){
+      const result=await writer.commitTransactionFromBytes(id,(book,existing)=>({
+        meta:{...book.meta,revision:book.meta.revision+1},
+        value:amount===null?null:{...existing,id,date:'2026-10-14',source:'manual',transactionType:'uitgave',amount}
+      }),{expectedHash,operationId,intentFingerprint:'intent-'+operationId});
+      expectedHash=result.receipt.sha256;
+      applied.push(result.receipt.id);
+    }
+    const stale=await other.commitTransactionFromBytes('tx-7',()=>{throw Error('Stale basis');},
+      {expectedHash:basis.sha256,operationId:'stale'});
+    const wasHydrated=writer.head!==null;
+    const sameIntent=(await writer.readManualReceipt('add','intent-add')).id;
+    let reused;
+    try{await writer.readManualReceipt('add','different');}
+    catch(error){reused=error.code;}
+    const durable=await other.readCloudSnapshot();
+    return {wasHydrated,applied,stale,sameIntent,reused,validHash:await backupDigest(JSON.stringify(durable.state))===durable.head.sha256,
+      order:durable.state.transactions.map(row=>row.id),edited:durable.state.transactions.find(row=>row.id==='tx-7').amount,
+      proof:durable.operations.map(row=>[row.operationId,row.receipt.sha256===row.sha256,Boolean(row.layout.transactions.ids.length)])};
+  });
+  expect(result).toEqual({wasHydrated:false,applied:['add','edit','remove'],stale:null,sameIntent:'add',
+    reused:'storage-operation-reused',validHash:true,
+    order:[...Array.from({length:256},(_,index)=>'tx-'+(index+1)),'new'],edited:19.03,
+    proof:[['add',true,true],['edit',true,true],['remove',true,true]]});
+});
+
 test('a projection and a proven empty workset reopen with no canonical hydrate', async ({page}) => {
   await page.goto('/src/storage/financial-projections.mjs');
   const result = await page.evaluate(async () => {
@@ -105,6 +150,25 @@ test('the dashboard opens from its verified durable results and loads the book o
   await awaitProjection('2026-09');
   await selectMonth('2026-10');
   await awaitProjection('2026-10');
+  await page.locator('#tabs [data-tab="gezamenlijk"]').click();
+  const joint=page.locator('#tab-gezamenlijk');
+  const accountTotals=()=>joint.locator('.overview-kpi-row .metric-value').allTextContents();
+  await expect(joint).toHaveClass(/active/);
+  const previousAccountTotals=await accountTotals();
+  await joint.getByRole('button',{name:'Alle transacties bekijken'}).click();
+  await expect(page.getByRole('dialog',{name:'Alle transacties'})).toBeVisible();
+  await page.getByRole('button',{name:'Sluiten',exact:true}).click();
+  await expect.poll(()=>page.evaluate(async()=>{
+    const store=DataAdapter.store();
+    const [account,transactions]=await Promise.all([
+      store.projections.readProjection({scope:store.scope,accountProfileId:'',month:'2026-10',kind:'account-month',
+        variant:JSON.stringify(['gezamenlijk','2026-10-14',null])}),
+      store.projections.readProjection({scope:store.scope,accountProfileId:'',month:'2026-10',kind:'transactions',
+        variant:JSON.stringify(['gezamenlijk',0,null])})
+    ]);
+    return [account.status,transactions.status];
+  })).toEqual(['verified','verified']);
+  await page.locator('#tabs [data-tab="dashboard"]').click();
   const balance=page.locator('.p3-savings-balance button strong');
   await page.evaluate(async () => {
     const store=DataAdapter.store(), pending=await store.pendingCloud();
@@ -133,6 +197,26 @@ test('the dashboard opens from its verified durable results and loads the book o
   expect(await financialView()).toEqual(previousResults);
   expect(await page.evaluate(()=>({head:DataAdapter.store().head,bookLoaded:!!window.state})))
     .toEqual({head:null,bookLoaded:false});
+  await page.locator('#tabs [data-tab="gezamenlijk"]').click();
+  await expect(joint).toHaveClass(/active/);
+  expect(await accountTotals()).toEqual(previousAccountTotals);
+  await joint.getByRole('button',{name:'Alle transacties bekijken'}).click();
+  await expect(page.getByRole('dialog',{name:'Alle transacties'})).toBeVisible();
+  expect(await page.evaluate(()=>({head:DataAdapter.store().head,bookLoaded:!!window.state})))
+    .toEqual({head:null,bookLoaded:false});
+  await page.getByRole('button',{name:'Sluiten',exact:true}).click();
+  await joint.locator('[data-open-joint-transaction]').click();
+  await page.getByRole('button',{name:/Handmatig invoeren/}).click();
+  await expect(page.getByRole('heading',{name:'Transactie toevoegen'})).toBeVisible();
+  expect(await page.evaluate(()=>({head:DataAdapter.store().head,bookLoaded:!!window.state})))
+    .toEqual({head:null,bookLoaded:false});
+  await page.getByRole('button',{name:'Annuleren'}).click();
+  await page.locator('#tabs [data-tab="spaardoelen"]').click();
+  await expect(page.locator('#tab-spaardoelen')).toHaveClass(/active/);
+  await expect(page.locator('#tab-spaardoelen')).toContainText('Totaal gespaard');
+  expect(await page.evaluate(()=>({head:DataAdapter.store().head,bookLoaded:!!window.state})))
+    .toEqual({head:null,bookLoaded:false});
+  await page.locator('#tabs [data-tab="dashboard"]').click();
   await page.waitForTimeout(300);
   expect(await page.evaluate(()=>DataAdapter.store().head)).toBeNull();
   await page.evaluate(()=>openBankAccountDetails());

@@ -5,7 +5,8 @@ import { protectedStorageUsage } from './storage-inventory.mjs';
 import { PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE, decodePayloadRow, createPayloadDecoder, payloadReferences } from './payload-parts.mjs';
 
 export const PERIOD_CACHE_TARGET = 64 * 1024 * 1024;
-export const storageBytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
+export const storageBytes = value => new TextEncoder().encode(JSON.stringify(value)).length+
+  (value?.bytes instanceof Blob?value.bytes.size:0);
 const clone = value => structuredClone(value);
 const error = (code,message) => Object.assign(new Error(message),{code,storageFailure:true});
 

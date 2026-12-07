@@ -5,7 +5,7 @@ import { defineSecret, defineString, defineBoolean } from 'firebase-functions/pa
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp, FieldPath } from 'firebase-admin/firestore';
-import { readBankProfile } from './bank-profile.mjs';
+import { readBankProfile, readClosingPlanBasis } from './bank-profile.mjs';
 import { createBankService, createProviderClient, checkProviderConfiguration, failure } from './enable-banking.mjs';
 import { createBankMetadataStore } from './bank-retention.mjs';
 import { parseBankRegistry } from './bank-registry.mjs';
@@ -76,6 +76,8 @@ async function bankDependencies() {
   }
   const provider = createProviderClient({applicationId:config.applicationId, privateKey:() => privateKey.value()});
   return {config, store, provider, readProfile,
+    closingPlanBasis:(entry,slot,instant)=>Number.isFinite(instant)
+      ?readClosingPlanBasis(db,Timestamp.fromMillis(instant),entry,slot):null,
     verifyToken: token => auth.verifyIdToken(token, true).catch(() => { throw failure('invalid-token', 401); }),
     verifyIdentity: async (uid, email) => {
       const user = await auth.getUser(uid).catch(error => {

@@ -22,7 +22,8 @@ for (const id of ['tab-dashboard', 'tab-gezamenlijk', 'tab-dion', 'tab-dara', 't
   assert.match(html, new RegExp(`id="${id}"`), `Tabpaneel ${id} ontbreekt`);
 }
 
-assert.match(html, /function renderJointFirstRow\(\)/, 'Gezamenlijke weergave ontbreekt');
+assert.match(html, /function renderMobileAccountOverview\(owner\)/, 'Gezamenlijke mobiele weergave ontbreekt');
+assert.match(html, /joint\?renderJointTransactionsCard\(view\):renderPersonalTransactionsCard\(owner,view\)/);
 assert.match(html, /function renderU3AdminPanel\(\)/, 'Maandadministratie ontbreekt');
 assert.match(html, /renderManageSection\('Maandadministratie',body,false,'data-dashboard-accordion="month-admin"'\)/, 'Maandadministratie is geen dashboardaccordeon');
 assert.match(html, /data-u3-open="planning"/, 'Maandadministratie-acties ontbreken');

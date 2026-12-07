@@ -31,7 +31,7 @@ export async function checkProviderConfiguration({ config, provider }) {
 }
 
 // Store operations must be atomic. Only this service may read its private collection.
-export function createSingleBankService({ config, store, verifyToken, readAssignment, readProfile, provider, verifyIdentity = async () => false, now = () => Date.now() }) {
+export function createSingleBankService({ config, store, verifyToken, readAssignment, readProfile, provider, closingPlanBasis, verifyIdentity = async () => false, now = () => Date.now() }) {
   function settings() {
     if (!config.enabled || !config.applicationId || !config.uid || !config.householdId || !config.accountProfileId ||
         !/^NL\d{2}INGB\d{10}$/.test(iban(config.iban)) || !config.redirectUrl?.startsWith('https://') ||
@@ -122,7 +122,7 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
     if (!account || !(account.identification_hashes || [account.identification_hash]).includes(session.accountHash)) throw failure('account-identity-changed', 403);
     return { ...session, validUntil: new Date(Math.min(Date.parse(session.validUntil), Date.parse(status.access.valid_until))).toISOString() };
   }
-  async function syncAccount({ accountProfileId, fromDate, toDate }, recheck, psuHeaders, slot) {
+  async function syncAccount({ accountProfileId, fromDate, toDate }, recheck, psuHeaders, slot, instant) {
     const timestamp = new Date(now()).toISOString();
     const latestDate = slot ? providerBankDay(timestamp) : timestamp.slice(0, 10);
     if (!date(fromDate) || !date(toDate) || fromDate > toDate || toDate > latestDate ||
@@ -142,6 +142,8 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
     });
     if (!started) return {state:'skipped'};
     try {
+      const planBasisRead=slot?.slice(8,10)==='01'&&closingPlanBasis
+        ?Promise.resolve().then(()=>closingPlanBasis(config,slot,instant)).catch(()=>null):null;
       const session = await current();
       const prefix = '/accounts/' + encodeURIComponent(session.accountUid);
       const required = session.requiredPsuHeaders || [];
@@ -179,9 +181,12 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
       const profile = await recheck();
       const active = await store.get('connection');
       if (active?.disabled || active?.sessionId !== session.sessionId) throw failure('connection-changed', 409);
+      const planBasis=await planBasisRead;
       const snapshot = { version: 1, runId: lockId, householdId: config.householdId, accountProfileId,
         account: { iban: iban(config.iban), identificationHash: session.accountHash }, fetchedAt,
-        fromDate, toDate, complete, issue, ...(slot ? {scheduledSlot:slot} : {}), balances: Array.isArray(balances.balances) ? balances.balances : [], transactions };
+        fromDate, toDate, complete, issue, ...(slot ? {scheduledSlot:slot} : {}),
+        ...(planBasis?{historicalPlanBasis:{...planBasis,accountHash:session.accountHash,fetchedAt,runId:lockId}}:{}),
+        balances: Array.isArray(balances.balances) ? balances.balances : [], transactions };
       // Reuse the frontend bank contract to recognize usable observations.
       const scope = {householdId:config.householdId, accountProfiles:[profile || {id:accountProfileId}]};
       const rawBal = normalizeProviderBalances(snapshot,scope).filter(isUsableProviderBalance);
@@ -332,7 +337,7 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
       await authorize(token, body.accountProfileId);
       return syncAccount(body, async () => (await authorize(token, body.accountProfileId)).profile, psuHeaders);
     },
-    async syncAutomatically(slot, toDate) {
+    async syncAutomatically(slot, toDate, profileId, instant) {
       await authorizeConfigured(config.accountProfileId);
       const connection = await store.get('connection');
       if (!connection || connection.disabled) return {state:'skipped'};
@@ -341,7 +346,7 @@ export function createSingleBankService({ config, store, verifyToken, readAssign
       const lookback = Number.isFinite(previous) ? Math.min(30, Math.max(7, Math.ceil((Date.parse(toDate) - previous) / DAY) + 1)) : 30;
       const fromDate = new Date(Date.parse(toDate) - lookback * DAY).toISOString().slice(0, 10);
       return syncAccount({accountProfileId:config.accountProfileId, fromDate, toDate},
-        () => authorizeConfigured(config.accountProfileId), {}, slot);
+        () => authorizeConfigured(config.accountProfileId), {}, slot, instant);
     },
     async readAutomatic(token, profileId, mode) {
       const {profile} = await authorize(token, profileId);
@@ -493,11 +498,11 @@ export function createBankService(dependencies) {
   }
   return {
     automaticAccounts: config.enabled ? [...entries.values()].filter(entry => !blocked(entry)).map(entry => entry.accountProfileId) : [],
-    async syncAutomatically(slot, toDate, profileId) {
+    async syncAutomatically(slot, toDate, profileId, instant) {
       const entry = entries.get(profileId);
       if (!entry || blocked(entry)) throw failure('provider-access-blocked', 403);
       await admitted(entry);
-      return services.get(profileId).syncAutomatically(slot, toDate);
+      return services.get(profileId).syncAutomatically(slot, toDate, profileId, instant);
     },
     async automaticSnapshot(token, profileId, acknowledgement) {
       return (await selected(token, profileId)).service.automaticSnapshot(token, profileId, acknowledgement);

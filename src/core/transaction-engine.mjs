@@ -72,21 +72,59 @@ function projectBaseTransaction(tx,{state={},materialized=false,sourceApproved=n
 }
 let renderProjections=null;
 
-export function withRenderTransactionProjections(render){
-  const previous=renderProjections;
-  renderProjections=new WeakMap();
+export function withRenderTransactionProjections(render,cache=new WeakMap()){
+  if(renderProjections)return render();
+  renderProjections=cache;
   try{return render();}
-  finally{renderProjections=previous;}
+  finally{renderProjections=null;}
+}
+
+const projectionMonth=(row,dimension)=>dimension==='fixed'?row.fixedMonth:
+  dimension==='budget'&&row.effects.refundCorrection?row.refundMonth:row.calendarMonth;
+
+export function updateStandaloneExpenseProjection(cache,state,id,value){
+  const basis=cache.get(state);
+  if(!basis)return;
+  const index=basis.rows.findIndex(row=>row.id===id);
+  const before=index<0?null:basis.rows[index];
+  const after=value?projectAllTransactions({...state,transactions:[value]})[0]:null;
+  if(index<0){
+    if(after)basis.rows.push(after);
+  }else if(after)basis.rows[index]=after;
+  else basis.rows.splice(index,1);
+  for(const [dimension,months] of basis.months){
+    const changed=new Set([before,after].filter(Boolean).map(row=>projectionMonth(row,dimension)));
+    if(!changed.size)continue;
+    for(const month of changed)months.set(month,[]);
+    for(const row of basis.rows){
+      const month=projectionMonth(row,dimension);
+      if(changed.has(month))months.get(month).push(row);
+    }
+  }
 }
 
 export function selectTransactionProjections(state,{month=null,dimension='calendar',account=null,owner=null,includeInactive=false}={}) {
   if(state?.__finizePartialHistory)state=periodDependencyState(state,month);
-  let projections=renderProjections?.get(state);
-  if(!projections){
-    projections=projectAllTransactions(state);
-    renderProjections?.set(state,projections);
+  let basis=renderProjections?.get(state);
+  if(!basis){
+    basis={rows:projectAllTransactions(state),months:new Map()};
+    renderProjections?.set(state,basis);
   }
-  return projections.filter(p=>(includeInactive||p.active)&&(!month||(dimension==='fixed'?p.fixedMonth:dimension==='budget'&&p.effects.refundCorrection?p.refundMonth:p.calendarMonth)===month)&&(!account||p.accountContext===account)&&(!owner||p.financialFor===owner));
+  let rows=basis.rows;
+  if(month&&renderProjections){
+    if(!basis.months.has(dimension)){
+      const months=new Map();
+      for(const row of rows){
+        const key=projectionMonth(row,dimension);
+        if(!months.has(key))months.set(key,[]);
+        months.get(key).push(row);
+      }
+      basis.months.set(dimension,months);
+    }
+    rows=basis.months.get(dimension).get(month)||[];
+  }
+  return rows.filter(p=>(includeInactive||p.active)&&(!month||renderProjections||projectionMonth(p,dimension)===month)&&
+    (!account||p.accountContext===account)&&(!owner||p.financialFor===owner));
 }
 
 function projectAllTransactions(state){

@@ -1,5 +1,6 @@
 import { CLOUD_STORAGE_VERSION, CLOUD_READ_CONCURRENCY, chunkRows, canonicalValue, rowsChecksum, buildCloudImportEnvelope, assembleCloudImport, cloudImportError, hashText, readImportChunks, mapWithConcurrency } from './cloud-import-codec.mjs';
 import { applyProviderObservations } from './enable-banking-adapter.mjs';
+import { recordHistoricalPlanBasis } from '../core/historical-savings.mjs';
 import { assertProviderRestartState, assertProviderRestartParent } from './bank-import-generation.mjs';
 import { isSavingsIncomeSource, savingsContributionCapacity } from '../core/savings-contributions.mjs';
 import { savingsLinkProposals } from '../core/savings-link-proposals.mjs';
@@ -722,6 +723,8 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     target.activeImportId=draft.status==='concept'?draft.id:(target.activeImportId===draft.id?'':target.activeImportId);
     ensureImportBankSources(target,draft);
     applyProviderObservations(target,draft);
+    for(const proof of draft.historicalPlanBases||[])
+      recordHistoricalPlanBasis(target,proof,{householdId:draft.householdId,accountProfiles:target.accountProfiles||[]});
   }
   async function commitSummary(root,draft){
     if(!await root.commitChange(()=>applyImportSummary(root.state,draft),{render:false,throwOnError:true}))throw new Error('Importsamenvatting kon niet worden opgeslagen.');
