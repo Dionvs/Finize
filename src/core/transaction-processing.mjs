@@ -101,18 +101,22 @@ function replaceSourceInPlace(state,importId,rowId,newRows) {
 
 
 export function assertFinancialMutationSafe(previous,next){
+  let projected;
+  const nextProjections=()=>projected??=selectTransactionProjections(next,{includeInactive:true});
   if((next.transactions||[]).some(tx=>tx.processing?.savingsContributionId)){
     const existingContributionErrors=new Set(selectTransactionProjections(previous).filter(p=>p.savingsContributionError).map(p=>p.id));
-    const brokenContribution=selectTransactionProjections(next).find(p=>p.savingsContributionError&&!existingContributionErrors.has(p.id));
+    const brokenContribution=nextProjections().find(p=>p.active&&p.savingsContributionError&&!existingContributionErrors.has(p.id));
     if(brokenContribution)throw new Error(`${brokenContribution.savingsContributionError} Pas eerst de koppeling bij de spaarboeking aan.`);
   }
   const previousBalances=new Map(allGoals(previous).map(({goal})=>[goal.id,calculateGoalSavedAmount(previous,goal.id)]));
   allGoals(next).forEach(({goal})=>{const balance=calculateGoalSavedAmount(next,goal.id);if(balance<0&&balance!==previousBalances.get(goal.id))throw new Error(`Onvoldoende saldo in spaardoel ${goal.naam||goal.id}: ${money(previousBalances.get(goal.id)||0).toLocaleString('nl-NL',{style:'currency',currency:'EUR'})} beschikbaar. De wijziging maakt het saldo negatief: ${money(balance).toLocaleString('nl-NL',{style:'currency',currency:'EUR'})}. Corrigeer eerst de afhankelijke spaarbewegingen.`);});
   const codes=new Set(['coverage-exceeds-withdrawal','coverage-exceeds-expense','coverage-cents']);
-  const errors=coverageAllocationStatus(next).filter(row=>codes.has(row.reason));
-  if(errors.length)throw new Error(coverageMessage(errors[0].reason));
-  const direct=selectTransactionProjections(next).find(p=>p.diagnostics.some(d=>d.code==='coverage-exceeds-withdrawal'));
+  const coverage=coverageAllocationStatus(next,nextProjections());
+  const error=coverage.find(row=>codes.has(row.reason));
+  if(error)throw new Error(coverageMessage(error.reason));
+  const direct=nextProjections().find(p=>p.active&&p.diagnostics.some(d=>d.code==='coverage-exceeds-withdrawal'));
   if(direct)throw new Error('Directe budgettoerekening en spaardekking zijn samen hoger dan de spaaropname.');
+  return coverage;
 }
 export function reopenTransactionSource(state,importId,rowId,options={}){
   if(!importId||!rowId)throw new Error('Een betrouwbare import- en bronverwijzing is vereist.');
@@ -148,11 +152,26 @@ export function createTransactionSavingsEntry(tx,state){
 // Only explicit transaction changes enter this service. Unchanged historical rows are untouched.
 export function synchronizeChangedSavings(state,previous){
   const oldRows=new Map((previous.transactions||[]).map(tx=>[tx.id,tx])),newRows=new Map((state.transactions||[]).map(tx=>[tx.id,tx]));
-  const changed=new Set([...oldRows.keys(),...newRows.keys()].filter(id=>JSON.stringify(oldRows.get(id))!==JSON.stringify(newRows.get(id))));
+  const changed=new Set([...oldRows.keys(),...newRows.keys()].filter(id=>{
+    const before=oldRows.get(id),after=newRows.get(id);
+    return before!==after&&JSON.stringify(before)!==JSON.stringify(after);
+  }));
   if(JSON.stringify(state.manualTransactionReplacements)!==JSON.stringify(previous.manualTransactionReplacements))(state.manualTransactionReplacements||[]).forEach(row=>changed.add(row.manualTransactionId||row.manualTransaction?.id));
   const changedSources=new Set([...changed].flatMap(id=>[oldRows.get(id),newRows.get(id)].filter(Boolean).map(transactionSourceKey)));
   [...oldRows.values(),...newRows.values()].forEach(tx=>{if(changedSources.has(transactionSourceKey(tx)))changed.add(tx.id);});
   if(!changed.size)return [];
+  // A standalone expense cannot create a savings entry. Existing aliases
+  // and ledger references still use the full reconciliation path.
+  if(!state.__finizePartialHistory&&changed.size===1){
+    const [id]=changed;
+    const versions=[oldRows.get(id),newRows.get(id)].filter(Boolean);
+    const standalone=versions.every(tx=>getTransactionSource(tx)==='manual'&&
+      getTransactionClassification(tx)==='uitgave'&&!tx.sourceTransactionId&&
+      !tx.splitId&&!tx.splits?.length&&!tx.processing?.splits?.length&&
+      !tx.savingsGoalId&&!tx.processing?.savingsGoalId);
+    if(standalone&&![...newRows.values()].some(tx=>tx.sourceTransactionId===id)&&
+      !(state.savingsGoalLedger||[]).some(entry=>entry.transactionId===id||entry.sourceTransactionId===id))return [];
+  }
   const goals=new Set(),projection=selectTransactionProjections(state,{includeInactive:true});
   (state.savingsGoalLedger||[]).filter(entry=>(changed.has(entry.transactionId)||changed.has(entry.sourceTransactionId))&&entry.source!=='planned').forEach(entry=>{
     goals.add(entry.goalId);const p=projection.find(row=>row.id===entry.transactionId),tx=newRows.get(entry.transactionId)||p?.transaction;
@@ -238,13 +257,15 @@ export function validateManualTransactionInput(state,tx,accountContext,{today=lo
 }
 export function assertManualCandidateSafe(previous,candidate,id){
   if(!(candidate.transactions||[]).some(row=>row.id===id)&&((previous.advanceLedger||[]).some(row=>row.active!==false&&row.transactionId===id)||(previous.advanceRepayments||[]).some(row=>row.active!==false&&row.transactionId===id)||(previous.manualTransactionReplacements||[]).some(row=>row.active!==false&&(row.manualTransactionId||row.manualTransaction?.id)===id)))throw new Error('Verwijderen is geblokkeerd door voorschot-, aflossings- of vervangingsadministratie. Corrigeer die afhankelijkheid eerst expliciet.');
-  assertFinancialMutationSafe(previous,candidate);
-  const old=coverageAllocationStatus(previous),invalid=coverageAllocationStatus(candidate).find(row=>row.reason&&row.reason!=='coverage-inactive-reference'&&!old.some(was=>was.id===row.id&&was.reason===row.reason));
+  const coverage=assertFinancialMutationSafe(previous,candidate);
+  const candidates=coverage.filter(row=>row.reason&&row.reason!=='coverage-inactive-reference');
+  const old=candidates.length?coverageAllocationStatus(previous):[];
+  const invalid=candidates.find(row=>!old.some(was=>was.id===row.id&&was.reason===row.reason));
   if(invalid)throw new Error(coverageMessage(invalid.reason));
   for(const pair of candidate.internalTransferPairs||[])if(pair.active!==false&&['bevestigd','confirmed','uitgevoerd'].includes(pair.status)&&(pair.transactionIds||[]).includes(id))confirmInternalTransferPair(copy(candidate),pair.id);
 }
 export function upsertManualFinancialTransaction(state,tx,accountContext,options={}){
-  const previous=copy(state),existing=(state.transactions||[]).find(row=>row.id===tx.id),next={...copy(existing||{}),...copy(tx)};
+  const existing=(state.transactions||[]).find(row=>row.id===tx.id),next={...copy(existing||{}),...copy(tx)};
   if(Object.hasOwn(tx,'date')&&Object.hasOwn(tx,'transactionDate')&&tx.date!==tx.transactionDate)throw new Error('De handmatige transactiedatums spreken elkaar tegen.');
   if(Object.hasOwn(tx,'date'))next.transactionDate=tx.date;
   else if(Object.hasOwn(tx,'transactionDate'))next.date=tx.transactionDate;
@@ -287,5 +308,5 @@ export function upsertManualFinancialTransaction(state,tx,accountContext,options
   next.account=accountContext;next.accountOwner=accountContext;
   const candidate=copy(state);candidate.transactions=candidate.transactions||[];const index=candidate.transactions.findIndex(row=>row.id===next.id);
   if(index>=0)candidate.transactions[index]=next;else candidate.transactions.push(next);
-  synchronizeChangedSavings(candidate,previous);assertManualCandidateSafe(previous,candidate,next.id);applyFinancialCandidate(state,candidate);return next;
+  synchronizeChangedSavings(candidate,state);assertManualCandidateSafe(state,candidate,next.id);applyFinancialCandidate(state,candidate);return next;
 }

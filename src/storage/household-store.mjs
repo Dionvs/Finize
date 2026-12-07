@@ -151,8 +151,11 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
       if(binding.sha256!==durableBasis?.sha256||binding.storageRevision!==durableBasis?.storageRevision||binding.migration!==JSON.stringify(durableBasis?.migration??null))payloadPreparation=null; // full codec fallback
     }
     const canReuse=expectedHash===(durableBasis?.sha256??null);
-    const encoded=encodeHouseholdState(state,{basis:canReuse?encodingBasis:new Map()}),finishHash=profileStart('commit.canonicalHash');
-    const sha256=await backupDigest(JSON.stringify(state));finishHash();
+    const encoded=encodeHouseholdState(state,{basis:canReuse?encodingBasis:new Map()});
+    const canonical=profileSync('commit.canonicalSerialization',()=>JSON.stringify(state));
+    const finishHash=profileStart('commit.canonicalHash');
+    const sha256=await backupDigest(canonical);
+    finishHash();
     const next={id:'current',storageVersion:LOCAL_STORAGE_VERSION,schemaVersion:11,storageRevision:(cachedHead?.storageRevision||0)+1,revision:Number(state.meta?.revision)||0,layout:encoded.layout,sha256,verified:!migration,migration:migration||cachedHead?.migration||null,operationId};
     if(state.__finizePartialHistory)next.partialHistory=true;
     const finishDiff=profileStart('commit.recordDiff');

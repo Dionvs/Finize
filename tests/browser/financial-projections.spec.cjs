@@ -155,3 +155,70 @@ test('the dashboard opens from its verified durable results and loads the book o
   await expect(page.locator('[data-balance-amount]')).toHaveValue('1200.01');
   expect(await page.evaluate(()=>DataAdapter.store().head?.verified)).toBe(true);
 });
+
+test('personal dashboard warm reads require the household allowance basis', async ({page}) => {
+  const visual=require('../fixtures/v50-visual-state.json');
+  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+  await page.clock.setFixedTime(new Date('2026-10-14T12:00:00Z'));
+  await page.addInitScript(()=>{
+    const user={uid:'projection-person',email:'person@example.invalid',emailVerified:true};
+    const profiles=[
+      {uid:user.uid,role:'dion',displayName:'Alex',fromMonth:'2026-01'},
+      {uid:'projection-partner',role:'dara',displayName:'Bo',fromMonth:'2026-01'}
+    ];
+    window.__FINIZE_AUTH_ENABLED__=true;
+    window.__FINIZE_AUTH_TEST_DRIVER__={
+      initialize:callback=>callback(user),
+      loadAssignment:()=>({...profiles[0],kind:'account',book:'personal',householdId:'projection-house'}),
+      getHouseholdMembers:()=>profiles,getProfile:()=>profiles[0],invitations:async()=>[]
+    };
+  });
+  await page.goto('/');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await page.evaluate(async visual=>{
+    const {createHouseholdStore}=await import('/src/storage/household-store.mjs');
+    const household=createHouseholdStore('household:projection-house');
+    const canonicalJoint=migrateBudgetState(visual);
+    Object.assign(canonicalJoint.meta,{book:'household',bookOwner:'projection-house'});
+    await household.commit(canonicalJoint,{queueCloud:false});
+    await commitChange(candidate=>{
+      (candidate.accountProfiles??=[]).push({id:'projection-personal-account',name:'Fictieve betaalrekening',
+        accountOwner:'dion',accountType:'payment',identifier:'NL91ABNA0417164300',status:'active',
+        liquidity:{version:1,primaryForOwner:true,bufferCents:25000,salaryDays:{},allowanceDays:{}}});
+      (candidate.balanceCheckpoints??=[]).push({version:1,id:'personal-opening',operationId:'personal-opening',
+        householdId:'account:projection-person',accountProfileId:'projection-personal-account',amountCents:125347,currency:'EUR',
+        asOfDate:'2026-10-12',boundary:'end-of-bank-day',source:'manual-observation',
+        createdAt:'2026-10-12T20:00:00Z',actor:'projection-person',note:'',revision:1,supersedesId:null});
+    },{render:false,throwOnError:true});
+    const store=DataAdapter.store(),pending=await store.pendingCloud();
+    if(pending)await store.acknowledgeCloud(pending.sha256);
+  },visual);
+  await page.reload();
+  const projection=()=>page.evaluate(async()=>{
+    const store=DataAdapter.store();
+    const members=[['projection-partner','dara','2026-01','Bo'],['projection-person','dion','2026-01','Alex']];
+    const variant=JSON.stringify(['dion','2026-10-14','month','',JSON.stringify(['projection-person','dion',members])]);
+    const recorded=await store.projections.readPrimaryDashboard('2026-10',variant);
+    return recorded.result?.householdBasis?.sha256??null;
+  });
+  await expect.poll(projection).not.toBeNull();
+  const allowance=page.locator('.p3-allowance');
+  const previous=await allowance.textContent();
+  const previousCents=await page.evaluate(()=>Math.round(FinizeTransactions.forecast('2026-10').owners.dion.allowance*100));
+  expect(previous).toMatch(/\d/);
+  expect(previousCents).not.toBe(0);
+  await page.reload();
+  await expect(allowance).toHaveText(previous);
+  expect(await page.evaluate(()=>!!window.state)).toBe(false);
+  await page.evaluate(async()=>{
+    const {createHouseholdStore}=await import('/src/storage/household-store.mjs');
+    const household=createHouseholdStore('household:projection-house'),next=await household.load();
+    next.meta.revision++;
+    (next.monthlySavingOverrides??={})['2026-10']={gezamenlijk:2400};
+    await household.commit(next,{queueCloud:false});
+  });
+  await page.reload();
+  await expect(allowance).not.toHaveText(previous);
+  expect(await page.evaluate(()=>!!window.state)).toBe(true);
+  expect(await page.evaluate(()=>Math.round(FinizeTransactions.forecast('2026-10').owners.dion.allowance*100))).not.toBe(previousCents);
+});

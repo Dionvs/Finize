@@ -44,7 +44,7 @@ import { allowanceDivision, setAllowanceDivision, resolveRecurringAmount, resolv
 import { markManualTransaction, normalizeDataTransaction, assertOriginalBankDataUnchanged } from './transaction-model.mjs';
 import { describeMutationError } from './mutation-errors.mjs';
 import { plannedOccurrences, occurrenceDates } from './recurring-occurrences.mjs';
-import { projectTransaction, selectTransactionProjections, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, financialForecastForMonth, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
+import { projectTransaction, selectTransactionProjections, withRenderTransactionProjections, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, financialForecastForMonth, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
 import { getTransactionClassification, getTransactionFinancialDestination, getTransactionAccountContext, getTransactionSource, getTransactionDate, INCOME_TRANSACTION_TYPES } from './transaction-model.mjs';
 import { synchronizeChangedSavings, assertFinancialMutationSafe, upsertManualFinancialTransaction, setSavingsCoverageAllocation, removeSavingsCoverageAllocation, correctGoalBalance, localTransactionToday, assertManualCandidateSafe } from './transaction-processing.mjs';
 import { DEFAULT_FIREBASE_CONFIG, FIREBASE_SDK_VERSION } from "../config/firebase.js";
@@ -645,6 +645,7 @@ function transactionsByCategory(owner,month=getSelectedMonth()){return categoryA
 let jointBudgetForAllowance=null;
 let jointAllowanceHash=null;
 let jointCloudAllowanceHash=null;
+let jointCloudAllowanceLoaded=false;
 let renderForecasts=null;
 function monthlyFinancialForecast(month=getSelectedMonth(),candidate=state){
   const forecasts=candidate===state?renderForecasts:null;
@@ -2264,6 +2265,7 @@ const CloudAdapter = {
             throw new Error('De gezamenlijke cloudadministratie kon niet worden bevestigd.');
           confirmed=cloudManifestIdentity(joint);
           jointBudgetForAllowance=joint.state;
+          jointCloudAllowanceLoaded=true;
           jointAllowanceHash=joint.totalSha256||null;
           jointCloudAllowanceHash=jointAllowanceHash||'';
         }
@@ -2272,24 +2274,28 @@ const CloudAdapter = {
           const documentData=snap.exists()?snap.data():null;
           const identity=cloudManifestIdentity(documentData);
           if(identity&&(identity===confirmed||identity===pending))return;
-          if(identity&&dashboardPreview?.result.householdBasis?.sha256===documentData.totalSha256&&
-            documentData.stateMeta?.book==='household'&&documentData.stateMeta.bookOwner===householdId){
-            // The matching bytes were verified when the household book was loaded.
-            ++sequence;
-            pending='';
-            confirmed=identity;
-            jointCloudAllowanceHash=documentData.totalSha256;
-            return;
-          }
           const request=++sequence;
           pending=identity;
           try{
+            const preview=dashboardPreview;
+            if(identity&&preview?.result.householdBasis?.sha256===documentData.totalSha256){
+              const household=allowanceHouseholdStore();
+              const base=await household?.readGenerationBase({metadataOnly:true});
+              if(request!==sequence||this.docRef!==personalRef)return;
+              if(preview===dashboardPreview&&base?.identity===identity&&base.path===ref.path&&
+                base.project===this.app?.options.projectId&&base.sha256===preview.result.householdBasis.sha256){
+                confirmed=identity;
+                jointCloudAllowanceHash=documentData.totalSha256;
+                return;
+              }
+            }
             const hydrated=documentData?await chunks.hydrate(documentData):null;
             if(request!==sequence||this.docRef!==personalRef)return;
             if(hydrated&&(hydrated.state?.meta?.book!=='household'||hydrated.state.meta.bookOwner!==householdId))
               throw new Error('De ontvangen gezamenlijke administratie hoort bij een ander boek.');
             confirmed=identity;
             jointBudgetForAllowance=hydrated?.state || null;
+            jointCloudAllowanceLoaded=true;
             jointAllowanceHash=hydrated?.totalSha256||null;
             jointCloudAllowanceHash=jointAllowanceHash||'';
             if(dashboardPreview)await ensureFinancialBook();
@@ -2815,6 +2821,7 @@ const CloudAdapter = {
     this.lastFailureRetryable = true;
     const targetStore=DataAdapter.store(),targetRef=this.docRef,targetDb=this.db;
     const cloudStore=this.cloudStore();
+    const finishPublication=profileStart('cloud.publish.wall');
     const expectedVersion = this.cloudVersion;
     const expectedSignature = this.lastCloudSignature;
     const commitId = uid();
@@ -2933,6 +2940,7 @@ const CloudAdapter = {
       renderCloudStatus();
       return false;
     }finally{
+      finishPublication();
       if(this.activeCommitId===commitId){this.activeCommitId='';this.activePublication=null;}
     }
   },
@@ -2983,6 +2991,7 @@ const CloudAdapter = {
   async signOut(){
     this.stopHousehold?.();this.stopHousehold=null;jointBudgetForAllowance=null;
     jointCloudAllowanceHash=jointAllowanceHash=null;
+    jointCloudAllowanceLoaded=false;
     this.recordSession=null;this.recordAutomatic=false;this.recoveringPending=false;this.generationRecovery=null;this.pendingState=null;this.importSyncRequested=false;this.writeInFlight=false;this.confirmedState=null;clearTimeout(this.saveTimer);clearTimeout(this.retryTimer);
     if (this.unsubscribe){ this.unsubscribe(); this.unsubscribe = null; }
     this.app = null;
@@ -3181,6 +3190,7 @@ const TODAY = new Date();
 
 let financialWriteTail=Promise.resolve();
 const coordinatedCommit=Symbol('coordinatedCommit');
+const manualInputError=Symbol('manualInputError');
 
 function coordinateFinancialWrite(operation){
   const next=financialWriteTail.then(operation);
@@ -3264,6 +3274,7 @@ async function commitChangeNow(change, options={}){
       DataAdapter.adoptDurableState(e.durableState);CloudAdapter.status='Lokaal opgeslagen — actuele stand herladen';renderCloudStatus();return true;
     }
     if(activeStorageKeys()?.state===scope){state=clone(committedStateSnapshot||before);window.state=state;}
+    if(e[manualInputError])throw e;
     CloudAdapter.status = e.commitOutcome==='uncertain'
       ?'Opslaguitkomst onzeker — herlaad vóór opnieuw proberen'
       :e.commitOutcome==='committed'
@@ -4798,8 +4809,8 @@ function openContextTransactionModal(owner,transactionId='',returnToList){
       const financialDestination=type==='salaris'&&['dion','dara'].includes(chosenSalaryPerson)?chosenSalaryPerson:explicitNewLink&&['salaris','inkomen'].includes(type)&&incomeSource?.legacyKind==='salary'&&['dion','dara'].includes(incomeSource.eigenaar)?incomeSource.eigenaar:leavingSalary?account:destination;
       const next={...(existing||{}),...fields,salaryPersonId:type==='salaris'?financialDestination:'',id:existing?.id||uid(),date,transactionDate:date,owner:financialDestination,financialFor:financialDestination,budgetOwner:financialDestination,category,amount,description:document.getElementById(prefix+'Description').value.trim(),note:document.getElementById(prefix+'Note').value.trim(),kind:income?'inkomen':'uitgave',createdAt:existing?.createdAt||new Date().toISOString(),fixedExpenseId:fixed?.itemId||'',fixedOccurrenceId:fixed?.id||'',fixedOccurrenceMonth:fixed?.month||'',incomeSourceId};
       if(existing?.processing)next.processing={...existing.processing,...fields,processingDate:date,transactionType:type,category,budgetOwner:financialDestination,processedAmount:amount,fixedExpenseId:next.fixedExpenseId,fixedOccurrenceId:next.fixedOccurrenceId,fixedOccurrenceMonth:next.fixedOccurrenceMonth,incomeSourceId:next.incomeSourceId};
-      const candidate=clone(state);upsertManualFinancialTransaction(candidate,next,account,{today:localTransactionToday()});button.disabled=true;
-      if(!await commitChange(()=>upsertManualFinancialTransaction(state,next,account,{today:localTransactionToday()}),{render:false})){button.disabled=false;throw new Error('Opslaan is afgebroken.');}
+      button.disabled=true;
+      if(!await saveManualFinancialTransaction(next,account,{throwOnError:true}))throw new Error('Opslaan is afgebroken.');
       renderActiveTab();
       close();
       if(!returnToList&&!trigger?.isConnected&&existing){
@@ -4807,7 +4818,10 @@ function openContextTransactionModal(owner,transactionId='',returnToList){
         const row=[...document.querySelectorAll(selector)].find(element=>element.getClientRects().length);
         (row?.querySelector('.ux-card-primary')||row)?.focus({preventScroll:true});
       }
-    }catch(error){modal.querySelector('[data-p4-error]').textContent=error.message;}
+    }catch(error){
+      if(error.commitOutcome!=='uncertain')button.disabled=false;
+      modal.querySelector('[data-p4-error]').textContent=error.message;
+    }
   };
 }
 function openSavingsCoverageModal(transactionId){
@@ -5832,7 +5846,7 @@ function renderActiveTab(){
   }
   const previousForecasts=renderForecasts;
   renderForecasts=new Map();
-  try{return profileSync('ui.activeTabRender',renderActiveTabMeasured);}
+  try{return profileSync('ui.activeTabRender',()=>withRenderTransactionProjections(renderActiveTabMeasured));}
   finally{renderForecasts=previousForecasts;}
 }
 function renderActiveTabMeasured(){
@@ -7148,7 +7162,18 @@ window.FinizePlanning=Object.freeze({
   budgets:(month,owner)=>resolveVariableBudgetsForMonth(state,month,owner),
   income:(month,owner)=>resolvePlannedIncomeForMonth(state,month,owner)
 });
-window.FinizeManual=Object.freeze({open:(owner,id='')=>openContextTransactionModal(owner,id),categories:(owner,month)=>expenseCategoriesForMonth(state,month,owner),save:async (tx,account)=>{await ensureFinancialBook();upsertManualFinancialTransaction(clone(state),tx,account);return await commitChange(()=>upsertManualFinancialTransaction(state,tx,account),{render:false});}});
+function saveManualFinancialTransaction(tx,account,{throwOnError=false}={}){
+  const intent=structuredClone(tx);
+  return commitChange(()=>{
+    try{
+      profileSync('commit.manualTransactionValidation',()=>upsertManualFinancialTransaction(state,intent,account));
+    }catch(error){
+      throw Object.assign(error,{[manualInputError]:true});
+    }
+  },{render:false,throwOnError});
+}
+window.FinizeManual=Object.freeze({open:(owner,id='')=>openContextTransactionModal(owner,id),
+  categories:(owner,month)=>expenseCategoriesForMonth(state,month,owner),save:saveManualFinancialTransaction});
 window.FinizeBalances=createAccountBalanceUI({getState:()=>state,getScope:()=>({householdId:CloudAdapter.importScope(),accountProfiles:dashboardPreview?.result.bankProfiles||state.accountProfiles||[]}),getImports:()=>window.FinizeUpdate4.importStore.listImports(),loadBook:ensureFinancialBook,commit:(change,options)=>commitChange(change,options),today:localTransactionToday,actor:()=>globalThis.FinizeAuth?.user?.uid||null});
 window.FinizeBank=installBankConnection(window,{refresh:refreshFinancialView,
   projectedProfiles:()=>dashboardPreview?.result.bankProfiles||[],loadBook:ensureFinancialBook});
@@ -7422,11 +7447,11 @@ async function openLegacyReview(session){
 
 async function loadFinancialBook(session){
   const household=allowanceHouseholdStore();
-  if(household&&jointCloudAllowanceHash===null){
+  if(household&&!jointCloudAllowanceLoaded){
     const allowance=await household.load();
     if(allowance&&(allowance.meta?.book!=='household'||allowance.meta.bookOwner!==session.assignment.householdId))
       throw new Error('De lokale zakgeldbasis hoort bij een ander huishouden.');
-    if(jointCloudAllowanceHash===null){
+    if(!jointCloudAllowanceLoaded){
       jointBudgetForAllowance=allowance;
       jointAllowanceHash=household.head?.sha256||null;
     }

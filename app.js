@@ -2237,8 +2237,26 @@
     }
     return result2;
   }
+  var renderProjections = null;
+  function withRenderTransactionProjections(render2) {
+    const previous = renderProjections;
+    renderProjections = /* @__PURE__ */ new WeakMap();
+    try {
+      return render2();
+    } finally {
+      renderProjections = previous;
+    }
+  }
   function selectTransactionProjections(state2, { month = null, dimension = "calendar", account = null, owner = null, includeInactive = false } = {}) {
     if (state2 == null ? void 0 : state2.__finizePartialHistory) state2 = periodDependencyState(state2, month);
+    let projections = renderProjections == null ? void 0 : renderProjections.get(state2);
+    if (!projections) {
+      projections = projectAllTransactions(state2);
+      renderProjections == null ? void 0 : renderProjections.set(state2, projections);
+    }
+    return projections.filter((p) => (includeInactive || p.active) && (!month || (dimension === "fixed" ? p.fixedMonth : dimension === "budget" && p.effects.refundCorrection ? p.refundMonth : p.calendarMonth) === month) && (!account || p.accountContext === account) && (!owner || p.financialFor === owner));
+  }
+  function projectAllTransactions(state2) {
     profileCount("financial.projectionCalls");
     const preparation = { sources: /* @__PURE__ */ new Map(), budgets: /* @__PURE__ */ new Map() };
     for (const source of state2.transactions || []) if (isBankSource(source) && !preparation.sources.has(source.bankSourceId)) preparation.sources.set(source.bankSourceId, source);
@@ -2261,7 +2279,7 @@
     });
     applySavingsAndRefundEffects(projections, state2);
     applySavingsContributions(projections, state2);
-    return projections.filter((p) => (includeInactive || p.active) && (!month || (dimension === "fixed" ? p.fixedMonth : dimension === "budget" && p.effects.refundCorrection ? p.refundMonth : p.calendarMonth) === month) && (!account || p.accountContext === account) && (!owner || p.financialFor === owner));
+    return projections;
   }
   function selectActiveTransactions(state2, options = {}) {
     const seen = /* @__PURE__ */ new Set();
@@ -2567,8 +2585,8 @@
     for (const dimension of Object.keys(((_a2 = projected[0]) == null ? void 0 : _a2.effects) || {})) base.effects[dimension] = money(projected.reduce((sum2, line) => sum2 + Number(line.effects[dimension] || 0), 0));
     return base;
   }
-  function coverageAllocationStatus(state2) {
-    const rows = selectDependencyProjections(state2, { includeInactive: true }), statuses2 = new Map(rows.flatMap((p) => p.coverageAllocations || []).map((a) => [a.id, a]));
+  function coverageAllocationStatus(state2, rows = selectDependencyProjections(state2, { includeInactive: true })) {
+    const statuses2 = new Map(rows.flatMap((p) => p.coverageAllocations || []).map((a) => [a.id, a]));
     return (state2.savingsCoverageAllocations || []).map((a) => a.active === false ? { id: a.id, active: false, reason: "removed", amountCents: a.amountCents } : statuses2.get(a.id) || { id: a.id, active: false, reason: "coverage-missing-reference", amountCents: a.amountCents });
   }
   function validateSavingsCoverageAllocation(state2, allocation) {
@@ -8856,8 +8874,10 @@
         if (binding.sha256 !== (durableBasis == null ? void 0 : durableBasis.sha256) || binding.storageRevision !== (durableBasis == null ? void 0 : durableBasis.storageRevision) || binding.migration !== JSON.stringify((_a3 = durableBasis == null ? void 0 : durableBasis.migration) != null ? _a3 : null)) payloadPreparation = null;
       }
       const canReuse = expectedHash === ((_b = durableBasis == null ? void 0 : durableBasis.sha256) != null ? _b : null);
-      const encoded = encodeHouseholdState(state2, { basis: canReuse ? encodingBasis : /* @__PURE__ */ new Map() }), finishHash = profileStart("commit.canonicalHash");
-      const sha256 = await backupDigest(JSON.stringify(state2));
+      const encoded = encodeHouseholdState(state2, { basis: canReuse ? encodingBasis : /* @__PURE__ */ new Map() });
+      const canonical5 = profileSync("commit.canonicalSerialization", () => JSON.stringify(state2));
+      const finishHash = profileStart("commit.canonicalHash");
+      const sha256 = await backupDigest(canonical5);
       finishHash();
       const next = { id: "current", storageVersion: LOCAL_STORAGE_VERSION, schemaVersion: 11, storageRevision: ((cachedHead == null ? void 0 : cachedHead.storageRevision) || 0) + 1, revision: Number((_c = state2.meta) == null ? void 0 : _c.revision) || 0, layout: encoded.layout, sha256, verified: !migration, migration: migration || (cachedHead == null ? void 0 : cachedHead.migration) || null, operationId };
       if (state2.__finizePartialHistory) next.partialHistory = true;
@@ -10007,12 +10027,14 @@
     return next;
   }
   function assertFinancialMutationSafe(previous, next) {
+    let projected;
+    const nextProjections = () => projected != null ? projected : projected = selectDependencyProjections(next, { includeInactive: true });
     if ((next.transactions || []).some((tx) => {
       var _a2;
       return (_a2 = tx.processing) == null ? void 0 : _a2.savingsContributionId;
     })) {
       const existingContributionErrors = new Set(selectDependencyProjections(previous).filter((p) => p.savingsContributionError).map((p) => p.id));
-      const brokenContribution = selectDependencyProjections(next).find((p) => p.savingsContributionError && !existingContributionErrors.has(p.id));
+      const brokenContribution = nextProjections().find((p) => p.active && p.savingsContributionError && !existingContributionErrors.has(p.id));
       if (brokenContribution) throw new Error(`${brokenContribution.savingsContributionError} Pas eerst de koppeling bij de spaarboeking aan.`);
     }
     const previousBalances = new Map(allGoals(previous).map(({ goal }) => [goal.id, calculateGoalSavedAmount(previous, goal.id)]));
@@ -10021,10 +10043,12 @@
       if (balance < 0 && balance !== previousBalances.get(goal.id)) throw new Error(`Onvoldoende saldo in spaardoel ${goal.naam || goal.id}: ${money3(previousBalances.get(goal.id) || 0).toLocaleString("nl-NL", { style: "currency", currency: "EUR" })} beschikbaar. De wijziging maakt het saldo negatief: ${money3(balance).toLocaleString("nl-NL", { style: "currency", currency: "EUR" })}. Corrigeer eerst de afhankelijke spaarbewegingen.`);
     });
     const codes = /* @__PURE__ */ new Set(["coverage-exceeds-withdrawal", "coverage-exceeds-expense", "coverage-cents"]);
-    const errors = coverageAllocationStatus(next).filter((row) => codes.has(row.reason));
-    if (errors.length) throw new Error(coverageMessage(errors[0].reason));
-    const direct = selectDependencyProjections(next).find((p) => p.diagnostics.some((d) => d.code === "coverage-exceeds-withdrawal"));
+    const coverage = coverageAllocationStatus(next, nextProjections());
+    const error2 = coverage.find((row) => codes.has(row.reason));
+    if (error2) throw new Error(coverageMessage(error2.reason));
+    const direct = nextProjections().find((p) => p.active && p.diagnostics.some((d) => d.code === "coverage-exceeds-withdrawal"));
     if (direct) throw new Error("Directe budgettoerekening en spaardekking zijn samen hoger dan de spaaropname.");
+    return coverage;
   }
   function reopenTransactionSource(state2, importId, rowId, options = {}) {
     if (!importId || !rowId) throw new Error("Een betrouwbare import- en bronverwijzing is vereist.");
@@ -10074,7 +10098,10 @@
   }
   function synchronizeChangedSavings(state2, previous) {
     const oldRows = new Map((previous.transactions || []).map((tx) => [tx.id, tx])), newRows = new Map((state2.transactions || []).map((tx) => [tx.id, tx]));
-    const changed = new Set([...oldRows.keys(), ...newRows.keys()].filter((id) => JSON.stringify(oldRows.get(id)) !== JSON.stringify(newRows.get(id))));
+    const changed = new Set([...oldRows.keys(), ...newRows.keys()].filter((id) => {
+      const before = oldRows.get(id), after = newRows.get(id);
+      return before !== after && JSON.stringify(before) !== JSON.stringify(after);
+    }));
     if (JSON.stringify(state2.manualTransactionReplacements) !== JSON.stringify(previous.manualTransactionReplacements)) (state2.manualTransactionReplacements || []).forEach((row) => {
       var _a2;
       return changed.add(row.manualTransactionId || ((_a2 = row.manualTransaction) == null ? void 0 : _a2.id));
@@ -10084,6 +10111,15 @@
       if (changedSources.has(transactionSourceKey(tx))) changed.add(tx.id);
     });
     if (!changed.size) return [];
+    if (!state2.__finizePartialHistory && changed.size === 1) {
+      const [id] = changed;
+      const versions = [oldRows.get(id), newRows.get(id)].filter(Boolean);
+      const standalone = versions.every((tx) => {
+        var _a2, _b, _c, _d;
+        return getTransactionSource(tx) === "manual" && getTransactionClassification(tx) === "uitgave" && !tx.sourceTransactionId && !tx.splitId && !((_a2 = tx.splits) == null ? void 0 : _a2.length) && !((_c = (_b = tx.processing) == null ? void 0 : _b.splits) == null ? void 0 : _c.length) && !tx.savingsGoalId && !((_d = tx.processing) == null ? void 0 : _d.savingsGoalId);
+      });
+      if (standalone && ![...newRows.values()].some((tx) => tx.sourceTransactionId === id) && !(state2.savingsGoalLedger || []).some((entry) => entry.transactionId === id || entry.sourceTransactionId === id)) return [];
+    }
     const goals = /* @__PURE__ */ new Set(), projection = selectDependencyProjections(state2, { includeInactive: true });
     (state2.savingsGoalLedger || []).filter((entry) => (changed.has(entry.transactionId) || changed.has(entry.sourceTransactionId)) && entry.source !== "planned").forEach((entry) => {
       goals.add(entry.goalId);
@@ -10210,14 +10246,16 @@
       var _a2;
       return row.active !== false && (row.manualTransactionId || ((_a2 = row.manualTransaction) == null ? void 0 : _a2.id)) === id;
     }))) throw new Error("Verwijderen is geblokkeerd door voorschot-, aflossings- of vervangingsadministratie. Corrigeer die afhankelijkheid eerst expliciet.");
-    assertFinancialMutationSafe(previous, candidate);
-    const old = coverageAllocationStatus(previous), invalid = coverageAllocationStatus(candidate).find((row) => row.reason && row.reason !== "coverage-inactive-reference" && !old.some((was) => was.id === row.id && was.reason === row.reason));
+    const coverage = assertFinancialMutationSafe(previous, candidate);
+    const candidates = coverage.filter((row) => row.reason && row.reason !== "coverage-inactive-reference");
+    const old = candidates.length ? coverageAllocationStatus(previous) : [];
+    const invalid = candidates.find((row) => !old.some((was) => was.id === row.id && was.reason === row.reason));
     if (invalid) throw new Error(coverageMessage(invalid.reason));
     for (const pair of candidate.internalTransferPairs || []) if (pair.active !== false && ["bevestigd", "confirmed", "uitgevoerd"].includes(pair.status) && (pair.transactionIds || []).includes(id)) confirmInternalTransferPair(copy7(candidate), pair.id);
   }
   function upsertManualFinancialTransaction(state2, tx, accountContext, options = {}) {
     var _a2, _b;
-    const previous = copy7(state2), existing = (state2.transactions || []).find((row) => row.id === tx.id), next = { ...copy7(existing || {}), ...copy7(tx) };
+    const existing = (state2.transactions || []).find((row) => row.id === tx.id), next = { ...copy7(existing || {}), ...copy7(tx) };
     if (Object.hasOwn(tx, "date") && Object.hasOwn(tx, "transactionDate") && tx.date !== tx.transactionDate) throw new Error("De handmatige transactiedatums spreken elkaar tegen.");
     if (Object.hasOwn(tx, "date")) next.transactionDate = tx.date;
     else if (Object.hasOwn(tx, "transactionDate")) next.date = tx.transactionDate;
@@ -10266,8 +10304,8 @@
     const index = candidate.transactions.findIndex((row) => row.id === next.id);
     if (index >= 0) candidate.transactions[index] = next;
     else candidate.transactions.push(next);
-    synchronizeChangedSavings(candidate, previous);
-    assertManualCandidateSafe(previous, candidate, next.id);
+    synchronizeChangedSavings(candidate, state2);
+    assertManualCandidateSafe(state2, candidate, next.id);
     applyFinancialCandidate(state2, candidate);
     return next;
   }
@@ -11953,6 +11991,7 @@
   var jointBudgetForAllowance = null;
   var jointAllowanceHash = null;
   var jointCloudAllowanceHash = null;
+  var jointCloudAllowanceLoaded = false;
   var renderForecasts = null;
   function monthlyFinancialForecast(month = getSelectedMonth(), candidate = state) {
     var _a2;
@@ -13708,6 +13747,7 @@
               throw new Error("De gezamenlijke cloudadministratie kon niet worden bevestigd.");
             confirmed = cloudManifestIdentity(joint);
             jointBudgetForAllowance = joint.state;
+            jointCloudAllowanceLoaded = true;
             jointAllowanceHash = joint.totalSha256 || null;
             jointCloudAllowanceHash = jointAllowanceHash || "";
           }
@@ -13717,22 +13757,27 @@
             const documentData = snap.exists() ? snap.data() : null;
             const identity = cloudManifestIdentity(documentData);
             if (identity && (identity === confirmed || identity === pending)) return;
-            if (identity && ((_c = dashboardPreview == null ? void 0 : dashboardPreview.result.householdBasis) == null ? void 0 : _c.sha256) === documentData.totalSha256 && ((_d = documentData.stateMeta) == null ? void 0 : _d.book) === "household" && documentData.stateMeta.bookOwner === householdId) {
-              ++sequence2;
-              pending = "";
-              confirmed = identity;
-              jointCloudAllowanceHash = documentData.totalSha256;
-              return;
-            }
             const request2 = ++sequence2;
             pending = identity;
             try {
+              const preview = dashboardPreview;
+              if (identity && ((_c = preview == null ? void 0 : preview.result.householdBasis) == null ? void 0 : _c.sha256) === documentData.totalSha256) {
+                const household = allowanceHouseholdStore();
+                const base = await (household == null ? void 0 : household.readGenerationBase({ metadataOnly: true }));
+                if (request2 !== sequence2 || this.docRef !== personalRef) return;
+                if (preview === dashboardPreview && (base == null ? void 0 : base.identity) === identity && base.path === ref.path && base.project === ((_d = this.app) == null ? void 0 : _d.options.projectId) && base.sha256 === preview.result.householdBasis.sha256) {
+                  confirmed = identity;
+                  jointCloudAllowanceHash = documentData.totalSha256;
+                  return;
+                }
+              }
               const hydrated = documentData ? await chunks.hydrate(documentData) : null;
               if (request2 !== sequence2 || this.docRef !== personalRef) return;
               if (hydrated && (((_f = (_e = hydrated.state) == null ? void 0 : _e.meta) == null ? void 0 : _f.book) !== "household" || hydrated.state.meta.bookOwner !== householdId))
                 throw new Error("De ontvangen gezamenlijke administratie hoort bij een ander boek.");
               confirmed = identity;
               jointBudgetForAllowance = (hydrated == null ? void 0 : hydrated.state) || null;
+              jointCloudAllowanceLoaded = true;
               jointAllowanceHash = (hydrated == null ? void 0 : hydrated.totalSha256) || null;
               jointCloudAllowanceHash = jointAllowanceHash || "";
               if (dashboardPreview) await ensureFinancialBook();
@@ -14331,6 +14376,7 @@
       this.lastFailureRetryable = true;
       const targetStore = DataAdapter.store(), targetRef = this.docRef, targetDb = this.db;
       const cloudStore = this.cloudStore();
+      const finishPublication = profileStart("cloud.publish.wall");
       const expectedVersion = this.cloudVersion;
       const expectedSignature = this.lastCloudSignature;
       const commitId = uid();
@@ -14456,6 +14502,7 @@
         renderCloudStatus();
         return false;
       } finally {
+        finishPublication();
         if (this.activeCommitId === commitId) {
           this.activeCommitId = "";
           this.activePublication = null;
@@ -14511,6 +14558,7 @@
       this.stopHousehold = null;
       jointBudgetForAllowance = null;
       jointCloudAllowanceHash = jointAllowanceHash = null;
+      jointCloudAllowanceLoaded = false;
       this.recordSession = null;
       this.recordAutomatic = false;
       this.recoveringPending = false;
@@ -14758,6 +14806,7 @@
   var TODAY = /* @__PURE__ */ new Date();
   var financialWriteTail = Promise.resolve();
   var coordinatedCommit = Symbol("coordinatedCommit");
+  var manualInputError = Symbol("manualInputError");
   function coordinateFinancialWrite(operation) {
     const next = financialWriteTail.then(operation);
     financialWriteTail = next.catch(() => {
@@ -14852,6 +14901,7 @@
         state = cloneState(committedStateSnapshot || before);
         window.state = state;
       }
+      if (e[manualInputError]) throw e;
       CloudAdapter.status = e.commitOutcome === "uncertain" ? "Opslaguitkomst onzeker — herlaad vóór opnieuw proberen" : e.commitOutcome === "committed" ? "Lokaal opgeslagen in het oorspronkelijke huishouden" : savingLocally ? "Lokale opslag mislukt" : "Wijziging niet verwerkt";
       renderCloudStatus();
       console.error("Wijziging opslaan mislukt", e);
@@ -16602,13 +16652,8 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         const financialDestination = type === "salaris" && ["dion", "dara"].includes(chosenSalaryPerson) ? chosenSalaryPerson : explicitNewLink && ["salaris", "inkomen"].includes(type) && (incomeSource == null ? void 0 : incomeSource.legacyKind) === "salary" && ["dion", "dara"].includes(incomeSource.eigenaar) ? incomeSource.eigenaar : leavingSalary ? account : destination;
         const next = { ...existing || {}, ...fields2, salaryPersonId: type === "salaris" ? financialDestination : "", id: (existing == null ? void 0 : existing.id) || uid(), date: date3, transactionDate: date3, owner: financialDestination, financialFor: financialDestination, budgetOwner: financialDestination, category, amount, description: document.getElementById(prefix + "Description").value.trim(), note: document.getElementById(prefix + "Note").value.trim(), kind: income ? "inkomen" : "uitgave", createdAt: (existing == null ? void 0 : existing.createdAt) || (/* @__PURE__ */ new Date()).toISOString(), fixedExpenseId: (fixed == null ? void 0 : fixed.itemId) || "", fixedOccurrenceId: (fixed == null ? void 0 : fixed.id) || "", fixedOccurrenceMonth: (fixed == null ? void 0 : fixed.month) || "", incomeSourceId };
         if (existing == null ? void 0 : existing.processing) next.processing = { ...existing.processing, ...fields2, processingDate: date3, transactionType: type, category, budgetOwner: financialDestination, processedAmount: amount, fixedExpenseId: next.fixedExpenseId, fixedOccurrenceId: next.fixedOccurrenceId, fixedOccurrenceMonth: next.fixedOccurrenceMonth, incomeSourceId: next.incomeSourceId };
-        const candidate = cloneState(state);
-        upsertManualFinancialTransaction(candidate, next, account, { today: localTransactionToday() });
         button.disabled = true;
-        if (!await commitChange(() => upsertManualFinancialTransaction(state, next, account, { today: localTransactionToday() }), { render: false })) {
-          button.disabled = false;
-          throw new Error("Opslaan is afgebroken.");
-        }
+        if (!await saveManualFinancialTransaction(next, account, { throwOnError: true })) throw new Error("Opslaan is afgebroken.");
         renderActiveTab();
         close();
         if (!returnToList && !(trigger == null ? void 0 : trigger.isConnected) && existing) {
@@ -16617,6 +16662,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
           (_b = (row == null ? void 0 : row.querySelector(".ux-card-primary")) || row) == null ? void 0 : _b.focus({ preventScroll: true });
         }
       } catch (error2) {
+        if (error2.commitOutcome !== "uncertain") button.disabled = false;
         modal.querySelector("[data-p4-error]").textContent = error2.message;
       }
     };
@@ -17767,7 +17813,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const previousForecasts = renderForecasts;
     renderForecasts = /* @__PURE__ */ new Map();
     try {
-      return profileSync("ui.activeTabRender", renderActiveTabMeasured);
+      return profileSync("ui.activeTabRender", () => withRenderTransactionProjections(renderActiveTabMeasured));
     } finally {
       renderForecasts = previousForecasts;
     }
@@ -19273,11 +19319,21 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     budgets: (month, owner) => resolveVariableBudgetsForMonth(state, month, owner),
     income: (month, owner) => resolvePlannedIncomeForMonth(state, month, owner)
   });
-  window.FinizeManual = Object.freeze({ open: (owner, id = "") => openContextTransactionModal(owner, id), categories: (owner, month) => expenseCategoriesForMonth(state, month, owner), save: async (tx, account) => {
-    await ensureFinancialBook();
-    upsertManualFinancialTransaction(cloneState(state), tx, account);
-    return await commitChange(() => upsertManualFinancialTransaction(state, tx, account), { render: false });
-  } });
+  function saveManualFinancialTransaction(tx, account, { throwOnError = false } = {}) {
+    const intent = structuredClone(tx);
+    return commitChange(() => {
+      try {
+        profileSync("commit.manualTransactionValidation", () => upsertManualFinancialTransaction(state, intent, account));
+      } catch (error2) {
+        throw Object.assign(error2, { [manualInputError]: true });
+      }
+    }, { render: false, throwOnError });
+  }
+  window.FinizeManual = Object.freeze({
+    open: (owner, id = "") => openContextTransactionModal(owner, id),
+    categories: (owner, month) => expenseCategoriesForMonth(state, month, owner),
+    save: saveManualFinancialTransaction
+  });
   window.FinizeBalances = createAccountBalanceUI({ getState: () => state, getScope: () => ({ householdId: CloudAdapter.importScope(), accountProfiles: (dashboardPreview == null ? void 0 : dashboardPreview.result.bankProfiles) || state.accountProfiles || [] }), getImports: () => window.FinizeUpdate4.importStore.listImports(), loadBook: ensureFinancialBook, commit: (change, options) => commitChange(change, options), today: localTransactionToday, actor: () => {
     var _a2, _b;
     return ((_b = (_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.user) == null ? void 0 : _b.uid) || null;
@@ -19639,11 +19695,11 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   async function loadFinancialBook(session) {
     var _a2, _b, _c, _d;
     const household = allowanceHouseholdStore();
-    if (household && jointCloudAllowanceHash === null) {
+    if (household && !jointCloudAllowanceLoaded) {
       const allowance = await household.load();
       if (allowance && (((_a2 = allowance.meta) == null ? void 0 : _a2.book) !== "household" || allowance.meta.bookOwner !== session.assignment.householdId))
         throw new Error("De lokale zakgeldbasis hoort bij een ander huishouden.");
-      if (jointCloudAllowanceHash === null) {
+      if (!jointCloudAllowanceLoaded) {
         jointBudgetForAllowance = allowance;
         jointAllowanceHash = ((_b = household.head) == null ? void 0 : _b.sha256) || null;
       }

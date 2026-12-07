@@ -70,9 +70,26 @@ function projectBaseTransaction(tx,{state={},materialized=false,sourceApproved=n
   }
   return result;
 }
+let renderProjections=null;
+
+export function withRenderTransactionProjections(render){
+  const previous=renderProjections;
+  renderProjections=new WeakMap();
+  try{return render();}
+  finally{renderProjections=previous;}
+}
+
 export function selectTransactionProjections(state,{month=null,dimension='calendar',account=null,owner=null,includeInactive=false}={}) {
   if(state?.__finizePartialHistory)state=periodDependencyState(state,month);
-  // Invocation-local lookups. No financial result survives this synchronous call.
+  let projections=renderProjections?.get(state);
+  if(!projections){
+    projections=projectAllTransactions(state);
+    renderProjections?.set(state,projections);
+  }
+  return projections.filter(p=>(includeInactive||p.active)&&(!month||(dimension==='fixed'?p.fixedMonth:dimension==='budget'&&p.effects.refundCorrection?p.refundMonth:p.calendarMonth)===month)&&(!account||p.accountContext===account)&&(!owner||p.financialFor===owner));
+}
+
+function projectAllTransactions(state){
   profileCount('financial.projectionCalls');
   const preparation={sources:new Map(),budgets:new Map()};
   for(const source of state.transactions||[])if(isBankSource(source)&&!preparation.sources.has(source.bankSourceId))preparation.sources.set(source.bankSourceId,source);
@@ -90,7 +107,7 @@ export function selectTransactionProjections(state,{month=null,dimension='calend
   });
   applySavingsAndRefundEffects(projections,state);
   applySavingsContributions(projections,state);
-  return projections.filter(p=>(includeInactive||p.active)&&(!month||(dimension==='fixed'?p.fixedMonth:dimension==='budget'&&p.effects.refundCorrection?p.refundMonth:p.calendarMonth)===month)&&(!account||p.accountContext===account)&&(!owner||p.financialFor===owner));
+  return projections;
 }
 export function selectActiveTransactions(state,options={}) {
   const seen=new Set();return selectTransactionProjections(state,options).map(p=>p.transaction).filter(tx=>{if(seen.has(tx.id))return false;seen.add(tx.id);return true;});
@@ -325,8 +342,8 @@ export function projectTransaction(tx,{state={},...options}={}){
   for(const dimension of Object.keys(projected[0]?.effects||{}))base.effects[dimension]=money(projected.reduce((sum,line)=>sum+Number(line.effects[dimension]||0),0));
   return base;
 }
-export function coverageAllocationStatus(state){
-  const rows=selectDependencyProjections(state,{includeInactive:true}),statuses=new Map(rows.flatMap(p=>p.coverageAllocations||[]).map(a=>[a.id,a]));
+export function coverageAllocationStatus(state,rows=selectDependencyProjections(state,{includeInactive:true})){
+  const statuses=new Map(rows.flatMap(p=>p.coverageAllocations||[]).map(a=>[a.id,a]));
   return (state.savingsCoverageAllocations||[]).map(a=>a.active===false?{id:a.id,active:false,reason:'removed',amountCents:a.amountCents}:statuses.get(a.id)||{id:a.id,active:false,reason:'coverage-missing-reference',amountCents:a.amountCents});
 }
 export function validateSavingsCoverageAllocation(state,allocation){
