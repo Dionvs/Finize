@@ -621,9 +621,18 @@ test('P4.1 warm dashboard compares the confirmed cloud manifest without loading 
     });
     await expect.poll(result,{timeout:20_000}).toBe('verified');
     const before=await snapshot(f.other,true);
+    await f.page.addInitScript(()=>{
+      window.cloudWarmProjectionDiagnostics=[];
+      window.__finizePerformance=name=>{
+        if(name.startsWith('startup.dashboardProjection')||name.startsWith('cloud.hydrate'))
+          window.cloudWarmProjectionDiagnostics.push(name);
+      };
+    });
     await f.page.reload();
     await f.page.waitForFunction(()=>window.__finizeBootstrap?.rendered&&CloudAdapter.initialSyncComplete);
-    expect(await f.page.evaluate(()=>({loaded:!!window.state,head:DataAdapter.store().head,version:CloudAdapter.cloudVersion})))
+    const diagnostics=await f.page.evaluate(()=>window.cloudWarmProjectionDiagnostics);
+    expect(await f.page.evaluate(()=>({loaded:!!window.state,head:DataAdapter.store().head,version:CloudAdapter.cloudVersion})),
+      diagnostics.join(', '))
       .toEqual({loaded:false,head:null,version:before.version});
     expect(await save(f.other,'r55-p4-another-device',7.05)).toBe(true);
     await synced(f.other);

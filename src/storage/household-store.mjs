@@ -344,7 +344,9 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     const finishNative=profileStart('commit.native.wall');
     await new Promise((resolve,reject)=>{
       let failure;
-      const tx=db.transaction(stores,'readwrite',{durability:'strict',finizePreparation:payloadPreparation});
+      const selectedStores=prepared?.manualExpense?
+        ['financialHead','financialRecords','operationReceipts','financialOutbox','periodCache']:stores;
+      const tx=db.transaction(selectedStores,'readwrite',{durability:'strict',finizePreparation:payloadPreparation});
       const abort=error=>{failure=failure||error;try{tx.abort();}catch{/* An already aborted transaction still reports the original failure. */}};
       tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(failure||tx.error||fail('storage-aborted','De lokale financiële commit is afgebroken.'));
       const heads=tx.objectStore('financialHead');
@@ -632,8 +634,10 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     const page=updateWritePage(pages[pagePosition],id,next.value,recordIndex,pagePosition);
     pages[pagePosition]=page;
     const nextMeta=JSON.stringify(next.meta);
-    const layout={...book.layout,transactions:{kind:'list',ids:pages.flatMap(row=>row.ids)}};
     const layoutChange=transactionLayoutChange(ids,id,index,next.value);
+    if(!next.value)ids.splice(index,1);
+    else if(index<0)ids.push(id);
+    const layout={...book.layout,transactions:{kind:'list',ids}};
     const receipt=await commit({meta:next.meta},{expectedHash,operationId,[preparedRecords]:{
       head,layout,layoutChange,changes,removed,manualExpense:true,intentFingerprint,verifyBytes,
       canonical:()=>canonicalWriteBytes(book,pages,nextMeta),

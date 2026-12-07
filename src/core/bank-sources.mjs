@@ -104,7 +104,7 @@ export function updateSourceApproval(state,batch,row){
 }
 
 // Administrative list over the loaded dependency window. Physical selectors stay bank-dated.
-function selectAdministrativeBankRows(state,{month,account,imports=[]}){
+function selectAdministrativeBankRows(state,{month,account,imports=[],separateAccounts=false}){
   if(month&&state.__finizePartialHistory&&!state.verifiedPeriods?.includes(month))throw Object.assign(new Error('De financiële periode is niet volledig geladen.'),{code:'period-incomplete'});
   const windows=state.__finizePartialHistory?state.verifiedPeriods:[null];
   const rows=new Map();
@@ -115,7 +115,7 @@ function selectAdministrativeBankRows(state,{month,account,imports=[]}){
     if(month&&date.slice(0,7)!==month)continue;
     const liveRef=source.importReferences?.find(ref=>bankSourceActive(state,{...source,importReferences:[ref]}));
     const key=source.bankSourceId||(liveRef?liveRef.batchId&&liveRef.rowId?liveRef.batchId+':'+liveRef.rowId:source.id:sourceRecordKey(source));
-    rows.set(key,{row,date});
+    rows.set(separateAccounts?JSON.stringify([row.context,key]):key,{row,date});
   }
   return [...rows.values()];
 }
@@ -124,8 +124,22 @@ export function selectAdministrativeBankTransactions(state,options){
   return selectAdministrativeBankRows(state,options).map(row=>presentAdministrativeBankRow(state,row));
 }
 
-export function administrativeBankTransactionPages(state,options){
-  const rows=selectAdministrativeBankRows(state,options).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+function administrativePages(state,rows){
   return {length:rows.length,indexOf:id=>rows.findIndex(({row})=>row.source.id===id),
     slice:(start,end)=>rows.slice(start,end).map(row=>presentAdministrativeBankRow(state,row))};
+}
+const byAdministrativeDate=(a,b)=>String(b.date).localeCompare(String(a.date));
+
+export function administrativeBankTransactionPages(state,options){
+  return administrativePages(state,selectAdministrativeBankRows(state,options).sort(byAdministrativeDate));
+}
+
+export function administrativeBankTransactionIndex(state,options){
+  const accounts=new Map();
+  for(const entry of selectAdministrativeBankRows(state,{...options,separateAccounts:true}).sort(byAdministrativeDate)){
+    const account=entry.row.context;
+    if(!accounts.has(account))accounts.set(account,[]);
+    accounts.get(account).push(entry);
+  }
+  return account=>administrativePages(state,accounts.get(account)||[]);
 }

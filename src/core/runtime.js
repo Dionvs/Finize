@@ -14,7 +14,7 @@ import { profileSync, profileStart, profileCount } from '../storage/performance.
 import { salaryPerson } from './salary-assignment.mjs';
 import { budgetAssignmentMatches } from './budget-assignment.mjs';
 import { budgetActual, bankText, unmatchedMonthlyRefundTotal, representedFixedRefund } from './transaction-engine.mjs';
-import { selectBankTransactions, selectAdministrativeBankTransactions, administrativeBankTransactionPages, isBankSource, sourceRecordKey } from './bank-sources.mjs';
+import { selectBankTransactions, selectAdministrativeBankTransactions, administrativeBankTransactionPages, administrativeBankTransactionIndex, isBankSource, sourceRecordKey } from './bank-sources.mjs';
 import { createAccountBalanceUI } from '../ui/account-balances.mjs';
 import { createBankAccountsUI } from '../ui/bank-accounts.mjs';
 import { createLiquiditySelector, selectDailyLiquidity, liquidityRequiredMonths, monthEnd } from './daily-liquidity.mjs';
@@ -1076,8 +1076,17 @@ function getAccountMonthTransactions(account,month=getSelectedMonth()){
 }
 const transactionPageSize=50;
 function accountTransactionPages(account,month=getSelectedMonth(),imports){
-  return administrativeBankTransactionPages(state,{account,month,
-    imports:imports??[...(window.FinizeUpdate4?.importStore?.bankReadCache?.values?.()||[])]});
+  const sources=imports??[...(window.FinizeUpdate4?.importStore?.bankReadCache?.values?.()||[])];
+  if(confirmedView?.verified!==DataAdapter.verifiedBase||confirmedView?.state!==state)
+    return administrativeBankTransactionPages(state,{account,month,imports:sources});
+  const selections=confirmedView.administrativeSelections??=new Map();
+  const cached=selections.get(month);
+  if(cached?.sources.length===sources.length&&cached.sources.every((batch,index)=>batch===sources[index]))
+    return cached.read(account);
+  const read=administrativeBankTransactionIndex(state,{month,imports:sources});
+  if(selections.size>=6)selections.delete(selections.keys().next().value);
+  selections.set(month,{sources,read});
+  return read(account);
 }
 function transactionDisplayAmount(tx,source=state){
   if(tx.bankAmount!==undefined)return tx.bankAmount;
@@ -2655,6 +2664,11 @@ const CloudAdapter = {
         const isCurrent=base?.identity&&base.identity===identity&&base.sha256===preview.basis.sha256&&
           await store.matchesVerifiedHead(base.sha256);
         if(this.docRef!==subscriptionRef||store!==DataAdapter.store())return;
+        if(preview!==dashboardPreview)profileCount('cloud.hydrate.previewChanged');
+        else if(pending)profileCount('cloud.hydrate.previewPending');
+        else if(recovery)profileCount('cloud.hydrate.previewRecovery');
+        else if(!isCurrent)profileCount('cloud.hydrate.previewBasisMismatch');
+        else if(base.path!==subscriptionRef.path||base.project!==this.app?.options.projectId)profileCount('cloud.hydrate.previewScopeMismatch');
         if(preview===dashboardPreview&&!pending&&!recovery&&isCurrent&&base.path===subscriptionRef.path&&base.project===this.app?.options.projectId){
           this.cloudVersion=base.version;
           this.lastCloudSignature=base.signature;
@@ -3869,7 +3883,7 @@ function renderDashboard(){
       return source.basis?.sha256===verified.sha256&&DataAdapter.verifiedBase===verified?
         {...source,store,audience,householdBasis}:null;
     },
-    saveProjection:(key,result,{basis,importBasis,store,audience,householdBasis})=>{
+    saveProjection:(key,result,{basis,importBasis,store,audience,householdBasis,imports})=>{
       const session=activeAuthSession,candidate=state,verified=DataAdapter.verifiedBase;
       setTimeout(()=>{
         if(session!==activeAuthSession||DataAdapter.store()!==store||audience!==projectionAudience()||
@@ -3890,7 +3904,11 @@ function renderDashboard(){
         const goalFilters=[{collection:'*',standaloneExpense:{months:[key.month],alwaysVisibleYears}}];
         void Promise.all([
           store.projections.saveProjection({key,result:durableResult,importBasis,filters},basis),
-          store.projections.saveProjection({key:goalOverviewKey(store,key.month),result:goals,importBasis,filters:goalFilters},basis)
+          store.projections.saveProjection({key:goalOverviewKey(store,key.month),result:goals,importBasis,filters:goalFilters},basis),
+          ...U3_ACCOUNTS.filter(eligibleAccountMonth).flatMap(owner=>[
+            saveAccountMonthView(owner,key.month,verified,{basis,importBasis,imports},householdBasis),
+            saveAccountTransactionPages(owner,0,verified,{basis,importBasis,imports})
+          ])
         ]).catch(error=>console.warn('De financiële overzichten konden niet lokaal worden bewaard.',error));
       },0);
     },
@@ -4051,14 +4069,14 @@ function accountMonthView(owner,imports){
   if(reusable)confirmedView.account={owner,month,view,sha256:verified.sha256,imports:sourceImports};
   return view;
 }
-async function saveAccountMonthView(owner,month,verified){
+async function saveAccountMonthView(owner,month,verified,sourceBasis=null,householdProof=null){
   const store=DataAdapter.store(),key=accountMonthProjectionKey(store,owner,month);
   if(verified?.store!==store||verified.state!==committedStateSnapshot||state.__finizePartialHistory)return;
   const cached=await store.projections.readProjection(key);
   if(cached.status==='verified'&&cached.basis.sha256===verified.sha256&&await matchesDashboardHouseholdBasis(cached.result))return;
   const household=allowanceHouseholdStore();
   const [source,householdBasis]=await Promise.all([
-    store.projections.readSourceImports(),household&&verifiedHouseholdBasis(household)
+    sourceBasis??store.projections.readSourceImports(),householdProof??(household&&verifiedHouseholdBasis(household))
   ]);
   if(verified!==DataAdapter.verifiedBase||DataAdapter.store()!==store||getSelectedMonth()!==month||
       !eligibleAccountMonth(owner)||source.basis?.sha256!==verified.sha256||
@@ -5834,29 +5852,63 @@ function transactionPageKey(store,owner,offset){
   return {scope:store.scope,accountProfileId:'',month:monthKey(),kind:'transactions',
     variant:JSON.stringify([owner,offset,projectionAudience()])};
 }
-async function saveAccountTransactionPage(owner,offset,verified){
+const transactionPageWrites=new Map();
+async function saveAccountTransactionPages(owner,offset,verified,sourceBasis=null){
   const store=DataAdapter.store(),key=transactionPageKey(store,owner,offset);
   if(verified?.store!==store||verified.state!==committedStateSnapshot||state.__finizePartialHistory)return;
-  const known=await store.projections.readProjection(key);
-  if(known.status==='verified'&&known.basis.sha256===verified.sha256)return;
-  const source=await store.projections.readSourceImports();
-  if(verified!==DataAdapter.verifiedBase||DataAdapter.store()!==store||!eligibleAccountMonth(owner)||
-      !source.basis||source.basis.sha256!==verified.sha256)return;
-  const rows=accountTransactionPages(owner,null,source.imports);
-  const imports=new Map(source.imports.map(batch=>[batch.id,batch]));
-  const entries=rows.slice(offset,offset+transactionPageSize).map(row=>transactionRowView(row,imports));
-  await store.projections.saveProjection({key,result:{owner,offset,count:rows.length,entries},
-    importBasis:source.importBasis,filters:[{collection:'*',standaloneExpense:{physicalAccount:owner}}]},source.basis);
+  const firstOnly=sourceBasis!==null;
+  const job=JSON.stringify([store.scope,verified.sha256,owner,key.month,projectionAudience(),firstOnly]);
+  if(transactionPageWrites.has(job))return transactionPageWrites.get(job);
+  const write=(async()=>{
+    const known=await store.projections.readProjection(key);
+    const alreadyStored=known.status==='verified'&&known.basis.sha256===verified.sha256;
+    if(alreadyStored){
+      if(firstOnly||known.result.count<=transactionPageSize)return;
+      const last=Math.floor((known.result.count-1)/transactionPageSize)*transactionPageSize;
+      const finalPage=last===offset?known:await store.projections.readProjection(transactionPageKey(store,owner,last));
+      if(finalPage.status==='verified'&&finalPage.basis.sha256===verified.sha256)return;
+    }
+    const source=sourceBasis??await store.projections.readSourceImports();
+    const current=()=>verified===DataAdapter.verifiedBase&&store===DataAdapter.store()&&
+      key.month===monthKey()&&key.variant===transactionPageKey(store,owner,offset).variant;
+    if(!current()||!eligibleAccountMonth(owner)||source.basis?.sha256!==verified.sha256)return;
+    const rows=accountTransactionPages(owner,null,source.imports);
+    const imports=new Map(source.imports.map(batch=>[batch.id,batch]));
+    const filters=[{collection:'*',standaloneExpense:{physicalAccount:owner}}];
+    // Prepare pages from the same ordered source selection. Readback keeps
+    // using the standard verified projection path for each requested page.
+    const page=(start)=>({
+      key:transactionPageKey(store,owner,start),filters,
+      result:{owner,offset:start,count:rows.length,
+        entries:rows.slice(start,start+transactionPageSize).map(row=>transactionRowView(row,imports))}
+    });
+    if(!alreadyStored&&await store.projections.saveProjections([page(offset)],source.basis,source.importBasis)!=='stored')return;
+    if(firstOnly)return;
+    const group=[];
+    for(let start=0;start<rows.length;start+=transactionPageSize){
+      if(start===offset)continue;
+      if(!current())return;
+      group.push(page(start));
+      if(group.length===12&&await store.projections.saveProjections(group.splice(0),source.basis,source.importBasis)!=='stored')
+        return;
+    }
+    if(group.length&&current())await store.projections.saveProjections(group,source.basis,source.importBasis);
+  })();
+  transactionPageWrites.set(job,write);
+  try{await write;}
+  finally{transactionPageWrites.delete(job);}
 }
+
 async function openAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset=0}={}){
   if(owner!=='gezamenlijk'&&(!canViewPersonalTab(owner)||isReadOnlyPersonalTab(owner)))return;
-  if(dashboardPreview&&!focusId&&eligibleAccountMonth(owner)){
+  if(dashboardPreview&&eligibleAccountMonth(owner)){
     const preview=dashboardPreview,store=DataAdapter.store();
     const projection=await store.projections.readProjection(transactionPageKey(store,owner,offset)).catch(()=>null);
     if(dashboardPreview===preview&&store===DataAdapter.store()&&projection?.status==='verified'&&
-       projection.basis.sha256===previewHeadHash()&&projection.result.owner===owner&&projection.result.offset===offset){
+       projection.basis.sha256===previewHeadHash()&&projection.result.owner===owner&&projection.result.offset===offset&&
+       (!focusId||projection.result.entries.some(row=>row.id===focusId))){
       const {entries,count}=projection.result;
-      return renderAccountTransactions(owner,trigger,{scrollTop,offset,entries,count,
+      return renderAccountTransactions(owner,trigger,{scrollTop,focusId,offset,entries,count,
         navigate:next=>openAccountTransactions(owner,trigger,{offset:next})});
     }
   }
@@ -5865,7 +5917,7 @@ async function openAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset
   const page=position>=0?Math.floor(position/transactionPageSize)*transactionPageSize:offset;
   const verified=DataAdapter.verifiedBase;
   const show=(next,options={})=>{
-    setTimeout(()=>void saveAccountTransactionPage(owner,next,verified).catch(error=>
+    setTimeout(()=>void saveAccountTransactionPages(owner,next,verified).catch(error=>
       console.warn('Transactiepagina lokaal bewaren mislukt',error)),0);
     return renderAccountTransactions(owner,trigger,{...options,offset:next,count:rows.length,navigate:show,
       entries:rows.slice(next,next+transactionPageSize).map(row=>transactionRowView(row))});
@@ -5921,7 +5973,7 @@ function renderAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset,ent
     const row=event.target.closest('.transaction-overview-row');
     if(!row)return;
     const id=row.dataset.editJointTransaction||row.dataset.editPersonalTransaction;
-    const navigation={scrollTop:list.scrollTop,focusId:id};
+    const navigation={scrollTop:list.scrollTop,focusId:id,offset};
     close();
     openContextTransactionModal(owner,id,()=>openAccountTransactions(owner,trigger,navigation));
   };
@@ -7530,6 +7582,10 @@ async function changeManualExpense(intent,account,{removeId=null,throwOnError=fa
       }
       updateStandaloneExpenseProjection(confirmedView.projections,state,id,value);
       confirmedView.liquidity=null;
+      if(confirmedView.administrativeSelections){
+        confirmedView.administrativeSelections.delete(null);
+        for(const row of [existing,value])if(row)confirmedView.administrativeSelections.delete(getTransactionFinancialMonth(row));
+      }
       for(const row of [existing,value])if(row)confirmedView.forecasts.delete(getTransactionFinancialMonth(row));
       confirmedView.verified=DataAdapter.verifiedBase;
     }
@@ -7973,7 +8029,10 @@ async function readWarmDashboard(session, selectedMonth=null){
     const recorded=await store.projections.readPrimaryDashboard(view.month,
       dashboardProjectionVariant(owner,localTransactionToday(),filter,custom));
     if(recorded.status!=='verified'||!recorded.result?.profile||recorded.result.profile.accountOwner!==owner||
-      !recorded.result?.display)return null;
+      !recorded.result?.display){
+      profileCount('startup.dashboardProjection.'+recorded.status);
+      return null;
+    }
     if(tab==='spaardoelen'){
       if(!recorded.result.goalView)return null;
       await loadGoalViewImages(recorded.result.goalView).catch(()=>{});
@@ -7986,8 +8045,9 @@ async function readWarmDashboard(session, selectedMonth=null){
     ]);
     if(household&&(!householdBasis||JSON.stringify(householdBasis)!==JSON.stringify(recorded.result.householdBasis)))return null;
     if(activeAuthSession!==session||store!==DataAdapter.store()||audience!==projectionAudience())return null;
+    profileCount('startup.dashboardProjection.accepted');
     return {...recorded,month:view.month,firstPaint:true,goalImagesReady:tab==='spaardoelen'};
-  }catch{return null;}
+  }catch{profileCount('startup.dashboardProjection.error');return null;}
 }
 
 async function verifyWarmScreen(session,store,recorded){

@@ -9577,7 +9577,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     source.approvalSource = row.approvalSource || "";
     source.approvedAt = row.approvedAt || "";
   }
-  function selectAdministrativeBankRows(state2, { month, account, imports = [] }) {
+  function selectAdministrativeBankRows(state2, { month, account, imports = [], separateAccounts = false }) {
     var _a, _b;
     if (month && state2.__finizePartialHistory && !((_a = state2.verifiedPeriods) == null ? void 0 : _a.includes(month))) throw Object.assign(new Error("De financiële periode is niet volledig geladen."), { code: "period-incomplete" });
     const windows = state2.__finizePartialHistory ? state2.verifiedPeriods : [null];
@@ -9589,7 +9589,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       if (month && date2.slice(0, 7) !== month) continue;
       const liveRef = (_b = source.importReferences) == null ? void 0 : _b.find((ref) => bankSourceActive(state2, { ...source, importReferences: [ref] }));
       const key = source.bankSourceId || (liveRef ? liveRef.batchId && liveRef.rowId ? liveRef.batchId + ":" + liveRef.rowId : source.id : sourceRecordKey(source));
-      rows.set(key, { row, date: date2 });
+      rows.set(separateAccounts ? JSON.stringify([row.context, key]) : key, { row, date: date2 });
     }
     return [...rows.values()];
   }
@@ -9597,13 +9597,25 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function selectAdministrativeBankTransactions(state2, options) {
     return selectAdministrativeBankRows(state2, options).map((row) => presentAdministrativeBankRow(state2, row));
   }
-  function administrativeBankTransactionPages(state2, options) {
-    const rows = selectAdministrativeBankRows(state2, options).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  function administrativePages(state2, rows) {
     return {
       length: rows.length,
       indexOf: (id) => rows.findIndex(({ row }) => row.source.id === id),
       slice: (start, end) => rows.slice(start, end).map((row) => presentAdministrativeBankRow(state2, row))
     };
+  }
+  var byAdministrativeDate = (a, b) => String(b.date).localeCompare(String(a.date));
+  function administrativeBankTransactionPages(state2, options) {
+    return administrativePages(state2, selectAdministrativeBankRows(state2, options).sort(byAdministrativeDate));
+  }
+  function administrativeBankTransactionIndex(state2, options) {
+    const accounts = /* @__PURE__ */ new Map();
+    for (const entry of selectAdministrativeBankRows(state2, { ...options, separateAccounts: true }).sort(byAdministrativeDate)) {
+      const account = entry.row.context;
+      if (!accounts.has(account)) accounts.set(account, []);
+      accounts.get(account).push(entry);
+    }
+    return (account) => administrativePages(state2, accounts.get(account) || []);
   }
 
   // src/core/processing-lines.mjs
@@ -15294,37 +15306,42 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       verifiedImports = source;
       return { basis, importBasis: source.fingerprint, imports: source.records };
     }
-    async function saveProjection({ key, result: result2, filters, importBasis = null, quality = "verified" }, expectedBasis) {
-      const id = keyFor(scope, key);
-      if (!Array.isArray(filters) || filters.length === 0 || !["verified", "provisional", "incomplete"].includes(quality)) {
-        throw new TypeError("Projectie vereist expliciete bronselecties en een geldigheidsstatus.");
-      }
+    function saveProjection({ importBasis = null, ...project }, expectedBasis) {
+      return saveProjections([project], expectedBasis, importBasis);
+    }
+    async function saveProjections(projects, expectedBasis, importBasis = null) {
+      if (!projects.length) return "stored";
       const { head: head2, records } = verifiedInventory();
       if (!expectedBasis || !equal2(basisFor(head2, { epoch: expectedBasis.cloudEpoch }), expectedBasis)) return "retry";
-      const dependencies = await Promise.all(filters.map(async (filter) => {
-        if (!filter.workset && filter.collection === "*" && !filter.months && !filter.accountProfileId && filter.recordId === void 0)
-          return { filter, count: records.size, completenessProof: expectedBasis.sha256 };
-        const selection = selectionFor(filter, records);
-        return {
-          filter,
-          count: selection.length,
-          completenessProof: await hash(selection),
-          // Worksets expose the exact selected records and verify them individually.
-          ...filter.workset ? { records: await Promise.all(selection.map(async ([id2, encoded]) => ({ id: id2, sha256: await backupDigest(encoded) }))) } : {}
+      const rows = await Promise.all(projects.map(async ({ key, result: result2, filters, quality = "verified" }) => {
+        const id = keyFor(scope, key);
+        if (!Array.isArray(filters) || !filters.length || !["verified", "provisional", "incomplete"].includes(quality))
+          throw new TypeError("Projectie vereist expliciete bronselecties en een geldigheidsstatus.");
+        const dependencies = await Promise.all(filters.map(async (filter) => {
+          if (!filter.workset && filter.collection === "*" && !filter.months && !filter.accountProfileId && filter.recordId === void 0)
+            return { filter, count: records.size, completenessProof: expectedBasis.sha256 };
+          const selection = selectionFor(filter, records);
+          return {
+            filter,
+            count: selection.length,
+            completenessProof: await hash(selection),
+            ...filter.workset ? { records: await Promise.all(selection.map(async ([id2, encoded]) => ({ id: id2, sha256: await backupDigest(encoded) }))) } : {}
+          };
+        }));
+        const proof = {
+          key,
+          basis: expectedBasis,
+          projectionVersion: PROJECTION_VERSION,
+          calculationVersion: CALCULATION_VERSION,
+          quality,
+          dependencies,
+          importBasis,
+          result: result2
         };
+        return { id, scope, proof, sha256: await hash(proof), lastUsed: Date.now() };
       }));
-      const proof = {
-        key,
-        basis: expectedBasis,
-        projectionVersion: PROJECTION_VERSION,
-        calculationVersion: CALCULATION_VERSION,
-        quality,
-        dependencies,
-        importBasis,
-        result: result2
-      };
-      const row = { id, scope, proof, sha256: await hash(proof), lastUsed: Date.now() };
-      const db = await openDatabase(), tx = db.transaction(importBasis ? [...stores2, "imports"] : stores2, "readwrite", { durability: "strict" }), done = complete(tx);
+      const db = await openDatabase();
+      const tx = db.transaction(importBasis ? [...stores2, "imports"] : stores2, "readwrite", { durability: "strict" }), done = complete(tx);
       const [liveBasis, liveImportBasis] = await Promise.all([
         currentBasis(tx),
         importBasis && read(tx.objectStore("imports").fingerprint())
@@ -15334,16 +15351,19 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         return "retry";
       }
       const cache = tx.objectStore("periodCache");
-      if (key.kind === "account-month" || key.kind === "transactions") tx.rawObjectStore("periodCache").put(row);
-      else cache.put(row);
-      if (key.kind === "dashboard") cache.put({
-        id: primaryId(scope, key.month, key.variant),
-        key,
-        scope,
-        lastUsed: row.lastUsed
-      });
+      for (const row of rows) {
+        const { key } = row.proof;
+        if (key.kind === "account-month" || key.kind === "transactions") tx.rawObjectStore("periodCache").put(row);
+        else cache.put(row);
+        if (key.kind === "dashboard") cache.put({
+          id: primaryId(scope, key.month, key.variant),
+          key,
+          scope,
+          lastUsed: row.lastUsed
+        });
+      }
       await done;
-      profileCount("projection.saved");
+      profileCount("projection.saved", rows.length);
       return "stored";
     }
     async function advanceAccountMonth(key, result2, fromHash, toHash) {
@@ -15435,6 +15455,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       getBasis,
       readSourceImports,
       saveProjection,
+      saveProjections,
       readProjection,
       advanceAccountMonth,
       readPrimaryDashboard: (month, variant) => readProjection({ month, variant }, { primary: true }),
@@ -17729,7 +17750,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       await new Promise((resolve, reject) => {
         var _a3;
         let failure2;
-        const tx = db.transaction(stores, "readwrite", { durability: "strict", finizePreparation: payloadPreparation });
+        const selectedStores = (prepared == null ? void 0 : prepared.manualExpense) ? ["financialHead", "financialRecords", "operationReceipts", "financialOutbox", "periodCache"] : stores;
+        const tx = db.transaction(selectedStores, "readwrite", { durability: "strict", finizePreparation: payloadPreparation });
         const abort = (error2) => {
           failure2 = failure2 || error2;
           try {
@@ -18108,8 +18130,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const page = updateWritePage(pages[pagePosition], id, next.value, recordIndex, pagePosition);
       pages[pagePosition] = page;
       const nextMeta = JSON.stringify(next.meta);
-      const layout = { ...book.layout, transactions: { kind: "list", ids: pages.flatMap((row) => row.ids) } };
       const layoutChange = transactionLayoutChange(ids, id, index, next.value);
+      if (!next.value) ids.splice(index, 1);
+      else if (index < 0) ids.push(id);
+      const layout = { ...book.layout, transactions: { kind: "list", ids } };
       const receipt = await commit({ meta: next.meta }, { expectedHash, operationId, [preparedRecords]: {
         head: head2,
         layout,
@@ -21094,12 +21118,18 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   }
   var transactionPageSize = 50;
   function accountTransactionPages(account, month = getSelectedMonth(), imports) {
-    var _a, _b, _c2, _d;
-    return administrativeBankTransactionPages(state, {
-      account,
-      month,
-      imports: imports != null ? imports : [...((_d = (_c2 = (_b = (_a = window.FinizeUpdate4) == null ? void 0 : _a.importStore) == null ? void 0 : _b.bankReadCache) == null ? void 0 : _c2.values) == null ? void 0 : _d.call(_c2)) || []]
-    });
+    var _a, _b, _c2, _d, _e;
+    const sources = imports != null ? imports : [...((_d = (_c2 = (_b = (_a = window.FinizeUpdate4) == null ? void 0 : _a.importStore) == null ? void 0 : _b.bankReadCache) == null ? void 0 : _c2.values) == null ? void 0 : _d.call(_c2)) || []];
+    if ((confirmedView == null ? void 0 : confirmedView.verified) !== DataAdapter.verifiedBase || (confirmedView == null ? void 0 : confirmedView.state) !== state)
+      return administrativeBankTransactionPages(state, { account, month, imports: sources });
+    const selections = (_e = confirmedView.administrativeSelections) != null ? _e : confirmedView.administrativeSelections = /* @__PURE__ */ new Map();
+    const cached = selections.get(month);
+    if ((cached == null ? void 0 : cached.sources.length) === sources.length && cached.sources.every((batch, index) => batch === sources[index]))
+      return cached.read(account);
+    const read2 = administrativeBankTransactionIndex(state, { month, imports: sources });
+    if (selections.size >= 6) selections.delete(selections.keys().next().value);
+    selections.set(month, { sources, read: read2 });
+    return read2(account);
   }
   function transactionDisplayAmount(tx, source = state) {
     if (tx.bankAmount !== void 0) return tx.bankAmount;
@@ -22809,7 +22839,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const { firestore } = this.modules;
       const subscriptionRef = this.docRef, receiving = /* @__PURE__ */ new Set();
       this.unsubscribe = firestore.onSnapshot(this.docRef, { includeMetadataChanges: true }, async (snap) => {
-        var _a, _b, _c2, _d, _e, _f, _g;
+        var _a, _b, _c2, _d, _e, _f, _g, _h;
         let receivingIdentity = "";
         try {
           if (this.docRef !== subscriptionRef || ((_a = snap.metadata) == null ? void 0 : _a.fromCache) || ((_b = snap.metadata) == null ? void 0 : _b.hasPendingWrites) || this.conflict) return;
@@ -22855,7 +22885,12 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             if (this.docRef !== subscriptionRef || store !== DataAdapter.store()) return;
             const isCurrent = (base == null ? void 0 : base.identity) && base.identity === identity && base.sha256 === preview.basis.sha256 && await store.matchesVerifiedHead(base.sha256);
             if (this.docRef !== subscriptionRef || store !== DataAdapter.store()) return;
-            if (preview === dashboardPreview && !pending && !recovery && isCurrent && base.path === subscriptionRef.path && base.project === ((_f = this.app) == null ? void 0 : _f.options.projectId)) {
+            if (preview !== dashboardPreview) profileCount("cloud.hydrate.previewChanged");
+            else if (pending) profileCount("cloud.hydrate.previewPending");
+            else if (recovery) profileCount("cloud.hydrate.previewRecovery");
+            else if (!isCurrent) profileCount("cloud.hydrate.previewBasisMismatch");
+            else if (base.path !== subscriptionRef.path || base.project !== ((_f = this.app) == null ? void 0 : _f.options.projectId)) profileCount("cloud.hydrate.previewScopeMismatch");
+            if (preview === dashboardPreview && !pending && !recovery && isCurrent && base.path === subscriptionRef.path && base.project === ((_g = this.app) == null ? void 0 : _g.options.projectId)) {
               this.cloudVersion = base.version;
               this.lastCloudSignature = base.signature;
               this.lastConfirmedCommitId = base.commitId;
@@ -22932,7 +22967,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             return;
           }
           const accepted = await this.acceptRemote(documentData, normalizedRemote);
-          if (!accepted && this.docRef === subscriptionRef && ((_g = this.remoteStateWaiting) == null ? void 0 : _g.documentData.commitId) === documentData.commitId) {
+          if (!accepted && this.docRef === subscriptionRef && ((_h = this.remoteStateWaiting) == null ? void 0 : _h.documentData.commitId) === documentData.commitId) {
             await this.resumePendingSnapshot(documentData, normalizedRemote);
           }
         } catch (error2) {
@@ -24164,7 +24199,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         if (household && (!householdBasis || householdBasis.sha256 !== jointAllowanceHash)) return null;
         return ((_a = source.basis) == null ? void 0 : _a.sha256) === verified.sha256 && DataAdapter.verifiedBase === verified ? { ...source, store, audience, householdBasis } : null;
       },
-      saveProjection: (key, result2, { basis, importBasis, store, audience, householdBasis }) => {
+      saveProjection: (key, result2, { basis, importBasis, store, audience, householdBasis, imports }) => {
         const session = activeAuthSession, candidate = state, verified = DataAdapter.verifiedBase;
         setTimeout(() => {
           if (session !== activeAuthSession || DataAdapter.store() !== store || audience !== projectionAudience() || candidate !== state || verified !== DataAdapter.verifiedBase || (verified == null ? void 0 : verified.sha256) !== basis.sha256 || key.variant !== dashboardProjectionVariant(...JSON.parse(key.variant).slice(0, 4)) || householdBasis && householdBasis.sha256 !== jointAllowanceHash) return;
@@ -24181,7 +24216,11 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           const goalFilters = [{ collection: "*", standaloneExpense: { months: [key.month], alwaysVisibleYears } }];
           void Promise.all([
             store.projections.saveProjection({ key, result: durableResult, importBasis, filters }, basis),
-            store.projections.saveProjection({ key: goalOverviewKey(store, key.month), result: goals, importBasis, filters: goalFilters }, basis)
+            store.projections.saveProjection({ key: goalOverviewKey(store, key.month), result: goals, importBasis, filters: goalFilters }, basis),
+            ...U3_ACCOUNTS.filter(eligibleAccountMonth).flatMap((owner) => [
+              saveAccountMonthView(owner, key.month, verified, { basis, importBasis, imports }, householdBasis),
+              saveAccountTransactionPages(owner, 0, verified, { basis, importBasis, imports })
+            ])
           ]).catch((error2) => console.warn("De financiële overzichten konden niet lokaal worden bewaard.", error2));
         }, 0);
       },
@@ -24413,7 +24452,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     if (reusable) confirmedView.account = { owner, month, view, sha256: verified.sha256, imports: sourceImports };
     return view;
   }
-  async function saveAccountMonthView(owner, month, verified) {
+  async function saveAccountMonthView(owner, month, verified, sourceBasis = null, householdProof = null) {
     var _a;
     const store = DataAdapter.store(), key = accountMonthProjectionKey(store, owner, month);
     if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot || state.__finizePartialHistory) return;
@@ -24421,8 +24460,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     if (cached.status === "verified" && cached.basis.sha256 === verified.sha256 && await matchesDashboardHouseholdBasis(cached.result)) return;
     const household = allowanceHouseholdStore();
     const [source, householdBasis] = await Promise.all([
-      store.projections.readSourceImports(),
-      household && verifiedHouseholdBasis(household)
+      sourceBasis != null ? sourceBasis : store.projections.readSourceImports(),
+      householdProof != null ? householdProof : household && verifiedHouseholdBasis(household)
     ]);
     if (verified !== DataAdapter.verifiedBase || DataAdapter.store() !== store || getSelectedMonth() !== month || !eligibleAccountMonth(owner) || ((_a = source.basis) == null ? void 0 : _a.sha256) !== verified.sha256 || household && (!householdBasis || householdBasis.sha256 !== jointAllowanceHash)) return;
     const view = JSON.parse(JSON.stringify(withConfirmedFinancialView(() => accountMonthView(owner, source.imports))));
@@ -26434,32 +26473,68 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       variant: JSON.stringify([owner, offset, projectionAudience()])
     };
   }
-  async function saveAccountTransactionPage(owner, offset, verified) {
+  var transactionPageWrites = /* @__PURE__ */ new Map();
+  async function saveAccountTransactionPages(owner, offset, verified, sourceBasis = null) {
     const store = DataAdapter.store(), key = transactionPageKey(store, owner, offset);
     if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot || state.__finizePartialHistory) return;
-    const known = await store.projections.readProjection(key);
-    if (known.status === "verified" && known.basis.sha256 === verified.sha256) return;
-    const source = await store.projections.readSourceImports();
-    if (verified !== DataAdapter.verifiedBase || DataAdapter.store() !== store || !eligibleAccountMonth(owner) || !source.basis || source.basis.sha256 !== verified.sha256) return;
-    const rows = accountTransactionPages(owner, null, source.imports);
-    const imports = new Map(source.imports.map((batch) => [batch.id, batch]));
-    const entries = rows.slice(offset, offset + transactionPageSize).map((row) => transactionRowView(row, imports));
-    await store.projections.saveProjection({
-      key,
-      result: { owner, offset, count: rows.length, entries },
-      importBasis: source.importBasis,
-      filters: [{ collection: "*", standaloneExpense: { physicalAccount: owner } }]
-    }, source.basis);
+    const firstOnly = sourceBasis !== null;
+    const job = JSON.stringify([store.scope, verified.sha256, owner, key.month, projectionAudience(), firstOnly]);
+    if (transactionPageWrites.has(job)) return transactionPageWrites.get(job);
+    const write = (async () => {
+      var _a;
+      const known = await store.projections.readProjection(key);
+      const alreadyStored = known.status === "verified" && known.basis.sha256 === verified.sha256;
+      if (alreadyStored) {
+        if (firstOnly || known.result.count <= transactionPageSize) return;
+        const last = Math.floor((known.result.count - 1) / transactionPageSize) * transactionPageSize;
+        const finalPage = last === offset ? known : await store.projections.readProjection(transactionPageKey(store, owner, last));
+        if (finalPage.status === "verified" && finalPage.basis.sha256 === verified.sha256) return;
+      }
+      const source = sourceBasis != null ? sourceBasis : await store.projections.readSourceImports();
+      const current = () => verified === DataAdapter.verifiedBase && store === DataAdapter.store() && key.month === monthKey() && key.variant === transactionPageKey(store, owner, offset).variant;
+      if (!current() || !eligibleAccountMonth(owner) || ((_a = source.basis) == null ? void 0 : _a.sha256) !== verified.sha256) return;
+      const rows = accountTransactionPages(owner, null, source.imports);
+      const imports = new Map(source.imports.map((batch) => [batch.id, batch]));
+      const filters = [{ collection: "*", standaloneExpense: { physicalAccount: owner } }];
+      const page = (start) => ({
+        key: transactionPageKey(store, owner, start),
+        filters,
+        result: {
+          owner,
+          offset: start,
+          count: rows.length,
+          entries: rows.slice(start, start + transactionPageSize).map((row) => transactionRowView(row, imports))
+        }
+      });
+      if (!alreadyStored && await store.projections.saveProjections([page(offset)], source.basis, source.importBasis) !== "stored") return;
+      if (firstOnly) return;
+      const group = [];
+      for (let start = 0; start < rows.length; start += transactionPageSize) {
+        if (start === offset) continue;
+        if (!current()) return;
+        group.push(page(start));
+        if (group.length === 12 && await store.projections.saveProjections(group.splice(0), source.basis, source.importBasis) !== "stored")
+          return;
+      }
+      if (group.length && current()) await store.projections.saveProjections(group, source.basis, source.importBasis);
+    })();
+    transactionPageWrites.set(job, write);
+    try {
+      await write;
+    } finally {
+      transactionPageWrites.delete(job);
+    }
   }
   async function openAccountTransactions(owner, trigger, { scrollTop = 0, focusId, offset = 0 } = {}) {
     if (owner !== "gezamenlijk" && (!canViewPersonalTab(owner) || isReadOnlyPersonalTab(owner))) return;
-    if (dashboardPreview && !focusId && eligibleAccountMonth(owner)) {
+    if (dashboardPreview && eligibleAccountMonth(owner)) {
       const preview = dashboardPreview, store = DataAdapter.store();
       const projection = await store.projections.readProjection(transactionPageKey(store, owner, offset)).catch(() => null);
-      if (dashboardPreview === preview && store === DataAdapter.store() && (projection == null ? void 0 : projection.status) === "verified" && projection.basis.sha256 === previewHeadHash() && projection.result.owner === owner && projection.result.offset === offset) {
+      if (dashboardPreview === preview && store === DataAdapter.store() && (projection == null ? void 0 : projection.status) === "verified" && projection.basis.sha256 === previewHeadHash() && projection.result.owner === owner && projection.result.offset === offset && (!focusId || projection.result.entries.some((row) => row.id === focusId))) {
         const { entries, count } = projection.result;
         return renderAccountTransactions(owner, trigger, {
           scrollTop,
+          focusId,
           offset,
           entries,
           count,
@@ -26472,7 +26547,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const page = position >= 0 ? Math.floor(position / transactionPageSize) * transactionPageSize : offset;
     const verified = DataAdapter.verifiedBase;
     const show = (next, options = {}) => {
-      setTimeout(() => void saveAccountTransactionPage(owner, next, verified).catch((error2) => console.warn("Transactiepagina lokaal bewaren mislukt", error2)), 0);
+      setTimeout(() => void saveAccountTransactionPages(owner, next, verified).catch((error2) => console.warn("Transactiepagina lokaal bewaren mislukt", error2)), 0);
       return renderAccountTransactions(owner, trigger, {
         ...options,
         offset: next,
@@ -26533,7 +26608,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       const row = event2.target.closest(".transaction-overview-row");
       if (!row) return;
       const id = row.dataset.editJointTransaction || row.dataset.editPersonalTransaction;
-      const navigation = { scrollTop: list2.scrollTop, focusId: id };
+      const navigation = { scrollTop: list2.scrollTop, focusId: id, offset };
       close();
       openContextTransactionModal(owner, id, () => openAccountTransactions(owner, trigger, navigation));
     };
@@ -28379,6 +28454,10 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       }
       updateStandaloneExpenseProjection(confirmedView.projections, state, id, value);
       confirmedView.liquidity = null;
+      if (confirmedView.administrativeSelections) {
+        confirmedView.administrativeSelections.delete(null);
+        for (const row of [existing, value]) if (row) confirmedView.administrativeSelections.delete(getTransactionFinancialMonth(row));
+      }
       for (const row of [existing, value]) if (row) confirmedView.forecasts.delete(getTransactionFinancialMonth(row));
       confirmedView.verified = DataAdapter.verifiedBase;
     }
@@ -28922,7 +29001,10 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         view.month,
         dashboardProjectionVariant(owner, localTransactionToday(), filter, custom)
       );
-      if (recorded.status !== "verified" || !((_b = recorded.result) == null ? void 0 : _b.profile) || recorded.result.profile.accountOwner !== owner || !((_c2 = recorded.result) == null ? void 0 : _c2.display)) return null;
+      if (recorded.status !== "verified" || !((_b = recorded.result) == null ? void 0 : _b.profile) || recorded.result.profile.accountOwner !== owner || !((_c2 = recorded.result) == null ? void 0 : _c2.display)) {
+        profileCount("startup.dashboardProjection." + recorded.status);
+        return null;
+      }
       if (tab === "spaardoelen") {
         if (!recorded.result.goalView) return null;
         await loadGoalViewImages(recorded.result.goalView).catch(() => {
@@ -28937,8 +29019,10 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       ]);
       if (household && (!householdBasis || JSON.stringify(householdBasis) !== JSON.stringify(recorded.result.householdBasis))) return null;
       if (activeAuthSession !== session || store !== DataAdapter.store() || audience !== projectionAudience()) return null;
+      profileCount("startup.dashboardProjection.accepted");
       return { ...recorded, month: view.month, firstPaint: true, goalImagesReady: tab === "spaardoelen" };
     } catch (e) {
+      profileCount("startup.dashboardProjection.error");
       return null;
     }
   }

@@ -25,12 +25,25 @@ test('all transaction pages keep date order and return focus to an edited row',a
   await expect(range).toHaveText('51–100 van 107');
   await list.getByRole('button',{name:'Volgende'}).click();
   await expect(range).toHaveText('101–107 van 107');
+  await expect.poll(()=>page.evaluate(async()=>{
+    const store=DataAdapter.store(),today=new Date().toLocaleDateString('sv-SE');
+    const key={scope:store.scope,accountProfileId:'',month:today.slice(0,7),kind:'transactions',
+      variant:JSON.stringify(['dion',100,null])};
+    return (await store.projections.readProjection(key)).status;
+  })).toBe('verified');
+  await page.reload();
+  await page.getByRole('button',{name:'Alle transacties bekijken'}).first().click();
+  await list.getByRole('button',{name:'Volgende'}).click();
+  await list.getByRole('button',{name:'Volgende'}).click();
+  await expect(range).toHaveText('101–107 van 107');
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
   const row=list.getByRole('button',{name:/Paginaregel 105/});
   await row.click();
   await expect(page.getByRole('dialog').getByLabel('Omschrijving')).toHaveValue('Paginaregel 105');
   await page.getByRole('button',{name:'Annuleren'}).click();
   await expect(range).toHaveText('101–107 van 107');
   await expect(row).toBeFocused();
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
 });
 function fixture(){const s={...visual,...state()};s.meta.selectedMonth='2026-10';s.monthRecords={};s.accountProfiles=['gezamenlijk','dion','dara'].map(id=>({id,name:id,accountOwner:id,identifier:'NL01'+id.toUpperCase()}));s.transactions=['gezamenlijk','dion','dara'].map((owner,index)=>({id:'example-'+owner,source:'manual',accountContext:owner,accountOwner:owner,financialFor:owner,budgetOwner:owner,date:'2026-10-20',amount:10+index,accountDelta:-10-index,transactionType:'uitgave',category:'Overig',description:'Voorbeeld '+owner,note:'Test'}));return s;}
 for(const width of [320,390,1440])for(const owner of ['gezamenlijk','dion','dara'])test(`transacties blijven zichtbaar en bewerkbaar ${owner} ${width}`,async({page},info)=>{
