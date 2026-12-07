@@ -3,6 +3,7 @@ import { backupDigest } from './migration-backups.mjs';
 import { assertOriginalBankDataUnchanged } from '../core/transaction-model.mjs';
 import { getTransactionFinancialMonth } from '../core/transaction-engine.mjs';
 import { assertProviderRestartState, assertProviderRestartParent } from '../import/bank-import-generation.mjs';
+import { createFinancialProjections, recordProjectionTransition } from './financial-projections.mjs';
 import { createPeriodCache } from './period-cache.mjs';
 import { PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE, migratePayloadRepresentation, payloadDatabase, preparationSignature } from './payload-parts.mjs';
 
@@ -207,6 +208,7 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
                 operation:'preserved-full-history-head',head:clone(previous.result),scope});
             }
             heads.put(next);
+            recordProjectionTransition(tx,durableBasis,next,changes,removed,scope);
             if(generationBase)tx.objectStore('financialOutbox').put(generationBase);
             if(generationResolution){
               const journal=tx.objectStore('journal'),read=journal.get(generationResolution.id);
@@ -436,5 +438,7 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     read.onsuccess=()=>{if(!read.result||read.result.status!=='conflict'){tx.abort();return;}journal.put({...read.result,resolution:{...clone(resolution),outcome:'pending'}});};await done;
   }
   const cache=createPeriodCache({scope,openDatabase:()=>openHouseholdDatabase(scope)});
-  return {scope,cache,load,commit,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,hasPendingCloudReceipt,matchesVerifiedHead,pendingCloud,readLegacyPending,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
+  const projections=createFinancialProjections({scope,openDatabase:()=>openHouseholdDatabase(scope),
+    verifiedInventory:()=>({head:cachedHead,records:cachedRecords})});
+  return {scope,cache,projections,load,commit,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,hasPendingCloudReceipt,matchesVerifiedHead,pendingCloud,readLegacyPending,inspectOperation,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
 }

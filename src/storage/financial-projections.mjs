@@ -1,0 +1,213 @@
+import { csvFileDigest } from '../import/import-identity.mjs';
+import { backupDigest } from './migration-backups.mjs';
+import { profileCount } from './performance.mjs';
+
+const PROJECTION_VERSION = 1;
+const CALCULATION_VERSION = 'v119.0';
+const NS = 'financial-projection:';
+const MAX_TRANSITIONS = 16;
+const MAX_TRANSITION_RECORDS = 256;
+const transitionId = revision => NS + 'revision:' + revision;
+const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
+const kinds = new Set(['dashboard', 'actuals', 'liquidity', 'month-recap', 'savings-goal']);
+const headFields = ['verified', 'partialHistory', 'storageVersion', 'schemaVersion', 'storageRevision', 'revision', 'sha256', 'operationId', 'migration'];
+
+const read = request => new Promise((resolve, reject) => {
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+const complete = transaction => {
+  const done = new Promise((resolve, reject) => {
+    transaction.oncomplete = resolve;
+    transaction.onabort = transaction.onerror = () => reject(transaction.error || new Error('Projectietransactie afgebroken.'));
+  });
+  done.catch(() => {});
+  return done;
+};
+const hash = value => backupDigest(JSON.stringify(value));
+const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+
+function keyFor(scope, key) {
+  if (key.scope !== scope || !monthPattern.test(key.month) || !kinds.has(key.kind) ||
+      typeof key.accountProfileId !== 'string' || typeof key.variant !== 'string') {
+    throw new TypeError('Ongeldige scope of sleutel voor de financiële projectie.');
+  }
+  return NS + JSON.stringify([key.scope, key.accountProfileId, key.month, key.kind, key.variant]);
+}
+
+function basisFor(head, cloud) {
+  if (!head?.verified || head.partialHistory || !head.sha256 || !head.operationId) return null;
+  return {
+    storageVersion: head.storageVersion,
+    schemaVersion: head.schemaVersion,
+    storageRevision: head.storageRevision,
+    financialRevision: head.revision,
+    sha256: head.sha256,
+    operationId: head.operationId,
+    migrationBinding: JSON.stringify(head.migration ?? null),
+    cloudEpoch: cloud?.epoch ?? null
+  };
+}
+
+async function currentBasis(tx) {
+  const [head, cloud] = await Promise.all([
+    read(tx.objectStore('financialHead').getFields('current', headFields)),
+    read(tx.objectStore('financialOutbox').getFields('cloud-base', ['epoch']))
+  ]);
+  return basisFor(head, cloud);
+}
+
+// Available only on a verified complete book. Its source inventory was built by
+// the canonical reader or writer and includes periods of the original bank day,
+// reporting, fixed costs and refunds, even when they fall in different months.
+function intersects(filter, row) {
+  return (filter.collection === '*' || filter.collection === row.collection) &&
+    (filter.recordId === undefined || filter.recordId === row.recordId) &&
+    (!filter.months || (row.periods || []).some(month => filter.months.includes(month)));
+}
+
+function revisionProof(basis) {
+  return [basis.storageRevision, basis.financialRevision, basis.sha256, basis.operationId];
+}
+
+export function recordProjectionTransition(tx, before, after, changes, removed, scope) {
+  if (changes.length + removed.length > MAX_TRANSITION_RECORDS) return;
+  const parent = basisFor(before), child = basisFor(after);
+  if (!parent || !child || parent.migrationBinding !== child.migrationBinding) return;
+  const affected = new Map();
+  for (const row of [...changes.flatMap(change => [change.before, change.record]), ...removed]) {
+    if (!row) continue;
+    const existing = affected.get(row.id);
+    affected.set(row.id, {collection: row.collection, recordId: row.recordId,
+      periods: [...new Set([...(existing?.periods || []), ...(row.periods || [])])]});
+  }
+  const proof = {from: revisionProof(parent), to: revisionProof(child), affected: [...affected.values()]};
+  const store = tx.objectStore('periodCache');
+  const id = transitionId(child.storageRevision);
+  store.put({id, scope, proof, sha256: csvFileDigest(JSON.stringify(proof)), lastUsed: Date.now()});
+  if (child.storageRevision > MAX_TRANSITIONS) store.delete(transitionId(child.storageRevision - MAX_TRANSITIONS));
+}
+
+async function dependenciesStillCurrent(cache, scope, old, basis, dependencies) {
+  const delta = basis.storageRevision - old.storageRevision;
+  if (delta <= 0 || delta > MAX_TRANSITIONS || old.migrationBinding !== basis.migrationBinding ||
+      old.storageVersion !== basis.storageVersion || old.schemaVersion !== basis.schemaVersion ||
+      old.cloudEpoch !== basis.cloudEpoch) return false;
+  const chain = await Promise.all(Array.from({length: delta}, (_, offset) =>
+    read(cache.get(transitionId(old.storageRevision + offset + 1)))));
+  let cursor = revisionProof(old);
+  for (const row of chain) {
+    if (!row || row.scope !== scope || csvFileDigest(JSON.stringify(row.proof)) !== row.sha256 ||
+        !equal(cursor, row.proof.from) ||
+        row.proof.affected.some(change => dependencies.some(({filter}) => intersects(filter, change)))) return false;
+    cursor = row.proof.to;
+  }
+  return equal(cursor, revisionProof(basis));
+}
+
+function selectionFor(filter, records) {
+  if (typeof filter.collection !== 'string' ||
+      (filter.months && (!Array.isArray(filter.months) || !filter.months.length || !filter.months.every(month => monthPattern.test(month)))) ||
+      (filter.recordId !== undefined && typeof filter.recordId !== 'string')) {
+    throw new TypeError('Ongeldige bronselectie voor de financiële projectie.');
+  }
+  const matches = [];
+  for (const [id, encoded] of records) {
+    const [collection, recordId] = JSON.parse(id);
+    if (filter.collection !== '*' && filter.collection !== collection) continue;
+    if (filter.recordId !== undefined && filter.recordId !== recordId) continue;
+    if (filter.months) {
+      const row = JSON.parse(encoded);
+      if (!(row.periods || []).some(month => filter.months.includes(month))) continue;
+    }
+    matches.push([id, encoded]);
+  }
+  return matches.sort(([a], [b]) => a.localeCompare(b, 'en'));
+}
+
+export function createFinancialProjections({scope, openDatabase, verifiedInventory}) {
+  const stores = ['financialHead', 'financialOutbox', 'periodCache'];
+
+  async function getBasis() {
+    const db = await openDatabase(), tx = db.transaction(stores, 'readonly'), done = complete(tx);
+    const [basis] = await Promise.all([currentBasis(tx), done]);
+    return basis;
+  }
+
+  async function saveProjection({key, result, filters, quality = 'verified'}, expectedBasis) {
+    const id = keyFor(scope, key);
+    if (!Array.isArray(filters) || filters.length === 0 || !['verified', 'provisional', 'incomplete'].includes(quality)) {
+      throw new TypeError('Projectie vereist expliciete bronselecties en een geldigheidsstatus.');
+    }
+    // Capture immutable references to the inventory of this read/commit. A
+    // later adoption replaces the map rather than mutating its entries.
+    const {head, records} = verifiedInventory();
+    if (!expectedBasis || !equal(basisFor(head, {epoch: expectedBasis.cloudEpoch}), expectedBasis)) return 'retry';
+    const dependencies = await Promise.all(filters.map(async filter => {
+      const selection = selectionFor(filter, records);
+      return {
+        filter,
+        count: selection.length,
+        completenessProof: await hash(selection),
+        // Worksets expose the exact selected records and verify them individually.
+        ...(filter.workset ? {records: await Promise.all(selection.map(async ([id, encoded]) =>
+          ({id, sha256: await backupDigest(encoded)})))} : {})
+      };
+    }));
+    const proof = {key, basis: expectedBasis, projectionVersion: PROJECTION_VERSION,
+      calculationVersion: CALCULATION_VERSION, quality, dependencies, result};
+    const row = {id, scope, proof, sha256: await hash(proof), lastUsed: Date.now()};
+    const db = await openDatabase(), tx = db.transaction(stores, 'readwrite', {durability: 'strict'}), done = complete(tx);
+    if (!equal(await currentBasis(tx), expectedBasis)) {
+      await done;
+      return 'retry';
+    }
+    tx.objectStore('periodCache').put(row);
+    await done;
+    profileCount('projection.saved');
+    return 'stored';
+  }
+
+  async function readProjection(key, {includeWorkset = false} = {}) {
+    const id = keyFor(scope, key), db = await openDatabase();
+    const tx = db.transaction(includeWorkset ? [...stores, 'financialRecords'] : stores, 'readonly'), done = complete(tx);
+    const [basis, row] = await Promise.all([currentBasis(tx), read(tx.objectStore('periodCache').get(id))]);
+    const proof = row?.proof;
+    if (!basis || !proof || row.scope !== scope || !equal(proof.key, key) ||
+        proof.projectionVersion !== PROJECTION_VERSION || proof.calculationVersion !== CALCULATION_VERSION) {
+      await done;
+      return {status: 'missing'};
+    }
+    if (csvFileDigest(JSON.stringify(proof)) !== row.sha256) {
+      await done;
+      return {status: 'corrupt'};
+    }
+    if (!equal(proof.basis, basis) && !await dependenciesStillCurrent(
+      tx.objectStore('periodCache'), scope, proof.basis, basis, proof.dependencies
+    )) {
+      await done;
+      return {status: 'stale', lastResult: proof.result};
+    }
+    const dependencies = includeWorkset && proof.dependencies.filter(dependency => dependency.filter.workset);
+    const found = dependencies && await Promise.all(dependencies.map(dependency => Promise.all(
+      dependency.records.map(record => read(tx.objectStore('financialRecords').get(record.id)))
+    )));
+    await done;
+    if (includeWorkset) {
+      if (!dependencies.length) return {status: 'missing'};
+      for (const [index, records] of found.entries()) {
+        const dependency = dependencies[index];
+        const selected = records.map(record => record && [record.id, JSON.stringify(record)]);
+        if (selected.some(record => !record) || selected.length !== dependency.count ||
+            await hash(selected) !== dependency.completenessProof ||
+            (await Promise.all(selected.map(([, encoded]) => backupDigest(encoded))))
+              .some((digest, ordinal) => digest !== dependency.records[ordinal].sha256)) return {status: 'corrupt'};
+        profileCount('projection.worksetRecords', selected.length);
+      }
+    }
+    profileCount('projection.readHit');
+    return {status: proof.quality, basis, result: proof.result, ...(includeWorkset ? {records: found.flat()} : {})};
+  }
+
+  return {getBasis, saveProjection, readProjection, readWorkset: key => readProjection(key, {includeWorkset: true})};
+}
