@@ -9500,9 +9500,19 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function selectBankTransactions(state2, { month = null, account = null, accountId = null, includeInactive = false, imports = [] } = {}) {
     var _a2, _b, _c, _d, _e, _f, _g, _h;
     if ((state2 == null ? void 0 : state2.__finizePartialHistory) && (!month || !((_a2 = state2.verifiedPeriods) == null ? void 0 : _a2.includes(month)))) throw Object.assign(new Error("De gevraagde bankperiode is niet volledig geladen."), { code: "period-incomplete" });
-    const missing = imports.filter((batch) => (state2.importSummaries || []).some((summary) => summary.id === batch.id) && !(state2.importDeletionProofs || []).some((proof) => proof.id === batch.id) && (batch.rows || []).some((row) => {
-      var _a3;
-      return ((_a3 = row.bankOriginal) == null ? void 0 : _a3.valid) && !row.importError && !bankSourceForImport(state2, batch.id, row.id);
+    const transactions = state2.transactions || [], headers = transactions.filter(isBankSource);
+    const knownBatches = new Set((state2.importSummaries || []).map((summary) => summary.id));
+    const deletedBatches = new Set((state2.importDeletionProofs || []).map((proof) => proof.id));
+    const knownImportRows = /* @__PURE__ */ new Map();
+    if (imports.length) {
+      for (const source of headers) for (const { batchId, rowId } of source.importReferences || []) {
+        if (!knownImportRows.has(batchId)) knownImportRows.set(batchId, /* @__PURE__ */ new Set());
+        knownImportRows.get(batchId).add(rowId);
+      }
+    }
+    const missing = imports.filter((batch) => knownBatches.has(batch.id) && !deletedBatches.has(batch.id) && (batch.rows || []).some((row) => {
+      var _a3, _b2;
+      return ((_a3 = row.bankOriginal) == null ? void 0 : _a3.valid) && !row.importError && !((_b2 = knownImportRows.get(batch.id)) == null ? void 0 : _b2.has(row.id));
     }));
     if (missing.length) {
       const projected = { ...state2, transactions: copy2(state2.transactions || []), manualTransactionReplacements: copy2(state2.manualTransactionReplacements || []) };
@@ -9519,9 +9529,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       }
       return selectBankTransactions(projected, { month, account, accountId, includeInactive });
     }
-    const headers = (state2.transactions || []).filter(isBankSource), seen = /* @__PURE__ */ new Set(), result2 = [];
-    for (const tx of [...headers, ...(state2.transactions || []).filter((tx2) => !isBankSource(tx2))]) {
-      const source = bankSourceForTransaction(state2, tx) || tx, key = sourceRecordKey(source);
+    const sources = /* @__PURE__ */ new Map(), seen = /* @__PURE__ */ new Set(), result2 = [];
+    for (const source of headers) if (!sources.has(source.bankSourceId)) sources.set(source.bankSourceId, source);
+    for (const tx of [...headers, ...transactions.filter((tx2) => !isBankSource(tx2))]) {
+      const source = sources.get(tx.bankSourceId) || tx, key = sourceRecordKey(source);
       if (seen.has(key)) continue;
       seen.add(key);
       const csv = ["csv", "bank-api"].includes(getTransactionSource(source)), active2 = isBankSource(source) ? bankSourceActive(state2, source) : !["withdrawn", "deleted"].includes(source.batchLifecycle);
@@ -14624,7 +14635,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   var euro2 = (value) => value === null ? "Onbekend" : new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(value / 100);
   var readableIban = (value) => String(value || "").replace(/\s/g, "").replace(/(.{4})/g, "$1 ").trim();
   var maskedIban = (value) => value ? `${String(value).replace(/\s/g, "").slice(0, 4)} •••• ${String(value).replace(/\s/g, "").slice(-4)}` : "Rekeningkenmerk ontbreekt";
-  function createBankAccountsUI({ getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, getImports, balances, save, ownerLabel: ownerLabel2, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
+  function createBankAccountsUI({ getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, readOverview, balances, save, ownerLabel: ownerLabel2, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
     let selected = "", showArchived = false, editing = false;
     const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
     function open(id = "") {
@@ -14698,17 +14709,17 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         await balances.bind(panel, null, profile.id, projection);
         return;
       }
-      const imports = await getImports().catch(() => null);
+      const overview = await readOverview();
       if (!panel.isConnected || household !== getScope()) return;
       selected = "";
-      const state2 = getState(), profiles = showArchived ? state2.accountProfiles || [] : availableAccountProfiles(state2.accountProfiles);
+      const profiles = showArchived ? overview.profiles : availableAccountProfiles(overview.profiles);
       panel.innerHTML = `${back}<div class="bank-accounts-heading"><h2>Bankrekeningen</h2><button type="button" class="primary" data-account-add>Bankrekening toevoegen</button></div>
       <label class="bank-account-archive-filter"><input type="checkbox" data-accounts-archived ${showArchived ? "checked" : ""}> Toon gearchiveerde rekeningen</label>
       ${!profiles.length ? '<p class="hint">Nog geen actieve bankrekeningen. Voeg je eerste bankrekening toe.</p>' : ""}
       ${ACCOUNT_OWNERS.map((owner) => {
         const rows = profiles.filter((row) => row.accountOwner === owner);
         return rows.length ? `<section class="bank-account-group"><h3>${escape5(ownerLabel2(owner))}</h3><div class="bank-account-list">${rows.map((row) => {
-          const projection2 = balances.project({ accountProfileId: row.id, imports: imports || [], importsAvailable: imports !== null });
+          const projection2 = overview.balances[row.id];
           return `<button type="button" class="card bank-account-row" data-account-open="${escape5(row.id)}"><span><strong>${escape5(row.name || "Bankrekening")}</strong><span>${escape5(row.bank || "Bank onbekend")} · ${escape5(maskedIban(row.identifier))}</span><span>${labels[row.accountType] || "Type nog niet ingesteld"} · ${accountIsArchived(row) ? "Gearchiveerd" : "Actief"}</span></span><span class="bank-account-row-balance"><strong>${euro2(projection2.balanceCents)}</strong><span>${projection2.checkpoint ? statuses[projection2.status] : "Nog geen saldo-ijkpunt"}</span></span></button>`;
         }).join("")}</div></section>` : "";
       }).join("")}`;
@@ -14870,7 +14881,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   var transitionId = (revision) => NS + "revision:" + revision;
   var primaryId = (scope, month, variant) => NS + "primary:" + JSON.stringify([scope, month, variant]);
   var monthPattern2 = /^\d{4}-(0[1-9]|1[0-2])$/;
-  var kinds = /* @__PURE__ */ new Set(["dashboard", "actuals", "liquidity", "month-recap", "savings-goal"]);
+  var kinds = /* @__PURE__ */ new Set(["dashboard", "account-overview", "actuals", "liquidity", "month-recap", "savings-goal"]);
   var headFields = ["verified", "partialHistory", "storageVersion", "schemaVersion", "storageRevision", "revision", "sha256", "operationId", "migration"];
   var read = (request2) => new Promise((resolve, reject) => {
     request2.onsuccess = () => resolve(request2.result);
@@ -19659,19 +19670,26 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     return categoryActuals(state, month, owner);
   }
   var jointBudgetForAllowance = null;
+  var jointAllowanceHash = null;
+  var jointCloudAllowanceHash = null;
+  var renderForecasts = null;
   function monthlyFinancialForecast(month = getSelectedMonth(), candidate = state) {
     var _a2;
+    const forecasts = candidate === state ? renderForecasts : null;
+    if (forecasts == null ? void 0 : forecasts.has(month)) return forecasts.get(month);
     const members = ((_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.householdMembers) || [];
     let personalAllowance = 0;
     if (currentBook() === "personal" && jointBudgetForAllowance) {
       const role = activeAuthSession.assignment.role;
       personalAllowance = financialForecastForMonth(jointBudgetForAllowance, month, { members }).owners[role].allowance;
     }
-    return financialForecastForMonth(candidate, month, {
+    const forecast = financialForecastForMonth(candidate, month, {
       fixedOccurrences: u3PlannedOccurrences2(resolveFixedExpensesForMonth(candidate, month), month),
       members: currentBook() === "household" ? members : null,
       personalAllowance
     });
+    forecasts == null ? void 0 : forecasts.set(month, forecast);
+    return forecast;
   }
   function dashboardIncomeBreakdown(month = getSelectedMonth()) {
     const distributionIncome = round23(calcScenario(state, month).totaalSalaris);
@@ -21409,23 +21427,35 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
               throw new Error("De gezamenlijke cloudadministratie kon niet worden bevestigd.");
             confirmed = cloudManifestIdentity(joint);
             jointBudgetForAllowance = joint.state;
+            jointAllowanceHash = joint.totalSha256 || null;
+            jointCloudAllowanceHash = jointAllowanceHash || "";
           }
           this.stopHousehold = firestore.onSnapshot(ref, async (snap) => {
-            var _a3, _b2, _c, _d;
+            var _a3, _b2, _c, _d, _e, _f;
             if (this.docRef !== personalRef || ((_a3 = snap.metadata) == null ? void 0 : _a3.hasPendingWrites) || !snap.exists() && ((_b2 = snap.metadata) == null ? void 0 : _b2.fromCache)) return;
             const documentData = snap.exists() ? snap.data() : null;
             const identity = cloudManifestIdentity(documentData);
             if (identity && (identity === confirmed || identity === pending)) return;
+            if (identity && ((_c = dashboardPreview == null ? void 0 : dashboardPreview.result.householdBasis) == null ? void 0 : _c.sha256) === documentData.totalSha256 && ((_d = documentData.stateMeta) == null ? void 0 : _d.book) === "household" && documentData.stateMeta.bookOwner === householdId) {
+              ++sequence2;
+              pending = "";
+              confirmed = identity;
+              jointCloudAllowanceHash = documentData.totalSha256;
+              return;
+            }
             const request2 = ++sequence2;
             pending = identity;
             try {
               const hydrated = documentData ? await chunks.hydrate(documentData) : null;
               if (request2 !== sequence2 || this.docRef !== personalRef) return;
-              if (hydrated && (((_d = (_c = hydrated.state) == null ? void 0 : _c.meta) == null ? void 0 : _d.book) !== "household" || hydrated.state.meta.bookOwner !== householdId))
+              if (hydrated && (((_f = (_e = hydrated.state) == null ? void 0 : _e.meta) == null ? void 0 : _f.book) !== "household" || hydrated.state.meta.bookOwner !== householdId))
                 throw new Error("De ontvangen gezamenlijke administratie hoort bij een ander boek.");
               confirmed = identity;
               jointBudgetForAllowance = (hydrated == null ? void 0 : hydrated.state) || null;
-              if (window.__finizeBootstrap.rendered) refreshFinancialView();
+              jointAllowanceHash = (hydrated == null ? void 0 : hydrated.totalSha256) || null;
+              jointCloudAllowanceHash = jointAllowanceHash || "";
+              if (dashboardPreview) await ensureFinancialBook();
+              if (request2 === sequence2 && this.docRef === personalRef && window.__finizeBootstrap.rendered) refreshFinancialView();
             } catch (error2) {
               console.error("Huishoudzakgeld laden mislukt", error2);
             } finally {
@@ -22199,6 +22229,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       (_a2 = this.stopHousehold) == null ? void 0 : _a2.call(this);
       this.stopHousehold = null;
       jointBudgetForAllowance = null;
+      jointCloudAllowanceHash = jointAllowanceHash = null;
       this.recordSession = null;
       this.recordAutomatic = false;
       this.recoveringPending = false;
@@ -22980,6 +23011,24 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const members = (((_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.householdMembers) || []).map((member) => [member.uid, member.role, member.fromMonth, member.displayName]).sort(([a], [b]) => String(a).localeCompare(String(b)));
     return JSON.stringify([(_b = activeAuthSession == null ? void 0 : activeAuthSession.user) == null ? void 0 : _b.uid, (_c = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _c.role, members]);
   }
+  function allowanceHouseholdStore() {
+    var _a2;
+    const householdId = (_a2 = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _a2.householdId;
+    return currentBook() === "personal" && householdId ? createHouseholdStore("household:" + householdId) : null;
+  }
+  async function verifiedHouseholdBasis(store) {
+    const basis = await store.projections.getBasis();
+    if (!basis || jointCloudAllowanceHash !== null && jointCloudAllowanceHash !== basis.sha256) return null;
+    await DataAdapter.verifyLegacySource(JSON.parse(basis.migrationBinding));
+    return basis;
+  }
+  async function matchesDashboardHouseholdBasis(result2) {
+    const household = allowanceHouseholdStore();
+    if (!household) return !(result2 == null ? void 0 : result2.householdBasis);
+    if (!(result2 == null ? void 0 : result2.householdBasis)) return false;
+    const basis = await verifiedHouseholdBasis(household);
+    return !!basis && JSON.stringify(basis) === JSON.stringify(result2.householdBasis) && (dashboardPreview || jointAllowanceHash === basis.sha256);
+  }
   function dashboardProjectionVariant(owner, date2, filter, custom) {
     const audience = projectionAudience();
     return JSON.stringify([owner, date2, filter, custom, ...audience ? [audience] : []]);
@@ -23039,36 +23088,42 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       hasPreview: () => dashboardPreview !== null,
       loadBook: async () => ensureFinancialBook(),
       readProjection: async (key) => {
-        var _a2;
+        var _a2, _b;
         const store = DataAdapter.store(), verified = DataAdapter.verifiedBase;
         if (dashboardPreview) {
           if (dashboardPreview.firstPaint && JSON.stringify(dashboardPreview.key) === JSON.stringify(key)) {
             dashboardPreview.firstPaint = false;
             return dashboardPreview;
           }
-          return store.projections.readProjection(key);
-        }
-        if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot) return null;
+        } else if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot) return null;
         const result2 = await store.projections.readProjection(key);
-        return ((_a2 = result2.basis) == null ? void 0 : _a2.sha256) === verified.sha256 && DataAdapter.verifiedBase === verified ? result2 : null;
+        const hasHouseholdBasis = await matchesDashboardHouseholdBasis(result2.result);
+        const sourceHash = (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _a2 : DataAdapter.verifiedBase === verified ? verified == null ? void 0 : verified.sha256 : null;
+        return hasHouseholdBasis && ((_b = result2.basis) == null ? void 0 : _b.sha256) === sourceHash ? result2 : null;
       },
       captureProjectionInput: async () => {
-        var _a2, _b;
-        if (currentBook() === "personal" && ((_a2 = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _a2.householdId)) return null;
+        var _a2;
+        const household = allowanceHouseholdStore();
         const store = DataAdapter.store(), verified = DataAdapter.verifiedBase;
         if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot) return null;
-        const audience = projectionAudience(), source = await store.projections.readSourceImports();
-        return ((_b = source.basis) == null ? void 0 : _b.sha256) === verified.sha256 && DataAdapter.verifiedBase === verified ? { ...source, store, audience } : null;
+        const audience = projectionAudience();
+        const [source, householdBasis] = await Promise.all([
+          store.projections.readSourceImports(),
+          household && verifiedHouseholdBasis(household)
+        ]);
+        if (household && (!householdBasis || householdBasis.sha256 !== jointAllowanceHash)) return null;
+        return ((_a2 = source.basis) == null ? void 0 : _a2.sha256) === verified.sha256 && DataAdapter.verifiedBase === verified ? { ...source, store, audience, householdBasis } : null;
       },
-      saveProjection: (key, result2, { basis, importBasis, store, audience }) => {
-        const session = activeAuthSession;
+      saveProjection: (key, result2, { basis, importBasis, store, audience, householdBasis }) => {
+        const session = activeAuthSession, candidate = state, verified = DataAdapter.verifiedBase;
         setTimeout(() => {
-          if (session !== activeAuthSession || DataAdapter.store() !== store || audience !== projectionAudience() || key.variant !== dashboardProjectionVariant(...JSON.parse(key.variant).slice(0, 4))) return;
+          if (session !== activeAuthSession || DataAdapter.store() !== store || audience !== projectionAudience() || candidate !== state || verified !== DataAdapter.verifiedBase || (verified == null ? void 0 : verified.sha256) !== basis.sha256 || key.variant !== dashboardProjectionVariant(...JSON.parse(key.variant).slice(0, 4)) || householdBasis && householdBasis.sha256 !== jointAllowanceHash) return;
           const bankProfiles = state.accountProfiles || [];
           const balanceHistory = checkpointHistory(state, key.accountProfileId, { householdId: store.scope, accountProfiles: bankProfiles });
           const ownerLabels = Object.fromEntries(U3_ACCOUNTS.map((owner) => [owner, ownerLabel(owner)]));
           const durableResult = JSON.parse(JSON.stringify({
             ...result2,
+            householdBasis,
             bankProfiles,
             balanceHistory,
             ownerLabels,
@@ -23082,7 +23137,11 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       projectionVariant: dashboardProjectionVariant,
       balanceBasis: () => {
         var _a2;
-        return (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _a2 : JSON.stringify([state.balanceCheckpoints, state.bankBalanceObservations]);
+        return (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _a2 : JSON.stringify([
+          state.balanceCheckpoints,
+          state.bankBalanceObservations,
+          jointAllowanceHash
+        ]);
       },
       readImports: async () => {
         const finish = profileStart("dashboard.importRead.wall");
@@ -25251,7 +25310,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   }
   function openBankAccountDetails(id = "") {
     var _a2;
-    if (dashboardPreview && !projectedBankAccount(id)) return withFinancialBook(() => openBankAccountDetails(id));
+    if (dashboardPreview && id && !projectedBankAccount(id)) return withFinancialBook(() => openBankAccountDetails(id));
     bankAccountsSettingsOpen = true;
     activeTab = "settings";
     (_a2 = document.getElementById("u4ImportModalRoot")) == null ? void 0 : _a2.classList.remove("open");
@@ -25404,7 +25463,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   function renderActiveTab() {
     var _a2;
     const navigation = ++dashboardNavigation;
-    const projectedAccount = activeTab === "settings" && bankAccountsSettingsOpen && getSelectedMonth() === (dashboardPreview == null ? void 0 : dashboardPreview.month) && projectedBankAccount((_a2 = window.FinizeAccounts) == null ? void 0 : _a2.selectedId());
+    const projectedAccount = activeTab === "settings" && bankAccountsSettingsOpen && getSelectedMonth() === (dashboardPreview == null ? void 0 : dashboardPreview.month) && (!((_a2 = window.FinizeAccounts) == null ? void 0 : _a2.selectedId()) || projectedBankAccount(window.FinizeAccounts.selectedId()));
     if (dashboardPreview && !projectedAccount && (activeTab !== "dashboard" || getSelectedMonth() !== dashboardPreview.month)) {
       const month = getSelectedMonth();
       const update2 = async () => {
@@ -25424,7 +25483,13 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       });
       return;
     }
-    return profileSync("ui.activeTabRender", () => renderActiveTabMeasured());
+    const previousForecasts = renderForecasts;
+    renderForecasts = /* @__PURE__ */ new Map();
+    try {
+      return profileSync("ui.activeTabRender", renderActiveTabMeasured);
+    } finally {
+      renderForecasts = previousForecasts;
+    }
   }
   function renderActiveTabMeasured() {
     var _a2, _b, _c;
@@ -26953,12 +27018,64 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       void window.FinizeBank.catchUpBook();
     });
   }
+  async function readBankAccountOverview() {
+    var _a2, _b, _c;
+    const session = activeAuthSession, store = DataAdapter.store(), audience = projectionAudience();
+    const toDate = localTransactionToday();
+    const key = {
+      scope: store.scope,
+      accountProfileId: "",
+      month: toDate.slice(0, 7),
+      kind: "account-overview",
+      variant: JSON.stringify([toDate, audience])
+    };
+    const isCurrent = () => session === activeAuthSession && store === DataAdapter.store() && audience === projectionAudience() && toDate === localTransactionToday();
+    const cached = await store.projections.readProjection(key).catch(() => null);
+    if (!isCurrent()) throw new Error("De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.");
+    if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === ((_b = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _b : (_a2 = DataAdapter.verifiedBase) == null ? void 0 : _a2.sha256)) return cached.result;
+    await ensureFinancialBook();
+    if (!isCurrent()) throw new Error("De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.");
+    const candidate = state, verified = DataAdapter.verifiedBase;
+    let source;
+    try {
+      source = await store.projections.readSourceImports();
+    } catch (e) {
+    }
+    if (!isCurrent() || candidate !== state || verified !== DataAdapter.verifiedBase)
+      throw new Error("De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.");
+    const profiles = candidate.accountProfiles || [];
+    const result2 = { profiles, balances: Object.fromEntries(profiles.map((profile) => {
+      const { balanceCents, status: status2, checkpoint } = window.FinizeBalances.project({
+        accountProfileId: profile.id,
+        imports: (source == null ? void 0 : source.imports) || [],
+        importsAvailable: !!source
+      });
+      return [profile.id, { balanceCents, status: status2, checkpoint: !!checkpoint }];
+    })) };
+    if (((_c = source == null ? void 0 : source.basis) == null ? void 0 : _c.sha256) === (verified == null ? void 0 : verified.sha256) && (verified == null ? void 0 : verified.state) === committedStateSnapshot && (source == null ? void 0 : source.basis)) {
+      const snapshot2 = structuredClone(result2);
+      const filters = [
+        "accountProfiles",
+        "balanceCheckpoints",
+        "bankBalanceObservations",
+        "bankCoverage",
+        "bankSyncStatus",
+        "transactions",
+        "internalTransfers",
+        "manualTransactionReplacements",
+        "importSummaries",
+        "importDeletionProofs"
+      ].map((collection) => ({ collection }));
+      void store.projections.saveProjection({ key, result: snapshot2, importBasis: source.importBasis, filters }, source.basis).catch((error2) => console.warn("Rekeningoverzicht lokaal bewaren mislukt", error2));
+    }
+    return result2;
+  }
   window.FinizeAccounts = createBankAccountsUI({
     getState: () => state,
     getProjection: projectedBankAccount,
+    readOverview: readBankAccountOverview,
     getScope: () => CloudAdapter.importScope(),
     getSelectedMonth,
-    getImports: () => window.FinizeUpdate4.importStore.listImports(),
     balances: window.FinizeBalances,
     ownerLabel,
     ownerKeys: () => currentBook() ? manageableGoalOwnerKeys() : U3_ACCOUNTS,
@@ -27239,9 +27356,16 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     }
   }
   async function loadFinancialBook(session) {
-    var _a2, _b;
-    if (currentBook() === "personal" && session.assignment.householdId) {
-      jointBudgetForAllowance = await createHouseholdStore("household:" + session.assignment.householdId).load();
+    var _a2, _b, _c, _d;
+    const household = allowanceHouseholdStore();
+    if (household && jointCloudAllowanceHash === null) {
+      const allowance = await household.load();
+      if (allowance && (((_a2 = allowance.meta) == null ? void 0 : _a2.book) !== "household" || allowance.meta.bookOwner !== session.assignment.householdId))
+        throw new Error("De lokale zakgeldbasis hoort bij een ander huishouden.");
+      if (jointCloudAllowanceHash === null) {
+        jointBudgetForAllowance = allowance;
+        jointAllowanceHash = ((_b = household.head) == null ? void 0 : _b.sha256) || null;
+      }
     }
     const scopedState = await DataAdapter.load();
     if (session !== activeAuthSession) throw new Error("De accountcontext wijzigde tijdens het lezen van de administratie.");
@@ -27249,7 +27373,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       state = scopedState;
       window.state = state;
       committedStateSnapshot = cloneState(state);
-      const sourceKey2 = (_a2 = DataAdapter.store().head.migration) == null ? void 0 : _a2.sourceKey;
+      const sourceKey2 = (_c = DataAdapter.store().head.migration) == null ? void 0 : _c.sourceKey;
       const legacySource = sourceKey2 ? JSON.parse(localStorage.getItem(sourceKey2) || "null") : null;
       const imagesChanged = await GoalImageStore.initializeState(state, { legacySource });
       if (imagesChanged) {
@@ -27261,17 +27385,16 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       }
       const pending = await DataAdapter.store().pendingCloud();
       if (pending) CloudAdapter.queueSave(committedStateSnapshot, { verifiedSnapshot: true });
-      if (((_b = session.assignment) == null ? void 0 : _b.bankAccess) && !state.meta.revision && !pending) {
+      if (((_d = session.assignment) == null ? void 0 : _d.bankAccess) && !state.meta.revision && !pending) {
         if (!await CloudAdapter.connect({ initialBook: true }))
           throw new Error("Open Finize met internet om je gemigreerde administratie op te halen.");
       }
     }
   }
   async function readWarmDashboard(session, selectedMonth = null) {
-    var _a2, _b, _c, _d;
-    if (currentBook() === "personal" && ((_a2 = session.assignment) == null ? void 0 : _a2.householdId)) return null;
+    var _a2, _b, _c;
     const view = readBookView(localStorage, bookViewKey());
-    const entry = readBookView(sessionStorage, ((_b = session == null ? void 0 : session.user) == null ? void 0 : _b.uid) && "finize-view:" + session.user.uid);
+    const entry = readBookView(sessionStorage, ((_a2 = session == null ? void 0 : session.user) == null ? void 0 : _a2.uid) && "finize-view:" + session.user.uid);
     const tab = selectedMonth ? "dashboard" : entry.book === currentBook() && entry.tab ? entry.tab : view.tab;
     if (selectedMonth) view.month = selectedMonth;
     if (tab !== "dashboard" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) || /^#uitnodiging=/.test(location.hash)) return null;
@@ -27286,10 +27409,15 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         view.month,
         dashboardProjectionVariant(owner, localTransactionToday(), filter, custom)
       );
-      if (recorded.status !== "verified" || !((_c = recorded.result) == null ? void 0 : _c.profile) || recorded.result.profile.accountOwner !== owner || !((_d = recorded.result) == null ? void 0 : _d.display)) return null;
+      if (recorded.status !== "verified" || !((_b = recorded.result) == null ? void 0 : _b.profile) || recorded.result.profile.accountOwner !== owner || !((_c = recorded.result) == null ? void 0 : _c.display)) return null;
       const keys = activeStorageKeys(), migration = JSON.parse(recorded.basis.migrationBinding);
       if (!keys || !migration || migration.sourceKey !== keys.state) return null;
-      await DataAdapter.verifyLegacySource(migration);
+      const household = allowanceHouseholdStore();
+      const [householdBasis] = await Promise.all([
+        household && verifiedHouseholdBasis(household),
+        DataAdapter.verifyLegacySource(migration)
+      ]);
+      if (household && (!householdBasis || JSON.stringify(householdBasis) !== JSON.stringify(recorded.result.householdBasis))) return null;
       if (activeAuthSession !== session || store !== DataAdapter.store() || audience !== projectionAudience()) return null;
       return { ...recorded, month: view.month, firstPaint: true };
     } catch (e) {
@@ -27323,7 +27451,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       if (!initial || document.hidden) return;
       const next = await readWarmDashboard(activeAuthSession, initial.month);
       if (dashboardPreview !== initial || activeTab !== "dashboard") return;
-      if (((_a2 = next == null ? void 0 : next.basis) == null ? void 0 : _a2.sha256) === initial.basis.sha256) return;
+      if (((_a2 = next == null ? void 0 : next.basis) == null ? void 0 : _a2.sha256) === initial.basis.sha256 && JSON.stringify(next.result.householdBasis) === JSON.stringify(initial.result.householdBasis)) return;
       const indicator = document.querySelector("[data-p3-projection-error]");
       if (indicator) indicator.textContent = "Financiële gegevens worden bijgewerkt…";
       await ensureFinancialBook();
@@ -27339,12 +27467,12 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     if (globalThis.BroadcastChannel) {
       const channel = new BroadcastChannel(FINANCIAL_CHANGE_CHANNEL);
       channel.addEventListener("message", (event2) => {
-        var _a2;
+        var _a2, _b, _c;
         if (!dashboardPreview) {
           controller.abort();
           return;
         }
-        if (((_a2 = event2.data) == null ? void 0 : _a2.scope) === CloudAdapter.importScope()) report();
+        if (((_a2 = event2.data) == null ? void 0 : _a2.scope) === CloudAdapter.importScope() || ((_b = event2.data) == null ? void 0 : _b.scope) === ((_c = allowanceHouseholdStore()) == null ? void 0 : _c.scope)) report();
       }, { signal });
       signal.addEventListener("abort", () => channel.close(), { once: true });
     }

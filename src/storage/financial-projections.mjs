@@ -11,7 +11,7 @@ const MAX_TRANSITION_RECORDS = 256;
 const transitionId = revision => NS + 'revision:' + revision;
 const primaryId = (scope, month, variant) => NS + 'primary:' + JSON.stringify([scope, month, variant]);
 const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
-const kinds = new Set(['dashboard', 'actuals', 'liquidity', 'month-recap', 'savings-goal']);
+const kinds = new Set(['dashboard', 'account-overview', 'actuals', 'liquidity', 'month-recap', 'savings-goal']);
 const headFields = ['verified', 'partialHistory', 'storageVersion', 'schemaVersion', 'storageRevision', 'revision', 'sha256', 'operationId', 'migration'];
 
 const read = request => new Promise((resolve, reject) => {

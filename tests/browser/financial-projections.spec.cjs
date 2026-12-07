@@ -116,6 +116,18 @@ test('the dashboard opens from its verified durable results and loads the book o
   const previousResults=await financialView();
   const previous = await balance.textContent();
   expect(previous).not.toBe('');
+  const overview=page.locator('[data-account-open="projection-account"]');
+  await page.evaluate(()=>openBankAccountDetails());
+  await expect(overview).toBeVisible();
+  const previousOverview=await overview.textContent();
+  await expect.poll(()=>page.evaluate(async()=>{
+    const store=DataAdapter.store();
+    return (await store.projections.readProjection({
+      scope:store.scope,accountProfileId:'',month:'2026-10',kind:'account-overview',
+      variant:JSON.stringify(['2026-10-14',null])
+    })).status;
+  })).toBe('verified');
+  await page.locator('#tabs [data-tab="dashboard"]').click();
   await page.reload();
   await expect(balance).toHaveText(previous);
   expect(await financialView()).toEqual(previousResults);
@@ -123,6 +135,10 @@ test('the dashboard opens from its verified durable results and loads the book o
     .toEqual({head:null,bookLoaded:false});
   await page.waitForTimeout(300);
   expect(await page.evaluate(()=>DataAdapter.store().head)).toBeNull();
+  await page.evaluate(()=>openBankAccountDetails());
+  await expect(overview).toHaveText(previousOverview);
+  expect(await page.evaluate(()=>DataAdapter.store().head)).toBeNull();
+  await page.locator('#tabs [data-tab="dashboard"]').click();
   await selectMonth('2026-09');
   await expect(page.locator('.p3-savings-balance button strong')).toBeVisible();
   expect(await page.evaluate(()=>DataAdapter.store().head)).toBeNull();

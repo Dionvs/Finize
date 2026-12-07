@@ -643,15 +643,24 @@ function sumTransactions(owner=null, category=null, month=getSelectedMonth(), bu
 function transactionsByCategory(owner,month=getSelectedMonth()){return categoryActuals(state,month,owner);}
 
 let jointBudgetForAllowance=null;
+let jointAllowanceHash=null;
+let jointCloudAllowanceHash=null;
+let renderForecasts=null;
 function monthlyFinancialForecast(month=getSelectedMonth(),candidate=state){
+  const forecasts=candidate===state?renderForecasts:null;
+  if(forecasts?.has(month))return forecasts.get(month);
   const members=globalThis.FinizeAuth?.householdMembers || [];
   let personalAllowance=0;
   if(currentBook()==='personal' && jointBudgetForAllowance){
     const role=activeAuthSession.assignment.role;
     personalAllowance=financialForecastForMonth(jointBudgetForAllowance,month,{members}).owners[role].allowance;
   }
-  return financialForecastForMonth(candidate,month,{fixedOccurrences:u3PlannedOccurrences(resolveFixedExpensesForMonth(candidate,month),month),
-    members:currentBook()==='household'?members:null,personalAllowance});
+  const forecast=financialForecastForMonth(candidate,month,{
+    fixedOccurrences:u3PlannedOccurrences(resolveFixedExpensesForMonth(candidate,month),month),
+    members:currentBook()==='household'?members:null,personalAllowance
+  });
+  forecasts?.set(month,forecast);
+  return forecast;
 }
 function dashboardIncomeBreakdown(month=getSelectedMonth()){
   const distributionIncome=round2(calcScenario(state,month).totaalSalaris);
@@ -2255,12 +2264,23 @@ const CloudAdapter = {
             throw new Error('De gezamenlijke cloudadministratie kon niet worden bevestigd.');
           confirmed=cloudManifestIdentity(joint);
           jointBudgetForAllowance=joint.state;
+          jointAllowanceHash=joint.totalSha256||null;
+          jointCloudAllowanceHash=jointAllowanceHash||'';
         }
         this.stopHousehold=firestore.onSnapshot(ref,async snap=>{
           if(this.docRef!==personalRef||snap.metadata?.hasPendingWrites||!snap.exists()&&snap.metadata?.fromCache)return;
           const documentData=snap.exists()?snap.data():null;
           const identity=cloudManifestIdentity(documentData);
           if(identity&&(identity===confirmed||identity===pending))return;
+          if(identity&&dashboardPreview?.result.householdBasis?.sha256===documentData.totalSha256&&
+            documentData.stateMeta?.book==='household'&&documentData.stateMeta.bookOwner===householdId){
+            // The matching bytes were verified when the household book was loaded.
+            ++sequence;
+            pending='';
+            confirmed=identity;
+            jointCloudAllowanceHash=documentData.totalSha256;
+            return;
+          }
           const request=++sequence;
           pending=identity;
           try{
@@ -2270,7 +2290,10 @@ const CloudAdapter = {
               throw new Error('De ontvangen gezamenlijke administratie hoort bij een ander boek.');
             confirmed=identity;
             jointBudgetForAllowance=hydrated?.state || null;
-            if(window.__finizeBootstrap.rendered)refreshFinancialView();
+            jointAllowanceHash=hydrated?.totalSha256||null;
+            jointCloudAllowanceHash=jointAllowanceHash||'';
+            if(dashboardPreview)await ensureFinancialBook();
+            if(request===sequence&&this.docRef===personalRef&&window.__finizeBootstrap.rendered)refreshFinancialView();
           }catch(error){console.error('Huishoudzakgeld laden mislukt',error);}
           finally{if(request===sequence)pending='';}
         });
@@ -2959,6 +2982,7 @@ const CloudAdapter = {
   },
   async signOut(){
     this.stopHousehold?.();this.stopHousehold=null;jointBudgetForAllowance=null;
+    jointCloudAllowanceHash=jointAllowanceHash=null;
     this.recordSession=null;this.recordAutomatic=false;this.recoveringPending=false;this.generationRecovery=null;this.pendingState=null;this.importSyncRequested=false;this.writeInFlight=false;this.confirmedState=null;clearTimeout(this.saveTimer);clearTimeout(this.retryTimer);
     if (this.unsubscribe){ this.unsubscribe(); this.unsubscribe = null; }
     this.app = null;
@@ -3676,6 +3700,27 @@ function projectionAudience(){
   return JSON.stringify([activeAuthSession?.user?.uid,activeAuthSession?.assignment?.role,members]);
 }
 
+function allowanceHouseholdStore(){
+  const householdId=activeAuthSession?.assignment?.householdId;
+  return currentBook()==='personal'&&householdId?createHouseholdStore('household:'+householdId):null;
+}
+
+async function verifiedHouseholdBasis(store){
+  const basis=await store.projections.getBasis();
+  if(!basis||(jointCloudAllowanceHash!==null&&jointCloudAllowanceHash!==basis.sha256))return null;
+  await DataAdapter.verifyLegacySource(JSON.parse(basis.migrationBinding));
+  return basis;
+}
+
+async function matchesDashboardHouseholdBasis(result){
+  const household=allowanceHouseholdStore();
+  if(!household)return !result?.householdBasis;
+  if(!result?.householdBasis)return false;
+  const basis=await verifiedHouseholdBasis(household);
+  return !!basis&&JSON.stringify(basis)===JSON.stringify(result.householdBasis)&&
+    (dashboardPreview||jointAllowanceHash===basis.sha256);
+}
+
 function dashboardProjectionVariant(owner,date,filter,custom){
   const audience=projectionAudience();
   return JSON.stringify([owner,date,filter,custom,...(audience?[audience]:[])]);
@@ -3732,35 +3777,45 @@ function renderDashboard(){
           dashboardPreview.firstPaint=false;
           return dashboardPreview;
         }
-        return store.projections.readProjection(key);
-      }
-      if(verified?.store!==store||verified.state!==committedStateSnapshot)return null;
+      }else if(verified?.store!==store||verified.state!==committedStateSnapshot)return null;
       const result=await store.projections.readProjection(key);
-      return result.basis?.sha256===verified.sha256&&DataAdapter.verifiedBase===verified?result:null;
+      const hasHouseholdBasis=await matchesDashboardHouseholdBasis(result.result);
+      const sourceHash=dashboardPreview?.basis.sha256??
+        (DataAdapter.verifiedBase===verified?verified?.sha256:null);
+      return hasHouseholdBasis&&result.basis?.sha256===sourceHash?result:null;
     },
     captureProjectionInput:async()=>{
-      if(currentBook()==='personal'&&activeAuthSession?.assignment?.householdId)return null;
+      const household=allowanceHouseholdStore();
       const store=DataAdapter.store(),verified=DataAdapter.verifiedBase;
       if(verified?.store!==store||verified.state!==committedStateSnapshot)return null;
-      const audience=projectionAudience(),source=await store.projections.readSourceImports();
-      return source.basis?.sha256===verified.sha256&&DataAdapter.verifiedBase===verified?{...source,store,audience}:null;
+      const audience=projectionAudience();
+      const [source,householdBasis]=await Promise.all([
+        store.projections.readSourceImports(),household&&verifiedHouseholdBasis(household)
+      ]);
+      if(household&&(!householdBasis||householdBasis.sha256!==jointAllowanceHash))return null;
+      return source.basis?.sha256===verified.sha256&&DataAdapter.verifiedBase===verified?
+        {...source,store,audience,householdBasis}:null;
     },
-    saveProjection:(key,result,{basis,importBasis,store,audience})=>{
-      const session=activeAuthSession;
+    saveProjection:(key,result,{basis,importBasis,store,audience,householdBasis})=>{
+      const session=activeAuthSession,candidate=state,verified=DataAdapter.verifiedBase;
       setTimeout(()=>{
         if(session!==activeAuthSession||DataAdapter.store()!==store||audience!==projectionAudience()||
-          key.variant!==dashboardProjectionVariant(...JSON.parse(key.variant).slice(0,4)))return;
+          candidate!==state||verified!==DataAdapter.verifiedBase||verified?.sha256!==basis.sha256||
+          key.variant!==dashboardProjectionVariant(...JSON.parse(key.variant).slice(0,4))||
+          householdBasis&&householdBasis.sha256!==jointAllowanceHash)return;
         const bankProfiles=state.accountProfiles||[];
         const balanceHistory=checkpointHistory(state,key.accountProfileId,{householdId:store.scope,accountProfiles:bankProfiles});
         const ownerLabels=Object.fromEntries(U3_ACCOUNTS.map(owner=>[owner,ownerLabel(owner)]));
-        const durableResult=JSON.parse(JSON.stringify({...result,bankProfiles,balanceHistory,ownerLabels,
+        const durableResult=JSON.parse(JSON.stringify({...result,householdBasis,bankProfiles,balanceHistory,ownerLabels,
           knownYears:yearsWithMonthData(key.month)}));
         void store.projections.saveProjection({key,result:durableResult,importBasis,filters:[{collection:'*'}]},basis)
           .catch(error=>console.warn('Dashboardprojectie lokaal bewaren mislukt',error));
       },0);
     },
     state:()=>state,scope:()=>CloudAdapter.importScope(),projectionVariant:dashboardProjectionVariant,
-    balanceBasis:()=>dashboardPreview?.basis.sha256??JSON.stringify([state.balanceCheckpoints,state.bankBalanceObservations]),
+    balanceBasis:()=>dashboardPreview?.basis.sha256??JSON.stringify([
+      state.balanceCheckpoints,state.bankBalanceObservations,jointAllowanceHash
+    ]),
     readImports:async()=>{
       const finish=profileStart('dashboard.importRead.wall');
       try{return await window.FinizeUpdate4.importStore.listImports();}
@@ -5630,7 +5685,7 @@ function projectedBankAccount(id){
 }
 
 function openBankAccountDetails(id=''){
-  if(dashboardPreview&&!projectedBankAccount(id))return withFinancialBook(()=>openBankAccountDetails(id));
+  if(dashboardPreview&&id&&!projectedBankAccount(id))return withFinancialBook(()=>openBankAccountDetails(id));
   bankAccountsSettingsOpen=true;activeTab='settings';
   document.getElementById('u4ImportModalRoot')?.classList.remove('open');
   window.FinizeAccounts.open(id);
@@ -5757,7 +5812,8 @@ let dashboardNavigation=0;
 function renderActiveTab(){
   const navigation=++dashboardNavigation;
   const projectedAccount=activeTab==='settings'&&bankAccountsSettingsOpen&&
-    getSelectedMonth()===dashboardPreview?.month&&projectedBankAccount(window.FinizeAccounts?.selectedId());
+    getSelectedMonth()===dashboardPreview?.month&&
+    (!window.FinizeAccounts?.selectedId()||projectedBankAccount(window.FinizeAccounts.selectedId()));
   if(dashboardPreview&&!projectedAccount&&(activeTab!=='dashboard'||getSelectedMonth()!==dashboardPreview.month)){
     const month=getSelectedMonth();
     const update=async()=>{
@@ -5774,7 +5830,10 @@ function renderActiveTab(){
     void update().catch(()=>{});
     return;
   }
-  return profileSync('ui.activeTabRender',()=>renderActiveTabMeasured());
+  const previousForecasts=renderForecasts;
+  renderForecasts=new Map();
+  try{return profileSync('ui.activeTabRender',renderActiveTabMeasured);}
+  finally{renderForecasts=previousForecasts;}
 }
 function renderActiveTabMeasured(){
   if(currentBook()){
@@ -7103,7 +7162,44 @@ for(const event of ['finize:cloud-ready','online']){
     void window.FinizeBank.catchUpBook();
   });
 }
-window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getProjection:projectedBankAccount,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,getImports:()=>window.FinizeUpdate4.importStore.listImports(),balances:window.FinizeBalances,
+async function readBankAccountOverview(){
+  const session=activeAuthSession, store=DataAdapter.store(), audience=projectionAudience();
+  const toDate=localTransactionToday();
+  const key={scope:store.scope,accountProfileId:'',month:toDate.slice(0,7),
+    kind:'account-overview',variant:JSON.stringify([toDate,audience])};
+  const isCurrent=()=>session===activeAuthSession&&store===DataAdapter.store()&&
+    audience===projectionAudience()&&toDate===localTransactionToday();
+  const cached=await store.projections.readProjection(key).catch(()=>null);
+  if(!isCurrent())throw new Error('De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.');
+  if(cached?.status==='verified'&&
+    cached.basis.sha256===(dashboardPreview?.basis.sha256??DataAdapter.verifiedBase?.sha256))return cached.result;
+
+  await ensureFinancialBook();
+  if(!isCurrent())throw new Error('De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.');
+  const candidate=state, verified=DataAdapter.verifiedBase;
+  let source;
+  try{source=await store.projections.readSourceImports();}catch{}
+  if(!isCurrent()||candidate!==state||verified!==DataAdapter.verifiedBase)
+    throw new Error('De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.');
+  const profiles=candidate.accountProfiles||[];
+  const result={profiles,balances:Object.fromEntries(profiles.map(profile=>{
+    const {balanceCents,status,checkpoint}=window.FinizeBalances.project({
+      accountProfileId:profile.id,imports:source?.imports||[],importsAvailable:!!source
+    });
+    return [profile.id,{balanceCents,status,checkpoint:!!checkpoint}];
+  }))};
+  if(source?.basis?.sha256===verified?.sha256&&verified?.state===committedStateSnapshot&&source?.basis){
+    const snapshot=structuredClone(result);
+    const filters=['accountProfiles','balanceCheckpoints','bankBalanceObservations','bankCoverage','bankSyncStatus',
+      'transactions','internalTransfers','manualTransactionReplacements','importSummaries','importDeletionProofs']
+      .map(collection=>({collection}));
+    void store.projections.saveProjection({key,result:snapshot,importBasis:source.importBasis,filters},source.basis)
+      .catch(error=>console.warn('Rekeningoverzicht lokaal bewaren mislukt',error));
+  }
+  return result;
+}
+
+window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getProjection:projectedBankAccount,readOverview:readBankAccountOverview,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,balances:window.FinizeBalances,
   ownerLabel,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings')bankAccountsSettingsOpen=false;activeTab='settings';renderActiveTab();},
   save:saveBankAccount,hasConflict:()=>CloudAdapter.conflict,openConflicts:()=>window.FinizeUpdate4.openConflicts()});
 async function saveBankAccount(command){
@@ -7325,8 +7421,15 @@ async function openLegacyReview(session){
 }
 
 async function loadFinancialBook(session){
-  if(currentBook()==='personal' && session.assignment.householdId){
-    jointBudgetForAllowance=await createHouseholdStore('household:'+session.assignment.householdId).load();
+  const household=allowanceHouseholdStore();
+  if(household&&jointCloudAllowanceHash===null){
+    const allowance=await household.load();
+    if(allowance&&(allowance.meta?.book!=='household'||allowance.meta.bookOwner!==session.assignment.householdId))
+      throw new Error('De lokale zakgeldbasis hoort bij een ander huishouden.');
+    if(jointCloudAllowanceHash===null){
+      jointBudgetForAllowance=allowance;
+      jointAllowanceHash=household.head?.sha256||null;
+    }
   }
   const scopedState = await DataAdapter.load();
   if(session!==activeAuthSession)throw new Error('De accountcontext wijzigde tijdens het lezen van de administratie.');
@@ -7355,7 +7458,6 @@ async function loadFinancialBook(session){
 
 async function readWarmDashboard(session, selectedMonth=null){
   // A personal book that inherits household allowances needs two proven book bases.
-  if(currentBook()==='personal'&&session.assignment?.householdId)return null;
   const view=readBookView(localStorage,bookViewKey());
   const entry=readBookView(sessionStorage,session?.user?.uid&&'finize-view:'+session.user.uid);
   const tab=selectedMonth?'dashboard':entry.book===currentBook()&&entry.tab?entry.tab:view.tab;
@@ -7376,7 +7478,11 @@ async function readWarmDashboard(session, selectedMonth=null){
       !recorded.result?.display)return null;
     const keys=activeStorageKeys(),migration=JSON.parse(recorded.basis.migrationBinding);
     if(!keys||!migration||migration.sourceKey!==keys.state)return null;
-    await DataAdapter.verifyLegacySource(migration);
+    const household=allowanceHouseholdStore();
+    const [householdBasis]=await Promise.all([
+      household&&verifiedHouseholdBasis(household),DataAdapter.verifyLegacySource(migration)
+    ]);
+    if(household&&(!householdBasis||JSON.stringify(householdBasis)!==JSON.stringify(recorded.result.householdBasis)))return null;
     if(activeAuthSession!==session||store!==DataAdapter.store()||audience!==projectionAudience())return null;
     return {...recorded,month:view.month,firstPaint:true};
   }catch{return null;}
@@ -7408,7 +7514,8 @@ function observeDashboardBasis(){
     if(!initial||document.hidden)return;
     const next=await readWarmDashboard(activeAuthSession,initial.month);
     if(dashboardPreview!==initial||activeTab!=='dashboard')return;
-    if(next?.basis?.sha256===initial.basis.sha256)return;
+    if(next?.basis?.sha256===initial.basis.sha256&&
+      JSON.stringify(next.result.householdBasis)===JSON.stringify(initial.result.householdBasis))return;
     const indicator=document.querySelector('[data-p3-projection-error]');
     if(indicator)indicator.textContent='Financiële gegevens worden bijgewerkt…';
     await ensureFinancialBook();
@@ -7425,7 +7532,7 @@ function observeDashboardBasis(){
     const channel=new BroadcastChannel(FINANCIAL_CHANGE_CHANNEL);
     channel.addEventListener('message',event=>{
       if(!dashboardPreview){controller.abort();return;}
-      if(event.data?.scope===CloudAdapter.importScope())report();
+      if(event.data?.scope===CloudAdapter.importScope()||event.data?.scope===allowanceHouseholdStore()?.scope)report();
     },{signal});
     signal.addEventListener('abort',()=>channel.close(),{once:true});
   }

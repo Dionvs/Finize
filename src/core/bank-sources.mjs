@@ -49,7 +49,18 @@ export function selectBankTransactions(state,{month=null,account=null,accountId=
   if(state?.__finizePartialHistory&&(!month||!state.verifiedPeriods?.includes(month)))throw Object.assign(new Error('De gevraagde bankperiode is niet volledig geladen.'),{code:'period-incomplete'});
   // Read-only compatibility for old pending rows that exist only in ImportStore.
   // Adapt on a clone; opening/reloading never migrates or approves stored data.
-  const missing=imports.filter(batch=>(state.importSummaries||[]).some(summary=>summary.id===batch.id)&&!(state.importDeletionProofs||[]).some(proof=>proof.id===batch.id)&&(batch.rows||[]).some(row=>row.bankOriginal?.valid&&!row.importError&&!bankSourceForImport(state,batch.id,row.id)));
+  const transactions=state.transactions||[],headers=transactions.filter(isBankSource);
+  const knownBatches=new Set((state.importSummaries||[]).map(summary=>summary.id));
+  const deletedBatches=new Set((state.importDeletionProofs||[]).map(proof=>proof.id));
+  const knownImportRows=new Map();
+  if(imports.length){
+    for(const source of headers)for(const {batchId,rowId} of source.importReferences||[]){
+      if(!knownImportRows.has(batchId))knownImportRows.set(batchId,new Set());
+      knownImportRows.get(batchId).add(rowId);
+    }
+  }
+  const missing=imports.filter(batch=>knownBatches.has(batch.id)&&!deletedBatches.has(batch.id)&&
+    (batch.rows||[]).some(row=>row.bankOriginal?.valid&&!row.importError&&!knownImportRows.get(batch.id)?.has(row.id)));
   if(missing.length){
     const projected={...state,transactions:copy(state.transactions||[]),manualTransactionReplacements:copy(state.manualTransactionReplacements||[])};
     for(const duplicates of [false,true])for(const batch of missing){
@@ -61,9 +72,10 @@ export function selectBankTransactions(state,{month=null,account=null,accountId=
     }
     return selectBankTransactions(projected,{month,account,accountId,includeInactive});
   }
-  const headers=(state.transactions||[]).filter(isBankSource),seen=new Set(),result=[];
-  for(const tx of [...headers,...(state.transactions||[]).filter(tx=>!isBankSource(tx))]){
-    const source=bankSourceForTransaction(state,tx)||tx,key=sourceRecordKey(source);
+  const sources=new Map(),seen=new Set(),result=[];
+  for(const source of headers)if(!sources.has(source.bankSourceId))sources.set(source.bankSourceId,source);
+  for(const tx of [...headers,...transactions.filter(tx=>!isBankSource(tx))]){
+    const source=sources.get(tx.bankSourceId)||tx,key=sourceRecordKey(source);
     if(seen.has(key))continue;seen.add(key);
     const csv=['csv','bank-api'].includes(getTransactionSource(source)),active=isBankSource(source)?bankSourceActive(state,source):!['withdrawn','deleted'].includes(source.batchLifecycle);
     if(!includeInactive&&!active)continue;
