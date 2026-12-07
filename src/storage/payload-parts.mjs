@@ -241,6 +241,8 @@ export function payloadDatabase(db,logicalStores){
       const adaptStore=store=>new Proxy(store,{get(target,key){
         if(key==='getFields')return (id,fields)=>bridge(target.get(id),row=>row&&decodeRow(
           Object.fromEntries(fields.map(field=>[field,row[field]]))));
+        if(key==='fingerprint'&&target.name==='imports')return ()=>bridge(target.getAll(),rows=>
+          csvFileDigest(json(rows)));
         if(key==='getAllMatching')return (criteria,fields)=>{
           // Query only native scalar metadata; never guess from encoded refs.
           const entries=Object.entries(criteria);

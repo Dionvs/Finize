@@ -8,6 +8,7 @@ const NS = 'financial-projection:';
 const MAX_TRANSITIONS = 16;
 const MAX_TRANSITION_RECORDS = 256;
 const transitionId = revision => NS + 'revision:' + revision;
+const primaryId = (scope, month, variant) => NS + 'primary:' + JSON.stringify([scope, month, variant]);
 const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
 const kinds = new Set(['dashboard', 'actuals', 'liquidity', 'month-recap', 'savings-goal']);
 const headFields = ['verified', 'partialHistory', 'storageVersion', 'schemaVersion', 'storageRevision', 'revision', 'sha256', 'operationId', 'migration'];
@@ -134,7 +135,13 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     return basis;
   }
 
-  async function saveProjection({key, result, filters, quality = 'verified'}, expectedBasis) {
+  async function getImportBasis() {
+    const db = await openDatabase(), tx = db.transaction('imports', 'readonly'), done = complete(tx);
+    const [basis] = await Promise.all([read(tx.objectStore('imports').fingerprint()), done]);
+    return basis;
+  }
+
+  async function saveProjection({key, result, filters, importBasis = null, quality = 'verified'}, expectedBasis) {
     const id = keyFor(scope, key);
     if (!Array.isArray(filters) || filters.length === 0 || !['verified', 'provisional', 'incomplete'].includes(quality)) {
       throw new TypeError('Projectie vereist expliciete bronselecties en een geldigheidsstatus.');
@@ -155,25 +162,39 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
       };
     }));
     const proof = {key, basis: expectedBasis, projectionVersion: PROJECTION_VERSION,
-      calculationVersion: CALCULATION_VERSION, quality, dependencies, result};
+      calculationVersion: CALCULATION_VERSION, quality, dependencies, importBasis, result};
     const row = {id, scope, proof, sha256: await hash(proof), lastUsed: Date.now()};
-    const db = await openDatabase(), tx = db.transaction(stores, 'readwrite', {durability: 'strict'}), done = complete(tx);
-    if (!equal(await currentBasis(tx), expectedBasis)) {
+    const db = await openDatabase(), tx = db.transaction(importBasis ? [...stores, 'imports'] : stores, 'readwrite', {durability: 'strict'}), done = complete(tx);
+    const [liveBasis, liveImportBasis] = await Promise.all([currentBasis(tx),
+      importBasis && read(tx.objectStore('imports').fingerprint())]);
+    if (!equal(liveBasis, expectedBasis) || liveImportBasis !== importBasis) {
       await done;
       return 'retry';
     }
-    tx.objectStore('periodCache').put(row);
+    const cache = tx.objectStore('periodCache');
+    cache.put(row);
+    if (key.kind === 'dashboard') cache.put({
+      id: primaryId(scope, key.month, key.variant), key, scope, lastUsed: row.lastUsed
+    });
     await done;
     profileCount('projection.saved');
     return 'stored';
   }
 
-  async function readProjection(key, {includeWorkset = false} = {}) {
-    const id = keyFor(scope, key), db = await openDatabase();
-    const tx = db.transaction(includeWorkset ? [...stores, 'financialRecords'] : stores, 'readonly'), done = complete(tx);
-    const [basis, row] = await Promise.all([currentBasis(tx), read(tx.objectStore('periodCache').get(id))]);
+  async function readProjection(key, {includeWorkset = false, primary = false} = {}) {
+    const db = await openDatabase();
+    const tx = db.transaction([...stores, 'imports', ...(includeWorkset ? ['financialRecords'] : [])], 'readonly'), done = complete(tx);
+    const cache = tx.objectStore('periodCache');
+    const readKey = async () => {
+      if (!primary) return key;
+      const slot = await read(cache.get(primaryId(scope, key.month, key.variant)));
+      return slot?.scope === scope && slot.key?.scope === scope && slot.key?.kind === 'dashboard' &&
+        slot.key.month === key.month && slot.key.variant === key.variant ? slot.key : null;
+    };
+    const [basis, requested] = await Promise.all([currentBasis(tx), readKey()]);
+    const row = requested && await read(cache.get(keyFor(scope, requested)));
     const proof = row?.proof;
-    if (!basis || !proof || row.scope !== scope || !equal(proof.key, key) ||
+    if (!basis || !proof || row.scope !== scope || !equal(proof.key, requested) ||
         proof.projectionVersion !== PROJECTION_VERSION || proof.calculationVersion !== CALCULATION_VERSION) {
       await done;
       return {status: 'missing'};
@@ -181,6 +202,10 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     if (csvFileDigest(JSON.stringify(proof)) !== row.sha256) {
       await done;
       return {status: 'corrupt'};
+    }
+    if (proof.importBasis && await read(tx.objectStore('imports').fingerprint()) !== proof.importBasis) {
+      await done;
+      return {status: 'stale', lastResult: proof.result};
     }
     if (!equal(proof.basis, basis) && !await dependenciesStillCurrent(
       tx.objectStore('periodCache'), scope, proof.basis, basis, proof.dependencies
@@ -209,5 +234,6 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
     return {status: proof.quality, basis, result: proof.result, ...(includeWorkset ? {records: found.flat()} : {})};
   }
 
-  return {getBasis, saveProjection, readProjection, readWorkset: key => readProjection(key, {includeWorkset: true})};
+  return {getBasis, getImportBasis, saveProjection, readProjection,
+    readPrimaryDashboard: (month, variant) => readProjection({month, variant}, {primary: true}), readWorkset: key => readProjection(key, {includeWorkset: true})};
 }

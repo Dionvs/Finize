@@ -8250,9 +8250,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         stopMembers = null;
         let saved, snapshot2;
         try {
-          const read = serverOnly ? firestoreModule.getDocFromServer : firestoreModule.getDoc;
-          saved = await read(firestoreModule.doc(database, "accounts", user.uid));
-          if (!saved.exists()) snapshot2 = await read(firestoreModule.doc(database, "accountLinks", documentId));
+          const read2 = serverOnly ? firestoreModule.getDocFromServer : firestoreModule.getDoc;
+          saved = await read2(firestoreModule.doc(database, "accounts", user.uid));
+          if (!saved.exists()) snapshot2 = await read2(firestoreModule.doc(database, "accountLinks", documentId));
         } catch (error2) {
           if (serverOnly || !cached || !["unavailable", "auth/network-request-failed"].includes(error2.code)) throw error2;
           currentHouseholdMembers = cached.members || [];
@@ -13526,9 +13526,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       } catch (e) {
       }
     }
-    function renderLower(root2) {
+    function renderLower(root2, data = deps.summary(owner())) {
       var _a2, _b;
-      const data = deps.summary(owner());
       const favorites = data.goals.filter((g) => g.doel.favoriet).slice(0, 2);
       const markup = `<section class="p3-allowance">${head("Zakgeld")}${data.retainedJointIncome ? `<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>` : ""}<div class="p3-allowance-grid">${data.allowances.map((p) => {
         const share = allowanceShare(p.amount, data.allowanceDistribution);
@@ -13708,7 +13707,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       icon.classList.toggle("is-syncing", status2 === "refreshing");
     }
     async function load(root2, retry = 0, refresh = false) {
-      var _a2, _b, _c, _d, _e;
+      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
       const token = ++generation;
       if (!refresh) projection = null;
       const profile = primaryAccount(deps.profiles(), owner());
@@ -13720,7 +13719,47 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const periodLabel = root2.querySelector("[data-p3-period]");
       const asOfDate = deps.today(), month = deps.month(), candidate = deps.state(), scope = deps.scope(), balanceBasis = deps.balanceBasis();
       const retain = profile && (outlookBasis == null ? void 0 : outlookBasis.state) === candidate && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.scope === scope && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate && outlookBasis.balanceBasis === balanceBasis;
-      const local = profile && ((_a2 = deps.localBalance) == null ? void 0 : _a2.call(deps, profile.id, asOfDate));
+      const key = profile && {
+        scope,
+        accountProfileId: profile.id,
+        month,
+        kind: "dashboard",
+        variant: JSON.stringify([owner(), asOfDate, filter, custom])
+      };
+      const current = () => token === generation && root2.isConnected && deps.scope() === scope;
+      if (key && deps.readProjection && !((_b = (_a2 = deps.latestBankObservations) == null ? void 0 : _a2.call(deps, profile.id)) == null ? void 0 : _b.length)) {
+        const recorded = await deps.readProjection(key).catch(() => null);
+        if (!current()) return;
+        if ((recorded == null ? void 0 : recorded.status) === "verified" && recorded.result && candidate === deps.state() && balanceBasis === deps.balanceBasis()) {
+          const { kpis, chart: chart2, summary } = recorded.result;
+          projection = chart2;
+          outlookBasis = { state: candidate, scope, accountProfileId: profile.id, month, asOfDate, balanceBasis, kpis };
+          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_c = deps.bankMarkup) == null ? void 0 : _c.call(deps, profile)) || "", !!deps.recap));
+          updateRecapLink(root2);
+          updateBankSync(root2, profile);
+          (_d = deps.bindBank) == null ? void 0 : _d.call(deps, outlook, profile);
+          renderLower(root2, summary);
+          stats.innerHTML = chartStatsHtml(kpis, deps.iconSvg);
+          error2.textContent = "";
+          periodLabel.textContent = forecastPeriod(chart2);
+          drawChart(root2, true);
+          payments.innerHTML = paymentsHtml(chart2, deps.eventLabel, deps.canOpenEvent, deps.iconSvg);
+          return;
+        }
+      }
+      if ((_e = deps.hasPreview) == null ? void 0 : _e.call(deps)) {
+        try {
+          await deps.loadBook();
+          if (current()) {
+            renderLower(root2);
+            return load(root2, retry, refresh);
+          }
+        } catch (problem) {
+          if (current()) error2.textContent = problem.message;
+        }
+        return;
+      }
+      const local = profile && ((_f = deps.localBalance) == null ? void 0 : _f.call(deps, profile.id, asOfDate));
       const keepView = refresh && profile && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.scope === scope && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate;
       updatingProjection = !!keepView;
       if (!retain && !keepView) {
@@ -13730,7 +13769,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         stats.innerHTML = "";
       } else if (local && keepView) {
         const next = document.createElement("template");
-        next.innerHTML = balanceHtml(local, deps.iconSvg, ((_b = deps.bankMarkup) == null ? void 0 : _b.call(deps, profile)) || "", !!deps.recap);
+        next.innerHTML = balanceHtml(local, deps.iconSvg, ((_g = deps.bankMarkup) == null ? void 0 : _g.call(deps, profile)) || "", !!deps.recap);
         patchBalance(outlook.querySelector(".p3-savings-balance"), next.content.firstElementChild);
       }
       if (!keepView) {
@@ -13742,7 +13781,6 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         lastChartWidth = 0;
       }
       updateBankSync(root2, profile);
-      const current = () => token === generation && root2.isConnected && deps.scope() === scope;
       if (!profile) {
         periodLabel.textContent = forecastPeriod(null);
         chart.innerHTML = chartHtml(null);
@@ -13752,8 +13790,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       try {
         const period = dashboardPeriod({ month, today: asOfDate, filter, custom });
         const accountProfileId = profile.id;
-        let basis = retain && !refresh ? outlookBasis : null;
+        let basis = retain && !refresh && outlookBasis.dashboardImports ? outlookBasis : null;
         if (!basis) {
+          const projectionInput = key && await ((_h = deps.captureProjectionInput) == null ? void 0 : _h.call(deps).catch(() => null));
           const imports = await deps.readImports();
           if (!current()) return;
           if (candidate !== deps.state() || balanceBasis !== deps.balanceBasis()) {
@@ -13765,7 +13804,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           if (balance) {
             const host = outlook.querySelector(".p3-savings-balance");
             const next = document.createElement("template");
-            next.innerHTML = balanceHtml(balance, deps.iconSvg, ((_c = deps.bankMarkup) == null ? void 0 : _c.call(deps, profile)) || "", !!deps.recap);
+            next.innerHTML = balanceHtml(balance, deps.iconSvg, ((_i = deps.bankMarkup) == null ? void 0 : _i.call(deps, profile)) || "", !!deps.recap);
             if (host) patchBalance(host, next.content.firstElementChild);
             updateRecapLink(root2);
             await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -13777,14 +13816,14 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             if (retry < 1) return load(root2, retry + 1, refresh);
             throw new Error("De gegevens wijzigden tijdens het berekenen.");
           }
-          basis = { state: deps.state(), scope, accountProfileId, month, asOfDate, balanceBasis: deps.balanceBasis(), kpis, dashboardImports };
+          basis = { state: deps.state(), scope, accountProfileId, month, asOfDate, balanceBasis: deps.balanceBasis(), kpis, dashboardImports, projectionInput };
           outlookBasis = basis;
-          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_d = deps.bankMarkup) == null ? void 0 : _d.call(deps, profile)) || "", !!deps.recap));
+          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_j = deps.bankMarkup) == null ? void 0 : _j.call(deps, profile)) || "", !!deps.recap));
           updateRecapLink(root2);
           updateBankSync(root2, profile);
           const nextStats = chartStatsHtml(kpis, deps.iconSvg);
           if (stats.innerHTML !== nextStats) stats.innerHTML = nextStats;
-          (_e = deps.bindBank) == null ? void 0 : _e.call(deps, outlook, profile);
+          (_k = deps.bindBank) == null ? void 0 : _k.call(deps, outlook, profile);
         }
         const p = await deps.project({ accountProfileId, asOfDate, withFinancialBasis: true, chartOnly: true, dashboardImports: basis.dashboardImports, ...period });
         if (!current()) return;
@@ -13799,6 +13838,14 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         drawChart(root2, true);
         const nextPayments = paymentsHtml(p, deps.eventLabel, deps.canOpenEvent, deps.iconSvg);
         if (payments.innerHTML !== nextPayments) payments.innerHTML = nextPayments;
+        if (key && basis.projectionInput && basis.kpis.financialBasis === basis.projectionInput.basis.sha256) {
+          const summary = deps.summary(owner());
+          const display = Object.fromEntries(p.events.map((event2) => [event2.id, {
+            label: deps.eventLabel(event2),
+            canOpen: deps.canOpenEvent(event2)
+          }]));
+          (_l = deps.saveProjection) == null ? void 0 : _l.call(deps, key, { kpis: basis.kpis, chart: p, summary, profile, display }, basis.projectionInput);
+        }
       } catch (e) {
         if (!current()) return;
         if (keepView) {
@@ -13827,7 +13874,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       void load(root2, 0, true);
       return true;
     }, mount(root2) {
-      var _a2, _b, _c;
+      var _a2, _b, _c, _d;
       unmount();
       controller = new AbortController();
       const signal = controller.signal;
@@ -13902,9 +13949,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         });
       }, { signal });
       window.addEventListener("finize:bank-sync-status", () => updateBankSync(root2), { signal });
-      renderLower(root2);
+      if (!((_d = deps.hasPreview) == null ? void 0 : _d.call(deps))) renderLower(root2);
       observeChart(root2);
-      load(root2);
+      void load(root2);
       const hideHover = () => {
         const detail = root2.querySelector("[data-p3-point-detail][data-hover-detail]");
         if (!detail) return;
@@ -14514,8 +14561,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   var STORE = "originals";
   var bytes = (text2) => new TextEncoder().encode(text2);
   async function backupDigest(text2, cryptoApi = globalThis.crypto) {
-    const hash = await cryptoApi.subtle.digest("SHA-256", bytes(text2));
-    return [...new Uint8Array(hash)].map((value) => value.toString(16).padStart(2, "0")).join("");
+    const hash2 = await cryptoApi.subtle.digest("SHA-256", bytes(text2));
+    return [...new Uint8Array(hash2)].map((value) => value.toString(16).padStart(2, "0")).join("");
   }
   function createMigrationBackupStore({ indexedDB: indexedDB2 = globalThis.indexedDB, crypto: crypto2 = globalThis.crypto, now = () => (/* @__PURE__ */ new Date()).toISOString() } = {}) {
     let database;
@@ -14672,6 +14719,236 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function readLegacyStateBackup(storage, key) {
     const raw = key && storage.getItem(key);
     return raw ? JSON.parse(raw) : null;
+  }
+
+  // src/storage/financial-projections.mjs
+  var PROJECTION_VERSION = 1;
+  var CALCULATION_VERSION = "v119.0";
+  var NS = "financial-projection:";
+  var MAX_TRANSITIONS = 16;
+  var MAX_TRANSITION_RECORDS = 256;
+  var transitionId = (revision) => NS + "revision:" + revision;
+  var primaryId = (scope, month, variant) => NS + "primary:" + JSON.stringify([scope, month, variant]);
+  var monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
+  var kinds = /* @__PURE__ */ new Set(["dashboard", "actuals", "liquidity", "month-recap", "savings-goal"]);
+  var headFields = ["verified", "partialHistory", "storageVersion", "schemaVersion", "storageRevision", "revision", "sha256", "operationId", "migration"];
+  var read = (request2) => new Promise((resolve, reject) => {
+    request2.onsuccess = () => resolve(request2.result);
+    request2.onerror = () => reject(request2.error);
+  });
+  var complete = (transaction) => {
+    const done = new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onabort = transaction.onerror = () => reject(transaction.error || new Error("Projectietransactie afgebroken."));
+    });
+    done.catch(() => {
+    });
+    return done;
+  };
+  var hash = (value) => backupDigest(JSON.stringify(value));
+  var equal2 = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+  function keyFor(scope, key) {
+    if (key.scope !== scope || !monthPattern.test(key.month) || !kinds.has(key.kind) || typeof key.accountProfileId !== "string" || typeof key.variant !== "string") {
+      throw new TypeError("Ongeldige scope of sleutel voor de financiële projectie.");
+    }
+    return NS + JSON.stringify([key.scope, key.accountProfileId, key.month, key.kind, key.variant]);
+  }
+  function basisFor(head2, cloud) {
+    var _a2, _b;
+    if (!(head2 == null ? void 0 : head2.verified) || head2.partialHistory || !head2.sha256 || !head2.operationId) return null;
+    return {
+      storageVersion: head2.storageVersion,
+      schemaVersion: head2.schemaVersion,
+      storageRevision: head2.storageRevision,
+      financialRevision: head2.revision,
+      sha256: head2.sha256,
+      operationId: head2.operationId,
+      migrationBinding: JSON.stringify((_a2 = head2.migration) != null ? _a2 : null),
+      cloudEpoch: (_b = cloud == null ? void 0 : cloud.epoch) != null ? _b : null
+    };
+  }
+  async function currentBasis(tx) {
+    const [head2, cloud] = await Promise.all([
+      read(tx.objectStore("financialHead").getFields("current", headFields)),
+      read(tx.objectStore("financialOutbox").getFields("cloud-base", ["epoch"]))
+    ]);
+    return basisFor(head2, cloud);
+  }
+  function intersects(filter, row) {
+    return (filter.collection === "*" || filter.collection === row.collection) && (filter.recordId === void 0 || filter.recordId === row.recordId) && (!filter.months || (row.periods || []).some((month) => filter.months.includes(month)));
+  }
+  function revisionProof(basis) {
+    return [basis.storageRevision, basis.financialRevision, basis.sha256, basis.operationId];
+  }
+  function recordProjectionTransition(tx, before, after, changes, removed, scope) {
+    if (changes.length + removed.length > MAX_TRANSITION_RECORDS) return;
+    const parent = basisFor(before), child = basisFor(after);
+    if (!parent || !child || parent.migrationBinding !== child.migrationBinding) return;
+    const affected = /* @__PURE__ */ new Map();
+    for (const row of [...changes.flatMap((change) => [change.before, change.record]), ...removed]) {
+      if (!row) continue;
+      const existing = affected.get(row.id);
+      affected.set(row.id, {
+        collection: row.collection,
+        recordId: row.recordId,
+        periods: [.../* @__PURE__ */ new Set([...(existing == null ? void 0 : existing.periods) || [], ...row.periods || []])]
+      });
+    }
+    const proof = { from: revisionProof(parent), to: revisionProof(child), affected: [...affected.values()] };
+    const store = tx.objectStore("periodCache");
+    const id = transitionId(child.storageRevision);
+    store.put({ id, scope, proof, sha256: csvFileDigest(JSON.stringify(proof)), lastUsed: Date.now() });
+    if (child.storageRevision > MAX_TRANSITIONS) store.delete(transitionId(child.storageRevision - MAX_TRANSITIONS));
+  }
+  async function dependenciesStillCurrent(cache, scope, old, basis, dependencies) {
+    const delta = basis.storageRevision - old.storageRevision;
+    if (delta <= 0 || delta > MAX_TRANSITIONS || old.migrationBinding !== basis.migrationBinding || old.storageVersion !== basis.storageVersion || old.schemaVersion !== basis.schemaVersion || old.cloudEpoch !== basis.cloudEpoch) return false;
+    const chain = await Promise.all(Array.from({ length: delta }, (_, offset) => read(cache.get(transitionId(old.storageRevision + offset + 1)))));
+    let cursor = revisionProof(old);
+    for (const row of chain) {
+      if (!row || row.scope !== scope || csvFileDigest(JSON.stringify(row.proof)) !== row.sha256 || !equal2(cursor, row.proof.from) || row.proof.affected.some((change) => dependencies.some(({ filter }) => intersects(filter, change)))) return false;
+      cursor = row.proof.to;
+    }
+    return equal2(cursor, revisionProof(basis));
+  }
+  function selectionFor(filter, records) {
+    if (typeof filter.collection !== "string" || filter.months && (!Array.isArray(filter.months) || !filter.months.length || !filter.months.every((month) => monthPattern.test(month))) || filter.recordId !== void 0 && typeof filter.recordId !== "string") {
+      throw new TypeError("Ongeldige bronselectie voor de financiële projectie.");
+    }
+    const matches = [];
+    for (const [id, encoded] of records) {
+      const [collection, recordId] = JSON.parse(id);
+      if (filter.collection !== "*" && filter.collection !== collection) continue;
+      if (filter.recordId !== void 0 && filter.recordId !== recordId) continue;
+      if (filter.months) {
+        const row = JSON.parse(encoded);
+        if (!(row.periods || []).some((month) => filter.months.includes(month))) continue;
+      }
+      matches.push([id, encoded]);
+    }
+    return matches.sort(([a], [b]) => a.localeCompare(b, "en"));
+  }
+  function createFinancialProjections({ scope, openDatabase, verifiedInventory }) {
+    const stores2 = ["financialHead", "financialOutbox", "periodCache"];
+    async function getBasis() {
+      const db = await openDatabase(), tx = db.transaction(stores2, "readonly"), done = complete(tx);
+      const [basis] = await Promise.all([currentBasis(tx), done]);
+      return basis;
+    }
+    async function getImportBasis() {
+      const db = await openDatabase(), tx = db.transaction("imports", "readonly"), done = complete(tx);
+      const [basis] = await Promise.all([read(tx.objectStore("imports").fingerprint()), done]);
+      return basis;
+    }
+    async function saveProjection({ key, result: result2, filters, importBasis = null, quality = "verified" }, expectedBasis) {
+      const id = keyFor(scope, key);
+      if (!Array.isArray(filters) || filters.length === 0 || !["verified", "provisional", "incomplete"].includes(quality)) {
+        throw new TypeError("Projectie vereist expliciete bronselecties en een geldigheidsstatus.");
+      }
+      const { head: head2, records } = verifiedInventory();
+      if (!expectedBasis || !equal2(basisFor(head2, { epoch: expectedBasis.cloudEpoch }), expectedBasis)) return "retry";
+      const dependencies = await Promise.all(filters.map(async (filter) => {
+        const selection = selectionFor(filter, records);
+        return {
+          filter,
+          count: selection.length,
+          completenessProof: await hash(selection),
+          // Worksets expose the exact selected records and verify them individually.
+          ...filter.workset ? { records: await Promise.all(selection.map(async ([id2, encoded]) => ({ id: id2, sha256: await backupDigest(encoded) }))) } : {}
+        };
+      }));
+      const proof = {
+        key,
+        basis: expectedBasis,
+        projectionVersion: PROJECTION_VERSION,
+        calculationVersion: CALCULATION_VERSION,
+        quality,
+        dependencies,
+        importBasis,
+        result: result2
+      };
+      const row = { id, scope, proof, sha256: await hash(proof), lastUsed: Date.now() };
+      const db = await openDatabase(), tx = db.transaction(importBasis ? [...stores2, "imports"] : stores2, "readwrite", { durability: "strict" }), done = complete(tx);
+      const [liveBasis, liveImportBasis] = await Promise.all([
+        currentBasis(tx),
+        importBasis && read(tx.objectStore("imports").fingerprint())
+      ]);
+      if (!equal2(liveBasis, expectedBasis) || liveImportBasis !== importBasis) {
+        await done;
+        return "retry";
+      }
+      const cache = tx.objectStore("periodCache");
+      cache.put(row);
+      if (key.kind === "dashboard") cache.put({
+        id: primaryId(scope, key.month, key.variant),
+        key,
+        scope,
+        lastUsed: row.lastUsed
+      });
+      await done;
+      profileCount("projection.saved");
+      return "stored";
+    }
+    async function readProjection(key, { includeWorkset = false, primary = false } = {}) {
+      const db = await openDatabase();
+      const tx = db.transaction([...stores2, "imports", ...includeWorkset ? ["financialRecords"] : []], "readonly"), done = complete(tx);
+      const cache = tx.objectStore("periodCache");
+      const readKey = async () => {
+        var _a2, _b;
+        if (!primary) return key;
+        const slot = await read(cache.get(primaryId(scope, key.month, key.variant)));
+        return (slot == null ? void 0 : slot.scope) === scope && ((_a2 = slot.key) == null ? void 0 : _a2.scope) === scope && ((_b = slot.key) == null ? void 0 : _b.kind) === "dashboard" && slot.key.month === key.month && slot.key.variant === key.variant ? slot.key : null;
+      };
+      const [basis, requested] = await Promise.all([currentBasis(tx), readKey()]);
+      const row = requested && await read(cache.get(keyFor(scope, requested)));
+      const proof = row == null ? void 0 : row.proof;
+      if (!basis || !proof || row.scope !== scope || !equal2(proof.key, requested) || proof.projectionVersion !== PROJECTION_VERSION || proof.calculationVersion !== CALCULATION_VERSION) {
+        await done;
+        return { status: "missing" };
+      }
+      if (csvFileDigest(JSON.stringify(proof)) !== row.sha256) {
+        await done;
+        return { status: "corrupt" };
+      }
+      if (proof.importBasis && await read(tx.objectStore("imports").fingerprint()) !== proof.importBasis) {
+        await done;
+        return { status: "stale", lastResult: proof.result };
+      }
+      if (!equal2(proof.basis, basis) && !await dependenciesStillCurrent(
+        tx.objectStore("periodCache"),
+        scope,
+        proof.basis,
+        basis,
+        proof.dependencies
+      )) {
+        await done;
+        return { status: "stale", lastResult: proof.result };
+      }
+      const dependencies = includeWorkset && proof.dependencies.filter((dependency) => dependency.filter.workset);
+      const found = dependencies && await Promise.all(dependencies.map((dependency) => Promise.all(
+        dependency.records.map((record) => read(tx.objectStore("financialRecords").get(record.id)))
+      )));
+      await done;
+      if (includeWorkset) {
+        if (!dependencies.length) return { status: "missing" };
+        for (const [index, records] of found.entries()) {
+          const dependency = dependencies[index];
+          const selected = records.map((record) => record && [record.id, JSON.stringify(record)]);
+          if (selected.some((record) => !record) || selected.length !== dependency.count || await hash(selected) !== dependency.completenessProof || (await Promise.all(selected.map(([, encoded]) => backupDigest(encoded)))).some((digest2, ordinal) => digest2 !== dependency.records[ordinal].sha256)) return { status: "corrupt" };
+          profileCount("projection.worksetRecords", selected.length);
+        }
+      }
+      profileCount("projection.readHit");
+      return { status: proof.quality, basis, result: proof.result, ...includeWorkset ? { records: found.flat() } : {} };
+    }
+    return {
+      getBasis,
+      getImportBasis,
+      saveProjection,
+      readProjection,
+      readPrimaryDashboard: (month, variant) => readProjection({ month, variant }, { primary: true }),
+      readWorkset: (key) => readProjection(key, { includeWorkset: true })
+    };
   }
 
   // src/storage/period-projections.mjs
@@ -15324,9 +15601,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       return { [refKey]: PAYLOAD_FORMAT, hash: id };
     }
     function reuse(entry) {
-      for (const [hash, part] of entry.parts) {
-        parts2.set(hash, part);
-        for (const collector of collectors) collector.set(hash, part);
+      for (const [hash2, part] of entry.parts) {
+        parts2.set(hash2, part);
+        for (const collector of collectors) collector.set(hash2, part);
       }
       return entry.encoded;
     }
@@ -15407,10 +15684,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const pending = /* @__PURE__ */ new Map();
     async function decode(value) {
       if (!isRef(value)) return value;
-      const hash = value.hash;
-      if (!pending.has(hash)) pending.set(hash, (async () => {
-        const part = await readPart(hash);
-        if (!part || part.format !== PAYLOAD_FORMAT || csvFileDigest2(part.payload) !== hash) throw failure("storage-payload-integrity", "Een vereist opslagbewijs ontbreekt of is beschadigd.");
+      const hash2 = value.hash;
+      if (!pending.has(hash2)) pending.set(hash2, (async () => {
+        const part = await readPart(hash2);
+        if (!part || part.format !== PAYLOAD_FORMAT || csvFileDigest2(part.payload) !== hash2) throw failure("storage-payload-integrity", "Een vereist opslagbewijs ontbreekt of is beschadigd.");
         const node = profileSync("payload.parsePart", () => JSON.parse(part.payload));
         if (node.type === "undefined") return void 0;
         if (node.type === "text") return node.value;
@@ -15436,7 +15713,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         if (node.type === "object") return Object.fromEntries(await Promise.all(node.entries.map(async ([key, item]) => [key, await decode(item)])));
         throw failure("storage-payload-integrity", "Onbekend opslagbewijsformaat.");
       })());
-      return pending.get(hash);
+      return pending.get(hash2);
     }
     function materialize(value) {
       if (value === null || typeof value !== "object") return value;
@@ -15462,7 +15739,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     request2.onsuccess = () => resolve(request2.result);
     request2.onerror = () => reject(request2.error);
   });
-  var complete = (tx) => {
+  var complete2 = (tx) => {
     const done = new Promise((resolve, reject) => {
       tx.oncomplete = resolve;
       tx.onabort = tx.onerror = () => reject(tx.error || failure("storage-aborted", "Opslagtransactie afgebroken."));
@@ -15474,31 +15751,31 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function partWriter(tx, known) {
     const pending = /* @__PURE__ */ new Set(), accepted = /* @__PURE__ */ new Set(), protectedPending = /* @__PURE__ */ new Set(), parts2 = tx.objectStore(PAYLOAD_STORE), protection = tx.objectStore(PAYLOAD_PROTECTION);
     tx.addEventListener("complete", () => {
-      for (const hash of accepted) known.add(hash);
+      for (const hash2 of accepted) known.add(hash2);
       while (known.size > 2e4) known.delete(known.values().next().value);
     });
     return (values, protect = true, roots = values.keys()) => {
       if (protect) {
-        for (const hash of roots) if (!protectedPending.has(hash)) {
-          protectedPending.add(hash);
-          const read = protection.get(hash);
-          read.onsuccess = () => {
-            if (!read.result) protection.add({ id: hash, protected: true });
+        for (const hash2 of roots) if (!protectedPending.has(hash2)) {
+          protectedPending.add(hash2);
+          const read2 = protection.get(hash2);
+          read2.onsuccess = () => {
+            if (!read2.result) protection.add({ id: hash2, protected: true });
           };
         }
       }
-      for (const [hash, part] of values) {
-        if (known.has(hash) || pending.has(hash)) continue;
-        pending.add(hash);
-        const read = parts2.get(hash);
-        read.onsuccess = () => {
-          if (read.result) {
-            if (read.result.format !== PAYLOAD_FORMAT || csvFileDigest2(read.result.payload) !== hash) {
+      for (const [hash2, part] of values) {
+        if (known.has(hash2) || pending.has(hash2)) continue;
+        pending.add(hash2);
+        const read2 = parts2.get(hash2);
+        read2.onsuccess = () => {
+          if (read2.result) {
+            if (read2.result.format !== PAYLOAD_FORMAT || csvFileDigest2(read2.result.payload) !== hash2) {
               tx.abort();
               return;
             }
           } else parts2.add(part);
-          if (protect) accepted.add(hash);
+          if (protect) accepted.add(hash2);
         };
       }
     };
@@ -15527,9 +15804,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         const writeParts = mode2 === "readwrite" ? partWriter(native, known) : null, readCache = /* @__PURE__ */ new Map(), digests = preparation.digests, delivery = [];
         let abortError = null;
         const rawStore = (name) => native.objectStore(name);
-        const readPart = (hash) => {
-          if (!readCache.has(hash)) readCache.set(hash, result(rawStore(PAYLOAD_STORE).get(hash)));
-          return readCache.get(hash);
+        const readPart = (hash2) => {
+          if (!readCache.has(hash2)) readCache.set(hash2, result(rawStore(PAYLOAD_STORE).get(hash2)));
+          return readCache.get(hash2);
         };
         const decodeRow = createPayloadDecoder(readPart);
         const flush = () => {
@@ -15612,6 +15889,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           if (key2 === "getFields") return (id, fields2) => bridge(target2.get(id), (row) => row && decodeRow(
             Object.fromEntries(fields2.map((field) => [field, row[field]]))
           ));
+          if (key2 === "fingerprint" && target2.name === "imports") return () => bridge(target2.getAll(), (rows) => csvFileDigest2(json(rows)));
           if (key2 === "getAllMatching") return (criteria, fields2) => {
             const entries = Object.entries(criteria);
             if (entries.some(([field, values]) => !["status", "operation", "importId"].includes(field) || (Array.isArray(values) ? values : [values]).some((value2) => typeof value2 !== "string"))) throw failure("storage-query", "Ongeldige opslagmetadataquery.");
@@ -15625,8 +15903,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           if (key2 === "index") return (name) => adaptIndex(target2.index(name));
           if (key2 === "put" || key2 === "add") return (row, ...args) => {
             var _a2;
-            const encoded = encodePayloadRow(row, digests, preparation), id = (_a2 = args[0]) != null ? _a2 : row[target2.keyPath], read = target2.get(id);
-            return bridge(read, (old) => {
+            const encoded = encodePayloadRow(row, digests, preparation), id = (_a2 = args[0]) != null ? _a2 : row[target2.keyPath], read2 = target2.get(id);
+            return bridge(read2, (old) => {
               if (key2 === "put" && json(old) === json(encoded.stored)) return id;
               writeParts(encoded.parts, target2.name !== "periodCache", payloadReferences(encoded.stored));
               return result(target2[key2](encoded.stored, ...args));
@@ -15657,7 +15935,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   async function migratePayloadRepresentation(db, logicalStores, scope, { decodeState } = {}) {
     var _a2;
     const readMeta = async () => {
-      const tx2 = db.transaction(REPRESENTATION_META), done2 = complete(tx2), meta2 = await result(tx2.objectStore(REPRESENTATION_META).get("current"));
+      const tx2 = db.transaction(REPRESENTATION_META), done2 = complete2(tx2), meta2 = await result(tx2.objectStore(REPRESENTATION_META).get("current"));
       await done2;
       return meta2;
     };
@@ -15669,7 +15947,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const name = logicalStores[storeIndex];
       let lastKey = (meta == null ? void 0 : meta.storeIndex) === storeIndex ? meta.lastKey : null;
       for (; ; ) {
-        const tx2 = db.transaction([name, PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE], "readwrite", { durability: "strict" }), done2 = complete(tx2), writeParts = partWriter(tx2, /* @__PURE__ */ new Set());
+        const tx2 = db.transaction([name, PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE], "readwrite", { durability: "strict" }), done2 = complete2(tx2), writeParts = partWriter(tx2, /* @__PURE__ */ new Set());
         const saved = await result(tx2.objectStore(REPRESENTATION_META).get("current"));
         if ((saved == null ? void 0 : saved.phase) === "active") {
           await done2;
@@ -15699,7 +15977,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       }
       meta = null;
     }
-    const names = [...logicalStores, PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE], tx = db.transaction(names, "readwrite", { durability: "strict" }), done = complete(tx);
+    const names = [...logicalStores, PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE], tx = db.transaction(names, "readwrite", { durability: "strict" }), done = complete2(tx);
     try {
       const current = await result(tx.objectStore(REPRESENTATION_META).get("current"));
       if ((current == null ? void 0 : current.phase) === "active") {
@@ -15713,9 +15991,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         await done;
         throw failure("storage-migration-integrity", "De aantallen tijdens opslagmigratie verschillen.");
       }
-      const partCache = /* @__PURE__ */ new Map(), readPart = (hash) => {
-        if (!partCache.has(hash)) partCache.set(hash, result(tx.objectStore(PAYLOAD_STORE).get(hash)));
-        return partCache.get(hash);
+      const partCache = /* @__PURE__ */ new Map(), readPart = (hash2) => {
+        if (!partCache.has(hash2)) partCache.set(hash2, result(tx.objectStore(PAYLOAD_STORE).get(hash2)));
+        return partCache.get(hash2);
       };
       for (const row of stage) {
         const original2 = await result(tx.objectStore(row.store).get(row.key)), decoded = await decodePayloadRow(row.value, readPart);
@@ -15802,7 +16080,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     value.onsuccess = () => resolve(value.result);
     value.onerror = () => reject(value.error);
   });
-  var complete2 = (tx) => {
+  var complete3 = (tx) => {
     const done = new Promise((resolve, reject) => {
       tx.oncomplete = resolve;
       tx.onerror = tx.onabort = () => reject(tx.error || error("cache-aborted", "Cachebewerking afgebroken."));
@@ -15813,7 +16091,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   };
   function createPeriodCache({ scope, openDatabase }) {
     async function inventory() {
-      const opened = await openDatabase(), db = opened.rawDatabase || opened, names = Array.from(db.objectStoreNames), tx = db.transaction(names, "readonly"), done = complete2(tx);
+      const opened = await openDatabase(), db = opened.rawDatabase || opened, names = Array.from(db.objectStoreNames), tx = db.transaction(names, "readonly"), done = complete3(tx);
       const rows = await Promise.all(names.map((name) => request(tx.objectStore(name).getAll())));
       await done;
       return Object.fromEntries(names.map((name, i) => [name, rows[i]]));
@@ -15841,19 +16119,19 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const used = /* @__PURE__ */ new Set(), reachableBytes = {}, ownershipOrder = ["activeFinancialRecords", "offlinePeriods", "openCsvImports", "syncOutbox", "operationReceipts", "conflictsAndRecovery", "protectedMigrationCopies", "historicalCsvImports", "replaceablePeriodCache", "storageMetadata"];
       for (const name of ownershipOrder) {
         const references2 = /* @__PURE__ */ new Set();
-        const visit = (hash) => {
-          if (references2.has(hash)) return;
-          references2.add(hash);
-          const part = parts2.get(hash);
+        const visit = (hash2) => {
+          if (references2.has(hash2)) return;
+          references2.add(hash2);
+          const part = parts2.get(hash2);
           if (!part) throw error("storage-payload-integrity", "Een opslagafhankelijkheid ontbreekt.");
           for (const child of payloadReferences(JSON.parse(part.payload))) visit(child);
         };
-        for (const row of roots[name]) for (const hash of payloadReferences(row)) visit(hash);
+        for (const row of roots[name]) for (const hash2 of payloadReferences(row)) visit(hash2);
         categories[name] = size(roots[name]);
-        reachableBytes[name] = categories[name] + [...references2].reduce((sum2, hash) => sum2 + storageBytes(parts2.get(hash)), 0);
-        for (const hash of references2) if (!used.has(hash)) {
-          used.add(hash);
-          categories[name] += storageBytes(parts2.get(hash));
+        reachableBytes[name] = categories[name] + [...references2].reduce((sum2, hash2) => sum2 + storageBytes(parts2.get(hash2)), 0);
+        for (const hash2 of references2) if (!used.has(hash2)) {
+          used.add(hash2);
+          categories[name] += storageBytes(parts2.get(hash2));
         }
       }
       const retainedUnreferencedParts = [...parts2.values()].filter((row) => !used.has(row.id)), retainedUnreferencedBytes = size(retainedUnreferencedParts);
@@ -15871,7 +16149,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     async function remember(state2, expectedHash) {
       const entries = await cacheEntries(state2, scope);
       if (!entries.length) return;
-      const db = await openDatabase(), tx = db.transaction(["financialHead", "financialOutbox", "periodCache"], "readwrite", { durability: "strict" }), done = complete2(tx);
+      const db = await openDatabase(), tx = db.transaction(["financialHead", "financialOutbox", "periodCache"], "readwrite", { durability: "strict" }), done = complete3(tx);
       const [head2, outbox] = await Promise.all([request(tx.objectStore("financialHead").get("current")), request(tx.objectStore("financialOutbox").getAll())]);
       if ((head2 == null ? void 0 : head2.sha256) !== expectedHash || outbox.some((row) => ["pending", "conflict"].includes(row.status))) {
         await done;
@@ -15884,15 +16162,15 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       }
       await done;
     }
-    async function read(month, { epoch: epoch2, revision }) {
-      const db = await openDatabase(), tx = db.transaction("periodCache", "readonly"), done = complete2(tx), row = await request(tx.objectStore("periodCache").get(month));
+    async function read2(month, { epoch: epoch2, revision }) {
+      const db = await openDatabase(), tx = db.transaction("periodCache", "readonly"), done = complete3(tx), row = await request(tx.objectStore("periodCache").get(month));
       await done;
       if (!row || row.scope !== scope || row.epoch !== epoch2 || row.cloudRevision !== revision) return null;
       if (await backupDigest(JSON.stringify(row.state)) !== row.sha256) throw error("cache-integrity", "De offline maand wijkt af van het gecontroleerde bewijs.");
       return clone5(row.state);
     }
     async function pin(month, pinned) {
-      const db = await openDatabase(), tx = db.transaction("periodCache", "readwrite", { durability: "strict" }), done = complete2(tx), store = tx.objectStore("periodCache"), row = await request(store.get(month));
+      const db = await openDatabase(), tx = db.transaction("periodCache", "readwrite", { durability: "strict" }), done = complete3(tx), store = tx.objectStore("periodCache"), row = await request(store.get(month));
       if (!row) {
         tx.abort();
         await done;
@@ -15902,14 +16180,14 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       await done;
     }
     async function pinnedPeriods() {
-      const db = await openDatabase(), tx = db.transaction("periodCache", "readonly"), done = complete2(tx);
+      const db = await openDatabase(), tx = db.transaction("periodCache", "readonly"), done = complete3(tx);
       const ids = await request(tx.objectStore("periodCache").index("offline").getAllKeys(1));
       await done;
       return ids;
     }
     async function evict({ selectedMonth, targetBytes = PERIOD_CACHE_TARGET } = {}) {
       var _a2;
-      const opened = await openDatabase(), db = opened.rawDatabase || opened, names = Array.from(db.objectStoreNames), tx = db.transaction(names, "readwrite", { durability: "strict" }), done = complete2(tx);
+      const opened = await openDatabase(), db = opened.rawDatabase || opened, names = Array.from(db.objectStoreNames), tx = db.transaction(names, "readwrite", { durability: "strict" }), done = complete3(tx);
       try {
         const selected = names.filter((name) => !["financialRecords", REPRESENTATION_BACKUP, REPRESENTATION_STAGE].includes(name));
         const values = await Promise.all(selected.map((name) => request(tx.objectStore(name).getAll()))), raw = Object.fromEntries(selected.map((name, i) => [name, values[i]])), parts2 = new Map((raw[PAYLOAD_STORE] || []).map((row) => [row.id, row]));
@@ -15927,20 +16205,20 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         const plan = planCacheEviction(entries, { selectedMonth: ((_a2 = meta == null ? void 0 : meta.value) == null ? void 0 : _a2.selectedMonth) || selectedMonth, targetBytes });
         for (const row of plan.remove) tx.objectStore("periodCache").delete(row.id);
         const removed = new Set(plan.remove.map((row) => row.id)), reachable = /* @__PURE__ */ new Set(), protectedParts = new Set((raw[PAYLOAD_PROTECTION] || []).map((row) => row.id));
-        const visit = (hash) => {
-          if (reachable.has(hash)) return;
-          reachable.add(hash);
-          const part = parts2.get(hash);
+        const visit = (hash2) => {
+          if (reachable.has(hash2)) return;
+          reachable.add(hash2);
+          const part = parts2.get(hash2);
           if (!part) throw error("storage-payload-integrity", "Een cacheafhankelijkheid ontbreekt.");
           for (const child of payloadReferences(JSON.parse(part.payload))) visit(child);
         };
-        for (const hash of protectedParts) visit(hash);
+        for (const hash2 of protectedParts) visit(hash2);
         for (const [name, rows] of Object.entries(raw)) if (name !== PAYLOAD_STORE) {
-          for (const row of rows) if (name !== "periodCache" || !removed.has(row.id)) for (const hash of payloadReferences(row)) visit(hash);
+          for (const row of rows) if (name !== "periodCache" || !removed.has(row.id)) for (const hash2 of payloadReferences(row)) visit(hash2);
         }
         let removedPayloadBytes = 0;
-        for (const [hash, part] of parts2) if (!reachable.has(hash) && !protectedParts.has(hash)) {
-          tx.objectStore(PAYLOAD_STORE).delete(hash);
+        for (const [hash2, part] of parts2) if (!reachable.has(hash2) && !protectedParts.has(hash2)) {
+          tx.objectStore(PAYLOAD_STORE).delete(hash2);
           removedPayloadBytes += storageBytes(part);
         }
         await done;
@@ -15955,7 +16233,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         throw error2;
       }
     }
-    return { usage, remember, read, pin, pinnedPeriods, evict };
+    return { usage, remember, read: read2, pin, pinnedPeriods, evict };
   }
 
   // src/storage/household-store.mjs
@@ -16063,13 +16341,13 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     if ((head2 == null ? void 0 : head2.storageVersion) !== LOCAL_STORAGE_VERSION || head2.schemaVersion !== 11) throw fail5("storage-version", "Onbekende lokale opslagversie.");
     const values = new Map(records.map((record) => [record.id, record.value])), state2 = {};
     for (const [collection, layout] of Object.entries(head2.layout)) {
-      const read = (id) => {
+      const read2 = (id) => {
         const key = JSON.stringify([collection, id]);
         if (!values.has(key)) throw fail5("storage-integrity", "Een vereist financieel record ontbreekt: " + collection);
         const value = values.get(key);
         return ownedRecords ? value : clone6(value);
       };
-      state2[collection] = layout.kind === "list" ? layout.ids.map(read) : read("");
+      state2[collection] = layout.kind === "list" ? layout.ids.map(read2) : read2("");
     }
     return state2;
   }
@@ -16233,12 +16511,13 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
                 });
               }
               heads.put(next);
+              recordProjectionTransition(tx, durableBasis, next, changes, removed, scope);
               if (generationBase) tx.objectStore("financialOutbox").put(generationBase);
               if (generationResolution) {
-                const journal = tx.objectStore("journal"), read2 = journal.get(generationResolution.id);
-                read2.onsuccess = () => {
+                const journal = tx.objectStore("journal"), read3 = journal.get(generationResolution.id);
+                read3.onsuccess = () => {
                   var _a7, _b3;
-                  const current = read2.result;
+                  const current = read3.result;
                   if ((current == null ? void 0 : current.status) !== "conflict" || current.createdAt !== generationResolution.createdAt || ((_b3 = (_a7 = current.cloudChoice) == null ? void 0 : _a7.documentData) == null ? void 0 : _b3.commitId) !== generationBase.commitId) {
                     abort(fail5("storage-conflict", "Het synchronisatieconflict is gewijzigd. Beoordeel eerst de actuele stand."));
                     return;
@@ -16248,13 +16527,13 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
               }
               if (periodAcceptance) tx.objectStore("financialOutbox").put({ ...clone6(periodAcceptance), id: "cloud-base", localSha256: sha256 });
               if (resolutionAcceptance) {
-                const journal = tx.objectStore("journal"), read2 = journal.get(resolutionAcceptance.id), outbox = tx.objectStore("financialOutbox"), all = outbox.getAll();
-                read2.onsuccess = () => {
-                  if (!read2.result || read2.result.status !== "conflict" || read2.result.localHash !== expectedHash) {
+                const journal = tx.objectStore("journal"), read3 = journal.get(resolutionAcceptance.id), outbox = tx.objectStore("financialOutbox"), all = outbox.getAll();
+                read3.onsuccess = () => {
+                  if (!read3.result || read3.result.status !== "conflict" || read3.result.localHash !== expectedHash) {
                     abort(fail5("storage-conflict", "De beoordeelde conflictstand is gewijzigd."));
                     return;
                   }
-                  journal.put({ ...read2.result, resolution: { ...clone6(resolutionAcceptance.resolution), outcome: "pending" } });
+                  journal.put({ ...read3.result, resolution: { ...clone6(resolutionAcceptance.resolution), outcome: "pending" } });
                 };
                 all.onsuccess = () => {
                   for (const row of all.result) if (row.conflictId === resolutionAcceptance.id) outbox.put({ ...row, status: "pending" });
@@ -16305,10 +16584,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             publish();
             return;
           }
-          const imports = tx.objectStore("imports"), read = imports.get(importMutation.batch.id);
-          read.onsuccess = () => {
+          const imports = tx.objectStore("imports"), read2 = imports.get(importMutation.batch.id);
+          read2.onsuccess = () => {
             try {
-              const old = read.result, expected = importMutation.previousBatch;
+              const old = read2.result, expected = importMutation.previousBatch;
               if ((Number(old == null ? void 0 : old.version) || 0) !== (Number(expected == null ? void 0 : expected.version) || 0) || String((old == null ? void 0 : old.operationId) || "") !== String((expected == null ? void 0 : expected.operationId) || "")) throw fail5("import-conflict", "De importrevisie is intussen gewijzigd.");
               if ((old == null ? void 0 : old.lifecycle) === "deleted" && importMutation.batch.lifecycle !== "deleted") throw fail5("import-conflict", "De import is al verwijderd.");
               assertOriginalBankDataUnchanged(old == null ? void 0 : old.rows, importMutation.batch.rows);
@@ -16356,18 +16635,18 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       await (verifySource2 == null ? void 0 : verifySource2(cachedHead.migration));
       if (cachedHead.verified) return state2;
       if (((_a2 = cachedHead.migration) == null ? void 0 : _a2.retainedStores) && JSON.stringify(await retainedInventory()) !== JSON.stringify(cachedHead.migration.retainedStores)) throw fail5("storage-migration-conflict", "De bestaande import- of herstelopslag wijzigde tijdens migratie; beide kopieën blijven behouden.");
-      const hash = cachedHead.sha256, db = await openHouseholdDatabase(scope);
+      const hash2 = cachedHead.sha256, db = await openHouseholdDatabase(scope);
       await new Promise((resolve, reject) => {
-        const tx = db.transaction("financialHead", "readwrite", { durability: "strict" }), store = tx.objectStore("financialHead"), read = store.get("current");
+        const tx = db.transaction("financialHead", "readwrite", { durability: "strict" }), store = tx.objectStore("financialHead"), read2 = store.get("current");
         let failure2;
-        read.onsuccess = () => {
+        read2.onsuccess = () => {
           var _a3;
-          if (((_a3 = read.result) == null ? void 0 : _a3.sha256) !== hash) {
+          if (((_a3 = read2.result) == null ? void 0 : _a3.sha256) !== hash2) {
             failure2 = fail5("storage-conflict", "De migratiestand wijzigde tijdens controle.");
             tx.abort();
             return;
           }
-          store.put({ ...read.result, verified: true, migration: { ...read.result.migration, phase: "active" }, verifiedAt: (/* @__PURE__ */ new Date()).toISOString() });
+          store.put({ ...read2.result, verified: true, migration: { ...read2.result.migration, phase: "active" }, verifiedAt: (/* @__PURE__ */ new Date()).toISOString() });
         };
         tx.oncomplete = resolve;
         tx.onerror = tx.onabort = () => reject(failure2 || tx.error);
@@ -16383,7 +16662,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       await commit(state2, { expectedHash: null, migration, queueCloud: Boolean(metadata == null ? void 0 : metadata.sourceSha256), operationId: "migration-" + crypto.randomUUID() });
       return verifyAndActivate(options);
     }
-    async function acknowledgeCloud(hash, generationBase = null) {
+    async function acknowledgeCloud(hash2, generationBase = null) {
       const db = await openHouseholdDatabase(scope);
       const tx = db.transaction("financialOutbox", "readwrite", { durability: "strict" });
       const store = tx.objectStore("financialOutbox"), done = completed(tx);
@@ -16393,11 +16672,11 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           if (!previous.result || previous.result.path !== generationBase.path || previous.result.project !== generationBase.project || previous.result.version <= generationBase.version) store.put(generationBase);
         };
       }
-      if (hash) {
-        const read = store.getAllMatching({ status: "pending" }, ["id", "sha256", "storageRevision"]);
-        read.onsuccess = () => {
-          const rows = read.result;
-          const confirmed = rows.filter((row) => row.id !== "current" && row.sha256 === hash).reduce((revision, row) => Math.max(revision, row.storageRevision), 0);
+      if (hash2) {
+        const read2 = store.getAllMatching({ status: "pending" }, ["id", "sha256", "storageRevision"]);
+        read2.onsuccess = () => {
+          const rows = read2.result;
+          const confirmed = rows.filter((row) => row.id !== "current" && row.sha256 === hash2).reduce((revision, row) => Math.max(revision, row.storageRevision), 0);
           for (const row of rows) if (row.storageRevision <= confirmed) store.delete(row.id);
         };
       }
@@ -16409,23 +16688,23 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const [base] = await Promise.all([requestResult(tx.objectStore("financialOutbox").get("generation-base")), done]);
       return base || null;
     }
-    async function hasPendingCloudReceipt(hash) {
+    async function hasPendingCloudReceipt(hash2) {
       const db = await openHouseholdDatabase(scope);
       const tx = db.transaction(["financialOutbox", "operationReceipts"], "readonly"), done = completed(tx);
       const rows = await requestResult(tx.objectStore("financialOutbox").getAllMatching({ status: "pending" }, ["id", "operationId", "status", "sha256", "storageRevision"]));
-      const row = rows.find((item) => item.operationId === item.id && item.status === "pending" && item.sha256 === hash);
+      const row = rows.find((item) => item.operationId === item.id && item.status === "pending" && item.sha256 === hash2);
       const receipt = row && await requestResult(tx.objectStore("operationReceipts").get(row.id));
       await done;
-      return !!receipt && receipt.sha256 === hash && receipt.storageRevision === row.storageRevision;
+      return !!receipt && receipt.sha256 === hash2 && receipt.storageRevision === row.storageRevision;
     }
-    async function matchesVerifiedHead(hash) {
+    async function matchesVerifiedHead(hash2) {
       const db = await openHouseholdDatabase(scope);
       const tx = db.transaction("financialHead", "readonly"), done = completed(tx);
       const [head2] = await Promise.all([
         requestResult(tx.objectStore("financialHead").getFields("current", ["verified", "sha256"])),
         done
       ]);
-      return (head2 == null ? void 0 : head2.verified) === true && head2.sha256 === hash;
+      return (head2 == null ? void 0 : head2.verified) === true && head2.sha256 === hash2;
     }
     async function pendingCloud() {
       const db = await openHouseholdDatabase(scope);
@@ -16515,16 +16794,16 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         store.put({ ...clone6(base), id: "cloud-base" });
       };
       for (const batch of confirmedImports) {
-        const queue = tx.objectStore("syncQueue"), read = queue.get(batch.id);
-        read.onsuccess = () => {
-          const row = read.result;
+        const queue = tx.objectStore("syncQueue"), read2 = queue.get(batch.id);
+        read2.onsuccess = () => {
+          const row = read2.result;
           if (row && row.operationId === batch.operationId && Number(row.version) === Number(batch.version)) queue.delete(batch.id);
         };
       }
       for (const resolved of resolution ? Array.isArray(resolution) ? resolution : [resolution] : []) {
-        const journal = tx.objectStore("journal"), read = journal.get(resolved.id);
-        read.onsuccess = () => {
-          if (read.result) journal.put({ ...read.result, status: "resolved", resolution: clone6(resolved) });
+        const journal = tx.objectStore("journal"), read2 = journal.get(resolved.id);
+        read2.onsuccess = () => {
+          if (read2.result) journal.put({ ...read2.result, status: "resolved", resolution: clone6(resolved) });
         };
       }
       await done;
@@ -16539,18 +16818,23 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       await done;
     }
     async function markRecordResolution(id, resolution) {
-      const db = await openHouseholdDatabase(scope), tx = db.transaction("journal", "readwrite", { durability: "strict" }), done = completed(tx), journal = tx.objectStore("journal"), read = journal.get(id);
-      read.onsuccess = () => {
-        if (!read.result || read.result.status !== "conflict") {
+      const db = await openHouseholdDatabase(scope), tx = db.transaction("journal", "readwrite", { durability: "strict" }), done = completed(tx), journal = tx.objectStore("journal"), read2 = journal.get(id);
+      read2.onsuccess = () => {
+        if (!read2.result || read2.result.status !== "conflict") {
           tx.abort();
           return;
         }
-        journal.put({ ...read.result, resolution: { ...clone6(resolution), outcome: "pending" } });
+        journal.put({ ...read2.result, resolution: { ...clone6(resolution), outcome: "pending" } });
       };
       await done;
     }
     const cache = createPeriodCache({ scope, openDatabase: () => openHouseholdDatabase(scope) });
-    return { scope, cache, load, commit, migrate, verifyAndActivate, acknowledgeCloud, readGenerationBase, hasPendingCloudReceipt, matchesVerifiedHead, pendingCloud, readLegacyPending, inspectOperation, readCloudSnapshot, acknowledgeRecordCloud, preserveRecordConflict, markRecordResolution, get head() {
+    const projections = createFinancialProjections({
+      scope,
+      openDatabase: () => openHouseholdDatabase(scope),
+      verifiedInventory: () => ({ head: cachedHead, records: cachedRecords })
+    });
+    return { scope, cache, projections, load, commit, migrate, verifyAndActivate, acknowledgeCloud, readGenerationBase, hasPendingCloudReceipt, matchesVerifiedHead, pendingCloud, readLegacyPending, inspectOperation, readCloudSnapshot, acknowledgeRecordCloud, preserveRecordConflict, markRecordResolution, get head() {
       return cachedHead && clone6(cachedHead);
     } };
   }
@@ -16813,8 +17097,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     return state2;
   }
   function cloudStateManifest(descriptor, { syncVersion, commitId, updatedAt, updatedBy }) {
-    const { complete: complete3, generation, ...metadata } = descriptor;
-    if (!complete3) fail6("incomplete generation kan niet worden geactiveerd");
+    const { complete: complete4, generation, ...metadata } = descriptor;
+    if (!complete4) fail6("incomplete generation kan niet worden geactiveerd");
     return { ...metadata, activeGeneration: generation, app: "finize", revision: Number(descriptor.stateMeta.revision) || 0, baseVersion: syncVersion - 1, syncVersion, commitId, updatedAt, updatedBy };
   }
   function cloudManifestIdentity(manifest) {
@@ -16838,17 +17122,17 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const currentPath = typeof currentRef === "string" ? currentRef : currentRef.path;
     const generationRef = (id) => firestore.doc(db, `${currentPath}/generations/${id}`);
     const chunkRef = (id, sequence2) => firestore.doc(db, `${currentPath}/generations/${id}/chunks/${sequence2}`);
-    const read = (ref) => (firestore.getDocFromServer || firestore.getDoc)(ref);
+    const read2 = (ref) => (firestore.getDocFromServer || firestore.getDoc)(ref);
     async function hydrate(documentData) {
       if (!(documentData == null ? void 0 : documentData.stateFormat)) return documentData;
       if (documentData.stateFormat !== CLOUD_STATE_FORMAT) fail6("onbekend opslagformaat");
-      const descriptorSnapshot = await read(generationRef(documentData.activeGeneration));
+      const descriptorSnapshot = await read2(generationRef(documentData.activeGeneration));
       if (!descriptorSnapshot.exists()) fail6("generation ontbreekt");
       const descriptor = descriptorSnapshot.data();
       if (!Number.isSafeInteger(descriptor.chunkCount) || descriptor.chunkCount < 1 || descriptor.chunkCount > 1e4) fail6("deelcount ongeldig");
       const chunks = [];
       for (let start = 0; start < descriptor.chunkCount; start += 8) {
-        const batch = await Promise.all(Array.from({ length: Math.min(8, descriptor.chunkCount - start) }, (_, offset) => read(chunkRef(documentData.activeGeneration, start + offset))));
+        const batch = await Promise.all(Array.from({ length: Math.min(8, descriptor.chunkCount - start) }, (_, offset) => read2(chunkRef(documentData.activeGeneration, start + offset))));
         chunks.push(...batch.map((snapshot2) => snapshot2.exists() ? snapshot2.data() : null));
       }
       return { ...documentData, state: await decodeCloudState(documentData, descriptor, chunks) };
@@ -16857,18 +17141,18 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const encoded = await encodeCloudState(state2, generation);
       await firestore.setDoc(generationRef(generation), encoded.descriptor);
       for (const chunk of encoded.chunks) await firestore.setDoc(chunkRef(generation, chunk.sequence), chunk);
-      const complete3 = { ...encoded.descriptor, complete: true };
-      const manifest = cloudStateManifest(complete3, { syncVersion: 0, commitId: generation, updatedAt: "", updatedBy: "" });
+      const complete4 = { ...encoded.descriptor, complete: true };
+      const manifest = cloudStateManifest(complete4, { syncVersion: 0, commitId: generation, updatedAt: "", updatedBy: "" });
       const persisted = [];
       for (const chunk of encoded.chunks) {
-        const snapshot2 = await read(chunkRef(generation, chunk.sequence));
+        const snapshot2 = await read2(chunkRef(generation, chunk.sequence));
         persisted.push(snapshot2.exists() ? snapshot2.data() : null);
       }
-      const storedDescriptor = await read(generationRef(generation));
+      const storedDescriptor = await read2(generationRef(generation));
       if (!storedDescriptor.exists() || canonical4({ ...storedDescriptor.data(), stateMeta: canonical4(storedDescriptor.data().stateMeta) }) !== canonical4({ ...encoded.descriptor, stateMeta: canonical4(encoded.descriptor.stateMeta) })) fail6("generationdescriptor gewijzigd");
-      await decodeCloudState(manifest, complete3, persisted);
+      await decodeCloudState(manifest, complete4, persisted);
       await firestore.updateDoc(generationRef(generation), { complete: true });
-      const sealed = await read(generationRef(generation));
+      const sealed = await read2(generationRef(generation));
       await decodeCloudState(manifest, sealed.data(), persisted);
       return sealed.data();
     }
@@ -16903,9 +17187,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       if (head2.manifestHashes) await verifyRecordManifests(head2, values.records, values.manifests);
       if (head2.settingsHash && head2.settingsHash !== await digest(values.settings)) throw storageError("cloud-integrity", "De globale instellingen wijken af.");
       if (head2.globalHash !== await digest(values.global)) throw storageError("cloud-integrity", "De cumulatieve cloudprojectie wijkt af.");
-      for (const [month, hash] of Object.entries(head2.periodHashes)) {
+      for (const [month, hash2] of Object.entries(head2.periodHashes)) {
         const period = values.periods.find((row) => row.month === month);
-        if (!period || await digest(period) !== hash) throw storageError("cloud-integrity", "Financiële maandprojectie ontbreekt of is corrupt: " + month);
+        if (!period || await digest(period) !== hash2) throw storageError("cloud-integrity", "Financiële maandprojectie ontbreekt of is corrupt: " + month);
         const dependencies = values.records.filter((row) => row.periods.includes(month)).map((row) => ({ id: row.id, hash: row.hash })).sort((a, b) => a.id.localeCompare(b.id));
         if (!same5(dependencies, period.dependencies)) throw storageError("cloud-integrity", "Financiële maandafhankelijkheden zijn niet compleet: " + month);
       }
@@ -17118,10 +17402,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     seenLeft.add(left);
     seenRight.add(right);
     const keys = Reflect.ownKeys(left), other = Reflect.ownKeys(right);
-    const equal2 = keys.length === other.length && keys.every((key) => Object.hasOwn(right, key) && sameSourceTree(left[key], right[key], seenLeft, seenRight));
+    const equal3 = keys.length === other.length && keys.every((key) => Object.hasOwn(right, key) && sameSourceTree(left[key], right[key], seenLeft, seenRight));
     seenLeft.delete(left);
     seenRight.delete(right);
-    return equal2;
+    return equal3;
   }
   function assertFrozenSourcesUnchanged(target, candidate, visiting = /* @__PURE__ */ new WeakSet()) {
     if (!target || typeof target !== "object") return;
@@ -20441,15 +20725,15 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const storageKey = this.storageKey(key);
       if (this.cache.has(storageKey)) return this.cache.get(storageKey) || "";
       const db = await this.open();
-      const read = (lookup) => new Promise((resolve, reject) => {
+      const read2 = (lookup) => new Promise((resolve, reject) => {
         const tx = db.transaction(GOAL_IMAGE_STORE_NAME, "readonly");
         const request2 = tx.objectStore(GOAL_IMAGE_STORE_NAME).get(lookup);
         request2.onsuccess = () => resolve(request2.result || "");
         request2.onerror = () => reject(request2.error || new Error("Afbeelding laden mislukt."));
       });
-      let value = await read(storageKey);
+      let value = await read2(storageKey);
       if (!value && allowLegacy && storageKey !== key) {
-        value = await read(key);
+        value = await read2(key);
         if (value) {
           if (this.storageKey(key) !== storageKey) throw new Error("Het huishouden wijzigde tijdens fotomigratie.");
           await this.put(key, value);
@@ -21434,12 +21718,12 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           }
           ok = true;
         } else {
-          const hash = await backupDigest(JSON.stringify(snapshot2));
-          if (pending ? hash !== pending.sha256 : !await targetStore.matchesVerifiedHead(hash)) {
+          const hash2 = await backupDigest(JSON.stringify(snapshot2));
+          if (pending ? hash2 !== pending.sha256 : !await targetStore.matchesVerifiedHead(hash2)) {
             if (this.pendingState) {
               this.importSyncRequested || (this.importSyncRequested = includeImports);
               ok = true;
-            } else if (pending && await targetStore.hasPendingCloudReceipt(hash) && this.docRef === targetRef && targetStore === DataAdapter.store()) {
+            } else if (pending && await targetStore.hasPendingCloudReceipt(hash2) && this.docRef === targetRef && targetStore === DataAdapter.store()) {
               ok = await this.saveNow(snapshot2);
             } else {
               this.status = "Lokaal opgeslagen — heropen voor de actuele stand";
@@ -21777,6 +22061,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     },
     async save(target, options = {}) {
       var _a2, _b;
+      if (dashboardPreview && !options.loadedCanonicalState) throw new Error("Open eerst de benodigde financiële werkset.");
       const store = this.store(), snapshot2 = options.ownedCandidate ? target : cloneState(target), base = committedStateSnapshot, scope = activeStorageKeys().state;
       const operationId = options.operationId || crypto.randomUUID();
       const enqueue = (value) => {
@@ -21946,6 +22231,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   }
   function commitChange(change, options = {}) {
     var _a2;
+    if (dashboardPreview) return withFinancialBook(() => commitChange(change, options));
     if (options[coordinatedCommit]) return commitChangeNow(change, options);
     const scope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state;
     return coordinateFinancialWrite(() => {
@@ -22464,7 +22750,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       });
     });
   }
-  var p3Dashboard;
+  var p3Dashboard, dashboardPreview = null, openingFinancialBook = null;
   function refreshFinancialView(previous = null) {
     var _a2;
     if (activeTab === "dashboard") {
@@ -22502,7 +22788,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     </div>
 `;
     p3Dashboard != null ? p3Dashboard : p3Dashboard = createDashboard({
-      profiles: () => state.accountProfiles || [],
+      profiles: () => dashboardPreview ? [dashboardPreview.result.profile] : state.accountProfiles || [],
       personalRole: () => update6AccountContext().role,
       book: currentBook,
       hasHousehold: () => {
@@ -22516,10 +22802,37 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       ownerLabel,
       eur,
       project: (options) => window.FinizeLiquidity.project(options),
-      balance: openBankAccountDetails,
+      balance: (id) => withFinancialBook(() => openBankAccountDetails(id)),
+      hasPreview: () => dashboardPreview !== null,
+      loadBook: async () => ensureFinancialBook(),
+      readProjection: async (key) => {
+        var _a2;
+        const store = DataAdapter.store(), verified = DataAdapter.verifiedBase;
+        if (dashboardPreview) return store.projections.readProjection(key);
+        if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot) return null;
+        const result2 = await store.projections.readProjection(key);
+        return ((_a2 = result2.basis) == null ? void 0 : _a2.sha256) === verified.sha256 && DataAdapter.verifiedBase === verified ? result2 : null;
+      },
+      captureProjectionInput: async () => {
+        const store = DataAdapter.store(), verified = DataAdapter.verifiedBase;
+        if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot) return null;
+        const [basis, importBasis] = await Promise.all([store.projections.getBasis(), store.projections.getImportBasis()]);
+        return (basis == null ? void 0 : basis.sha256) === verified.sha256 && DataAdapter.verifiedBase === verified ? { basis, importBasis, store } : null;
+      },
+      saveProjection: (key, result2, { basis, importBasis, store }) => {
+        const session = activeAuthSession;
+        setTimeout(() => {
+          if (session !== activeAuthSession || DataAdapter.store() !== store) return;
+          const durableResult = JSON.parse(JSON.stringify(result2));
+          void store.projections.saveProjection({ key, result: durableResult, importBasis, filters: [{ collection: "*" }] }, basis).catch((error2) => console.warn("Dashboardprojectie lokaal bewaren mislukt", error2));
+        }, 0);
+      },
       state: () => state,
       scope: () => CloudAdapter.importScope(),
-      balanceBasis: () => JSON.stringify([state.balanceCheckpoints, state.bankBalanceObservations]),
+      balanceBasis: () => {
+        var _a2;
+        return (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _a2 : JSON.stringify([state.balanceCheckpoints, state.bankBalanceObservations]);
+      },
       readImports: async () => {
         const finish = profileStart("dashboard.importRead.wall");
         try {
@@ -22549,7 +22862,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         importsAvailable: true,
         scope: { householdId: CloudAdapter.importScope(), accountProfiles: state.accountProfiles || [] }
       })),
-      recap: loadDashboardRecap,
+      recap: (...args) => withFinancialBook(() => loadDashboardRecap(...args)),
       categoryIconName,
       goalIconName,
       bankMarkup: (profile) => {
@@ -22558,14 +22871,20 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       },
       bindBank: (panel, profile) => {
         var _a2;
-        return (_a2 = window.FinizeBank) == null ? void 0 : _a2.bind(panel, profile);
+        if (!dashboardPreview) return (_a2 = window.FinizeBank) == null ? void 0 : _a2.bind(panel, profile);
+        const button = panel.querySelector("[data-bank-connection] button");
+        if (button) button.onclick = () => void withFinancialBook(() => openBankAccountDetails(profile.id)).catch(() => {
+        });
       },
-      settings: (id) => window.FinizeLiquidity.openSettings(id),
+      settings: (id) => withFinancialBook(() => window.FinizeLiquidity.openSettings(id)),
       getMonth: getMonthFinancialResult,
       goalIcon: goalImageIcon,
       iconSvg,
-      canOpenEvent: (event2) => event2.type === "bank" ? state.transactions.some((tx) => sourceRecordKey(tx) === event2.sourceId) : !!event2.planningSourceId && event2.month === getSelectedMonth(),
-      openEvent: (event2) => {
+      canOpenEvent: (event2) => {
+        var _a2, _b, _c;
+        return (_c = (_b = (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.result.display) == null ? void 0 : _a2[event2.id]) == null ? void 0 : _b.canOpen) != null ? _c : event2.type === "bank" ? state.transactions.some((tx) => sourceRecordKey(tx) === event2.sourceId) : !!event2.planningSourceId && event2.month === getSelectedMonth();
+      },
+      openEvent: (event2) => withFinancialBook(() => {
         var _a2, _b, _c;
         (_a2 = document.getElementById("incomeEditModal")) == null ? void 0 : _a2.classList.remove("open", "u3-admin-open");
         if (event2.type === "bank") {
@@ -22573,7 +22892,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           if (tx) routeImportedTransactionEdit(tx);
         } else if (event2.type === "fixed") u3OpenPlanning(((_b = state.accountProfiles.find((p) => p.id === event2.accountProfileId)) == null ? void 0 : _b.accountOwner) || "gezamenlijk");
         else if (event2.type === "income") u3OpenPlanning(((_c = state.accountProfiles.find((p) => p.id === event2.accountProfileId)) == null ? void 0 : _c.accountOwner) || "gezamenlijk");
-      },
+      }),
       navigate: (tab) => {
         activeTab = tab;
         renderActiveTab();
@@ -22583,6 +22902,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         opened.modal.querySelectorAll("[data-p3-event]").forEach((button) => button.onclick = () => onEvent(button.dataset.p3Event));
       },
       summary: (owner) => {
+        if (dashboardPreview) return dashboardPreview.result.summary;
         const r = calcScenario(state), month = getSelectedMonth();
         const budgets = resolveVariableBudgetsForMonth(state, month, owner);
         const budget = round23(budgets.reduce((sum2, b) => sum2 + (Number(b.bedrag) || 0), 0));
@@ -22592,12 +22912,13 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         return { budget, used, allowances, retainedJointIncome: r.forecast.allowanceBasis.retainedJointIncome || 0, allowanceDistribution: [r.dion.zakgeld, r.dara.zakgeld], goals };
       },
       eventLabel: (event2) => {
-        var _a2;
+        var _a2, _b, _c;
+        if (dashboardPreview) return ((_b = (_a2 = dashboardPreview.result.display) == null ? void 0 : _a2[event2.id]) == null ? void 0 : _b.label) || "Betaling";
         if (event2.type === "allowance") return "Zakgeld " + ownerLabel(event2.person) + (event2.amountCents > 0 ? " ontvangen" : " overboeken");
         if (event2.type === "salary") return "Salaris " + ownerLabel(event2.person);
         if (event2.type === "bank") {
           const mutation = state.transactions.find((tx) => sourceRecordKey(tx) === event2.sourceId);
-          return ((_a2 = mutation == null ? void 0 : mutation.bankOriginal) == null ? void 0 : _a2.description) || (mutation == null ? void 0 : mutation.description) || "Bankbetaling";
+          return ((_c = mutation == null ? void 0 : mutation.bankOriginal) == null ? void 0 : _c.description) || (mutation == null ? void 0 : mutation.description) || "Bankbetaling";
         }
         if (event2.planningSourceId) {
           const rows = event2.type === "fixed" ? resolveFixedExpensesForMonth(state, event2.month) : resolveIncomeSourcesForMonth(state, event2.month);
@@ -22711,7 +23032,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function update6AccountContext() {
     var _a2, _b;
     const auth = globalThis.FinizeAuth;
-    const role = (auth == null ? void 0 : auth.enabled) ? currentBook() === "personal" ? ((_a2 = state == null ? void 0 : state.meta) == null ? void 0 : _a2.personalRole) || "dion" : (_b = auth.assignment) == null ? void 0 : _b.role : "";
+    const role = (auth == null ? void 0 : auth.enabled) ? currentBook() === "personal" ? (dashboardPreview == null ? void 0 : dashboardPreview.result.profile.accountOwner) || ((_a2 = state == null ? void 0 : state.meta) == null ? void 0 : _a2.personalRole) || "dion" : (_b = auth.assignment) == null ? void 0 : _b.role : "";
     const otherRole = role === "dion" ? "dara" : role === "dara" ? "dion" : "";
     const members = (auth == null ? void 0 : auth.householdMembers) || [];
     return {
@@ -24669,6 +24990,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   var bankAccountsSettingsOpen = false;
   function openBankAccountDetails(id = "") {
     var _a2;
+    if (dashboardPreview) return withFinancialBook(() => openBankAccountDetails(id));
     bankAccountsSettingsOpen = true;
     activeTab = "settings";
     (_a2 = document.getElementById("u4ImportModalRoot")) == null ? void 0 : _a2.classList.remove("open");
@@ -24818,6 +25140,11 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     });
   }
   function renderActiveTab() {
+    if (dashboardPreview && (activeTab !== "dashboard" || getSelectedMonth() !== dashboardPreview.month)) {
+      void withFinancialBook(() => renderActiveTab()).catch(() => {
+      });
+      return;
+    }
     return profileSync("ui.activeTabRender", () => renderActiveTabMeasured());
   }
   function renderActiveTabMeasured() {
@@ -24877,7 +25204,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     bindU3Admin(root2);
     if (activeTab === "dashboard") {
       bindDashboardAccordionKeyboard(root2);
-      bindBankImport(root2);
+      if (!dashboardPreview) bindBankImport(root2);
     }
     root2.querySelectorAll("[data-tab-shortcut]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -26335,6 +26662,11 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   });
   for (const event2 of ["finize:cloud-ready", "online"]) {
     window.addEventListener(event2, () => {
+      if (dashboardPreview) {
+        if (event2 === "online" && cloudConnectionAllowed()) void withFinancialBook(() => window.FinizeBank.catchUpBook()).catch(() => {
+        });
+        return;
+      }
       void window.FinizeBank.catchUpBook();
     });
   }
@@ -26566,6 +26898,81 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       console.warn("Oude lokale wijzigingen konden niet worden gelezen. De oorspronkelijke gegevens blijven behouden.", error2);
     }
   }
+  async function loadFinancialBook(session) {
+    var _a2, _b;
+    if (currentBook() === "personal" && session.assignment.householdId) {
+      jointBudgetForAllowance = await createHouseholdStore("household:" + session.assignment.householdId).load();
+    }
+    const scopedState = await DataAdapter.load();
+    if (scopedState) {
+      state = scopedState;
+      window.state = state;
+      committedStateSnapshot = cloneState(state);
+      const sourceKey2 = (_a2 = DataAdapter.store().head.migration) == null ? void 0 : _a2.sourceKey;
+      const legacySource = sourceKey2 ? JSON.parse(localStorage.getItem(sourceKey2) || "null") : null;
+      const imagesChanged = await GoalImageStore.initializeState(state, { legacySource });
+      if (imagesChanged) {
+        await DataAdapter.save(state, { queueCloud: false, throwOnError: true, loadedCanonicalState: true });
+        committedStateSnapshot = cloneState(state);
+      } else {
+        const store = DataAdapter.store(), head2 = store.head;
+        DataAdapter.verifiedBase = { state: committedStateSnapshot, store, sha256: head2.sha256 };
+      }
+      const pending = await DataAdapter.store().pendingCloud();
+      if (pending) CloudAdapter.queueSave(committedStateSnapshot, { verifiedSnapshot: true });
+      if (((_b = session.assignment) == null ? void 0 : _b.bankAccess) && !state.meta.revision && !pending) {
+        if (!await CloudAdapter.connect({ initialBook: true }))
+          throw new Error("Open Finize met internet om je gemigreerde administratie op te halen.");
+      }
+    }
+  }
+  async function readWarmDashboard(session) {
+    var _a2, _b, _c;
+    if (navigator.onLine && cloudConnectionAllowed()) return null;
+    const view = readBookView(localStorage, bookViewKey());
+    const entry = readBookView(sessionStorage, ((_a2 = session == null ? void 0 : session.user) == null ? void 0 : _a2.uid) && "finize-view:" + session.user.uid);
+    const tab = entry.book === currentBook() && entry.tab ? entry.tab : view.tab;
+    if (tab !== "dashboard" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) || /^#uitnodiging=/.test(location.hash)) return null;
+    const preference = readBookView(localStorage, "finize-dashboard-context");
+    const scope = normalizeAccountSession(session);
+    const owner = (scope == null ? void 0 : scope.book) === "personal" ? scope.role || "dion" : (scope == null ? void 0 : scope.book) === "household" ? "gezamenlijk" : preference.context === "persoonlijk" ? (scope == null ? void 0 : scope.role) || (["dion", "dara"].includes(preference.person) ? preference.person : "dion") : "gezamenlijk";
+    const filter = preference.month === view.month && ["7", "14", "custom", "salary"].includes(preference.filter) ? preference.filter : "month";
+    const custom = preference.month === view.month ? preference.custom || "" : "";
+    try {
+      const store = DataAdapter.store();
+      const recorded = await store.projections.readPrimaryDashboard(
+        view.month,
+        JSON.stringify([owner, localTransactionToday(), filter, custom])
+      );
+      if (recorded.status !== "verified" || !((_b = recorded.result) == null ? void 0 : _b.profile) || recorded.result.profile.accountOwner !== owner || !((_c = recorded.result) == null ? void 0 : _c.display)) return null;
+      const keys = activeStorageKeys(), migration = JSON.parse(recorded.basis.migrationBinding);
+      if (!keys || !migration || migration.sourceKey !== keys.state) return null;
+      await DataAdapter.verifyLegacySource(migration);
+      if (activeAuthSession !== session || store !== DataAdapter.store()) return null;
+      return { ...recorded, month: view.month };
+    } catch (e) {
+      return null;
+    }
+  }
+  async function ensureFinancialBook() {
+    if (!dashboardPreview) return;
+    openingFinancialBook != null ? openingFinancialBook : openingFinancialBook = loadFinancialBook(activeAuthSession).then(() => {
+      dashboardPreview = null;
+      resolveDataReady();
+      if (cloudConnectionAllowed() && navigator.onLine) void CloudAdapter.connect();
+    }).finally(() => {
+      openingFinancialBook = null;
+    });
+    await openingFinancialBook;
+  }
+  function withFinancialBook(action2) {
+    if (!dashboardPreview) return action2();
+    return ensureFinancialBook().then(action2).catch((error2) => {
+      const status2 = document.querySelector("[data-p3-projection-error]");
+      if (status2) status2.textContent = error2.message;
+      throw error2;
+    });
+  }
   window.__finizeMaybeFinishBootstrap = function() {
     var _a2, _b;
     const bootstrap = window.__finizeBootstrap;
@@ -26574,39 +26981,18 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       if (!bootstrap.waitingForAuth) {
         bootstrap.waitingForAuth = true;
         Promise.resolve(window.__finizeAuthGate).then(async (session) => {
-          var _a3, _b2, _c, _d;
+          var _a3, _b2, _c;
           activeAuthSession = session;
           if ((session == null ? void 0 : session.status) === "ready" || (session == null ? void 0 : session.status) === "disabled") {
             document.body.classList.add("finize-book-loading");
-            if (currentBook() === "personal" && session.assignment.householdId) {
-              jointBudgetForAllowance = await createHouseholdStore("household:" + session.assignment.householdId).load();
-            }
-            const scopedState = await DataAdapter.load();
-            if (scopedState) {
-              state = scopedState;
-              window.state = state;
-              committedStateSnapshot = cloneState(state);
-              const legacySource = JSON.parse(localStorage.getItem(DataAdapter.store().head.migration.sourceKey) || "null");
-              const imagesChanged = await GoalImageStore.initializeState(state, { legacySource });
-              if (imagesChanged) {
-                await localSave(state);
-                committedStateSnapshot = cloneState(state);
-              } else {
-                const store = DataAdapter.store(), head2 = store.head;
-                DataAdapter.verifiedBase = { state: committedStateSnapshot, store, sha256: head2.sha256 };
-              }
-              const pending = await DataAdapter.store().pendingCloud();
-              if (pending) CloudAdapter.queueSave(committedStateSnapshot, { verifiedSnapshot: true });
-              if (((_a3 = session.assignment) == null ? void 0 : _a3.bankAccess) && !state.meta.revision && !pending) {
-                if (!await CloudAdapter.connect({ initialBook: true }))
-                  throw new Error("Open Finize met internet om je gemigreerde administratie op te halen.");
-              }
-            }
+            dashboardPreview = await readWarmDashboard(session);
+            if (!dashboardPreview) await loadFinancialBook(session);
+            else delete window.state;
           }
-          (_c = (_b2 = window.FinizeImportSync) == null ? void 0 : _b2.setScope) == null ? void 0 : _c.call(_b2);
+          if (!dashboardPreview) (_b2 = (_a3 = window.FinizeImportSync) == null ? void 0 : _a3.setScope) == null ? void 0 : _b2.call(_a3);
           const view = readBookView(localStorage, bookViewKey());
           if (/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) && (!state.__finizePartialHistory || state.verifiedPeriods.includes(view.month))) bookView.month = view.month;
-          const entryKey = ((_d = session == null ? void 0 : session.user) == null ? void 0 : _d.uid) && "finize-view:" + session.user.uid;
+          const entryKey = ((_c = session == null ? void 0 : session.user) == null ? void 0 : _c.uid) && "finize-view:" + session.user.uid;
           const entry = readBookView(sessionStorage, entryKey);
           const tab = entry.book === currentBook() && entry.tab ? entry.tab : view.tab;
           if (tab === "persoonlijk" && currentBook() === "personal") activeTab = update6AccountContext().role;
@@ -26616,7 +27002,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
           configureUpdate6Navigation();
           bootstrap.authReady = true;
           bootstrap.authSession = session;
-          resolveDataReady();
+          if (!dashboardPreview) resolveDataReady();
           window.__finizeMaybeFinishBootstrap();
         }).catch((error2) => {
           var _a3;
@@ -26645,20 +27031,20 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       }
       return false;
     }
-    if (!bootstrap.update4Ready || !bootstrap.update5Ready) return false;
+    if (!dashboardPreview && !bootstrap.update4Ready || !bootstrap.update5Ready) return false;
     bootstrap.rendered = true;
     bootstrap.initialRenderCount += 1;
     renderActiveTab();
     document.body.classList.remove("finize-book-loading");
-    if (!((_a2 = window.FinizeAuth) == null ? void 0 : _a2.assignmentPending)) void openLegacyReview(bootstrap.authSession);
+    if (!dashboardPreview && !((_a2 = window.FinizeAuth) == null ? void 0 : _a2.assignmentPending)) void openLegacyReview(bootstrap.authSession);
     if (CloudAdapter.initialSyncComplete) void ((_b = window.FinizeBank) == null ? void 0 : _b.catchUpBook());
-    if (cloudConnectionAllowed()) CloudAdapter.connect();
+    if (!dashboardPreview && cloudConnectionAllowed()) CloudAdapter.connect();
     return true;
   };
   window.addEventListener("finize:assignment-verified", () => {
     if (window.__finizeBootstrap.rendered) {
       void openLegacyReview(window.__finizeBootstrap.authSession);
-      if (cloudConnectionAllowed()) void CloudAdapter.connect();
+      if (!dashboardPreview && cloudConnectionAllowed()) void CloudAdapter.connect();
     }
   });
   async function initializeApp() {
@@ -26708,12 +27094,12 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   var CLOUD_READ_CONCURRENCY = 4;
   var plain3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   function hashText(value) {
-    let hash = 2166136261;
+    let hash2 = 2166136261;
     for (const char of String(value || "")) {
-      hash ^= char.charCodeAt(0);
-      hash = Math.imul(hash, 16777619);
+      hash2 ^= char.charCodeAt(0);
+      hash2 = Math.imul(hash2, 16777619);
     }
-    return (hash >>> 0).toString(16).padStart(8, "0");
+    return (hash2 >>> 0).toString(16).padStart(8, "0");
   }
   function chunkRows(rows, maxBytes = 7e5) {
     const chunks = [];

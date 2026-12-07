@@ -156,8 +156,7 @@ export function createDashboard(deps){
   try{const pref=JSON.parse(localStorage.getItem('finize-dashboard-context')||'null');if(pref?.context==='persoonlijk')context=pref.context;if(['dion','dara'].includes(pref?.person))localPerson=pref.person;if(['month','7','14','custom','salary'].includes(pref?.filter))filter=pref.filter;if(pref?.month===deps.month())custom=pref.custom || '';else filter='month';if(filter==='custom'){try{dashboardPeriod({month:deps.month(),today:deps.today(),filter,custom});}catch{custom='';filter='month';}}}catch{}
   function owner(){return context==='gezamenlijk'?'gezamenlijk':deps.personalRole()||localPerson;}
   function savePreference(){try{localStorage.setItem('finize-dashboard-context',JSON.stringify({context,person:localPerson,filter,custom,month:deps.month()}));}catch{}}
-  function renderLower(root){
-    const data=deps.summary(owner());
+  function renderLower(root,data=deps.summary(owner())){
     const favorites=data.goals.filter(g=>g.doel.favoriet).slice(0,2);
     const markup=`<section class="p3-allowance">${head('Zakgeld')}${data.retainedJointIncome?`<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>`:''}<div class="p3-allowance-grid">${data.allowances.map(p=>{const share=allowanceShare(p.amount,data.allowanceDistribution);return `<div class="p3-allowance-row"><span>${escape(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share===null?'Verdeling niet beschikbaar':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(share)+'% van het zakgeld'}</small></div>`;}).join('')}</div>${action('allowance','Hoe is dit verdeeld?')}</section><section class="p3-goals">${head('Favoriete spaardoelen')}<div class="p3-goal-list">${favorites.map(g=>{const target=Number(g.doel.doelbedrag)||0,saved=Number(g.doel.algespaard)||0,progress=target>0?saved/target*100:0;return `<div class="p3-goal">${deps.goalIcon(g.doel)}<div><strong>${escape(g.doel.naam)}</strong><span>${deps.eur(saved)} van ${deps.eur(target)}</span>${meter(progress,g.doel.naam)}</div><span aria-hidden="true">›</span></div>`;}).join('')||'<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${action('goals','Bekijk alle spaardoelen')}</section>`;
     if(lowerMarkup===markup)return;
@@ -305,6 +304,39 @@ export function createDashboard(deps){
     const asOfDate=deps.today(),month=deps.month(),candidate=deps.state(),scope=deps.scope(),balanceBasis=deps.balanceBasis();
     const retain=profile&&outlookBasis?.state===candidate&&outlookBasis?.accountProfileId===profile.id
       &&outlookBasis.scope===scope&&outlookBasis.month===month&&outlookBasis.asOfDate===asOfDate&&outlookBasis.balanceBasis===balanceBasis;
+    const key=profile&&{scope,accountProfileId:profile.id,month,kind:'dashboard',
+      variant:JSON.stringify([owner(),asOfDate,filter,custom])};
+    const current=()=>token===generation&&root.isConnected&&deps.scope()===scope;
+    if(key&&deps.readProjection&&!deps.latestBankObservations?.(profile.id)?.length){
+      const recorded=await deps.readProjection(key).catch(()=>null);
+      if(!current())return;
+      if(recorded?.status==='verified'&&recorded.result&&candidate===deps.state()&&balanceBasis===deps.balanceBasis()){
+        const {kpis,chart,summary}=recorded.result;
+        projection=chart;
+        outlookBasis={state:candidate,scope,accountProfileId:profile.id,month,asOfDate,balanceBasis,kpis};
+        updateOutlook(outlook,outlookHtml(kpis,profile,deps.eventLabel,deps.iconSvg,deps.bankMarkup?.(profile)||'',!!deps.recap));
+        updateRecapLink(root);
+        updateBankSync(root,profile);
+        deps.bindBank?.(outlook,profile);
+        renderLower(root,summary);
+        stats.innerHTML=chartStatsHtml(kpis,deps.iconSvg);
+        error.textContent='';
+        periodLabel.textContent=forecastPeriod(chart);
+        drawChart(root,true);
+        payments.innerHTML=paymentsHtml(chart,deps.eventLabel,deps.canOpenEvent,deps.iconSvg);
+        return;
+      }
+    }
+    if(deps.hasPreview?.()){
+      try{
+        await deps.loadBook();
+        if(current()){
+          renderLower(root);
+          return load(root,retry,refresh);
+        }
+      }catch(problem){if(current())error.textContent=problem.message;}
+      return;
+    }
     const local=profile&&deps.localBalance?.(profile.id,asOfDate);
     const keepView=refresh&&profile&&outlookBasis?.accountProfileId===profile.id&&outlookBasis.scope===scope
       &&outlookBasis.month===month&&outlookBasis.asOfDate===asOfDate;
@@ -328,7 +360,6 @@ export function createDashboard(deps){
       lastChartWidth=0;
     }
     updateBankSync(root,profile);
-    const current=()=>token===generation&&root.isConnected&&deps.scope()===scope;
     if(!profile){
       periodLabel.textContent=forecastPeriod(null);
       chart.innerHTML=chartHtml(null);
@@ -338,8 +369,9 @@ export function createDashboard(deps){
     try{
       const period=dashboardPeriod({month,today:asOfDate,filter,custom});
       const accountProfileId=profile.id;
-      let basis=retain&&!refresh?outlookBasis:null;
+      let basis=retain&&!refresh&&outlookBasis.dashboardImports?outlookBasis:null;
       if(!basis){
+        const projectionInput=key&&await deps.captureProjectionInput?.().catch(()=>null);
         const imports=await deps.readImports();
         if(!current())return;
         if(candidate!==deps.state()||balanceBasis!==deps.balanceBasis()){
@@ -363,7 +395,7 @@ export function createDashboard(deps){
           if(retry<1)return load(root,retry+1,refresh);
           throw new Error('De gegevens wijzigden tijdens het berekenen.');
         }
-        basis={state:deps.state(),scope,accountProfileId,month,asOfDate,balanceBasis:deps.balanceBasis(),kpis,dashboardImports};
+        basis={state:deps.state(),scope,accountProfileId,month,asOfDate,balanceBasis:deps.balanceBasis(),kpis,dashboardImports,projectionInput};
         outlookBasis=basis;
         updateOutlook(outlook,outlookHtml(kpis,profile,deps.eventLabel,deps.iconSvg,deps.bankMarkup?.(profile)||'',!!deps.recap));
         updateRecapLink(root);
@@ -385,6 +417,13 @@ export function createDashboard(deps){
       drawChart(root,true);
       const nextPayments=paymentsHtml(p,deps.eventLabel,deps.canOpenEvent,deps.iconSvg);
       if(payments.innerHTML!==nextPayments)payments.innerHTML=nextPayments;
+      if(key&&basis.projectionInput&&basis.kpis.financialBasis===basis.projectionInput.basis.sha256){
+        const summary=deps.summary(owner());
+        const display=Object.fromEntries(p.events.map(event=>[event.id,{
+          label:deps.eventLabel(event),canOpen:deps.canOpenEvent(event)
+        }]));
+        deps.saveProjection?.(key,{kpis:basis.kpis,chart:p,summary,profile,display},basis.projectionInput);
+      }
     }catch(e){
       if(!current())return;
       if(keepView){error.textContent=e.message;return;}
@@ -429,7 +468,8 @@ export function createDashboard(deps){
     root.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const open=[...root.querySelectorAll('[data-p3-info-panel]')].find(isInfoOpen);if(open){e.preventDefault();e.stopImmediatePropagation();closeInfo(open);root.querySelector(`[data-p3-info="${open.dataset.p3InfoPanel}"]`)?.focus();}},{signal});
     document.addEventListener('click',e=>{root.querySelectorAll('[data-p3-info-panel][data-open]').forEach(panel=>{if(!panel.contains(e.target)&&!e.target.closest('[data-p3-info]'))closeInfo(panel);});},{signal});
     window.addEventListener('finize:bank-sync-status',()=>updateBankSync(root),{signal});
-    renderLower(root);observeChart(root);load(root);
+    if(!deps.hasPreview?.())renderLower(root);
+    observeChart(root);void load(root);
     const hideHover=()=>{
       const detail=root.querySelector('[data-p3-point-detail][data-hover-detail]');if(!detail)return;
       detail.hidden=true;detail.removeAttribute('data-hover-detail');detail.removeAttribute('data-hover-tooltip');detail.removeAttribute('style');
