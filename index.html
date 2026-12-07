@@ -11273,6 +11273,13 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const balance = booked.balance || selectProviderBalance(state2, options, values.filter((row) => row.provenance.providerType !== "CLBD")).balance;
     return balance ? { ...balance, scheduledSlot } : null;
   }
+  function compareProviderBalances(a, b) {
+    const types = ["XPCD", "ITAV", "ITBD", "CLBD"];
+    return b.sortAt - a.sortAt || Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt) || types.indexOf(a.providerType) - types.indexOf(b.providerType);
+  }
+  function newerProviderBalance(recorded, preview) {
+    return recorded && (!preview || compareProviderBalances(recorded, preview) <= 0) ? recorded : preview;
+  }
   function selectProviderBalance(state2, { accountProfileId, scope, toDate }, values) {
     const matches = (state2.accountProfiles || []).filter((row) => row.id === accountProfileId);
     if (matches.length !== 1 || matches[0].status === "archived") return { balance: null, conflict: false };
@@ -11286,7 +11293,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       if (f.asOfDate > toDate || providerBankDay(p.fetchedAt) > toDate) continue;
       candidates.push({ source: "external", accountProfileId, accountHash: p.accountHash, balanceCents: f.amountCents, balanceType: f.balanceType, boundary: f.boundary, providerType: p.providerType, observedAt: f.observedAt, asOfDate: f.asOfDate, fetchedAt: p.fetchedAt, authority: r.authority, observationId: r.identity.id, observationTimeBasis: p.observationTimeBasis, sortAt });
     }
-    candidates.sort((a, b) => b.sortAt - a.sortAt || Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt) || ["XPCD", "ITAV", "ITBD", "CLBD"].indexOf(a.providerType) - ["XPCD", "ITAV", "ITBD", "CLBD"].indexOf(b.providerType));
+    candidates.sort(compareProviderBalances);
     const selected = candidates[0];
     const conflict = selected && candidates.some((c) => c.sortAt === selected.sortAt && c.fetchedAt === selected.fetchedAt && c.providerType === selected.providerType && c.balanceCents !== selected.balanceCents);
     return { balance: conflict ? null : selected || null, conflict: !!conflict };
@@ -11714,6 +11721,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         if (updating) manualPulls.add(actionKey);
         notifySync();
         try {
+          sameScope();
+          if (!root2.state) await loadBook();
           sameScope();
           if (button.hasAttribute("data-bank-review")) {
             const imports = await root2.FinizeUpdate4Runtime.ImportStore.listImports();
@@ -12826,7 +12835,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     return row;
   }
   async function prepareHistoricalSavings(state2, { month, accountProfileId, scope, planState, source, options = {} }) {
-    var _a2;
+    var _a2, _b, _c;
     if (!monthPattern.test(month) || !planState || !source || source.scope !== (scope == null ? void 0 : scope.householdId) || !shaPattern.test(source.canonicalSha256) || !source.generation || !Number.isSafeInteger(source.revision) || source.revision !== Number((_a2 = planState.meta) == null ? void 0 : _a2.revision) || source.referenceMonth !== month || await backupDigest(JSON.stringify(planState)) !== source.canonicalSha256) return null;
     const captured = new Date(source.capturedAt), confirmed = new Date(source.confirmedAt);
     if (!Number.isFinite(captured.getTime()) || !Number.isFinite(confirmed.getTime())) return null;
@@ -12834,7 +12843,13 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     if (formatDutch.format(captured) > nextDay2 + " 00:01:00" || formatDutch.format(confirmed) < nextDay2 + " 00:01:00" || captured > confirmed) return null;
     const balance = selectMonthBoundaryBalance(state2, { accountProfileId, scope, toDate, scheduledSlot: slot });
     if (!balance || !Number.isSafeInteger(balance.balanceCents)) return null;
-    const result2 = selectRecapSavings(planState, { ...options, accountProfileId, scope, toDate, balance, historical: true });
+    let historicalOptions = { ...options };
+    if (((_b = planState.meta) == null ? void 0 : _b.book) === "household") {
+      if (!Array.isArray(source.members) || !shaPattern.test(source.membersSha256) || await backupDigest(JSON.stringify(source.members)) !== source.membersSha256) return null;
+      historicalOptions.monthlyForecast = (candidate, period) => financialForecastForMonth(candidate, period, { members: source.members });
+    }
+    if (((_c = planState.meta) == null ? void 0 : _c.book) === "personal" && source.requiresHouseholdBasis !== false) return null;
+    const result2 = selectRecapSavings(planState, { ...historicalOptions, accountProfileId, scope, toDate, balance, historical: true });
     if (!Number.isSafeInteger(result2.required) || !Number.isSafeInteger(balance.balanceCents - result2.required)) return null;
     return {
       version,
@@ -12863,7 +12878,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function assertHistoricalSavingsRetained(before, after) {
     var _a2, _b;
     for (const [month, entry] of Object.entries(before || {})) {
-      for (const [accountId, record] of Object.entries(entry.historicalSavings || {})) {
+      for (const [accountId, record] of Object.entries((entry == null ? void 0 : entry.historicalSavings) || {})) {
         if (JSON.stringify(record) !== JSON.stringify((_b = (_a2 = after == null ? void 0 : after[month]) == null ? void 0 : _a2.historicalSavings) == null ? void 0 : _b[accountId])) {
           throw Object.assign(new Error("De vastgelegde historische spaarruimte moet behouden blijven."), { code: "historical-savings-conflict" });
         }
@@ -14305,7 +14320,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function reasonMarkup(rows) {
     return [...new Set(rows.map((row) => reasons[row.code] || "De rekeningstand is nog niet volledig controleerbaar."))].map((message) => `<li>${escape3(message)}</li>`).join("");
   }
-  function createAccountBalanceUI({ getState, getScope, getImports, commit, today, actor }) {
+  function createAccountBalanceUI({ getState, getScope, getImports, commit, today, actor, loadBook = async () => {
+  } }) {
     var _a2;
     const bound = /* @__PURE__ */ new WeakSet();
     let activeBalancePanel;
@@ -14314,57 +14330,86 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const panel = activeBalancePanel == null ? void 0 : activeBalancePanel.panel, scope = getScope();
       if (!(panel == null ? void 0 : panel.isConnected) || activeBalancePanel.householdId !== scope.householdId) return;
       const state2 = getState(), toDate = today();
+      const currentWorkset = activeBalancePanel.preview;
       for (const account of panel.querySelectorAll("[data-balance-account]")) {
         const accountProfileId = account.dataset.balanceAccount;
-        const balance = selectStoredProviderBalance(state2, {
+        const latest2 = (_a3 = globalThis.FinizeBank) == null ? void 0 : _a3.latestObservations(accountProfileId);
+        const stored = selectStoredProviderBalance(state2, { accountProfileId, scope, toDate, additionalObservations: latest2 });
+        const calculated = stored || currentWorkset && selectStoredProviderBalance({ accountProfiles: [currentWorkset.profile] }, {
           accountProfileId,
           scope,
           toDate,
-          additionalObservations: (_a3 = globalThis.FinizeBank) == null ? void 0 : _a3.latestObservations(accountProfileId)
+          additionalObservations: latest2
         });
+        const recorded = (currentWorkset == null ? void 0 : currentWorkset.current.source) === "external" ? currentWorkset.current : null;
+        const balance = newerProviderBalance(recorded, calculated);
         if (!balance) continue;
         account.querySelector("[data-balance-value]").textContent = euro(balance.balanceCents);
         account.querySelector("[data-balance-status]").textContent = "Banksaldo · " + balance.providerType;
         account.querySelector("[data-balance-source]").textContent = externalBalanceNote(balance);
       }
     });
+    function explanation(current, projection) {
+      if (!projection) return '<p role="status">Rekeningcontrole laden…</p>';
+      return `${current.source === "external" ? "<p>Onderstaande controle betreft de afzonderlijke reconstructie. Deze mutaties worden niet op het externe banksaldo toegepast.</p>" : ""}<p>Bankbronnen: ${statusLabels[projection.quality.bankSources] || "Onzeker"}. Dekking: ${{ complete: "bekend compleet", partial: "gedeeltelijk", unknown: "onbekend" }[projection.quality.coverage]}. Opslag: ${projection.quality.storage === "verified" ? "gegevens beschikbaar" : "afhankelijkheden ontbreken"}.</p><ul>${reasonMarkup(projection.reasons)}</ul><p>Bevestigde mutaties: ${euro(projection.confirmedCents)} · Voorlopige mutaties: ${euro(projection.provisionalCents)}.</p>`;
+    }
     const render2 = () => '<section class="balance-panel" data-balance-panel aria-label="Rekeningstanden"><h3>Rekeningstanden</h3><p role="status">Rekeningstanden laden…</p></section>';
-    async function bind(rootElement, owner, selectedProfileId = "") {
+    async function bind(rootElement, owner, selectedProfileId = "", preview = null) {
       const panel = rootElement.querySelector("[data-balance-panel]");
       if (!panel || bound.has(panel)) return;
       bound.add(panel);
       const householdId = getScope().householdId;
       let imports = [], importsAvailable = true;
-      try {
+      if (!preview) try {
         imports = await getImports();
       } catch (e) {
         importsAvailable = false;
       }
       if (!panel.isConnected || householdId !== getScope().householdId) return;
-      activeBalancePanel = { panel, householdId };
+      activeBalancePanel = { panel, householdId, preview };
       const options = () => ({ scope: getScope(), imports, importsAvailable, today: today() });
       const ensureScope = () => {
         if (householdId !== getScope().householdId) throw new Error("Het huishouden is gewijzigd. Open de rekening opnieuw.");
       };
       const refresh = () => {
         ensureScope();
-        const state2 = getState(), profiles = (state2.accountProfiles || []).filter((profile) => selectedProfileId ? profile.id === selectedProfileId : !owner || profile.accountOwner === owner);
+        const state2 = getState(), profiles = preview ? [preview.profile] : (state2.accountProfiles || []).filter((profile) => selectedProfileId ? profile.id === selectedProfileId : !owner || profile.accountOwner === owner);
         panel.innerHTML = `<h3>Rekeningstanden</h3><p class="hint">Gebruik het geboekte banksaldo aan het einde van een bankdag. Stand tot en met ${dateNL(today())}.</p>${profiles.length ? profiles.map((profile) => {
-          const projection = selectAccountBalance(state2, { ...options(), accountProfileId: profile.id, toDate: today() });
-          const current = selectCurrentAccountBalance(state2, { ...options(), accountProfileId: profile.id, toDate: today() });
-          const history2 = checkpointHistory(state2, profile.id, getScope());
+          var _a3, _b;
+          const projection = preview ? preview.current.source === "external" ? null : preview.current : selectAccountBalance(state2, { ...options(), accountProfileId: profile.id, toDate: today() });
+          const current = (_a3 = preview == null ? void 0 : preview.current) != null ? _a3 : selectCurrentAccountBalance(state2, { ...options(), accountProfileId: profile.id, toDate: today() });
+          const history2 = (_b = preview == null ? void 0 : preview.history) != null ? _b : checkpointHistory(state2, profile.id, getScope());
           const active2 = new Set(history2.active.map((row) => row.id));
           return `<article class="balance-account" data-balance-account="${escape3(profile.id)}"><div class="u4-receipt-head"><div><h4>${escape3(profile.name || profile.bank || "Bankrekening")}</h4><p class="hint balance-identifier">${escape3(profile.identifier || "")}</p></div><div><strong class="balance-amount" data-balance-value>${euro(current.balanceCents)}</strong><span class="balance-status" data-balance-status>${current.source === "external" ? "Banksaldo · " + escape3(current.providerType) : "Reconstructie · " + statusLabels[projection.status]}</span></div></div>
-          <p class="hint" data-balance-source>${current.source === "external" ? escape3(externalBalanceNote(current)) : projection.checkpoint ? `${projection.checkpoint.source === "provider-observation" ? "Vanaf providersaldo" : "Vanaf ijkpunt"} ${dateNL(projection.checkpoint.asOfDate)}${projection.observedAt ? " · " + escape3(recordedAt(projection.observedAt)) : ""} · ${euro(projection.openingCents)}` : "Nog geen saldo-ijkpunt."}</p>
-          <details class="balance-explanation"><summary>Controle en herkomst</summary>${current.source === "external" ? "<p>Onderstaande controle betreft de afzonderlijke reconstructie. Deze mutaties worden niet op het externe banksaldo toegepast.</p>" : ""}<p>Bankbronnen: ${statusLabels[projection.quality.bankSources] || "Onzeker"}. Dekking: ${{ complete: "bekend compleet", partial: "gedeeltelijk", unknown: "onbekend" }[projection.quality.coverage]}. Opslag: ${projection.quality.storage === "verified" ? "gegevens beschikbaar" : "afhankelijkheden ontbreken"}.</p><ul>${reasonMarkup(projection.reasons)}</ul><p>Bevestigde mutaties: ${euro(projection.confirmedCents)} · Voorlopige mutaties: ${euro(projection.provisionalCents)}.</p></details>
-          <div class="balance-actions"><button type="button" class="primary small" data-balance-add ${accountIsArchived(profile) ? "disabled" : ""}>${projection.checkpoint ? "Banksaldo bijwerken" : "Banksaldo invoeren"}</button>${accountIsArchived(profile) ? '<p class="hint">Heractiveer de rekening voor een nieuw banksaldo. Eerdere ijkpunten blijven raadpleegbaar en corrigeerbaar.</p>' : ""}</div>
+          <p class="hint" data-balance-source>${current.source === "external" ? escape3(externalBalanceNote(current)) : (projection == null ? void 0 : projection.checkpoint) ? `${projection.checkpoint.source === "provider-observation" ? "Vanaf providersaldo" : "Vanaf ijkpunt"} ${dateNL(projection.checkpoint.asOfDate)}${projection.observedAt ? " · " + escape3(recordedAt(projection.observedAt)) : ""} · ${euro(projection.openingCents)}` : "Nog geen saldo-ijkpunt."}</p>
+          <details class="balance-explanation"><summary>Controle en herkomst</summary><div data-balance-explanation>${explanation(current, projection)}</div></details>
+          <div class="balance-actions"><button type="button" class="primary small" data-balance-add ${accountIsArchived(profile) ? "disabled" : ""}>${(projection == null ? void 0 : projection.checkpoint) ? "Banksaldo bijwerken" : "Banksaldo invoeren"}</button>${accountIsArchived(profile) ? '<p class="hint">Heractiveer de rekening voor een nieuw banksaldo. Eerdere ijkpunten blijven raadpleegbaar en corrigeerbaar.</p>' : ""}</div>
           <details class="balance-history"><summary>Eerdere ijkpunten (${history2.rows.length})</summary>${history2.rows.map((row) => {
-            var _a3, _b;
-            return `<div class="balance-history-row"><div><strong>${dateNL(row.asOfDate)} · ${euro(row.amountCents)}</strong><p class="hint">Revisie ${row.revision} · ${row.id === ((_a3 = projection.checkpoint) == null ? void 0 : _a3.id) ? "Huidig ijkpunt" : active2.has(row.id) ? "Eerder ijkpunt" : "Vervangen"}<br>Vastgelegd ${escape3(recordedAt(row.createdAt))}${row.actor && row.actor === actor() ? " · Door jou" : ""}${row.supersedesId ? `<br>Correctie van revisie ${((_b = history2.rows.find((previous) => previous.id === row.supersedesId)) == null ? void 0 : _b.revision) || "?"}` : ""}${row.note ? `<br>${escape3(row.note)}` : ""}</p></div>${active2.has(row.id) ? `<button type="button" class="ghost small" data-balance-correct="${escape3(row.id)}">Corrigeren</button>` : ""}</div>`;
+            var _a4, _b2;
+            return `<div class="balance-history-row"><div><strong>${dateNL(row.asOfDate)} · ${euro(row.amountCents)}</strong><p class="hint">Revisie ${row.revision} · ${row.id === ((_a4 = projection == null ? void 0 : projection.checkpoint) == null ? void 0 : _a4.id) ? "Huidig ijkpunt" : active2.has(row.id) ? "Eerder ijkpunt" : "Vervangen"}<br>Vastgelegd ${escape3(recordedAt(row.createdAt))}${row.actor && row.actor === actor() ? " · Door jou" : ""}${row.supersedesId ? `<br>Correctie van revisie ${((_b2 = history2.rows.find((previous) => previous.id === row.supersedesId)) == null ? void 0 : _b2.revision) || "?"}` : ""}${row.note ? `<br>${escape3(row.note)}` : ""}</p></div>${active2.has(row.id) ? `<button type="button" class="ghost small" data-balance-correct="${escape3(row.id)}">Corrigeren</button>` : ""}</div>`;
           }).join("") || '<p class="hint">Nog geen waarnemingen.</p>'}</details><div data-balance-editor></div></article>`;
         }).join("") : '<p class="hint">Nog geen rekeningprofiel. Gebruik de bestaande CSV-import om een rekeningprofiel te koppelen.</p>'}`;
       };
       refresh();
+      if ((preview == null ? void 0 : preview.current.source) === "external") {
+        const detail = panel.querySelector(".balance-explanation"), text2 = detail.querySelector("[data-balance-explanation]");
+        detail.addEventListener("toggle", async () => {
+          if (!detail.open || detail.dataset.loaded) return;
+          detail.dataset.loaded = "loading";
+          try {
+            await loadBook();
+            const sourceImports = await getImports();
+            ensureScope();
+            if (!detail.isConnected) return;
+            const projection = selectAccountBalance(getState(), { ...options(), imports: sourceImports, accountProfileId: selectedProfileId, toDate: today() });
+            text2.innerHTML = explanation(preview.current, projection);
+            detail.dataset.loaded = "ready";
+          } catch (error2) {
+            text2.textContent = error2.message;
+            delete detail.dataset.loaded;
+          }
+        });
+      }
       panel.addEventListener("click", (event2) => {
         var _a3;
         const button = event2.target.closest("[data-balance-add],[data-balance-correct]");
@@ -14372,7 +14417,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         try {
           ensureScope();
           const account = button.closest("[data-balance-account]"), accountProfileId = account.dataset.balanceAccount;
-          const old = button.dataset.balanceCorrect ? (getState().balanceCheckpoints || []).find((row) => row.id === button.dataset.balanceCorrect) : null;
+          const old = button.dataset.balanceCorrect ? ((preview == null ? void 0 : preview.history.rows) || getState().balanceCheckpoints || []).find((row) => row.id === button.dataset.balanceCorrect) : null;
           panel.querySelectorAll("[data-balance-editor]").forEach((editor2) => editor2.replaceChildren());
           const editor = account.querySelector("[data-balance-editor]"), operationId = crypto.randomUUID(), createdAt = (/* @__PURE__ */ new Date()).toISOString();
           let command = null, locked = false;
@@ -14404,6 +14449,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
               invalidate();
               error2.textContent = "";
               if (!form.reportValidity()) return;
+              await loadBook();
               imports = await getImports();
               importsAvailable = true;
               ensureScope();
@@ -14448,6 +14494,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
               }, { operationId, render: false, throwOnError: true });
               if (!saved) throw new Error("Opslaan is afgebroken. De waarneming is niet bevestigd.");
               ensureScope();
+              preview = null;
+              if ((activeBalancePanel == null ? void 0 : activeBalancePanel.panel) === panel) activeBalancePanel.preview = null;
               refresh();
               (_a4 = panel.querySelector(`[data-balance-account="${CSS.escape(accountProfileId)}"] [data-balance-add]`)) == null ? void 0 : _a4.focus();
             } catch (e) {
@@ -14576,7 +14624,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   var euro2 = (value) => value === null ? "Onbekend" : new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(value / 100);
   var readableIban = (value) => String(value || "").replace(/\s/g, "").replace(/(.{4})/g, "$1 ").trim();
   var maskedIban = (value) => value ? `${String(value).replace(/\s/g, "").slice(0, 4)} •••• ${String(value).replace(/\s/g, "").slice(-4)}` : "Rekeningkenmerk ontbreekt";
-  function createBankAccountsUI({ getState, getScope, getSelectedMonth: getSelectedMonth2, getImports, balances, save, ownerLabel: ownerLabel2, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
+  function createBankAccountsUI({ getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, getImports, balances, save, ownerLabel: ownerLabel2, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
     let selected = "", showArchived = false, editing = false;
     const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
     function open(id = "") {
@@ -14595,9 +14643,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const ensureScope = () => {
         if (household !== getScope()) throw new Error("Het huishouden is gewijzigd. Open Bankrekeningen opnieuw.");
       };
-      const imports = await getImports().catch(() => null);
-      if (!panel.isConnected || household !== getScope()) return;
-      const state2 = getState(), profile = (state2.accountProfiles || []).find((row) => row.id === selected);
+      const projection = getProjection(selected);
+      const profile = (projection == null ? void 0 : projection.profile) || (getState().accountProfiles || []).find((row) => row.id === selected);
       const bindConflicts = () => {
         if (hasConflict == null ? void 0 : hasConflict()) {
           panel.insertAdjacentHTML("afterbegin", '<div role="status"><p>Er is een synchronisatieconflict. Beide versies zijn bewaard.</p><button type="button" class="ghost" data-accounts-conflicts>Synchronisatieconflicten bekijken</button></div>');
@@ -14648,19 +14695,21 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         panel.querySelector("[data-account-archive-cancel]").onclick = () => panel.querySelector("[data-account-archive-confirm]").hidden = true;
         bindLiquiditySettings(panel, profile, { save, ensureScope, onOpen, month });
         bindConflicts();
-        await balances.bind(panel, null, profile.id);
+        await balances.bind(panel, null, profile.id, projection);
         return;
       }
+      const imports = await getImports().catch(() => null);
+      if (!panel.isConnected || household !== getScope()) return;
       selected = "";
-      const profiles = showArchived ? state2.accountProfiles || [] : availableAccountProfiles(state2.accountProfiles);
+      const state2 = getState(), profiles = showArchived ? state2.accountProfiles || [] : availableAccountProfiles(state2.accountProfiles);
       panel.innerHTML = `${back}<div class="bank-accounts-heading"><h2>Bankrekeningen</h2><button type="button" class="primary" data-account-add>Bankrekening toevoegen</button></div>
       <label class="bank-account-archive-filter"><input type="checkbox" data-accounts-archived ${showArchived ? "checked" : ""}> Toon gearchiveerde rekeningen</label>
       ${!profiles.length ? '<p class="hint">Nog geen actieve bankrekeningen. Voeg je eerste bankrekening toe.</p>' : ""}
       ${ACCOUNT_OWNERS.map((owner) => {
         const rows = profiles.filter((row) => row.accountOwner === owner);
         return rows.length ? `<section class="bank-account-group"><h3>${escape5(ownerLabel2(owner))}</h3><div class="bank-account-list">${rows.map((row) => {
-          const projection = balances.project({ accountProfileId: row.id, imports: imports || [], importsAvailable: imports !== null });
-          return `<button type="button" class="card bank-account-row" data-account-open="${escape5(row.id)}"><span><strong>${escape5(row.name || "Bankrekening")}</strong><span>${escape5(row.bank || "Bank onbekend")} · ${escape5(maskedIban(row.identifier))}</span><span>${labels[row.accountType] || "Type nog niet ingesteld"} · ${accountIsArchived(row) ? "Gearchiveerd" : "Actief"}</span></span><span class="bank-account-row-balance"><strong>${euro2(projection.balanceCents)}</strong><span>${projection.checkpoint ? statuses[projection.status] : "Nog geen saldo-ijkpunt"}</span></span></button>`;
+          const projection2 = balances.project({ accountProfileId: row.id, imports: imports || [], importsAvailable: imports !== null });
+          return `<button type="button" class="card bank-account-row" data-account-open="${escape5(row.id)}"><span><strong>${escape5(row.name || "Bankrekening")}</strong><span>${escape5(row.bank || "Bank onbekend")} · ${escape5(maskedIban(row.identifier))}</span><span>${labels[row.accountType] || "Type nog niet ingesteld"} · ${accountIsArchived(row) ? "Gearchiveerd" : "Actief"}</span></span><span class="bank-account-row-balance"><strong>${euro2(projection2.balanceCents)}</strong><span>${projection2.checkpoint ? statuses[projection2.status] : "Nog geen saldo-ijkpunt"}</span></span></button>`;
         }).join("")}</div></section>` : "";
       }).join("")}`;
       panel.querySelector("[data-accounts-settings]").onclick = () => {
@@ -14727,7 +14776,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         }
       };
     }
-    return { open, render: render2, bind };
+    return { open, render: render2, bind, selectedId: () => selected };
   }
 
   // src/storage/state-backups.mjs
@@ -15035,7 +15084,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         }
       }
       profileCount("projection.readHit");
-      return { status: proof.quality, basis, result: proof.result, ...includeWorkset ? { records: found.flat() } : {} };
+      return { status: proof.quality, key: proof.key, basis, result: proof.result, ...includeWorkset ? { records: found.flat() } : {} };
     }
     return {
       getBasis,
@@ -19169,6 +19218,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     return years.flatMap((year) => Array.from({ length: 12 }, (_, i) => monthKey(new Date(year, i, 1))));
   }
   function yearsWithMonthData(selected = getSelectedMonth()) {
+    if (dashboardPreview == null ? void 0 : dashboardPreview.result.knownYears) return dashboardPreview.result.knownYears;
     const years = /* @__PURE__ */ new Set([String(selected).slice(0, 4), String(monthKey()).slice(0, 4)]);
     Object.keys(state.monthlyIncome || {}).forEach((key) => {
       if (/^\d{4}-\d{2}$/.test(key)) years.add(key.slice(0, 4));
@@ -19970,14 +20020,17 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function renderDashboardCardHead(title, hint = "", tone = "green") {
     return `<div class="card-head"><div class="card-head-title">${iconBadge(dashboardSectionIconName(title), tone, "card-head-icon")}<h2>${title}</h2></div>${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
   }
+  var dashboardPreview = null, openingFinancialBook = null;
   function ownerLabel(owner) {
-    var _a2, _b;
+    var _a2, _b, _c;
+    const projected = (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.result.ownerLabels) == null ? void 0 : _a2[owner];
+    if (projected) return projected;
     if (owner !== "gezamenlijk" && currentBook()) {
       if (currentBook() === "personal" && owner === update6AccountContext().role) return activeAuthSession.assignment.displayName;
       const member = currentBook() === "personal" ? update6AccountContext().otherProfile : globalThis.FinizeAuth.householdMembers.find((member2) => member2.role === owner);
       return (member == null ? void 0 : member.displayName) || "Partner";
     }
-    return owner === "gezamenlijk" ? "Gezamenlijk" : ((_b = (_a2 = state.personen) == null ? void 0 : _a2[owner]) == null ? void 0 : _b.naam) || (owner === "dion" ? "Dion" : "Dara");
+    return owner === "gezamenlijk" ? "Gezamenlijk" : ((_c = (_b = state.personen) == null ? void 0 : _b[owner]) == null ? void 0 : _c.naam) || (owner === "dion" ? "Dion" : "Dara");
   }
   function fixedPaymentProgress(owner, month = getSelectedMonth()) {
     const categories = /* @__PURE__ */ new Map(), actuals = /* @__PURE__ */ new Map();
@@ -21559,6 +21612,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         state = candidate;
         window.state = state;
         committedStateSnapshot = cloneState(state);
+        const store = DataAdapter.store();
+        DataAdapter.verifiedBase = { state: committedStateSnapshot, store, sha256: store.head.sha256 };
         this.lastRemoteAcceptanceSnapshot = committedStateSnapshot;
         (_g = (_f = window.FinizeImportSync) == null ? void 0 : _f.setScope) == null ? void 0 : _g.call(_f);
         this.applyingRemote = false;
@@ -22918,7 +22973,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       });
     });
   }
-  var p3Dashboard, dashboardPreview = null, openingFinancialBook = null;
+  var p3Dashboard;
   function projectionAudience() {
     var _a2, _b, _c;
     if (!currentBook()) return null;
@@ -22980,13 +23035,19 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       ownerLabel,
       eur,
       project: (options) => window.FinizeLiquidity.project(options),
-      balance: (id) => withFinancialBook(() => openBankAccountDetails(id)),
+      balance: openBankAccountDetails,
       hasPreview: () => dashboardPreview !== null,
       loadBook: async () => ensureFinancialBook(),
       readProjection: async (key) => {
         var _a2;
         const store = DataAdapter.store(), verified = DataAdapter.verifiedBase;
-        if (dashboardPreview) return store.projections.readProjection(key);
+        if (dashboardPreview) {
+          if (dashboardPreview.firstPaint && JSON.stringify(dashboardPreview.key) === JSON.stringify(key)) {
+            dashboardPreview.firstPaint = false;
+            return dashboardPreview;
+          }
+          return store.projections.readProjection(key);
+        }
         if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot) return null;
         const result2 = await store.projections.readProjection(key);
         return ((_a2 = result2.basis) == null ? void 0 : _a2.sha256) === verified.sha256 && DataAdapter.verifiedBase === verified ? result2 : null;
@@ -23002,8 +23063,17 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       saveProjection: (key, result2, { basis, importBasis, store, audience }) => {
         const session = activeAuthSession;
         setTimeout(() => {
-          if (session !== activeAuthSession || DataAdapter.store() !== store || audience !== projectionAudience()) return;
-          const durableResult = JSON.parse(JSON.stringify({ ...result2, bankProfiles: state.accountProfiles || [] }));
+          if (session !== activeAuthSession || DataAdapter.store() !== store || audience !== projectionAudience() || key.variant !== dashboardProjectionVariant(...JSON.parse(key.variant).slice(0, 4))) return;
+          const bankProfiles = state.accountProfiles || [];
+          const balanceHistory = checkpointHistory(state, key.accountProfileId, { householdId: store.scope, accountProfiles: bankProfiles });
+          const ownerLabels = Object.fromEntries(U3_ACCOUNTS.map((owner) => [owner, ownerLabel(owner)]));
+          const durableResult = JSON.parse(JSON.stringify({
+            ...result2,
+            bankProfiles,
+            balanceHistory,
+            ownerLabels,
+            knownYears: yearsWithMonthData(key.month)
+          }));
           void store.projections.saveProjection({ key, result: durableResult, importBasis, filters: [{ collection: "*" }] }, basis).catch((error2) => console.warn("Dashboardprojectie lokaal bewaren mislukt", error2));
         }, 0);
       },
@@ -23035,7 +23105,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           scope: { householdId: CloudAdapter.importScope(), accountProfiles: profiles }
         });
         const previous = dashboardPreview == null ? void 0 : dashboardPreview.result.kpis.externalCurrentBalance;
-        return previous && (!calculated || previous.sortAt > calculated.sortAt) ? previous : calculated;
+        return newerProviderBalance(previous, calculated);
       },
       latestBankObservations: (id) => {
         var _a2;
@@ -23057,10 +23127,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       },
       bindBank: (panel, profile) => {
         var _a2;
-        if (!dashboardPreview) return (_a2 = window.FinizeBank) == null ? void 0 : _a2.bind(panel, profile);
-        const button = panel.querySelector("[data-bank-connection] button");
-        if (button) button.onclick = () => void withFinancialBook(() => openBankAccountDetails(profile.id)).catch(() => {
-        });
+        return (_a2 = window.FinizeBank) == null ? void 0 : _a2.bind(panel, profile);
       },
       settings: (id) => withFinancialBook(() => window.FinizeLiquidity.openSettings(id)),
       getMonth: getMonthFinancialResult,
@@ -24144,6 +24211,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   }
   function openContextTransactionModal(owner, transactionId = "", returnToList) {
     var _a2;
+    if (dashboardPreview) return withFinancialBook(() => openContextTransactionModal(owner, transactionId, returnToList));
     if (!U3_ACCOUNTS.includes(owner)) return;
     const modal = document.getElementById("transactionModal"), joint = owner === "gezamenlijk", prefix = joint ? "jointTx" : "personalTx", suffix = joint ? "JointTransaction" : "PersonalTransaction", month = getSelectedMonth();
     const existing = (state.transactions || []).find((tx) => tx.id === transactionId) || (transactionId ? currentBankTransactions().find((tx) => tx.id === transactionId) : null);
@@ -25174,9 +25242,16 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     }));
   }
   var bankAccountsSettingsOpen = false;
+  function projectedBankAccount(id) {
+    const result2 = dashboardPreview == null ? void 0 : dashboardPreview.result;
+    if (!id || (result2 == null ? void 0 : result2.profile.id) !== id || !result2.balanceHistory || result2.kpis.asOfDate !== localTransactionToday()) return null;
+    const current = result2.kpis.externalCurrentBalance || result2.kpis.currentBalance;
+    if (!current || current.source !== "external" && !current.quality) return null;
+    return { profile: result2.profile, current, history: result2.balanceHistory };
+  }
   function openBankAccountDetails(id = "") {
     var _a2;
-    if (dashboardPreview) return withFinancialBook(() => openBankAccountDetails(id));
+    if (dashboardPreview && !projectedBankAccount(id)) return withFinancialBook(() => openBankAccountDetails(id));
     bankAccountsSettingsOpen = true;
     activeTab = "settings";
     (_a2 = document.getElementById("u4ImportModalRoot")) == null ? void 0 : _a2.classList.remove("open");
@@ -25327,8 +25402,10 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   }
   var dashboardNavigation = 0;
   function renderActiveTab() {
+    var _a2;
     const navigation = ++dashboardNavigation;
-    if (dashboardPreview && (activeTab !== "dashboard" || getSelectedMonth() !== dashboardPreview.month)) {
+    const projectedAccount = activeTab === "settings" && bankAccountsSettingsOpen && getSelectedMonth() === (dashboardPreview == null ? void 0 : dashboardPreview.month) && projectedBankAccount((_a2 = window.FinizeAccounts) == null ? void 0 : _a2.selectedId());
+    if (dashboardPreview && !projectedAccount && (activeTab !== "dashboard" || getSelectedMonth() !== dashboardPreview.month)) {
       const month = getSelectedMonth();
       const update2 = async () => {
         if (activeTab === "dashboard") {
@@ -26851,10 +26928,11 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     income: (month, owner) => resolvePlannedIncomeForMonth(state, month, owner)
   });
   window.FinizeManual = Object.freeze({ open: (owner, id = "") => openContextTransactionModal(owner, id), categories: (owner, month) => expenseCategoriesForMonth(state, month, owner), save: async (tx, account) => {
+    await ensureFinancialBook();
     upsertManualFinancialTransaction(cloneState(state), tx, account);
     return await commitChange(() => upsertManualFinancialTransaction(state, tx, account), { render: false });
   } });
-  window.FinizeBalances = createAccountBalanceUI({ getState: () => state, getScope: () => ({ householdId: CloudAdapter.importScope(), accountProfiles: state.accountProfiles || [] }), getImports: () => window.FinizeUpdate4.importStore.listImports(), commit: (change, options) => commitChange(change, options), today: localTransactionToday, actor: () => {
+  window.FinizeBalances = createAccountBalanceUI({ getState: () => state, getScope: () => ({ householdId: CloudAdapter.importScope(), accountProfiles: (dashboardPreview == null ? void 0 : dashboardPreview.result.bankProfiles) || state.accountProfiles || [] }), getImports: () => window.FinizeUpdate4.importStore.listImports(), loadBook: ensureFinancialBook, commit: (change, options) => commitChange(change, options), today: localTransactionToday, actor: () => {
     var _a2, _b;
     return ((_b = (_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.user) == null ? void 0 : _b.uid) || null;
   } });
@@ -26877,6 +26955,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   }
   window.FinizeAccounts = createBankAccountsUI({
     getState: () => state,
+    getProjection: projectedBankAccount,
     getScope: () => CloudAdapter.importScope(),
     getSelectedMonth,
     getImports: () => window.FinizeUpdate4.importStore.listImports(),
@@ -26894,6 +26973,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   });
   async function saveBankAccount(command) {
     var _a2, _b, _c;
+    await ensureFinancialBook();
     if (currentBook() && ((_a2 = command.values) == null ? void 0 : _a2.accountOwner) && !manageableGoalOwnerKeys().includes(command.values.accountOwner)) throw new Error("Kies een eigenaar uit de geopende administratie.");
     const scope = CloudAdapter.importScope();
     if (command.type === "liquidity-settings" && command.values.budgetBeforeIncomeCents > 0 && state.__finizePartialHistory && CloudAdapter.recordSession) {
@@ -26926,19 +27006,19 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const householdId = CloudAdapter.importScope();
     const book = currentBook();
     if (!recapAvailable(month, now)) throw new Error("De maandrecap is nog niet beschikbaar.");
-    const store = DataAdapter.store(), today = recapDate(now);
+    const store = DataAdapter.store(), today = recapDate(now), audience = projectionAudience();
     const projectionKey = {
       scope: householdId,
       accountProfileId: profile.id,
       month,
       kind: "month-recap",
-      variant: JSON.stringify([today.slice(0, 7) === month ? today : "historical", projectionAudience()])
+      variant: JSON.stringify([today.slice(0, 7) === month ? today : "historical", audience])
     };
     const cached = await store.projections.readProjection(projectionKey).catch(() => null);
     if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth())
       throw new Error("De maand of rekening is gewijzigd. Open de maandrecap opnieuw.");
     const currentHash = (_c = dashboardPreview == null ? void 0 : dashboardPreview.basis.sha256) != null ? _c : ((_a2 = DataAdapter.verifiedBase) == null ? void 0 : _a2.state) === committedStateSnapshot ? (_b = DataAdapter.verifiedBase) == null ? void 0 : _b.sha256 : null;
-    if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === currentHash) return cached.result;
+    if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === currentHash && audience === projectionAudience()) return cached.result;
     await ensureFinancialBook();
     const ensureContext = () => {
       if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth() || !state.accountProfiles.some((row) => row.id === profile.id && row.accountOwner === profile.accountOwner))
@@ -27030,7 +27110,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     }
     ensureContext();
     const result2 = selectMonthRecap(state, recapOptions);
-    if (importsAvailable && originalState === state && (verifiedBase == null ? void 0 : verifiedBase.state) === committedStateSnapshot && verifiedBase === DataAdapter.verifiedBase && ((_l = source == null ? void 0 : source.basis) == null ? void 0 : _l.sha256) === (verifiedBase == null ? void 0 : verifiedBase.sha256) && (source == null ? void 0 : source.basis)) {
+    if (importsAvailable && originalState === state && (verifiedBase == null ? void 0 : verifiedBase.state) === committedStateSnapshot && verifiedBase === DataAdapter.verifiedBase && ((_l = source == null ? void 0 : source.basis) == null ? void 0 : _l.sha256) === (verifiedBase == null ? void 0 : verifiedBase.sha256) && (source == null ? void 0 : source.basis) && audience === projectionAudience()) {
       const held = JSON.parse(JSON.stringify(result2));
       setTimeout(() => void store.projections.saveProjection({
         key: projectionKey,
@@ -27164,6 +27244,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       jointBudgetForAllowance = await createHouseholdStore("household:" + session.assignment.householdId).load();
     }
     const scopedState = await DataAdapter.load();
+    if (session !== activeAuthSession) throw new Error("De accountcontext wijzigde tijdens het lezen van de administratie.");
     if (scopedState) {
       state = scopedState;
       window.state = state;
@@ -27200,7 +27281,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const filter = preference.month === view.month && ["7", "14", "custom", "salary"].includes(preference.filter) ? preference.filter : "month";
     const custom = preference.month === view.month ? preference.custom || "" : "";
     try {
-      const store = DataAdapter.store();
+      const store = DataAdapter.store(), audience = projectionAudience();
       const recorded = await store.projections.readPrimaryDashboard(
         view.month,
         dashboardProjectionVariant(owner, localTransactionToday(), filter, custom)
@@ -27209,8 +27290,8 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       const keys = activeStorageKeys(), migration = JSON.parse(recorded.basis.migrationBinding);
       if (!keys || !migration || migration.sourceKey !== keys.state) return null;
       await DataAdapter.verifyLegacySource(migration);
-      if (activeAuthSession !== session || store !== DataAdapter.store()) return null;
-      return { ...recorded, month: view.month };
+      if (activeAuthSession !== session || store !== DataAdapter.store() || audience !== projectionAudience()) return null;
+      return { ...recorded, month: view.month, firstPaint: true };
     } catch (e) {
       return null;
     }

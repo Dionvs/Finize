@@ -236,7 +236,7 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
       }
     }
     profileCount('projection.readHit');
-    return {status: proof.quality, basis, result: proof.result, ...(includeWorkset ? {records: found.flat()} : {})};
+    return {status: proof.quality, key: proof.key, basis, result: proof.result, ...(includeWorkset ? {records: found.flat()} : {})};
   }
 
   return {getBasis, readSourceImports, saveProjection, readProjection,

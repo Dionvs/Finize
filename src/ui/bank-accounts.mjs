@@ -8,7 +8,7 @@ const euro = value => value === null ? 'Onbekend' : new Intl.NumberFormat('nl-NL
 const readableIban = value => String(value || '').replace(/\s/g,'').replace(/(.{4})/g,'$1 ').trim();
 const maskedIban = value => value ? `${String(value).replace(/\s/g,'').slice(0,4)} •••• ${String(value).replace(/\s/g,'').slice(-4)}` : 'Rekeningkenmerk ontbreekt';
 
-export function createBankAccountsUI({getState,getScope,getSelectedMonth,getImports,balances,save,ownerLabel,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
+export function createBankAccountsUI({getState,getProjection=()=>null,getScope,getSelectedMonth,getImports,balances,save,ownerLabel,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
   let selected = '', showArchived = false, editing = false;
   const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
   function open(id='') { selected=id;editing=false;onOpen(); }
@@ -18,9 +18,8 @@ export function createBankAccountsUI({getState,getScope,getSelectedMonth,getImpo
     if(!panel)return;
     const household=getScope();
     const ensureScope=()=>{if(household!==getScope())throw new Error('Het huishouden is gewijzigd. Open Bankrekeningen opnieuw.');};
-    const imports=await getImports().catch(()=>null);
-    if(!panel.isConnected||household!==getScope())return;
-    const state=getState(), profile=(state.accountProfiles||[]).find(row=>row.id===selected);
+    const projection=getProjection(selected);
+    const profile=projection?.profile||(getState().accountProfiles||[]).find(row=>row.id===selected);
     const bindConflicts=()=>{if(hasConflict?.()){panel.insertAdjacentHTML('afterbegin','<div role="status"><p>Er is een synchronisatieconflict. Beide versies zijn bewaard.</p><button type="button" class="ghost" data-accounts-conflicts>Synchronisatieconflicten bekijken</button></div>');panel.querySelector('[data-accounts-conflicts]').onclick=openConflicts;}};
     const back='<button type="button" class="ghost" data-accounts-settings>← Instellingen</button>';
     if(editing){ renderForm(panel,profile,ensureScope);return; }
@@ -47,11 +46,13 @@ export function createBankAccountsUI({getState,getScope,getSelectedMonth,getImpo
       panel.querySelector('[data-account-archive]').onclick=changeStatus;
       panel.querySelector('[data-account-archive-cancel]').onclick=()=>panel.querySelector('[data-account-archive-confirm]').hidden=true;
       bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,month});
-      bindConflicts();await balances.bind(panel,null,profile.id);
+      bindConflicts();await balances.bind(panel,null,profile.id,projection);
       return;
     }
+    const imports=await getImports().catch(()=>null);
+    if(!panel.isConnected||household!==getScope())return;
     selected='';
-    const profiles=showArchived?state.accountProfiles || []:availableAccountProfiles(state.accountProfiles);
+    const state=getState(),profiles=showArchived?state.accountProfiles || []:availableAccountProfiles(state.accountProfiles);
     panel.innerHTML=`${back}<div class="bank-accounts-heading"><h2>Bankrekeningen</h2><button type="button" class="primary" data-account-add>Bankrekening toevoegen</button></div>
       <label class="bank-account-archive-filter"><input type="checkbox" data-accounts-archived ${showArchived?'checked':''}> Toon gearchiveerde rekeningen</label>
       ${!profiles.length?'<p class="hint">Nog geen actieve bankrekeningen. Voeg je eerste bankrekening toe.</p>':''}
@@ -92,5 +93,5 @@ export function createBankAccountsUI({getState,getScope,getSelectedMonth,getImpo
       finally{if(form.isConnected&&!uncertain){locked=false;panel.querySelectorAll('button,input,select').forEach(element=>element.disabled=false);}}
     };
   }
-  return {open,render,bind};
+  return {open,render,bind,selectedId:()=>selected};
 }

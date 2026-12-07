@@ -1,5 +1,6 @@
 import { backupDigest } from '../storage/migration-backups.mjs';
 import { selectMonthBoundaryBalance } from './current-account-balance.mjs';
+import { financialForecastForMonth } from './transaction-engine.mjs';
 import { monthEnd, selectRecapSavings, shiftLiquidityDay } from './daily-liquidity.mjs';
 
 const version = 1;
@@ -36,7 +37,16 @@ export async function prepareHistoricalSavings(state,{month,accountProfileId,sco
   if(formatDutch.format(captured)>nextDay+' 00:01:00'||formatDutch.format(confirmed)<nextDay+' 00:01:00'||captured>confirmed)return null;
   const balance=selectMonthBoundaryBalance(state,{accountProfileId,scope,toDate,scheduledSlot:slot});
   if(!balance||!Number.isSafeInteger(balance.balanceCents))return null;
-  const result=selectRecapSavings(planState,{...options,accountProfileId,scope,toDate,balance,historical:true});
+  // A modern household forecast uses membership at the original close.
+  // Never substitute the live membership or a later household allowance.
+  let historicalOptions={...options};
+  if(planState.meta?.book==='household'){
+    if(!Array.isArray(source.members)||!shaPattern.test(source.membersSha256)||
+        await backupDigest(JSON.stringify(source.members))!==source.membersSha256)return null;
+    historicalOptions.monthlyForecast=(candidate,period)=>financialForecastForMonth(candidate,period,{members:source.members});
+  }
+  if(planState.meta?.book==='personal'&&source.requiresHouseholdBasis!==false)return null;
+  const result=selectRecapSavings(planState,{...historicalOptions,accountProfileId,scope,toDate,balance,historical:true});
   if(!Number.isSafeInteger(result.required)||!Number.isSafeInteger(balance.balanceCents-result.required))return null;
   return {version,month,scope:scope.householdId,accountProfileId,balanceCents:balance.balanceCents,
     requiredCents:result.required,spaceCents:balance.balanceCents-result.required,
@@ -48,7 +58,7 @@ export async function prepareHistoricalSavings(state,{month,accountProfileId,sco
 
 export function assertHistoricalSavingsRetained(before,after){
   for(const [month,entry] of Object.entries(before||{})){
-    for(const [accountId,record] of Object.entries(entry.historicalSavings||{})){
+    for(const [accountId,record] of Object.entries(entry?.historicalSavings||{})){
       if(JSON.stringify(record)!==JSON.stringify(after?.[month]?.historicalSavings?.[accountId])){
         throw Object.assign(new Error('De vastgelegde historische spaarruimte moet behouden blijven.'),{code:'historical-savings-conflict'});
       }

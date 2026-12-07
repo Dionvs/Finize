@@ -110,10 +110,15 @@ test('the dashboard opens from its verified durable results and loads the book o
     const store=DataAdapter.store(), pending=await store.pendingCloud();
     if(pending)await store.acknowledgeCloud(pending.sha256);
   });
+  const financialView=()=>page.locator(
+    '.p3-savings-main, .p3-savings-balance button strong, [data-p3-chart-stats], [data-p3-payments], [data-p3-summary]'
+  ).allTextContents();
+  const previousResults=await financialView();
   const previous = await balance.textContent();
   expect(previous).not.toBe('');
   await page.reload();
   await expect(balance).toHaveText(previous);
+  expect(await financialView()).toEqual(previousResults);
   expect(await page.evaluate(()=>({head:DataAdapter.store().head,bookLoaded:!!window.state})))
     .toEqual({head:null,bookLoaded:false});
   await page.waitForTimeout(300);
@@ -125,5 +130,12 @@ test('the dashboard opens from its verified durable results and loads the book o
   await expect(balance).toHaveText(previous);
   await page.locator('.p3-savings-balance [data-p3-action="balance"]').click();
   await expect(page.locator('.bank-account-details')).toBeVisible();
+  await expect(page.locator('[data-balance-value]')).toHaveText(previous);
+  expect(await page.evaluate(()=>DataAdapter.store().head)).toBeNull();
+  await page.locator('[data-balance-add]').click();
+  await page.locator('[data-balance-amount]').fill('1200.01');
+  await page.locator('[data-balance-check]').click();
+  await expect(page.locator('[data-balance-confirm]')).toBeVisible();
+  await expect(page.locator('[data-balance-amount]')).toHaveValue('1200.01');
   expect(await page.evaluate(()=>DataAdapter.store().head?.verified)).toBe(true);
 });

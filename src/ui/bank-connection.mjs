@@ -366,6 +366,8 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
       notifySync();
       try {
         sameScope();
+        if(!root.state)await loadBook();
+        sameScope();
         if (button.hasAttribute('data-bank-review')) {
           const imports = await root.FinizeUpdate4Runtime.ImportStore.listImports();
           sameScope();
