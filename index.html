@@ -15481,9 +15481,15 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         await done;
         return "retry";
       }
-      const next = { ...proof, basis, result: result2, dependencies: [{ ...dependency, count, completenessProof: toHash }] };
+      const updated = typeof result2 === "function" ? result2(proof.result) : result2;
+      if (!updated) {
+        await done;
+        return "retry";
+      }
+      const next = { ...proof, basis, result: updated, dependencies: [{ ...dependency, count, completenessProof: toHash }] };
       tx.rawObjectStore("periodCache").put({ id, scope, proof: next, sha256: csvFileDigest(JSON.stringify(next)), lastUsed: Date.now() });
       await done;
+      profileCount("projection.advanced." + key.kind);
       return "stored";
     }
     async function readProjection(key, { includeWorkset = false, primary = false, repairLiquidity = false } = {}) {
@@ -17448,6 +17454,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   var writeCacheBook = writeCachePrefix + "book";
   var writeCacheRange = () => IDBKeyRange.bound(writeCachePrefix, writeCachePrefix + "￿");
   var writePageSize = 128;
+  var writeCacheLimit = 48 * 1024 * 1024;
   var writeCacheFormat = 4;
   var writeCollections = [
     "accountProfiles",
@@ -17487,6 +17494,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function settingsMatchBook(settings, book) {
     const values = new Map(book.fields);
     return Object.entries(settings).every(([name, value]) => JSON.stringify(value) === values.get(name));
+  }
+  function hasManualExpenseDependency(book, id) {
+    const dependencies = book.dependencies;
+    return !dependencies || dependencies.requiresFullBook || !Array.isArray(dependencies.aliases) || dependencies.aliases.includes(id);
   }
   var writeEncoder = new TextEncoder(), writeDecoder = new TextDecoder();
   var comma = writeEncoder.encode(",");
@@ -17562,6 +17573,31 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     }
     parts2.push(writeEncoder.encode("}"));
     return joinWriteBytes(parts2);
+  }
+  function buildWriteBasis(state2, head2, scope) {
+    const fields2 = Object.entries(state2).filter(([, value]) => value !== void 0).map(([key, value]) => [key, key === "meta" || key === "transactions" ? null : JSON.stringify(value)]);
+    const pages = [];
+    for (let i = 0; i < state2.transactions.length; i += writePageSize) {
+      const rows = state2.transactions.slice(i, i + writePageSize);
+      pages.push(writePage(writeCacheId(pages.length), rows.map((row) => row.id), rows.map((row) => writeEncoder.encode(JSON.stringify(row)))));
+    }
+    const meta = JSON.stringify(state2.meta);
+    const book = {
+      id: writeCacheBook,
+      scope,
+      fields: fields2,
+      dependencies: manualExpenseDependencies(state2.transactions),
+      layout: { ...head2.layout, transactions: { kind: "list", ids: [] } }
+    };
+    const basis = {
+      id: writeCacheHead,
+      format: writeCacheFormat,
+      sha256: head2.sha256,
+      storageRevision: head2.storageRevision,
+      meta,
+      pageSizes: pages.map((page) => page.ids.length)
+    };
+    return { basis, book, pages };
   }
   function storedWriteBytes(bytes3) {
     return bytes3 instanceof ArrayBuffer || bytes3 instanceof Uint8Array || bytes3 instanceof Blob;
@@ -17711,6 +17747,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   } } = {}) {
     let cachedHead = null, cachedRecords = /* @__PURE__ */ new Map(), encodingBasis = /* @__PURE__ */ new Map();
     let verifiedWriteBytes = null;
+    const pendingWriteBases = /* @__PURE__ */ new WeakMap();
     function adoptBasis(head2, records) {
       cachedHead = clone6(head2);
       cachedRecords = new Map(records.map((record) => [record.id, JSON.stringify(record)]));
@@ -17722,6 +17759,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       return Object.fromEntries(await Promise.all(names.map(async (name, index) => [name, { count: values[index].length, sha256: await backupDigest(JSON.stringify(values[index])) }])));
     }
     async function load({ allowUnverified = false } = {}) {
+      var _a;
       const finishFetch = profileStart("storage.fetchSnapshot.wall");
       const db = await openHouseholdDatabase(scope), tx = db.transaction(["financialHead", "financialRecords"], "readonly"), done = completed(tx);
       profileCount("storage.fullHydrate");
@@ -17731,10 +17769,32 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       if (!allowUnverified && !head2.verified) throw fail5("storage-migration", "De opslagmigratie moet eerst worden gecontroleerd.");
       const state2 = profileSync("storage.assembleState", () => decodeHouseholdState(head2, records, { ownedRecords: true }));
       const finishVerify = profileStart("storage.verifyCanonical.wall");
-      const sha256 = await backupDigest(JSON.stringify(state2));
+      let writeBasis = null, canonical5 = null;
+      if (head2.verified && !head2.partialHistory && ((_a = head2.layout.transactions) == null ? void 0 : _a.kind) === "list") {
+        try {
+          writeBasis = buildWriteBasis(state2, head2, scope);
+          canonical5 = canonicalWriteBytes(writeBasis.book, writeBasis.pages, writeBasis.basis.meta);
+        } catch (e) {
+          profileCount("storage.manualWritePreparationIncompatible");
+        }
+      }
+      const reusable = canonical5 && canonical5.byteLength <= writeCacheLimit;
+      const [verifiedHash, bookHash] = await Promise.all([
+        canonical5 ? backupByteDigest(canonical5) : backupDigest(JSON.stringify(state2)),
+        reusable ? backupDigest(JSON.stringify(writeBasis.book)) : null
+      ]);
+      let sha256 = verifiedHash;
+      if (canonical5 && sha256 !== head2.sha256) {
+        writeBasis = null;
+        sha256 = await backupDigest(JSON.stringify(state2));
+      }
       finishVerify();
       if (sha256 !== head2.sha256) throw fail5("storage-integrity", "De teruggelezen financiële opslag wijkt af. De oude opslag blijft behouden.");
       profileSync("storage.adoptBasis", () => adoptBasis(head2, records));
+      if (reusable && writeBasis) {
+        writeBasis.basis.bookHash = bookHash;
+        verifiedWriteBytes = writeBasis;
+      } else verifiedWriteBytes = null;
       return state2;
     }
     async function rememberWriteBasis(state2, sha256) {
@@ -17744,43 +17804,34 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         profileCount("storage.manualWritePreparationHead");
         return;
       }
+      let pending = pendingWriteBases.get(head2);
+      if (!pending) {
+        pending = prepareWriteBasis(state2, head2).finally(() => pendingWriteBases.delete(head2));
+        pendingWriteBases.set(head2, pending);
+      }
+      await pending;
+    }
+    async function prepareWriteBasis(state2, head2) {
+      const { sha256, storageRevision } = head2;
       const db = await openHouseholdDatabase(scope);
       const raw = db.rawDatabase, check = raw.transaction("periodCache", "readonly");
       const previous = await requestResult(check.objectStore("periodCache").get(writeCacheHead));
-      if ((previous == null ? void 0 : previous.format) === writeCacheFormat && previous.sha256 === sha256 && previous.storageRevision === head2.storageRevision) return;
-      const fields2 = Object.entries(state2).filter(([, value]) => value !== void 0).map(([key, value]) => [key, key === "meta" || key === "transactions" ? null : JSON.stringify(value)]);
-      const pages = [];
-      for (let i = 0; i < state2.transactions.length; i += writePageSize) {
-        const rows = state2.transactions.slice(i, i + writePageSize);
-        pages.push(writePage(writeCacheId(pages.length), rows.map((row) => row.id), rows.map((row) => writeEncoder.encode(JSON.stringify(row)))));
-      }
-      const meta = JSON.stringify(state2.meta);
-      const book = {
-        id: writeCacheBook,
-        scope,
-        fields: fields2,
-        dependencies: manualExpenseDependencies(state2.transactions),
-        layout: { ...head2.layout, transactions: { kind: "list", ids: [] } }
-      };
-      const basis = {
-        id: writeCacheHead,
-        format: writeCacheFormat,
-        sha256,
-        storageRevision: head2.storageRevision,
-        meta,
-        pageSizes: pages.map((page) => page.ids.length),
-        bookHash: await backupDigest(JSON.stringify(book))
-      };
-      const canonical5 = canonicalWriteBytes(book, pages, meta);
-      if (canonical5.byteLength > 48 * 1024 * 1024 || await backupByteDigest(canonical5) !== sha256) {
-        profileCount("storage.manualWritePreparationHash");
-        return;
+      if ((previous == null ? void 0 : previous.format) === writeCacheFormat && previous.sha256 === sha256 && previous.storageRevision === storageRevision) return;
+      const memory = (verifiedWriteBytes == null ? void 0 : verifiedWriteBytes.basis.sha256) === sha256 && verifiedWriteBytes.basis.storageRevision === storageRevision ? verifiedWriteBytes : null;
+      const { basis, book, pages } = memory != null ? memory : buildWriteBasis(state2, head2, scope);
+      if (!memory) {
+        const canonical5 = canonicalWriteBytes(book, pages, basis.meta);
+        if (canonical5.byteLength > writeCacheLimit || await backupByteDigest(canonical5) !== sha256) {
+          profileCount("storage.manualWritePreparationHash");
+          return;
+        }
+        basis.bookHash = await backupDigest(JSON.stringify(book));
       }
       const tx = db.transaction(["financialHead", "periodCache"], "readwrite"), done = completed(tx);
       done.catch(() => {
       });
       const live = await requestResult(tx.objectStore("financialHead").getFields("current", ["sha256", "storageRevision", "verified"]));
-      if ((live == null ? void 0 : live.verified) && live.sha256 === sha256 && live.storageRevision === head2.storageRevision) {
+      if ((live == null ? void 0 : live.verified) && live.sha256 === sha256 && live.storageRevision === storageRevision) {
         const cache2 = tx.rawObjectStore("periodCache");
         cache2.delete(writeCacheRange());
         cache2.put(book);
@@ -17788,7 +17839,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         for (const row of pages) cache2.put(persistedWritePage(row));
       }
       await done;
-      if ((live == null ? void 0 : live.sha256) === sha256 && live.storageRevision === head2.storageRevision && cachedHead === head2)
+      if ((live == null ? void 0 : live.verified) && live.sha256 === sha256 && live.storageRevision === storageRevision && cachedHead === head2)
         verifiedWriteBytes = { basis, book, pages };
     }
     async function commit(state2, { expectedHash = ((_a) => (_a = cachedHead == null ? void 0 : cachedHead.sha256) != null ? _a : null)(), operationId = crypto.randomUUID(), importMutation = null, migration = null, queueCloud = true, cloudAcceptance = null, periodAcceptance = null, resolutionAcceptance = null, generationBase = null, generationResolution = null, payloadPreparation = null, [preparedRecords]: prepared = null } = {}) {
@@ -17810,8 +17861,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         return (_b2 = (_a3 = prepared == null ? void 0 : prepared.canonical) == null ? void 0 : _a3.call(prepared)) != null ? _b2 : JSON.stringify(state2);
       });
       const finishHash = profileStart("commit.canonicalHash");
+      const finishNextHash = profileStart("commit.nextCanonicalHash");
+      const nextHash = (typeof canonical5 === "string" ? backupDigest(canonical5) : backupByteDigest(canonical5)).finally(finishNextHash);
       const [sha256, baseVerified] = await Promise.all([
-        typeof canonical5 === "string" ? backupDigest(canonical5) : backupByteDigest(canonical5),
+        nextHash,
         (_d = prepared == null ? void 0 : prepared.verifyBytes) != null ? _d : true
       ]);
       finishHash();
@@ -18164,7 +18217,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const page = updateWritePage(previous, id, value, localIndex, position);
       pageSizes[position] = page.ids.length;
       const pages = memory == null ? void 0 : memory.pages.slice();
-      if (pages) pages[position] = page;
+      if (pages) {
+        pages[position] = page;
+        profileCount("storage.manualWriteVerifiedMemory");
+      }
       return { basis: { ...basis, pageSizes, meta: JSON.stringify(meta) }, page, bytes: pages ? { book: memory.book, pages } : null };
     }
     async function commitTransactionFromBytes(id, prepare, { expectedHash, operationId, intentFingerprint }) {
@@ -18187,7 +18243,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const book = (_a = memory == null ? void 0 : memory.book) != null ? _a : rows == null ? void 0 : rows.find((row) => row.id === writeCacheBook);
       const basis = (_b = memory == null ? void 0 : memory.basis) != null ? _b : rows == null ? void 0 : rows.find((row) => row.id === writeCacheHead);
       const storedPages = (_c2 = memory == null ? void 0 : memory.pages) != null ? _c2 : rows.filter((row) => row !== book && row !== basis);
-      const fallback = !(head2 == null ? void 0 : head2.verified) || head2.partialHistory || head2.sha256 !== expectedHash ? "head" : !basis ? "basisMissing" : basis.format !== writeCacheFormat ? "basisFormat" : basis.sha256 !== expectedHash ? "basisHash" : basis.storageRevision !== head2.storageRevision ? "basisRevision" : (book == null ? void 0 : book.scope) !== scope || !meta || basis.meta !== JSON.stringify(meta.value) ? "metadata" : !book.dependencies || book.dependencies.requiresFullBook || !Array.isArray(book.dependencies.aliases) || book.dependencies.aliases.includes(id) ? "dependencies" : storedPages.some((row) => !storedWriteBytes(row.bytes)) ? "pages" : null;
+      const fallback = !(head2 == null ? void 0 : head2.verified) || head2.partialHistory || head2.sha256 !== expectedHash ? "head" : !basis ? "basisMissing" : basis.format !== writeCacheFormat ? "basisFormat" : basis.sha256 !== expectedHash ? "basisHash" : basis.storageRevision !== head2.storageRevision ? "basisRevision" : (book == null ? void 0 : book.scope) !== scope || !meta || basis.meta !== JSON.stringify(meta.value) ? "metadata" : hasManualExpenseDependency(book, id) ? "dependencies" : storedPages.some((row) => !storedWriteBytes(row.bytes)) ? "pages" : null;
       if (fallback) {
         profileCount("storage.manualWriteFallback." + fallback);
         await done;
@@ -18199,7 +18255,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       if (memory) profileCount("storage.manualWriteVerifiedMemory");
       const finishSettings = profileStart("storage.manualWriteSettings.wall");
       const settings = await readWriteSettings(records, book, writeCollections).finally(finishSettings);
+      const finishRead = profileStart("storage.manualWriteReadCompletion.wall");
       await done;
+      finishRead();
       const pages = await pagesRead;
       if (!settingsMatchBook(settings, book)) {
         finish();
@@ -18216,10 +18274,13 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         finish();
         return null;
       }
-      const verifyBytes = Boolean(memory) || Promise.all([
-        backupDigest(JSON.stringify(book)),
-        backupByteDigest(canonicalWriteBytes(book, pages, basis.meta))
-      ]).then(([bookHash, sha]) => bookHash === basis.bookHash && sha === expectedHash);
+      let verifyBytes = true;
+      if (!memory) {
+        const previous = profileSync("commit.previousCanonicalSerialization", () => canonicalWriteBytes(book, pages, basis.meta));
+        const finishPreviousHash = profileStart("commit.previousCanonicalHash");
+        const previousHash = profileSync("commit.previousCanonicalHashLaunch", () => backupByteDigest(previous)).finally(finishPreviousHash);
+        verifyBytes = Promise.all([backupDigest(JSON.stringify(book)), previousHash]).then(([bookHash, sha]) => bookHash === basis.bookHash && sha === expectedHash);
+      }
       finish();
       if (next.unchanged) return await verifyBytes ? next : null;
       const ids = pages.flatMap((page2) => page2.ids);
@@ -18264,6 +18325,11 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const memory = verifiedWriteBytes;
       if (!memory || memory.basis.sha256 !== expectedHash) return null;
       return JSON.parse(writeDecoder.decode(canonicalWriteBytes(memory.book, memory.pages, memory.basis.meta)));
+    }
+    function requiresFullBookForManualExpense(id, expectedHash) {
+      const memory = verifiedWriteBytes;
+      if (!memory || memory.basis.sha256 !== expectedHash || memory.basis.storageRevision !== (cachedHead == null ? void 0 : cachedHead.storageRevision)) return null;
+      return hasManualExpenseDependency(memory.book, id);
     }
     async function readManualForm(id, expectedHash) {
       var _a;
@@ -18523,7 +18589,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       openDatabase: () => openHouseholdDatabase(scope),
       verifiedInventory: () => ({ head: cachedHead, records: cachedRecords })
     });
-    return { scope, cache, projections, load, commit, commitTransaction, commitTransactionFromBytes, rememberWriteBasis, readDirectedPublication, readManualForm, migrate, verifyAndActivate, acknowledgeCloud, readGenerationBase, needsProjectionRecovery, hasPendingCloudReceipt, matchesVerifiedHead, pendingCloud, readLegacyPending, inspectOperation, readManualReceipt, readCloudSnapshot, acknowledgeRecordCloud, preserveRecordConflict, markRecordResolution, get head() {
+    return { scope, cache, projections, load, commit, commitTransaction, commitTransactionFromBytes, rememberWriteBasis, readDirectedPublication, requiresFullBookForManualExpense, readManualForm, migrate, verifyAndActivate, acknowledgeCloud, readGenerationBase, needsProjectionRecovery, hasPendingCloudReceipt, matchesVerifiedHead, pendingCloud, readLegacyPending, inspectOperation, readManualReceipt, readCloudSnapshot, acknowledgeRecordCloud, preserveRecordConflict, markRecordResolution, get head() {
       return cachedHead && clone6(cachedHead);
     } };
   }
@@ -24647,6 +24713,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function updateAccountMonthExpense(previous, result2) {
     return withRenderTransactionProjections(() => updateAccountMonthView(previous, result2));
   }
+  function canAdvanceAccountMonthForExpense(month, existing, value) {
+    const years = /* @__PURE__ */ new Set([month.slice(0, 4), monthKey().slice(0, 4)]);
+    return [existing, value].every((row) => !row || years.has(getTransactionDate(row).slice(0, 4)));
+  }
   function updateAccountMonthView(previous, { settings, existing, value, receipt }) {
     const { owner, month, view } = previous;
     const before = { ...settings, transactions: existing ? [existing] : [] };
@@ -28569,7 +28639,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     return { value, meta: revisedFinancialMeta(base.meta) };
   }
   async function changeManualExpense(intent, account, { removeId = null, throwOnError = false, command = null } = {}) {
-    var _a, _b;
+    var _a, _b, _c2;
     const scope = (_a = activeStorageKeys()) == null ? void 0 : _a.state;
     const store = DataAdapter.store(), base = committedStateSnapshot, verified = DataAdapter.verifiedBase;
     if ((command == null ? void 0 : command.replay) && !command.receiptChecked && await store.readManualReceipt(command.operationId, command.intentFingerprint)) return { unchanged: true };
@@ -28577,7 +28647,9 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       throw new Error("De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.");
     if (!base || base.__finizePartialHistory || (verified == null ? void 0 : verified.state) !== base || verified.store !== store) return null;
     const id = removeId || intent.id;
-    if (typeof id !== "string" || !id || manualExpenseDependencies(base.transactions, id).requiresFullBook) return null;
+    if (typeof id !== "string" || !id) return null;
+    const requiresFullBook = (_b = store.requiresFullBookForManualExpense(id, verified.sha256)) != null ? _b : manualExpenseDependencies(base.transactions, id).requiresFullBook;
+    if (requiresFullBook) return null;
     const existing = base.transactions.find((row) => row.id === id);
     const prepared = prepareStandaloneExpense(base, id, existing, intent, account);
     if (!prepared || prepared.unchanged) return prepared;
@@ -28593,7 +28665,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       return false;
     }
     if (!result2) return null;
-    if (((_b = activeStorageKeys()) == null ? void 0 : _b.state) !== scope) throw Object.assign(new Error("Het huishouden wijzigde tijdens opslag; de wijziging is in het oorspronkelijke huishouden bevestigd."), { commitOutcome: "committed" });
+    if (((_c2 = activeStorageKeys()) == null ? void 0 : _c2.state) !== scope) throw Object.assign(new Error("Het huishouden wijzigde tijdens opslag; de wijziging is in het oorspronkelijke huishouden bevestigd."), { commitOutcome: "committed" });
     const index = state.transactions.findIndex((row) => row.id === id);
     if (!value) {
       if (index >= 0) state.transactions.splice(index, 1);
@@ -28605,8 +28677,17 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     if ((confirmedView == null ? void 0 : confirmedView.verified) === verified && confirmedView.state === state) {
       const previous = confirmedView.account;
       if (previous) {
+        const change = { settings: base, existing, value, receipt: result2.receipt };
         try {
-          confirmedView.account = updateAccountMonthExpense(previous, { settings: base, existing, value, receipt: result2.receipt });
+          confirmedView.account = updateAccountMonthExpense(previous, change);
+          const { owner, month } = previous;
+          if (confirmedView.account && canAdvanceAccountMonthForExpense(month, existing, value)) {
+            void store.projections.advanceProjection(accountMonthProjectionKey(store, owner, month), (saved) => {
+              if ((saved == null ? void 0 : saved.owner) !== owner || saved.month !== month) return null;
+              const next = updateAccountMonthExpense(saved, change);
+              return next && { ...saved, view: next.view };
+            }, verified.sha256, result2.receipt.sha256).catch((error2) => console.warn("Maandoverzicht lokaal bewaren mislukt", error2));
+          }
         } catch (error2) {
           confirmedView.account = null;
           console.warn("Het bevestigde maandoverzicht wordt opnieuw opgebouwd.", error2);
@@ -28669,10 +28750,8 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         );
         if ((result2 == null ? void 0 : result2.receipt) && dashboardPreview === preview) {
           const previous = projectedAccountMonth;
-          const stableYears = [getSelectedMonth().slice(0, 4), monthKey().slice(0, 4)];
-          const anotherYear = [result2.existing, result2.value].some((row) => row && !stableYears.includes(getTransactionDate(row).slice(0, 4)));
           let next = null;
-          if (!anotherYear && (previous == null ? void 0 : previous.sha256) === expectedHash) {
+          if ((previous == null ? void 0 : previous.sha256) === expectedHash && canAdvanceAccountMonthForExpense(previous.month, result2.existing, result2.value)) {
             try {
               if (await matchesDashboardHouseholdBasis(previous)) next = updateAccountMonthExpense(previous, result2);
             } catch (error2) {
@@ -28717,13 +28796,14 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       if (await store.readManualReceipt(command.operationId, command.intentFingerprint)) return true;
       command.receiptChecked = true;
     }
-    if (expectedHash && !await store.matchesVerifiedHead(expectedHash))
-      throw new Error("De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.");
     if (store !== DataAdapter.store()) throw new Error("Het huishouden is intussen gewijzigd.");
     if (dashboardPreview) {
       const warm = await changeWarmManualExpense(intent, account, { throwOnError, command });
       if (warm !== null) return Boolean(warm);
     }
+    if (expectedHash && !await store.matchesVerifiedHead(expectedHash))
+      throw new Error("De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.");
+    if (store !== DataAdapter.store()) throw new Error("Het huishouden is intussen gewijzigd.");
     return commitManualChange(async () => {
       const directed = await changeManualExpense(intent, account, { throwOnError, command });
       if (directed !== null) return Boolean(directed);

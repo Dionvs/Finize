@@ -277,9 +277,15 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
       await done;
       return 'retry';
     }
-    const next={...proof,basis,result,dependencies:[{...dependency,count,completenessProof:toHash}]};
+    const updated=typeof result==='function'?result(proof.result):result;
+    if(!updated){
+      await done;
+      return 'retry';
+    }
+    const next={...proof,basis,result:updated,dependencies:[{...dependency,count,completenessProof:toHash}]};
     tx.rawObjectStore('periodCache').put({id,scope,proof:next,sha256:csvFileDigest(JSON.stringify(next)),lastUsed:Date.now()});
     await done;
+    profileCount('projection.advanced.'+key.kind);
     return 'stored';
   }
 

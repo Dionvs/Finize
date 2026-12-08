@@ -4122,6 +4122,11 @@ function updateAccountMonthExpense(previous,result){
   return withRenderTransactionProjections(()=>updateAccountMonthView(previous,result));
 }
 
+function canAdvanceAccountMonthForExpense(month,existing,value){
+  const years=new Set([month.slice(0,4),monthKey().slice(0,4)]);
+  return [existing,value].every(row=>!row||years.has(getTransactionDate(row).slice(0,4)));
+}
+
 function updateAccountMonthView(previous,{settings,existing,value,receipt}){
   const {owner,month,view}=previous;
   const before={...settings,transactions:existing?[existing]:[]};
@@ -7565,7 +7570,10 @@ async function changeManualExpense(intent,account,{removeId=null,throwOnError=fa
       throw new Error('De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.');
     if(!base||base.__finizePartialHistory||verified?.state!==base||verified.store!==store)return null;
     const id=removeId||intent.id;
-    if(typeof id!=='string'||!id||manualExpenseDependencies(base.transactions,id).requiresFullBook)return null;
+    if(typeof id!=='string'||!id)return null;
+    const requiresFullBook=store.requiresFullBookForManualExpense(id,verified.sha256)??
+      manualExpenseDependencies(base.transactions,id).requiresFullBook;
+    if(requiresFullBook)return null;
     const existing=base.transactions.find(row=>row.id===id);
     const prepared=prepareStandaloneExpense(base,id,existing,intent,account);
     if(!prepared||prepared.unchanged)return prepared;
@@ -7594,7 +7602,19 @@ async function changeManualExpense(intent,account,{removeId=null,throwOnError=fa
     if(confirmedView?.verified===verified&&confirmedView.state===state){
       const previous=confirmedView.account;
       if(previous){
-        try{confirmedView.account=updateAccountMonthExpense(previous,{settings:base,existing,value,receipt:result.receipt});}
+        const change={settings:base,existing,value,receipt:result.receipt};
+        try{
+          confirmedView.account=updateAccountMonthExpense(previous,change);
+          const {owner,month}=previous;
+          if(confirmedView.account&&canAdvanceAccountMonthForExpense(month,existing,value)){
+            void store.projections.advanceProjection(accountMonthProjectionKey(store,owner,month),saved=>{
+              if(saved?.owner!==owner||saved.month!==month)return null;
+              const next=updateAccountMonthExpense(saved,change);
+              return next&&{...saved,view:next.view};
+            },verified.sha256,result.receipt.sha256).catch(error=>
+              console.warn('Maandoverzicht lokaal bewaren mislukt',error));
+          }
+        }
         catch(error){confirmedView.account=null;console.warn('Het bevestigde maandoverzicht wordt opnieuw opgebouwd.',error);}
       }
       updateStandaloneExpenseProjection(confirmedView.projections,state,id,value);
@@ -7645,10 +7665,8 @@ async function changeWarmManualExpense(intent,account,{removeId=null,throwOnErro
         });
       if(result?.receipt&&dashboardPreview===preview){
         const previous=projectedAccountMonth;
-        const stableYears=[getSelectedMonth().slice(0,4),monthKey().slice(0,4)];
-        const anotherYear=[result.existing,result.value].some(row=>row&&!stableYears.includes(getTransactionDate(row).slice(0,4)));
         let next=null;
-        if(!anotherYear&&previous?.sha256===expectedHash){
+        if(previous?.sha256===expectedHash&&canAdvanceAccountMonthForExpense(previous.month,result.existing,result.value)){
           try{
             if(await matchesDashboardHouseholdBasis(previous))next=updateAccountMonthExpense(previous,result);
           }catch(error){console.warn('Het bevestigde maandoverzicht wordt opnieuw opgebouwd.',error);}
@@ -7690,13 +7708,14 @@ async function saveManualFinancialTransaction(tx,account,{operationId,expectedHa
     if(await store.readManualReceipt(command.operationId,command.intentFingerprint))return true;
     command.receiptChecked=true;
   }
-  if(expectedHash&&!await store.matchesVerifiedHead(expectedHash))
-    throw new Error('De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.');
   if(store!==DataAdapter.store())throw new Error('Het huishouden is intussen gewijzigd.');
   if(dashboardPreview){
     const warm=await changeWarmManualExpense(intent,account,{throwOnError,command});
     if(warm!==null)return Boolean(warm);
   }
+  if(expectedHash&&!await store.matchesVerifiedHead(expectedHash))
+    throw new Error('De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.');
+  if(store!==DataAdapter.store())throw new Error('Het huishouden is intussen gewijzigd.');
   return commitManualChange(async()=>{
     const directed=await changeManualExpense(intent,account,{throwOnError,command});
     if(directed!==null)return Boolean(directed);

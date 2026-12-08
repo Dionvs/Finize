@@ -36,15 +36,19 @@ test('directed writes after an offline reopen preserve canonical bytes, receipts
     let reused;
     try{await writer.readManualReceipt('add','different');}
     catch(error){reused=error.code;}
+    const loaded=await other.load(),id='tx-8';
+    await other.commitTransaction(loaded,{id,value:{...loaded.transactions.find(row=>row.id===id),amount:27.42},
+      meta:{...loaded.meta,revision:loaded.meta.revision+1}},{expectedHash,operationId:'loaded-edit'});
     const durable=await other.readCloudSnapshot();
     return {wasHydrated,applied,stale,sameIntent,reused,reusedBytes,validHash:await backupDigest(JSON.stringify(durable.state))===durable.head.sha256,
       order:durable.state.transactions.map(row=>row.id),edited:durable.state.transactions.find(row=>row.id==='tx-7').amount,
+      loadedEdit:durable.state.transactions.find(row=>row.id===id).amount,
       proof:durable.operations.map(row=>[row.operationId,row.receipt.sha256===row.sha256,Boolean(row.layout.transactions.ids.length)])};
   });
   expect(result).toEqual({wasHydrated:false,applied:['add','edit','remove'],stale:null,sameIntent:'add',
-    reused:'storage-operation-reused',reusedBytes:2,validHash:true,
-    order:[...Array.from({length:256},(_,index)=>'tx-'+(index+1)),'new'],edited:19.03,
-    proof:[['add',true,true],['edit',true,true],['remove',true,true]]});
+    reused:'storage-operation-reused',reusedBytes:3,validHash:true,
+    order:[...Array.from({length:256},(_,index)=>'tx-'+(index+1)),'new'],edited:19.03,loadedEdit:27.42,
+    proof:[['add',true,true],['edit',true,true],['remove',true,true],['loaded-edit',true,true]]});
 });
 
 test('a projection and a proven empty workset reopen with no canonical hydrate', async ({page}) => {
@@ -322,6 +326,20 @@ test('a standalone expense recalculates the verified account view without loadin
   await tab('dashboard');
   await tab('gezamenlijk');
   expect(await result()).toEqual(original);
+  await expect.poll(prepared).toBe('verified');
+  await page.evaluate(()=>{
+    window.__accountAdvanced=false;
+    window.__finizePerformance=name=>{if(name==='projection.advanced.account-month')window.__accountAdvanced=true;};
+  });
+  await joint.locator('[data-open-joint-transaction]').click();
+  await page.getByRole('button',{name:/Handmatig invoeren/}).click();
+  await page.locator('#jointTxDescription').fill('Uitgave in geladen boek');
+  await page.locator('#jointTxAmount').fill('16.43');
+  await page.locator('#btnSaveJointTransaction').click();
+  await expect(joint.locator('tr').filter({hasText:'Uitgave in geladen boek'})).toContainText('16,43');
+  expect(money((await result())[3])-money(original[3])).toBeCloseTo(16.43,2);
+  await expect.poll(()=>page.evaluate(()=>window.__accountAdvanced)).toBe(true);
+  await expect.poll(prepared).toBe('verified');
 });
 
 test('a stale dashboard rebuilds from its verified financial periods after a standalone write',async({page})=>{

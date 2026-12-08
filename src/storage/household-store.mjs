@@ -23,6 +23,7 @@ const writeCacheHead=writeCachePrefix+'head';
 const writeCacheBook=writeCachePrefix+'book';
 const writeCacheRange=()=>IDBKeyRange.bound(writeCachePrefix,writeCachePrefix+'\uffff');
 const writePageSize=128;
+const writeCacheLimit=48*1024*1024;
 const writeCacheFormat=4;
 const writeCollections=['accountProfiles','budgetDefaultsHistory','monthlyBudgets','planning','savingsCoverageAllocations',
   'savingsGoalLedger','advanceLedger','advanceRepayments','manualTransactionReplacements','internalTransferPairs'];
@@ -44,6 +45,11 @@ async function readWriteSettings(records,book,collections){
 function settingsMatchBook(settings,book){
   const values=new Map(book.fields);
   return Object.entries(settings).every(([name,value])=>JSON.stringify(value)===values.get(name));
+}
+
+function hasManualExpenseDependency(book,id){
+  const dependencies=book.dependencies;
+  return !dependencies||dependencies.requiresFullBook||!Array.isArray(dependencies.aliases)||dependencies.aliases.includes(id);
 }
 
 const writeEncoder=new TextEncoder(),writeDecoder=new TextDecoder();
@@ -113,6 +119,22 @@ function canonicalWriteBytes(book,pages,meta){
   }
   parts.push(writeEncoder.encode('}'));
   return joinWriteBytes(parts);
+}
+
+function buildWriteBasis(state,head,scope){
+  const fields=Object.entries(state).filter(([,value])=>value!==undefined)
+    .map(([key,value])=>[key,key==='meta'||key==='transactions'?null:JSON.stringify(value)]);
+  const pages=[];
+  for(let i=0;i<state.transactions.length;i+=writePageSize){
+    const rows=state.transactions.slice(i,i+writePageSize);
+    pages.push(writePage(writeCacheId(pages.length),rows.map(row=>row.id),rows.map(row=>writeEncoder.encode(JSON.stringify(row)))));
+  }
+  const meta=JSON.stringify(state.meta);
+  const book={id:writeCacheBook,scope,fields,dependencies:manualExpenseDependencies(state.transactions),
+    layout:{...head.layout,transactions:{kind:'list',ids:[]}}};
+  const basis={id:writeCacheHead,format:writeCacheFormat,sha256:head.sha256,storageRevision:head.storageRevision,meta,
+    pageSizes:pages.map(page=>page.ids.length)};
+  return {basis,book,pages};
 }
 
 function storedWriteBytes(bytes){
@@ -230,6 +252,7 @@ async function financialSnapshot(transaction){
 export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={}) {
   let cachedHead=null,cachedRecords=new Map(),encodingBasis=new Map();
   let verifiedWriteBytes=null;
+  const pendingWriteBases=new WeakMap();
   // Metadata only: exact content signatures and period references of the last
   // verified durable base. No second financial state or cross-household cache.
   function adoptBasis(head,records){
@@ -253,10 +276,32 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     // adoptBasis retains signatures and period keys, never the state values.
     const state=profileSync('storage.assembleState',()=>decodeHouseholdState(head,records,{ownedRecords:true}));
     const finishVerify=profileStart('storage.verifyCanonical.wall');
-    const sha256=await backupDigest(JSON.stringify(state));
+    let writeBasis=null,canonical=null;
+    if(head.verified&&!head.partialHistory&&head.layout.transactions?.kind==='list'){
+      try{
+        writeBasis=buildWriteBasis(state,head,scope);
+        canonical=canonicalWriteBytes(writeBasis.book,writeBasis.pages,writeBasis.basis.meta);
+      }catch{
+        profileCount('storage.manualWritePreparationIncompatible');
+      }
+    }
+    const reusable=canonical&&canonical.byteLength<=writeCacheLimit;
+    const [verifiedHash,bookHash]=await Promise.all([
+      canonical?backupByteDigest(canonical):backupDigest(JSON.stringify(state)),
+      reusable?backupDigest(JSON.stringify(writeBasis.book)):null
+    ]);
+    let sha256=verifiedHash;
+    if(canonical&&sha256!==head.sha256){
+      writeBasis=null;
+      sha256=await backupDigest(JSON.stringify(state));
+    }
     finishVerify();
     if(sha256!==head.sha256)throw fail('storage-integrity','De teruggelezen financiële opslag wijkt af. De oude opslag blijft behouden.');
     profileSync('storage.adoptBasis',()=>adoptBasis(head,records));
+    if(reusable&&writeBasis){
+      writeBasis.basis.bookHash=bookHash;
+      verifiedWriteBytes=writeBasis;
+    }else verifiedWriteBytes=null;
     return state;
   }
 
@@ -265,31 +310,34 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     if(!head?.verified||head.partialHistory||head.sha256!==sha256||head.layout.transactions?.kind!=='list'){
       profileCount('storage.manualWritePreparationHead');return;
     }
+    let pending=pendingWriteBases.get(head);
+    if(!pending){
+      pending=prepareWriteBasis(state,head).finally(()=>pendingWriteBases.delete(head));
+      pendingWriteBases.set(head,pending);
+    }
+    await pending;
+  }
+
+  async function prepareWriteBasis(state,head){
+    const {sha256,storageRevision}=head;
     const db=await openHouseholdDatabase(scope);
     const raw=db.rawDatabase,check=raw.transaction('periodCache','readonly');
     const previous=await requestResult(check.objectStore('periodCache').get(writeCacheHead));
-    if(previous?.format===writeCacheFormat&&previous.sha256===sha256&&previous.storageRevision===head.storageRevision)return;
-    const fields=Object.entries(state).filter(([,value])=>value!==undefined)
-      .map(([key,value])=>[key,key==='meta'||key==='transactions'?null:JSON.stringify(value)]);
-    const pages=[];
-    for(let i=0;i<state.transactions.length;i+=writePageSize){
-      const rows=state.transactions.slice(i,i+writePageSize);
-      pages.push(writePage(writeCacheId(pages.length),rows.map(row=>row.id),rows.map(row=>writeEncoder.encode(JSON.stringify(row)))));
-    }
-    const meta=JSON.stringify(state.meta);
-    const book={id:writeCacheBook,scope,fields,dependencies:manualExpenseDependencies(state.transactions),
-      layout:{...head.layout,transactions:{kind:'list',ids:[]}}};
-    const basis={id:writeCacheHead,format:writeCacheFormat,sha256,storageRevision:head.storageRevision,meta,
-      pageSizes:pages.map(page=>page.ids.length),
-      bookHash:await backupDigest(JSON.stringify(book))};
-    const canonical=canonicalWriteBytes(book,pages,meta);
-    if(canonical.byteLength>48*1024*1024||await backupByteDigest(canonical)!==sha256){
-      profileCount('storage.manualWritePreparationHash');return;
+    if(previous?.format===writeCacheFormat&&previous.sha256===sha256&&previous.storageRevision===storageRevision)return;
+    const memory=verifiedWriteBytes?.basis.sha256===sha256&&verifiedWriteBytes.basis.storageRevision===storageRevision
+      ?verifiedWriteBytes:null;
+    const {basis,book,pages}=memory??buildWriteBasis(state,head,scope);
+    if(!memory){
+      const canonical=canonicalWriteBytes(book,pages,basis.meta);
+      if(canonical.byteLength>writeCacheLimit||await backupByteDigest(canonical)!==sha256){
+        profileCount('storage.manualWritePreparationHash');return;
+      }
+      basis.bookHash=await backupDigest(JSON.stringify(book));
     }
     const tx=db.transaction(['financialHead','periodCache'],'readwrite'),done=completed(tx);
     done.catch(()=>{});
     const live=await requestResult(tx.objectStore('financialHead').getFields('current',['sha256','storageRevision','verified']));
-    if(live?.verified&&live.sha256===sha256&&live.storageRevision===head.storageRevision){
+    if(live?.verified&&live.sha256===sha256&&live.storageRevision===storageRevision){
       const cache=tx.rawObjectStore('periodCache');
       cache.delete(writeCacheRange());
       cache.put(book);
@@ -297,7 +345,7 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
       for(const row of pages)cache.put(persistedWritePage(row));
     }
     await done;
-    if(live?.sha256===sha256&&live.storageRevision===head.storageRevision&&cachedHead===head)
+    if(live?.verified&&live.sha256===sha256&&live.storageRevision===storageRevision&&cachedHead===head)
       verifiedWriteBytes={basis,book,pages};
   }
   async function commit(state,{expectedHash=cachedHead?.sha256??null,operationId=crypto.randomUUID(),importMutation=null,migration=null,queueCloud=true,cloudAcceptance=null,periodAcceptance=null,resolutionAcceptance=null,generationBase=null,generationResolution=null,payloadPreparation=null,[preparedRecords]:prepared=null}={}){
@@ -315,9 +363,10 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     const encoded=prepared||encodeHouseholdState(state,{basis:canReuse?encodingBasis:new Map()});
     const canonical=profileSync('commit.canonicalSerialization',()=>prepared?.canonical?.()??JSON.stringify(state));
     const finishHash=profileStart('commit.canonicalHash');
+    const finishNextHash=profileStart('commit.nextCanonicalHash');
+    const nextHash=(typeof canonical==='string'?backupDigest(canonical):backupByteDigest(canonical)).finally(finishNextHash);
     const [sha256,baseVerified]=await Promise.all([
-      typeof canonical==='string'?backupDigest(canonical):backupByteDigest(canonical),
-      prepared?.verifyBytes??true
+      nextHash,prepared?.verifyBytes??true
     ]);
     finishHash();
     if(!baseVerified)return null;
@@ -576,7 +625,10 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     const page=updateWritePage(previous,id,value,localIndex,position);
     pageSizes[position]=page.ids.length;
     const pages=memory?.pages.slice();
-    if(pages)pages[position]=page;
+    if(pages){
+      pages[position]=page;
+      profileCount('storage.manualWriteVerifiedMemory');
+    }
     return {basis:{...basis,pageSizes,meta:JSON.stringify(meta)},page,bytes:pages?{book:memory.book,pages}:null};
   }
 
@@ -602,8 +654,7 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
       !basis?'basisMissing':basis.format!==writeCacheFormat?'basisFormat':basis.sha256!==expectedHash?'basisHash':
       basis.storageRevision!==head.storageRevision?'basisRevision':
       book?.scope!==scope||!meta||basis.meta!==JSON.stringify(meta.value)?'metadata':
-      !book.dependencies||book.dependencies.requiresFullBook||!Array.isArray(book.dependencies.aliases)||
-        book.dependencies.aliases.includes(id)?'dependencies':
+      hasManualExpenseDependency(book,id)?'dependencies':
       storedPages.some(row=>!storedWriteBytes(row.bytes))?'pages':null;
     if(fallback){
       profileCount('storage.manualWriteFallback.'+fallback);
@@ -619,7 +670,9 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     if(memory)profileCount('storage.manualWriteVerifiedMemory');
     const finishSettings=profileStart('storage.manualWriteSettings.wall');
     const settings=await readWriteSettings(records,book,writeCollections).finally(finishSettings);
+    const finishRead=profileStart('storage.manualWriteReadCompletion.wall');
     await done;
+    finishRead();
     const pages=await pagesRead;
     if(!settingsMatchBook(settings,book)){
       finish();
@@ -635,9 +688,14 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     if(!next){finish();return null;}
     // In-memory pages were verified against this exact durable revision.
     // Reopened books prove the persisted copy again before any mutation.
-    const verifyBytes=Boolean(memory)||Promise.all([backupDigest(JSON.stringify(book)),
-      backupByteDigest(canonicalWriteBytes(book,pages,basis.meta))]).then(([bookHash,sha])=>
+    let verifyBytes=true;
+    if(!memory){
+      const previous=profileSync('commit.previousCanonicalSerialization',()=>canonicalWriteBytes(book,pages,basis.meta));
+      const finishPreviousHash=profileStart('commit.previousCanonicalHash');
+      const previousHash=profileSync('commit.previousCanonicalHashLaunch',()=>backupByteDigest(previous)).finally(finishPreviousHash);
+      verifyBytes=Promise.all([backupDigest(JSON.stringify(book)),previousHash]).then(([bookHash,sha])=>
         bookHash===basis.bookHash&&sha===expectedHash);
+    }
     finish();
     if(next.unchanged)return await verifyBytes?next:null;
     const ids=pages.flatMap(page=>page.ids);
@@ -673,6 +731,12 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     const memory=verifiedWriteBytes;
     if(!memory||memory.basis.sha256!==expectedHash)return null;
     return JSON.parse(writeDecoder.decode(canonicalWriteBytes(memory.book,memory.pages,memory.basis.meta)));
+  }
+
+  function requiresFullBookForManualExpense(id,expectedHash){
+    const memory=verifiedWriteBytes;
+    if(!memory||memory.basis.sha256!==expectedHash||memory.basis.storageRevision!==cachedHead?.storageRevision)return null;
+    return hasManualExpenseDependency(memory.book,id);
   }
 
   async function readManualForm(id,expectedHash){
@@ -862,5 +926,5 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
   const cache=createPeriodCache({scope,openDatabase:()=>openHouseholdDatabase(scope)});
   const projections=createFinancialProjections({scope,openDatabase:()=>openHouseholdDatabase(scope),
     verifiedInventory:()=>({head:cachedHead,records:cachedRecords})});
-  return {scope,cache,projections,load,commit,commitTransaction,commitTransactionFromBytes,rememberWriteBasis,readDirectedPublication,readManualForm,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,needsProjectionRecovery,hasPendingCloudReceipt,matchesVerifiedHead,pendingCloud,readLegacyPending,inspectOperation,readManualReceipt,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
+  return {scope,cache,projections,load,commit,commitTransaction,commitTransactionFromBytes,rememberWriteBasis,readDirectedPublication,requiresFullBookForManualExpense,readManualForm,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,needsProjectionRecovery,hasPendingCloudReceipt,matchesVerifiedHead,pendingCloud,readLegacyPending,inspectOperation,readManualReceipt,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
 }

@@ -16,7 +16,9 @@ for(const width of [320,390,430,1440])test('fixed paid/planned stays visual and 
   expect(await row.evaluate(node=>{const card=node.closest('.mobile-kpi-card,.icon-kpi,.mt-kpi'),label=card.querySelector('.mobile-kpi-label,.metric-label,h3').getBoundingClientRect(),amount=node.getBoundingClientRect(),track=node.querySelector('[role="progressbar"]').getBoundingClientRect();return label.bottom<=amount.top+1&&track.bottom<=card.getBoundingClientRect().bottom+1;})).toBe(true);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);await page.screenshot({path:info.outputPath(owner+'-'+width+'.png')});
  }
- await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);expect(errors).toEqual([]);
+ await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ await page.evaluate(()=>window.__finizeLoadFinancialBook());
+ expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);expect(errors).toEqual([]);
 });
 test('overpayment caps the bar but retains actual amount; zero plan is not NaN',async({page})=>{
  await boot(page,390);await page.evaluate(()=>{state.transactions[0].amount=125;state.transactions[0].accountDelta=-125;state.recurringFixedExpenses.find(r=>r.id==='gezamenlijk-Entertainment').amountHistory[0].amount=0;renderActiveTab();});await page.locator('[data-tab="gezamenlijk"]:visible').first().click();const row=page.locator('#tab-gezamenlijk [data-fixed-payment-total="gezamenlijk"]:visible');await expect(row).toContainText('150,00');await expect(row.locator('.fixed-payment-percent')).toHaveText('150%');await expect(row.getByRole('progressbar')).toHaveAttribute('aria-valuenow','100');await page.evaluate(()=>{state.recurringFixedExpenses.find(r=>r.id==='gezamenlijk-Wonen').amountHistory[0].amount=0;renderActiveTab();});await expect(row.locator('.fixed-payment-percent')).toHaveText('—');
