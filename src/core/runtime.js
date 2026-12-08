@@ -2658,13 +2658,15 @@ const CloudAdapter = {
         return;
       }
       if(identity){receivingIdentity=identity;receiving.add(identity);}
-      if(dashboardPreview){
+      const publication=this.activePublication;
+      const ownCommitAtArrival=!!identity&&publication?.ref===subscriptionRef&&publication.identity===identity;
+      if(dashboardPreview&&!ownCommitAtArrival){
         const preview=dashboardPreview,store=DataAdapter.store();
         const [base,pending,recovery]=await Promise.all([
           store.readGenerationBase({metadataOnly:true}),store.pendingCloud(),store.needsProjectionRecovery({online:true})
         ]);
         if(this.docRef!==subscriptionRef||store!==DataAdapter.store())return;
-        const isCurrent=base?.identity&&base.identity===identity&&base.sha256===preview.basis.sha256&&
+        const isCurrent=base?.identity&&base.identity===identity&&base.sha256===previewHeadHash()&&
           await store.matchesVerifiedHead(base.sha256);
         if(this.docRef!==subscriptionRef||store!==DataAdapter.store())return;
         if(preview!==dashboardPreview)profileCount('cloud.hydrate.previewChanged');
@@ -2688,8 +2690,6 @@ const CloudAdapter = {
         await ensureFinancialBook();
         if(this.docRef!==subscriptionRef)return;
       }
-      const publication=this.activePublication;
-      const ownCommitAtArrival=!!identity&&publication?.ref===subscriptionRef&&publication.identity===identity;
       profileCount(ownCommitAtArrival?'cloud.hydrate.verifiedPublication':'cloud.hydrate');
       const documentData = ownCommitAtArrival
         ? {...rawDocumentData,state:publication.state} : await this.cloudStore().hydrate(rawDocumentData);
@@ -2937,6 +2937,8 @@ const CloudAdapter = {
     }catch(e){
       if(this.docRef!==targetRef)return false;
       if(e?.importConflict){
+        if(dashboardPreview)await ensureFinancialBook();
+        if(this.docRef!==targetRef)return false;
         await window.FinizeImportSync.preserveConflict(e.importConflict.local,e.importConflict.remote);
         const firestore=this.modules.firestore;
         const guarded=!!this.recoveringPending||!!currentBook();
@@ -2961,6 +2963,8 @@ const CloudAdapter = {
         this.lastFailureRetryable = true;
         console.warn('Cloud wijzigde tijdens opslaan; lokale wijziging wordt op de nieuwste cloudstand herhaald.', e);
         try{
+          if(dashboardPreview)await ensureFinancialBook();
+          if(this.docRef!==targetRef)return false;
           let latest = this.remoteStateWaiting;
           if (!latest){
             const firestore=this.modules.firestore;
@@ -3868,8 +3872,10 @@ function renderDashboard(){
           return dashboardPreview;
         }
       }else if(verified?.store!==store||verified.state!==committedStateSnapshot)return null;
-      let result=await store.projections.readProjection(key);
-      if(result.status==='stale'&&result.key)result=await reuseDashboardWorkset(store,result.key)??result;
+      let result=verified?.manualExpense?await reuseDashboardWorkset(store,key):null;
+      const attempted=!!verified?.manualExpense;
+      result??=await store.projections.readProjection(key);
+      if(!attempted&&result.status==='stale'&&result.key)result=await reuseDashboardWorkset(store,result.key)??result;
       const hasHouseholdBasis=await matchesDashboardHouseholdBasis(result.result);
       const sourceHash=previewHeadHash()??
         (DataAdapter.verifiedBase===verified?verified?.sha256:null);
@@ -3909,7 +3915,9 @@ function renderDashboard(){
           console.warn('De prognosewerkset kon niet lokaal worden bewaard.',error));
         const goalFilters=[{collection:'*',standaloneExpense:{months:[key.month],alwaysVisibleYears}}];
         void Promise.all([
-          store.projections.saveProjection({key,result:durableResult,importBasis,filters},basis),
+          store.rememberWriteBasis(verified.state,basis.sha256)
+            .catch(error=>console.warn('De schrijfwerkset kon lokaal niet worden voorbereid.',error))
+            .then(()=>store.projections.saveProjection({key,result:durableResult,importBasis,filters},basis)),
           store.projections.saveProjection({key:goalOverviewKey(store,key.month),result:goals,importBasis,filters:goalFilters},basis),
           ...U3_ACCOUNTS.filter(eligibleAccountMonth).flatMap(owner=>[
             saveAccountMonthView(owner,key.month,verified,{basis,importBasis,imports},householdBasis),
@@ -7582,7 +7590,7 @@ async function changeManualExpense(intent,account,{removeId=null,throwOnError=fa
     else state.transactions[index]=clone(value);
     state.meta=clone(meta);
     committedStateSnapshot=result.candidate;
-    DataAdapter.verifiedBase={state:committedStateSnapshot,store,sha256:result.receipt.sha256};
+    DataAdapter.verifiedBase={state:committedStateSnapshot,store,sha256:result.receipt.sha256,manualExpense:true};
     if(confirmedView?.verified===verified&&confirmedView.state===state){
       const previous=confirmedView.account;
       if(previous){
@@ -7606,6 +7614,16 @@ async function changeManualExpense(intent,account,{removeId=null,throwOnError=fa
 async function manualExpenseCommand(scope,removeId,intent,account,operationId){
   return {operationId:operationId||crypto.randomUUID(),replay:Boolean(operationId),
     intentFingerprint:await backupDigest(JSON.stringify([scope,removeId,intent,account]))};
+}
+
+async function queueDirectedPublication(store,sha256){
+  if(store!==DataAdapter.store()||!navigator.onLine||!cloudConnectionAllowed())return;
+  if(!CloudAdapter.isConnected()||!CloudAdapter.initialSyncComplete||CloudAdapter.recordSession)
+    return ensureFinancialBook();
+  if(!await store.matchesVerifiedHead(sha256)||store!==DataAdapter.store())return;
+  const snapshot=profileSync('cloud.directedSnapshot',()=>store.readDirectedPublication(sha256));
+  if(snapshot)CloudAdapter.queueSave(snapshot,{verifiedSnapshot:true});
+  else await ensureFinancialBook();
 }
 
 async function changeWarmManualExpense(intent,account,{removeId=null,throwOnError=false,command=null}={}){
@@ -7645,14 +7663,16 @@ async function changeWarmManualExpense(intent,account,{removeId=null,throwOnErro
             void store.projections.advanceProjection(accountMonthProjectionKey(store,owner,month),
               {owner,month,householdBasis,shell,view},expectedHash,result.receipt.sha256).catch(error=>
               console.warn('Maandoverzicht lokaal bewaren mislukt',error));
-            if(navigator.onLine&&cloudConnectionAllowed())void ensureFinancialBook().catch(error=>
-              console.warn('De lokale outbox wacht op cloudpublicatie.',error));
           },0);
         }
       }
       return result;
     });
     if(!written)return null;
+    if(written.receipt)setTimeout(()=>{
+      void queueDirectedPublication(store,written.receipt.sha256).catch(error=>
+        console.warn('De lokale outbox wacht op cloudpublicatie.',error));
+    },0);
     return removeId?{item:written.existing,index:written.index,path:'transactions'}:written;
   }catch(error){
     if(throwOnError||!error.storageFailure)throw describeMutationError(error);
@@ -8083,7 +8103,8 @@ function reuseDashboardWorkset(store,key){
 }
 
 async function rebuildWarmDashboard(store,key){
-  const recorded=await store.projections.readProjection(liquidityWorksetKey(key),{repairLiquidity:true});
+  const finishRead=profileStart('dashboard.workset.read.wall');
+  const recorded=await store.projections.readProjection(liquidityWorksetKey(key),{repairLiquidity:true}).finally(finishRead);
   if(recorded.status!=='rebuildable'){
     profileCount('dashboard.workset.base.'+recorded.status);
     return null;

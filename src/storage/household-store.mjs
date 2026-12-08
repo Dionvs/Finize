@@ -262,11 +262,13 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
 
   async function rememberWriteBasis(state,sha256){
     const head=cachedHead;
-    if(!head?.verified||head.partialHistory||head.sha256!==sha256||head.layout.transactions?.kind!=='list')return;
+    if(!head?.verified||head.partialHistory||head.sha256!==sha256||head.layout.transactions?.kind!=='list'){
+      profileCount('storage.manualWritePreparationHead');return;
+    }
     const db=await openHouseholdDatabase(scope);
     const raw=db.rawDatabase,check=raw.transaction('periodCache','readonly');
     const previous=await requestResult(check.objectStore('periodCache').get(writeCacheHead));
-    if(previous?.format===writeCacheFormat&&previous.sha256===sha256)return;
+    if(previous?.format===writeCacheFormat&&previous.sha256===sha256&&previous.storageRevision===head.storageRevision)return;
     const fields=Object.entries(state).filter(([,value])=>value!==undefined)
       .map(([key,value])=>[key,key==='meta'||key==='transactions'?null:JSON.stringify(value)]);
     const pages=[];
@@ -281,7 +283,9 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
       pageSizes:pages.map(page=>page.ids.length),
       bookHash:await backupDigest(JSON.stringify(book))};
     const canonical=canonicalWriteBytes(book,pages,meta);
-    if(canonical.byteLength>48*1024*1024||await backupByteDigest(canonical)!==sha256)return;
+    if(canonical.byteLength>48*1024*1024||await backupByteDigest(canonical)!==sha256){
+      profileCount('storage.manualWritePreparationHash');return;
+    }
     const tx=db.transaction(['financialHead','periodCache'],'readwrite'),done=completed(tx);
     done.catch(()=>{});
     const live=await requestResult(tx.objectStore('financialHead').getFields('current',['sha256','storageRevision','verified']));
@@ -584,19 +588,25 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     const tx=db.transaction(stores,'readonly'),done=completed(tx);
     done.catch(()=>{});
     const records=tx.objectStore('financialRecords');
+    const finishInputs=profileStart('storage.manualWriteInputs.wall');
     const [head,rows,target,meta]=await Promise.all([
       requestResult(tx.objectStore('financialHead').getFields('current',worksetHeadFields)),
       memory?null:requestResult(tx.rawObjectStore('periodCache').getAll(writeCacheRange())),
       requestResult(records.get(recordKey('transactions',id))),
       requestResult(records.get(recordKey('meta','')))
-    ]);
+    ]).finally(finishInputs);
     const book=memory?.book??rows?.find(row=>row.id===writeCacheBook);
     const basis=memory?.basis??rows?.find(row=>row.id===writeCacheHead);
     const storedPages=memory?.pages??rows.filter(row=>row!==book&&row!==basis);
-    if(!head?.verified||head.partialHistory||head.sha256!==expectedHash||basis?.format!==writeCacheFormat||basis.sha256!==expectedHash||
-       basis.storageRevision!==head.storageRevision||book?.scope!==scope||!meta||basis.meta!==JSON.stringify(meta.value)||
-       !book.dependencies||book.dependencies.requiresFullBook||!Array.isArray(book.dependencies.aliases)||
-       book.dependencies.aliases.includes(id)||storedPages.some(row=>!storedWriteBytes(row.bytes))){
+    const fallback=!head?.verified||head.partialHistory||head.sha256!==expectedHash?'head':
+      !basis?'basisMissing':basis.format!==writeCacheFormat?'basisFormat':basis.sha256!==expectedHash?'basisHash':
+      basis.storageRevision!==head.storageRevision?'basisRevision':
+      book?.scope!==scope||!meta||basis.meta!==JSON.stringify(meta.value)?'metadata':
+      !book.dependencies||book.dependencies.requiresFullBook||!Array.isArray(book.dependencies.aliases)||
+        book.dependencies.aliases.includes(id)?'dependencies':
+      storedPages.some(row=>!storedWriteBytes(row.bytes))?'pages':null;
+    if(fallback){
+      profileCount('storage.manualWriteFallback.'+fallback);
       await done;
       finish();
       return null;
@@ -607,7 +617,8 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     const pagesRead=(memory?Promise.resolve(memory.pages.slice()):
       Promise.all(storedPages.map(materializeWritePage))).finally(finishPages);
     if(memory)profileCount('storage.manualWriteVerifiedMemory');
-    const settings=await readWriteSettings(records,book,writeCollections);
+    const finishSettings=profileStart('storage.manualWriteSettings.wall');
+    const settings=await readWriteSettings(records,book,writeCollections).finally(finishSettings);
     await done;
     const pages=await pagesRead;
     if(!settingsMatchBook(settings,book)){
@@ -656,6 +667,12 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     for(const [name,value] of book.fields)
       if(name==='monthlyTeruggaven'||name==='recurringIncomeSources')settings[name]=JSON.parse(value);
     return {receipt,value:next.value,index,existing:target?.value,settings:{...settings,meta:meta.value}};
+  }
+
+  function readDirectedPublication(expectedHash){
+    const memory=verifiedWriteBytes;
+    if(!memory||memory.basis.sha256!==expectedHash)return null;
+    return JSON.parse(writeDecoder.decode(canonicalWriteBytes(memory.book,memory.pages,memory.basis.meta)));
   }
 
   async function readManualForm(id,expectedHash){
@@ -845,5 +862,5 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
   const cache=createPeriodCache({scope,openDatabase:()=>openHouseholdDatabase(scope)});
   const projections=createFinancialProjections({scope,openDatabase:()=>openHouseholdDatabase(scope),
     verifiedInventory:()=>({head:cachedHead,records:cachedRecords})});
-  return {scope,cache,projections,load,commit,commitTransaction,commitTransactionFromBytes,rememberWriteBasis,readManualForm,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,needsProjectionRecovery,hasPendingCloudReceipt,matchesVerifiedHead,pendingCloud,readLegacyPending,inspectOperation,readManualReceipt,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
+  return {scope,cache,projections,load,commit,commitTransaction,commitTransactionFromBytes,rememberWriteBasis,readDirectedPublication,readManualForm,migrate,verifyAndActivate,acknowledgeCloud,readGenerationBase,needsProjectionRecovery,hasPendingCloudReceipt,matchesVerifiedHead,pendingCloud,readLegacyPending,inspectOperation,readManualReceipt,readCloudSnapshot,acknowledgeRecordCloud,preserveRecordConflict,markRecordResolution,get head(){return cachedHead&&clone(cachedHead);}};
 }

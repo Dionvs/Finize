@@ -7784,20 +7784,21 @@
         await done;
         return { status: "missing" };
       }
-      if (csvFileDigest(JSON.stringify(proof)) !== row.sha256) {
+      const verified = repairLiquidity && proof.key.kind === "liquidity" ? hash(proof).then((sha) => sha === row.sha256) : csvFileDigest(JSON.stringify(proof)) === row.sha256;
+      if (typeof verified !== "boolean") verified.catch(() => {
+      });
+      const finish = async (result2) => {
         await done;
-        return { status: "corrupt" };
-      }
-      if (proof.importBasis && await read(tx.objectStore("imports").fingerprint()) !== proof.importBasis) {
-        await done;
-        return { status: "stale", key: proof.key, lastResult: proof.result };
-      }
+        return await verified ? result2 : { status: "corrupt" };
+      };
+      if (verified === false) return finish({ status: "corrupt" });
+      if (proof.importBasis && await read(tx.objectStore("imports").fingerprint()) !== proof.importBasis)
+        return finish({ status: "stale", key: proof.key, lastResult: proof.result });
       if (!equal2(proof.basis, basis)) {
         const transitions = await verifiedTransitions(cache, scope, proof.basis, basis);
         if (!dependenciesStillCurrent(transitions, proof.dependencies)) {
           const changes = repairLiquidity && key.kind === "liquidity" && proof.quality === "verified" ? await verifiedStandaloneChanges(tx, transitions) : null;
-          await done;
-          return changes ? {
+          return finish(changes ? {
             status: "rebuildable",
             key: proof.key,
             basis,
@@ -7805,7 +7806,7 @@
             result: proof.result,
             changes,
             importBasis: proof.importBasis
-          } : { status: "stale", key: proof.key, lastResult: proof.result };
+          } : { status: "stale", key: proof.key, lastResult: proof.result });
         }
       }
       const dependencies = includeWorkset && proof.dependencies.filter((dependency) => dependency.filter.workset);
@@ -7813,6 +7814,7 @@
         dependency.records.map((record) => read(tx.objectStore("financialRecords").get(record.id)))
       )));
       await done;
+      if (!await verified) return { status: "corrupt" };
       if (includeWorkset) {
         if (!dependencies.length) return { status: "missing" };
         for (const [index, records] of found.entries()) {
@@ -10019,11 +10021,14 @@
     async function rememberWriteBasis(state2, sha256) {
       var _a;
       const head2 = cachedHead;
-      if (!(head2 == null ? void 0 : head2.verified) || head2.partialHistory || head2.sha256 !== sha256 || ((_a = head2.layout.transactions) == null ? void 0 : _a.kind) !== "list") return;
+      if (!(head2 == null ? void 0 : head2.verified) || head2.partialHistory || head2.sha256 !== sha256 || ((_a = head2.layout.transactions) == null ? void 0 : _a.kind) !== "list") {
+        profileCount("storage.manualWritePreparationHead");
+        return;
+      }
       const db = await openHouseholdDatabase(scope);
       const raw = db.rawDatabase, check = raw.transaction("periodCache", "readonly");
       const previous = await requestResult(check.objectStore("periodCache").get(writeCacheHead));
-      if ((previous == null ? void 0 : previous.format) === writeCacheFormat && previous.sha256 === sha256) return;
+      if ((previous == null ? void 0 : previous.format) === writeCacheFormat && previous.sha256 === sha256 && previous.storageRevision === head2.storageRevision) return;
       const fields2 = Object.entries(state2).filter(([, value]) => value !== void 0).map(([key, value]) => [key, key === "meta" || key === "transactions" ? null : JSON.stringify(value)]);
       const pages = [];
       for (let i = 0; i < state2.transactions.length; i += writePageSize) {
@@ -10048,7 +10053,10 @@
         bookHash: await backupDigest(JSON.stringify(book))
       };
       const canonical5 = canonicalWriteBytes(book, pages, meta);
-      if (canonical5.byteLength > 48 * 1024 * 1024 || await backupByteDigest(canonical5) !== sha256) return;
+      if (canonical5.byteLength > 48 * 1024 * 1024 || await backupByteDigest(canonical5) !== sha256) {
+        profileCount("storage.manualWritePreparationHash");
+        return;
+      }
       const tx = db.transaction(["financialHead", "periodCache"], "readwrite"), done = completed(tx);
       done.catch(() => {
       });
@@ -10450,16 +10458,19 @@
       done.catch(() => {
       });
       const records = tx.objectStore("financialRecords");
+      const finishInputs = profileStart("storage.manualWriteInputs.wall");
       const [head2, rows, target, meta] = await Promise.all([
         requestResult(tx.objectStore("financialHead").getFields("current", worksetHeadFields)),
         memory ? null : requestResult(tx.rawObjectStore("periodCache").getAll(writeCacheRange())),
         requestResult(records.get(recordKey("transactions", id))),
         requestResult(records.get(recordKey("meta", "")))
-      ]);
+      ]).finally(finishInputs);
       const book = (_a = memory == null ? void 0 : memory.book) != null ? _a : rows == null ? void 0 : rows.find((row) => row.id === writeCacheBook);
       const basis = (_b = memory == null ? void 0 : memory.basis) != null ? _b : rows == null ? void 0 : rows.find((row) => row.id === writeCacheHead);
       const storedPages = (_c2 = memory == null ? void 0 : memory.pages) != null ? _c2 : rows.filter((row) => row !== book && row !== basis);
-      if (!(head2 == null ? void 0 : head2.verified) || head2.partialHistory || head2.sha256 !== expectedHash || (basis == null ? void 0 : basis.format) !== writeCacheFormat || basis.sha256 !== expectedHash || basis.storageRevision !== head2.storageRevision || (book == null ? void 0 : book.scope) !== scope || !meta || basis.meta !== JSON.stringify(meta.value) || !book.dependencies || book.dependencies.requiresFullBook || !Array.isArray(book.dependencies.aliases) || book.dependencies.aliases.includes(id) || storedPages.some((row) => !storedWriteBytes(row.bytes))) {
+      const fallback = !(head2 == null ? void 0 : head2.verified) || head2.partialHistory || head2.sha256 !== expectedHash ? "head" : !basis ? "basisMissing" : basis.format !== writeCacheFormat ? "basisFormat" : basis.sha256 !== expectedHash ? "basisHash" : basis.storageRevision !== head2.storageRevision ? "basisRevision" : (book == null ? void 0 : book.scope) !== scope || !meta || basis.meta !== JSON.stringify(meta.value) ? "metadata" : !book.dependencies || book.dependencies.requiresFullBook || !Array.isArray(book.dependencies.aliases) || book.dependencies.aliases.includes(id) ? "dependencies" : storedPages.some((row) => !storedWriteBytes(row.bytes)) ? "pages" : null;
+      if (fallback) {
+        profileCount("storage.manualWriteFallback." + fallback);
         await done;
         finish();
         return null;
@@ -10467,7 +10478,8 @@
       const finishPages = profileStart("storage.manualWritePages.wall");
       const pagesRead = (memory ? Promise.resolve(memory.pages.slice()) : Promise.all(storedPages.map(materializeWritePage))).finally(finishPages);
       if (memory) profileCount("storage.manualWriteVerifiedMemory");
-      const settings = await readWriteSettings(records, book, writeCollections);
+      const finishSettings = profileStart("storage.manualWriteSettings.wall");
+      const settings = await readWriteSettings(records, book, writeCollections).finally(finishSettings);
       await done;
       const pages = await pagesRead;
       if (!settingsMatchBook(settings, book)) {
@@ -10528,6 +10540,11 @@
       for (const [name, value] of book.fields)
         if (name === "monthlyTeruggaven" || name === "recurringIncomeSources") settings[name] = JSON.parse(value);
       return { receipt, value: next.value, index, existing: target == null ? void 0 : target.value, settings: { ...settings, meta: meta.value } };
+    }
+    function readDirectedPublication(expectedHash) {
+      const memory = verifiedWriteBytes;
+      if (!memory || memory.basis.sha256 !== expectedHash) return null;
+      return JSON.parse(writeDecoder.decode(canonicalWriteBytes(memory.book, memory.pages, memory.basis.meta)));
     }
     async function readManualForm(id, expectedHash) {
       var _a;
@@ -10787,7 +10804,7 @@
       openDatabase: () => openHouseholdDatabase(scope),
       verifiedInventory: () => ({ head: cachedHead, records: cachedRecords })
     });
-    return { scope, cache, projections, load, commit, commitTransaction, commitTransactionFromBytes, rememberWriteBasis, readManualForm, migrate, verifyAndActivate, acknowledgeCloud, readGenerationBase, needsProjectionRecovery, hasPendingCloudReceipt, matchesVerifiedHead, pendingCloud, readLegacyPending, inspectOperation, readManualReceipt, readCloudSnapshot, acknowledgeRecordCloud, preserveRecordConflict, markRecordResolution, get head() {
+    return { scope, cache, projections, load, commit, commitTransaction, commitTransactionFromBytes, rememberWriteBasis, readDirectedPublication, readManualForm, migrate, verifyAndActivate, acknowledgeCloud, readGenerationBase, needsProjectionRecovery, hasPendingCloudReceipt, matchesVerifiedHead, pendingCloud, readLegacyPending, inspectOperation, readManualReceipt, readCloudSnapshot, acknowledgeRecordCloud, preserveRecordConflict, markRecordResolution, get head() {
       return cachedHead && clone6(cachedHead);
     } };
   }
@@ -15290,7 +15307,9 @@
             receivingIdentity = identity;
             receiving.add(identity);
           }
-          if (dashboardPreview) {
+          const publication = this.activePublication;
+          const ownCommitAtArrival = !!identity && (publication == null ? void 0 : publication.ref) === subscriptionRef && publication.identity === identity;
+          if (dashboardPreview && !ownCommitAtArrival) {
             const preview = dashboardPreview, store = DataAdapter.store();
             const [base, pending, recovery] = await Promise.all([
               store.readGenerationBase({ metadataOnly: true }),
@@ -15298,7 +15317,7 @@
               store.needsProjectionRecovery({ online: true })
             ]);
             if (this.docRef !== subscriptionRef || store !== DataAdapter.store()) return;
-            const isCurrent = (base == null ? void 0 : base.identity) && base.identity === identity && base.sha256 === preview.basis.sha256 && await store.matchesVerifiedHead(base.sha256);
+            const isCurrent = (base == null ? void 0 : base.identity) && base.identity === identity && base.sha256 === previewHeadHash() && await store.matchesVerifiedHead(base.sha256);
             if (this.docRef !== subscriptionRef || store !== DataAdapter.store()) return;
             if (preview !== dashboardPreview) profileCount("cloud.hydrate.previewChanged");
             else if (pending) profileCount("cloud.hydrate.previewPending");
@@ -15321,8 +15340,6 @@
             await ensureFinancialBook();
             if (this.docRef !== subscriptionRef) return;
           }
-          const publication = this.activePublication;
-          const ownCommitAtArrival = !!identity && (publication == null ? void 0 : publication.ref) === subscriptionRef && publication.identity === identity;
           profileCount(ownCommitAtArrival ? "cloud.hydrate.verifiedPublication" : "cloud.hydrate");
           const documentData = ownCommitAtArrival ? { ...rawDocumentData, state: publication.state } : await this.cloudStore().hydrate(rawDocumentData);
           if (!ownCommitAtArrival && identity) profileCount("cloud.hydrate.bytes", rawDocumentData.totalByteLength);
@@ -15589,6 +15606,8 @@
       } catch (e) {
         if (this.docRef !== targetRef) return false;
         if (e == null ? void 0 : e.importConflict) {
+          if (dashboardPreview) await ensureFinancialBook();
+          if (this.docRef !== targetRef) return false;
           await window.FinizeImportSync.preserveConflict(e.importConflict.local, e.importConflict.remote);
           const firestore = this.modules.firestore;
           const guarded = !!this.recoveringPending || !!currentBook();
@@ -15613,6 +15632,8 @@
           this.lastFailureRetryable = true;
           console.warn("Cloud wijzigde tijdens opslaan; lokale wijziging wordt op de nieuwste cloudstand herhaald.", e);
           try {
+            if (dashboardPreview) await ensureFinancialBook();
+            if (this.docRef !== targetRef) return false;
             let latest2 = this.remoteStateWaiting;
             if (!latest2) {
               const firestore = this.modules.firestore;
@@ -16596,8 +16617,10 @@
             return dashboardPreview;
           }
         } else if ((verified == null ? void 0 : verified.store) !== store || verified.state !== committedStateSnapshot) return null;
-        let result2 = await store.projections.readProjection(key);
-        if (result2.status === "stale" && result2.key) result2 = (_a = await reuseDashboardWorkset(store, result2.key)) != null ? _a : result2;
+        let result2 = (verified == null ? void 0 : verified.manualExpense) ? await reuseDashboardWorkset(store, key) : null;
+        const attempted = !!(verified == null ? void 0 : verified.manualExpense);
+        result2 != null ? result2 : result2 = await store.projections.readProjection(key);
+        if (!attempted && result2.status === "stale" && result2.key) result2 = (_a = await reuseDashboardWorkset(store, result2.key)) != null ? _a : result2;
         const hasHouseholdBasis = await matchesDashboardHouseholdBasis(result2.result);
         const sourceHash = (_b = previewHeadHash()) != null ? _b : DataAdapter.verifiedBase === verified ? verified == null ? void 0 : verified.sha256 : null;
         return hasHouseholdBasis && ((_c2 = result2.basis) == null ? void 0 : _c2.sha256) === sourceHash ? result2 : null;
@@ -16632,7 +16655,7 @@
           void saveDashboardWorkset(store, key, durableResult, verified, { basis, importBasis, imports }, filters).catch((error2) => console.warn("De prognosewerkset kon niet lokaal worden bewaard.", error2));
           const goalFilters = [{ collection: "*", standaloneExpense: { months: [key.month], alwaysVisibleYears } }];
           void Promise.all([
-            store.projections.saveProjection({ key, result: durableResult, importBasis, filters }, basis),
+            store.rememberWriteBasis(verified.state, basis.sha256).catch((error2) => console.warn("De schrijfwerkset kon lokaal niet worden voorbereid.", error2)).then(() => store.projections.saveProjection({ key, result: durableResult, importBasis, filters }, basis)),
             store.projections.saveProjection({ key: goalOverviewKey(store, key.month), result: goals, importBasis, filters: goalFilters }, basis),
             ...U3_ACCOUNTS.filter(eligibleAccountMonth).flatMap((owner) => [
               saveAccountMonthView(owner, key.month, verified, { basis, importBasis, imports }, householdBasis),
@@ -20859,7 +20882,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     else state.transactions[index] = cloneState(value);
     state.meta = cloneState(meta);
     committedStateSnapshot = result2.candidate;
-    DataAdapter.verifiedBase = { state: committedStateSnapshot, store, sha256: result2.receipt.sha256 };
+    DataAdapter.verifiedBase = { state: committedStateSnapshot, store, sha256: result2.receipt.sha256, manualExpense: true };
     if ((confirmedView == null ? void 0 : confirmedView.verified) === verified && confirmedView.state === state) {
       const previous = confirmedView.account;
       if (previous) {
@@ -20892,6 +20915,15 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       replay: Boolean(operationId),
       intentFingerprint: await backupDigest(JSON.stringify([scope, removeId, intent, account]))
     };
+  }
+  async function queueDirectedPublication(store, sha256) {
+    if (store !== DataAdapter.store() || !navigator.onLine || !cloudConnectionAllowed()) return;
+    if (!CloudAdapter.isConnected() || !CloudAdapter.initialSyncComplete || CloudAdapter.recordSession)
+      return ensureFinancialBook();
+    if (!await store.matchesVerifiedHead(sha256) || store !== DataAdapter.store()) return;
+    const snapshot2 = profileSync("cloud.directedSnapshot", () => store.readDirectedPublication(sha256));
+    if (snapshot2) CloudAdapter.queueSave(snapshot2, { verifiedSnapshot: true });
+    else await ensureFinancialBook();
   }
   async function changeWarmManualExpense(intent, account, { removeId = null, throwOnError = false, command = null } = {}) {
     var _a;
@@ -20941,13 +20973,15 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
                 expectedHash,
                 result2.receipt.sha256
               ).catch((error2) => console.warn("Maandoverzicht lokaal bewaren mislukt", error2));
-              if (navigator.onLine && cloudConnectionAllowed()) void ensureFinancialBook().catch((error2) => console.warn("De lokale outbox wacht op cloudpublicatie.", error2));
             }, 0);
           }
         }
         return result2;
       });
       if (!written) return null;
+      if (written.receipt) setTimeout(() => {
+        void queueDirectedPublication(store, written.receipt.sha256).catch((error2) => console.warn("De lokale outbox wacht op cloudpublicatie.", error2));
+      }, 0);
       return removeId ? { item: written.existing, index: written.index, path: "transactions" } : written;
     } catch (error2) {
       if (throwOnError || !error2.storageFailure) throw describeMutationError(error2);
@@ -21464,7 +21498,8 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     return entry.promise;
   }
   async function rebuildWarmDashboard(store, key) {
-    const recorded = await store.projections.readProjection(liquidityWorksetKey(key), { repairLiquidity: true });
+    const finishRead = profileStart("dashboard.workset.read.wall");
+    const recorded = await store.projections.readProjection(liquidityWorksetKey(key), { repairLiquidity: true }).finally(finishRead);
     if (recorded.status !== "rebuildable") {
       profileCount("dashboard.workset.base." + recorded.status);
       return null;

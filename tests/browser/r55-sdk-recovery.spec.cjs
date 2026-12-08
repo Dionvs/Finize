@@ -624,7 +624,7 @@ test('P4.1 warm dashboard compares the confirmed cloud manifest without loading 
     await f.page.addInitScript(()=>{
       window.cloudWarmProjectionDiagnostics=[];
       window.__finizePerformance=name=>{
-        if(name.startsWith('startup.dashboardProjection')||name.startsWith('cloud.hydrate'))
+        if(name.startsWith('startup.dashboardProjection')||name.startsWith('cloud.')||name.startsWith('storage.manualWrite'))
           window.cloudWarmProjectionDiagnostics.push(name);
       };
     });
@@ -634,6 +634,16 @@ test('P4.1 warm dashboard compares the confirmed cloud manifest without loading 
     expect(await f.page.evaluate(()=>({loaded:!!window.state,head:DataAdapter.store().head,version:CloudAdapter.cloudVersion})),
       diagnostics.join(', '))
       .toEqual({loaded:false,head:null,version:before.version});
+    await f.page.locator('#tabs [data-tab="gezamenlijk"]').click();
+    await expect(f.page.locator('#tab-gezamenlijk')).toHaveClass(/active/);
+    expect(await f.page.evaluate(()=>Boolean(window.state))).toBe(false);
+    expect(await save(f.page,'r55-p4-direct-publication',16.43)).toBe(true);
+    expect(await f.page.evaluate(()=>Boolean(window.state)),
+      (await f.page.evaluate(()=>window.cloudWarmProjectionDiagnostics)).join(', ')).toBe(false);
+    await synced(f.page);
+    expect((await snapshot(f.other,true)).rows).toContainEqual(['r55-p4-direct-publication',1643]);
+    expect(await f.page.evaluate(()=>Boolean(window.state)),
+      (await f.page.evaluate(()=>window.cloudWarmProjectionDiagnostics)).join(', ')).toBe(false);
     expect(await save(f.other,'r55-p4-another-device',7.05)).toBe(true);
     await synced(f.other);
     await expect.poll(()=>f.page.evaluate(()=>window.state?.transactions.some(tx=>tx.id==='r55-p4-another-device')))

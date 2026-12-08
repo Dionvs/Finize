@@ -301,22 +301,23 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
       await done;
       return {status: 'missing'};
     }
-    if (csvFileDigest(JSON.stringify(proof)) !== row.sha256) {
+    const verified=repairLiquidity&&proof.key.kind==='liquidity'
+      ? hash(proof).then(sha=>sha===row.sha256):csvFileDigest(JSON.stringify(proof))===row.sha256;
+    if(typeof verified!=='boolean')verified.catch(()=>{});
+    const finish=async result=>{
       await done;
-      return {status: 'corrupt'};
-    }
-    if (proof.importBasis && await read(tx.objectStore('imports').fingerprint()) !== proof.importBasis) {
-      await done;
-      return {status:'stale',key:proof.key,lastResult:proof.result};
-    }
+      return await verified?result:{status:'corrupt'};
+    };
+    if(verified===false)return finish({status:'corrupt'});
+    if (proof.importBasis && await read(tx.objectStore('imports').fingerprint()) !== proof.importBasis)
+      return finish({status:'stale',key:proof.key,lastResult:proof.result});
     if(!equal(proof.basis,basis)){
       const transitions=await verifiedTransitions(cache,scope,proof.basis,basis);
       if(!dependenciesStillCurrent(transitions,proof.dependencies)){
         const changes=repairLiquidity&&key.kind==='liquidity'&&proof.quality==='verified'?
           await verifiedStandaloneChanges(tx,transitions):null;
-        await done;
-        return changes?{status:'rebuildable',key:proof.key,basis,fromHash:proof.basis.sha256,result:proof.result,changes,
-          importBasis:proof.importBasis}:{status:'stale',key:proof.key,lastResult:proof.result};
+        return finish(changes?{status:'rebuildable',key:proof.key,basis,fromHash:proof.basis.sha256,result:proof.result,changes,
+          importBasis:proof.importBasis}:{status:'stale',key:proof.key,lastResult:proof.result});
       }
     }
     const dependencies = includeWorkset && proof.dependencies.filter(dependency => dependency.filter.workset);
@@ -324,6 +325,7 @@ export function createFinancialProjections({scope, openDatabase, verifiedInvento
       dependency.records.map(record => read(tx.objectStore('financialRecords').get(record.id)))
     )));
     await done;
+    if(!await verified)return {status:'corrupt'};
     if (includeWorkset) {
       if (!dependencies.length) return {status: 'missing'};
       for (const [index, records] of found.entries()) {

@@ -1,6 +1,6 @@
 # Finize ontwikkelstatus
 
-Bijgewerkt op 7 december 2026.
+Bijgewerkt op 8 december 2026.
 
 | Onderdeel | Stand |
 | --- | --- |
@@ -20,7 +20,9 @@ Bijgewerkt op 7 december 2026.
 - Herstelpunten op de ontwikkelbranch zijn `7db6497` voor gerichte opslag en financiële leesroutes en `67368f2` voor directe herberekening van het bevestigde rekeningoverzicht. Een rekeningoverzicht kan na een gerichte uitgave zelfstandig heropenen. De maandtabel en het volledige transactieoverzicht beperken de DOM per pagina.
 - Bij 10.000 fictieve bankbronnen bleven de drie metingen met geldige projecties binnen 254 ms voor warme start, 57 ms voor de tab, 51 ms voor transacties en 31 ms voor een maandwisseling. De losse vervolgmeting gaf 398/314/334 ms voor de warme toevoeging, aanpassing en verwijdering tot de financiële UI gereed was. Koude opening en herbouw van het dashboard vragen nog om optimalisatie. De validatie van alle routes op alle schalen loopt.
 - Een dashboardprojectie kan na een afgebakende handmatige uitgave opnieuw worden opgebouwd uit de eerder bevestigde financiële perioden. De overgangsbewijzen controleren alleen de gewijzigde transactierecords. De browsertest bevestigt dit over meerdere lokale commits zonder het boek te laden. Een meetproef bij 10.000 fictieve bankbronnen leverde 267–320 ms voor de opnieuw opgebouwde dashboardweergave op, tegenover ruim 10 seconden via de volledige leesroute. De gerichte berekening gebruikte in de vergelijkingsproef 834 van de 20.000 transactie- en effectrecords en gaf dezelfde uitkomsten vóór en na de wijziging.
+- De gerichte vervolgmeting bij 10.000 fictieve bankbronnen mat 140–155 ms vanaf de klik tot de herbouwde financiële dashboardweergave. Duurzame toevoeging, aanpassing en verwijdering vanuit een vers geopende werkset kostten 331, 304 en 315 ms. De financiële rekeningweergave was na respectievelijk 366, 338 en 342 ms gereed. Deze ene meetreeks is nog geen eindacceptatie. De lokaal bewezen bytes blijven bij volgende handelingen in hetzelfde tabblad herbruikbaar.
 - Een synthetische vergelijking van de voorbereiding van cloudrecords leverde bij vier schalen dezelfde records, hashbewijzen en Unicode-inhoud op. Voor 10.000 records kostte de voorbereiding eenmaal 1,53 seconde tegenover 11,56 seconden op de beginkandidaat. Deze tijden betreffen de voorbereiding vóór het netwerk.
+- Twee gerichte Firestore-SDK-proeven bevestigen publicatie van een lokaal geschreven uitgave zonder het financiële boek in het actieve tabblad te laden, en herstel van een gelijktijdige wijziging na netwerkverlies. De duurzame outbox blijft de bron voor herstel en publicatiecontrole.
 - De maandgrensroute vraagt de cloudgeneratie en ledensamenstelling op met de exacte geplande leestijd. De bankwaarneming en het planbewijs worden afzonderlijk bewaard. Een ontbrekend of afwijkend bewijs laat de historische spaarruimte onbekend. De wijziging is uitsluitend lokaal.
 - Het herstelpunt vóór deze wijzigingen is `checkpoint/v119-p41-p42-finalization-start` op `b24c085`. Deze code-terugrol vereist geen verwijdering van financiële opslag, outbox, import- of ontvangstbewijzen.
 
