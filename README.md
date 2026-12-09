@@ -16,7 +16,7 @@ pnpm run build
 pnpm test
 ```
 
-De actieve V118-runtime wordt reproduceerbaar gebouwd naar `app.js` en `app.css`. De releasepagina `index.html` bevat dezelfde JavaScript en CSS inline, zodat de statische app ook als één HTML-bestand werkt. De service worker bewaart de HTML-shell per release. Los JavaScript en CSS zijn builduitvoer en hoeven voor de inline release niet in de PWA-cache.
+De actieve V119-runtime wordt reproduceerbaar gebouwd naar `app.js` en `app.css`. De releasepagina `index.html` bevat dezelfde JavaScript en CSS inline, zodat de statische app ook als één HTML-bestand werkt. De service worker bewaart de HTML-shell per release. Los JavaScript en CSS zijn builduitvoer en hoeven voor de inline release niet in de PWA-cache.
 
 De maandrecap leest dezelfde transactieprojecties, historische planning en saldobewijzen als het dashboard. Het bijbehorende Inter-lettertype staat lokaal in `fonts/`, met de OFL-licentie.
 

@@ -5,7 +5,7 @@ import { getTransactionAccountContext } from '../core/transaction-model.mjs';
 
 export const FINANCIAL_CHANGE_CHANNEL = 'finize-financial-change';
 const PROJECTION_VERSION = 1;
-const CALCULATION_VERSION = 'v119.0';
+const CALCULATION_VERSION = 'v119.1';
 const NS = 'financial-projection:';
 const MAX_TRANSITIONS = 16;
 const MAX_TRANSITION_RECORDS = 256;

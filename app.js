@@ -7487,7 +7487,7 @@
   // src/storage/financial-projections.mjs
   var FINANCIAL_CHANGE_CHANNEL = "finize-financial-change";
   var PROJECTION_VERSION = 1;
-  var CALCULATION_VERSION = "v119.0";
+  var CALCULATION_VERSION = "v119.1";
   var NS = "financial-projection:";
   var MAX_TRANSITIONS = 16;
   var MAX_TRANSITION_RECORDS = 256;
