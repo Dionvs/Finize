@@ -522,8 +522,15 @@ test('r56 warm mobiel werkt tijdens 15 seconden vertraagde cloudcontext',async({
         return commitChange(s=>{s.bankBalanceObservations.push(...source);s.meta.selectedMonth='2026-11';});
       })).toBe(true);
       await synced(f.other);
-      await expect(page.locator('.p3-savings-balance button strong')).toContainText('2.500');
+      const balance=page.locator('.p3-savings-balance button strong');
+      await expect(page.locator('#transactionModal #financialViewStatus')).toContainText('kunnen nog afwijken');
+      await expect(balance).toContainText('2.450');
       await expect(description).toHaveValue('Nog niet opgeslagen tekst');
+      page.once('dialog',dialog=>dialog.accept());
+      await page.locator('#btnCancelJointTransaction').click();
+      await expect(description).toBeHidden();
+      await expect(balance).toContainText('2.500');
+      await expect(page.locator('#financialViewStatus')).toHaveCount(0);
       expect(await page.evaluate(()=>({selectedMonth:getSelectedMonth(),scroll:scrollY,tab:document.body.dataset.activeTab,
         sameCard:window.r56BalanceButton===document.querySelector('.p3-savings-balance button'),
         sameDashboard:window.r56Dashboard===document.querySelector('[data-p3-outlook]')}))).toEqual({...view,sameCard:true,sameDashboard:true});
