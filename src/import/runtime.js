@@ -2266,10 +2266,15 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     rootElement.querySelector('[data-u4-conflicts]')?.addEventListener('click',()=>renderImportConflicts(root));
     rootElement.querySelector('[data-u4-file]')?.addEventListener('change',event=>{
       const file=event.target.files?.[0];if(!file)return;
+      const request=UI.openSequence=(UI.openSequence||0)+1;
+      const current=()=>request===UI.openSequence&&scope===ImportStore.scope;
       const reader=new FileReader();
       reader.onload=async loaded=>{
         try{
-          const draft=createImportDraft({text:String(loaded.target.result||''),fileName:file.name,profiles:root.state.accountProfiles,rules:root.state.recognitionRules,transactions:root.state.transactions,existingImports:await ImportStore.listImports(),fixedExpenses:root.state.recurringFixedExpenses||[],state:root.state,entryOwner:owner});
+          if(!current())return;
+          const existingImports=await ImportStore.listImports();
+          if(!current())return;
+          const draft=createImportDraft({text:String(loaded.target.result||''),fileName:file.name,profiles:root.state.accountProfiles,rules:root.state.recognitionRules,transactions:root.state.transactions,existingImports,fixedExpenses:root.state.recurringFixedExpenses||[],state:root.state,entryOwner:owner});
           if(owner&&draft.accountProfileId&&draft.accountOwner!==owner)throw new Error(`Dit bankbestand hoort bij ${ownerLabel(draft.accountOwner)}. Open de juiste persoonlijke of gezamenlijke tab.`);
           if(owner){
             draft.entryOwner=owner;
@@ -2278,8 +2283,9 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
               draft.rows.forEach(row=>{row.accountOwner=owner;row.processing.budgetOwner=owner;});
             }
           }
-          UI.draft=draft;await saveDraft(root,draft,{sync:true});root.renderActiveTab();renderDraftModal(root,draft);
-        }catch(error){alert(`CSV importeren mislukt: ${error.message}`);}
+          await saveDraft(root,draft,{sync:true});
+          if(current()){root.renderActiveTab();renderDraftModal(root,draft);}
+        }catch(error){if(current())alert(`CSV importeren mislukt: ${error.message}`);}
       };
       reader.readAsText(file);
     });
@@ -2296,6 +2302,12 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     if(!root.state&&root.__finizeLoadFinancialBook)
       return root.__finizeLoadFinancialBook().then(()=>openBankImportForOwner(root,owner));
     if(!OWNERS.includes(owner))return;
+    UI.openSequence=(UI.openSequence||0)+1;
+    UI.draft=null;
+    UI.focusRow='';
+    UI.focusFromOverview=false;
+    UI.trigger=document.activeElement;
+    UI.returnToList=null;
     const modal=ensureModalRoot();
     modal.innerHTML=`<div class="u4-import-modal u4-entry-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport voor ${esc(ownerLabel(owner))}"><header class="u4-modal-head"><div><h2>Bankimport</h2><p>${esc(ownerLabel(owner))} · ${esc(importMonthLabel(selectedImportMonth(root)))}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${renderImportPanel(root,owner)}</main></div>`;
     modal.classList.add('open');

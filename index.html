@@ -5254,7 +5254,7 @@ button.icon-only-finize{width:34px;height:34px;padding:0!important;border-radius
 .u4-import-month h3{ margin:0; padding:0 2px 7px; border-bottom:1px solid var(--border-soft); color:var(--text-dim); font-size:14px; text-transform:capitalize; }
 
 /* One source, compact allocation rows; native fields remain keyboard accessible. */
-.u4-split-line{padding:12px 0;border-bottom:1px solid var(--line,#d8dfe4);min-width:0}
+.u4-split-line{padding:12px 0;border-bottom:1px solid var(--border-soft);min-width:0}
 .u4-split-row{grid-template-columns:minmax(80px,110px) minmax(0,1fr) 44px;align-items:center}
 .u4-split-row>label{min-width:0}.u4-split-row input,.u4-split-row select{width:100%;min-width:0}
 .u4-split-row button{min-height:44px}.u4-split-line .u4-context-grid{margin-top:8px}
@@ -7717,36 +7717,117 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     if (original2.bankDate > today) return { code: "future-transaction-date", row: original2.lineNumber, date: original2.bankDate, message: `Bankregel ${original2.lineNumber}: transactiedatum ${original2.bankDate} ligt in de toekomst.` };
     return null;
   }
+  var sha256Constants = new Uint32Array([
+    1116352408,
+    1899447441,
+    3049323471,
+    3921009573,
+    961987163,
+    1508970993,
+    2453635748,
+    2870763221,
+    3624381080,
+    310598401,
+    607225278,
+    1426881987,
+    1925078388,
+    2162078206,
+    2614888103,
+    3248222580,
+    3835390401,
+    4022224774,
+    264347078,
+    604807628,
+    770255983,
+    1249150122,
+    1555081692,
+    1996064986,
+    2554220882,
+    2821834349,
+    2952996808,
+    3210313671,
+    3336571891,
+    3584528711,
+    113926993,
+    338241895,
+    666307205,
+    773529912,
+    1294757372,
+    1396182291,
+    1695183700,
+    1986661051,
+    2177026350,
+    2456956037,
+    2730485921,
+    2820302411,
+    3259730800,
+    3345764771,
+    3516065817,
+    3600352804,
+    4094571909,
+    275423344,
+    430227734,
+    506948616,
+    659060556,
+    883997877,
+    958139571,
+    1322822218,
+    1537002063,
+    1747873779,
+    1955562222,
+    2024104815,
+    2227730452,
+    2361852424,
+    2428436474,
+    2756734187,
+    3204031479,
+    3329325298
+  ]);
+  var utf8 = new TextEncoder();
+  var rotateRight = (word, bits) => word >>> bits | word << 32 - bits;
   function csvFileDigest(text2) {
-    const bytes3 = new TextEncoder().encode(String(text2)), length = bytes3.length, padded = new Uint8Array((Math.floor((length + 8) / 64) + 1) * 64);
+    const bytes3 = utf8.encode(String(text2));
+    const length = bytes3.length;
+    const padded = new Uint8Array((Math.floor((length + 8) / 64) + 1) * 64);
     padded.set(bytes3);
     padded[length] = 128;
     const view = new DataView(padded.buffer);
     view.setUint32(padded.length - 8, Math.floor(length / 536870912));
     view.setUint32(padded.length - 4, length * 8);
-    const k = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298];
-    const h = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225], w = new Uint32Array(64), rot = (n, b) => n >>> b | n << 32 - b;
+    const words = new Uint32Array(64);
+    let h0 = 1779033703, h1 = 3144134277, h2 = 1013904242, h3 = 2773480762;
+    let h4 = 1359893119, h5 = 2600822924, h6 = 528734635, h7 = 1541459225;
     for (let offset = 0; offset < padded.length; offset += 64) {
-      for (let n = 0; n < 16; n++) w[n] = view.getUint32(offset + n * 4);
-      for (let n = 16; n < 64; n++) {
-        const a2 = w[n - 15], b2 = w[n - 2];
-        w[n] = w[n - 16] + (rot(a2, 7) ^ rot(a2, 18) ^ a2 >>> 3) + w[n - 7] + (rot(b2, 17) ^ rot(b2, 19) ^ b2 >>> 10) >>> 0;
+      for (let i = 0; i < 16; i++) words[i] = view.getUint32(offset + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const left = words[i - 15], right = words[i - 2];
+        const first = rotateRight(left, 7) ^ rotateRight(left, 18) ^ left >>> 3;
+        const second = rotateRight(right, 17) ^ rotateRight(right, 19) ^ right >>> 10;
+        words[i] = words[i - 16] + first + words[i - 7] + second;
       }
-      let [a, b, c, d, e, f, g, z] = h;
-      for (let n = 0; n < 64; n++) {
-        const first = z + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + (e & f ^ ~e & g) + k[n] + w[n] >>> 0, second = (rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + (a & b ^ a & c ^ b & c) >>> 0;
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, z = h7;
+      for (let i = 0; i < 64; i++) {
+        const first = z + (rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25)) + (e & f ^ ~e & g) + sha256Constants[i] + words[i] | 0;
+        const second = (rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22)) + (a & b ^ a & c ^ b & c);
         z = g;
         g = f;
         f = e;
-        e = d + first >>> 0;
+        e = d + first | 0;
         d = c;
         c = b;
         b = a;
-        a = first + second >>> 0;
+        a = first + second | 0;
       }
-      [a, b, c, d, e, f, g, z].forEach((v, n) => h[n] = h[n] + v >>> 0);
+      h0 = h0 + a | 0;
+      h1 = h1 + b | 0;
+      h2 = h2 + c | 0;
+      h3 = h3 + d | 0;
+      h4 = h4 + e | 0;
+      h5 = h5 + f | 0;
+      h6 = h6 + g | 0;
+      h7 = h7 + z | 0;
     }
-    return h.map((n) => n.toString(16).padStart(8, "0")).join("");
+    return [h0, h1, h2, h3, h4, h5, h6, h7].map((word) => (word >>> 0).toString(16).padStart(8, "0")).join("");
   }
   function assertNoDuplicateSources(previous, next) {
     var _a;
@@ -16116,7 +16197,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   }
   function createPayloadDecoder(readPart) {
     const pending = /* @__PURE__ */ new Map();
-    async function decode(value) {
+    function decode(value) {
       if (!isRef(value)) return value;
       const hash2 = value.hash;
       if (!pending.has(hash2)) pending.set(hash2, (async () => {
@@ -16128,7 +16209,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         if (node.type === "json") return json(await decode(node.value));
         if (node.type === "string") return (await Promise.all(node.chunks.map(decode))).join("");
         if (node.type === "array") return Promise.all(node.values.map(decode));
-        if (node.type === "concat") return [...await decode(node.left), ...await decode(node.right)];
+        if (node.type === "concat") {
+          const [left, right] = await Promise.all([decode(node.left), decode(node.right)]);
+          return [...left, ...right];
+        }
         if (node.type === "index-entry") return [[node.key, { value: await decode(node.value), next: node.next }]];
         if (node.type === "index-branch") return (await Promise.all(node.children.map(decode))).flat();
         if (node.type === "keyed-array") {
@@ -32283,10 +32367,15 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         var _a2;
         const file = (_a2 = event2.target.files) == null ? void 0 : _a2[0];
         if (!file) return;
+        const request2 = UI.openSequence = (UI.openSequence || 0) + 1;
+        const current = () => request2 === UI.openSequence && scope === ImportStore.scope;
         const reader = new FileReader();
         reader.onload = async (loaded) => {
           try {
-            const draft = createImportDraft({ text: String(loaded.target.result || ""), fileName: file.name, profiles: root2.state.accountProfiles, rules: root2.state.recognitionRules, transactions: root2.state.transactions, existingImports: await ImportStore.listImports(), fixedExpenses: root2.state.recurringFixedExpenses || [], state: root2.state, entryOwner: owner });
+            if (!current()) return;
+            const existingImports = await ImportStore.listImports();
+            if (!current()) return;
+            const draft = createImportDraft({ text: String(loaded.target.result || ""), fileName: file.name, profiles: root2.state.accountProfiles, rules: root2.state.recognitionRules, transactions: root2.state.transactions, existingImports, fixedExpenses: root2.state.recurringFixedExpenses || [], state: root2.state, entryOwner: owner });
             if (owner && draft.accountProfileId && draft.accountOwner !== owner) throw new Error(`Dit bankbestand hoort bij ${ownerLabel2(draft.accountOwner)}. Open de juiste persoonlijke of gezamenlijke tab.`);
             if (owner) {
               draft.entryOwner = owner;
@@ -32298,12 +32387,13 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
                 });
               }
             }
-            UI.draft = draft;
             await saveDraft(root2, draft, { sync: true });
-            root2.renderActiveTab();
-            renderDraftModal(root2, draft);
+            if (current()) {
+              root2.renderActiveTab();
+              renderDraftModal(root2, draft);
+            }
           } catch (error2) {
-            alert(`CSV importeren mislukt: ${error2.message}`);
+            if (current()) alert(`CSV importeren mislukt: ${error2.message}`);
           }
         };
         reader.readAsText(file);
@@ -32328,6 +32418,12 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       if (!root2.state && root2.__finizeLoadFinancialBook)
         return root2.__finizeLoadFinancialBook().then(() => openBankImportForOwner(root2, owner));
       if (!OWNERS2.includes(owner)) return;
+      UI.openSequence = (UI.openSequence || 0) + 1;
+      UI.draft = null;
+      UI.focusRow = "";
+      UI.focusFromOverview = false;
+      UI.trigger = document.activeElement;
+      UI.returnToList = null;
       const modal = ensureModalRoot();
       modal.innerHTML = `<div class="u4-import-modal u4-entry-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport voor ${esc(ownerLabel2(owner))}"><header class="u4-modal-head"><div><h2>Bankimport</h2><p>${esc(ownerLabel2(owner))} · ${esc(importMonthLabel(selectedImportMonth(root2)))}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${renderImportPanel(root2, owner)}</main></div>`;
       modal.classList.add("open");

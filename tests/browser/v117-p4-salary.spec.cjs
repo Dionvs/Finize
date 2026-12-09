@@ -6,7 +6,6 @@ test.use({serviceWorkers:'allow',actionTimeout:15000});test.setTimeout(300000);
 async function load(page,text,name,expected=text.split('\n').length-1){
   await page.evaluate(()=>openBankImportForOwner('gezamenlijk'));
   await page.locator('[data-u4-file]').setInputFiles({name,mimeType:'text/csv',buffer:Buffer.from(text)});
-  if(expected===0){await page.locator('select[data-u4-view-month]').selectOption('');await expect(page.locator('#u4ImportModalRoot summary').filter({hasText:'Eerder geïmporteerd — overgeslagen'})).toContainText('1');}
   if(expected>0){await page.locator('select[data-u4-view-month]').selectOption('');await expect(page.locator('[data-u4-month-context]')).toContainText('Alle maanden');}
   await expect(page.locator('[data-u4-row]')).toHaveCount(expected);
   await page.locator('#u4ImportModalRoot details').evaluateAll(nodes=>nodes.forEach(node=>node.open=true));
@@ -62,11 +61,21 @@ test('P4 salary person proposal, explicit correction, offline restart and second
   await edit.locator('[data-u4-field="salaryPersonId"]').selectOption('dion');await edit.locator('[data-u4-approve]').click();
   if(await page.locator('[data-u4-match-only]').isVisible())await page.locator('[data-u4-match-only]').click();
   await expect.poll(()=>page.evaluate(()=>FinizeTransactions.income('2026-09','dion').amount)).toBe(2530);
-  await page.locator('.u4-modal-head [data-u4-close]').click();
   expect(await page.evaluate(()=>FinizeTransactions.income('2026-09','dara').amount)).toBe(0);
   expect(await page.evaluate(id=>state.transactions.find(t=>t.id===id).bankOriginal,previous.id)).toEqual(previous.bankOriginal);
-  // Re-import the exact same bank file: no sixth bank movement or effect.
-  await load(page,historical,'historisch-salaris.csv',0);await page.locator('.u4-modal-head [data-u4-close]').click();expect(await page.evaluate(()=>['2026-09','2026-10'].reduce((n,month)=>n+FinizeTransactions.effects({month}).length,0))).toBe(5);
+  // Open the importer while the previous transaction editor is still saving on close.
+  await page.evaluate(()=>{
+    document.querySelector('#u4ImportModalRoot .u4-modal-head [data-u4-close]').click();
+    return openBankImportForOwner('gezamenlijk');
+  });
+  await page.locator('[data-u4-file]').setInputFiles({name:'historisch-salaris.csv',mimeType:'text/csv',buffer:Buffer.from(historical)});
+  await page.locator('select[data-u4-view-month]').selectOption('');
+  const notice=page.locator('#u4ImportModalRoot summary').filter({hasText:'Eerder geïmporteerd — overgeslagen'});
+  await expect(notice).toHaveCount(1);
+  await expect(notice.locator('span').last()).toHaveText('1');
+  await expect(page.locator('[data-u4-row]')).toHaveCount(0);
+  await page.locator('.u4-modal-head [data-u4-close]').click();
+  expect(await page.evaluate(()=>['2026-09','2026-10'].reduce((n,month)=>n+FinizeTransactions.effects({month}).length,0))).toBe(5);
   expect((await page.evaluate(()=>p4.sync())).outcome).toBe('committed');expect((await page.evaluate(()=>p4.sync())).outcome).toBe('idle');
   const proof=await page.evaluate(()=>({oct:FinizeTransactions.forecast('2026-10'),sep:FinizeTransactions.forecast('2026-09'),sources:state.transactions.filter(t=>t.recordRole==='bank-source').map(t=>t.id).sort(),effects:['2026-09','2026-10'].flatMap(month=>FinizeTransactions.effects({month}).map(p=>p.id)).sort(),goals:state.savingsGoalLedger}));
   expect(proof.oct.household.income).toBe(5880);expect(proof.sep.owners.dion.salary).toBe(2530);expect(proof.sep.owners.dara.salary).toBe(3200);
