@@ -88,4 +88,4 @@ Een aparte gepaarde proef op 390 px met 24 fictieve spaardoelen gaf over vijf he
 
 De koude opening, fysieke apparaten en integrale validatie blijven gepland voor P7. De bestaande dubbele of ontbrekende melding bij exact herhaalde salarisimport blijft open. De CSS-controle meldt nog de bekende waarde `--line` zonder definitie. De resterende statische signalen zijn twee kleine presentatiehelpers (`goalThumbGradient` en `goalStatusBadge`) en dubbele importverklaringen in de bouwscripts.
 
-De P6-branch is afzonderlijk opgeleverd voor beoordeling. Productie staat op V119.2. Het geregistreerde werk duurde 18 minuten verstreken tijd. Een betrouwbare sessiewaarde voor tokenverbruik was niet beschikbaar.
+De P6-kandidaat is opgenomen in V119.3. Deze release gebruikt appmarker `119.3` en cache `finize-v119.3`. Git-tag `v119.2` blijft het terugrolpunt. De financiële projecties gebruiken dezelfde rekenversie. Het geregistreerde werk duurde 18 minuten verstreken tijd. Een betrouwbare sessiewaarde voor tokenverbruik was niet beschikbaar.
