@@ -660,7 +660,8 @@ test('P4.1 warm dashboard compares the confirmed cloud manifest without loading 
       const audience=JSON.stringify([FinizeAuth.user.uid,FinizeAuth.assignment.role,members]);
       const key=JSON.stringify(['gezamenlijk','2026-07-14','month','',audience]);
       const value=await store.projections.readPrimaryDashboard(getSelectedMonth(),key);
-      return value.status;
+      if(value.status!=='verified')return value.status;
+      return await store.readManualForm(null,value.basis.sha256)?'verified':'workset pending';
     });
     await expect.poll(result,{timeout:20_000}).toBe('verified');
     const before=await snapshot(f.other,true);

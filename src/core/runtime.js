@@ -3939,7 +3939,13 @@ function renderDashboard(){
       const hasHouseholdBasis=await matchesDashboardHouseholdBasis(result.result);
       const sourceHash=previewHeadHash()??
         (DataAdapter.verifiedBase===verified?verified?.sha256:null);
-      return hasHouseholdBasis&&result.basis?.sha256===sourceHash?result:null;
+      if(!hasHouseholdBasis||!sourceHash||result.basis?.sha256!==sourceHash)return null;
+      if(!dashboardPreview&&verified&&!verified.manualExpense&&result.status==='verified'){
+        // A confirmed view can survive a storage revision that invalidates the writer's workset.
+        setTimeout(()=>void store.rememberWriteBasis(verified.state,sourceHash).catch(error=>
+          console.warn('De schrijfwerkset kon niet lokaal worden voorbereid.',error)),0);
+      }
+      return result;
     },
     captureProjectionInput:async()=>{
       const household=allowanceHouseholdStore();

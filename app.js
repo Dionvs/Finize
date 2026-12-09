@@ -16780,7 +16780,11 @@
         if (!attempted && result2.status === "stale" && result2.key) result2 = (_a = await reuseDashboardWorkset(store, result2.key)) != null ? _a : result2;
         const hasHouseholdBasis = await matchesDashboardHouseholdBasis(result2.result);
         const sourceHash = (_b = previewHeadHash()) != null ? _b : DataAdapter.verifiedBase === verified ? verified == null ? void 0 : verified.sha256 : null;
-        return hasHouseholdBasis && ((_c2 = result2.basis) == null ? void 0 : _c2.sha256) === sourceHash ? result2 : null;
+        if (!hasHouseholdBasis || !sourceHash || ((_c2 = result2.basis) == null ? void 0 : _c2.sha256) !== sourceHash) return null;
+        if (!dashboardPreview && verified && !verified.manualExpense && result2.status === "verified") {
+          setTimeout(() => void store.rememberWriteBasis(verified.state, sourceHash).catch((error2) => console.warn("De schrijfwerkset kon niet lokaal worden voorbereid.", error2)), 0);
+        }
+        return result2;
       },
       captureProjectionInput: async () => {
         var _a;
