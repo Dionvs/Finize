@@ -413,15 +413,6 @@ td.num{ text-align:right; }
 .dashboard-grid > .card{ padding:17px; margin-bottom:0; }
 .dashboard-grid .card-head{ margin-bottom:12px; }
 .dashboard-grid .card-head h2{ font-size:17px; }
-.dashboard-year-overview{ margin-top:12px; }
-.dashboard-year-table-wrap{ overflow-x:auto; -webkit-overflow-scrolling:touch; }
-.dashboard-year-table{ width:100%; border-collapse:collapse; }
-.dashboard-year-table th,.dashboard-year-table td{ padding:10px 12px; border-bottom:1px solid var(--border-soft); white-space:nowrap; }
-.dashboard-year-table thead th{ color:var(--text-dim); font-size:12px; }
-.dashboard-year-table tbody th,.dashboard-year-table tfoot th{ color:var(--text); text-align:left; }
-.dashboard-year-table tbody tr.selected{ background:var(--green-bg); }
-.dashboard-year-table tbody tr.future{ opacity:.58; }
-.dashboard-year-table tfoot th,.dashboard-year-table tfoot td{ border-bottom:0; border-top:2px solid var(--border); font-weight:800; }
 .goals-preview-actions{ display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
 .savings-month-button{ display:inline-flex; align-items:center; gap:7px; }
 .savings-month-button strong{ color:var(--green); font-size:inherit; }
@@ -998,12 +989,6 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-edit-btn{
 }
 body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-edit-btn svg{
 }
-#incomeEditModal.joint-fixed-editor-open{
-  align-items:stretch !important;
-  justify-content:stretch !important;
-  padding:0 !important;
-  background:rgba(47,31,24,.20) !important;
-}
 #incomeEditModal .joint-fixed-fullscreen-editor{
   width:100% !important;
   max-width:none !important;
@@ -1016,145 +1001,11 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-edit-btn svg{
   box-shadow:none !important;
   overflow-y:auto !important;
 }
-.joint-fixed-editor-header{
-  display:flex;
-  justify-content:space-between;
-  align-items:flex-start;
-  gap:12px;
-  margin-bottom:14px;
-}
-.joint-fixed-editor-header h2{
-  margin:3px 0 4px;
-  font-size:24px;
-  letter-spacing:-.03em;
-  color:var(--text);
-}
-.joint-fixed-editor-header p{
-  margin:0;
-  color:var(--text-dim);
-  font-size:12.5px;
-  line-height:1.35;
-}
-.joint-fixed-editor-close{
-  flex:0 0 auto;
-  min-height:36px;
-}
-.joint-fixed-editor-summary{
-  display:flex;
-  justify-content:space-between;
-  align-items:center;
-  gap:12px;
-  padding:13px 14px;
-  border:1px solid var(--border);
-  border-radius:16px;
-  background:var(--card);
-  box-shadow:var(--shadow-soft);
-  margin-bottom:12px;
-}
-.joint-fixed-editor-summary span{
-  color:var(--text-dim);
-  font-size:12px;
-  font-weight:800;
-}
-.joint-fixed-editor-summary strong{
-  color:var(--red);
-  font-size:20px;
-  font-variant-numeric:tabular-nums;
-}
-.joint-fixed-editor-list{
-  display:grid;
-  gap:10px;
-}
-.joint-fixed-editor-row{
-  border:1px solid var(--border);
-  border-radius:18px;
-  background:var(--card);
-  box-shadow:var(--shadow-soft);
-  padding:12px;
-}
-.joint-fixed-editor-row-top{
-  display:grid;
-  grid-template-columns:32px minmax(0,1fr) 34px;
-  align-items:center;
-  gap:8px;
-  margin-bottom:10px;
-}
-.joint-fixed-editor-row-icon{
-  width:32px;
-  height:32px;
-  border-radius:12px;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  background:var(--green-bg);
-  color:var(--green);
-}
-.joint-fixed-editor-row-icon svg{
-  width:17px;
-  height:17px;
-}
-.joint-fixed-editor-row-top strong{
-  min-width:0;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-  font-size:14px;
-}
 .joint-fixed-row-delete{
   width:34px;
   height:34px;
   padding:0 !important;
   border-radius:12px !important;
-}
-.joint-fixed-editor-grid{
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:9px;
-}
-.joint-fixed-editor-grid label{
-  display:grid;
-  gap:5px;
-  color:var(--text-dim);
-  font-size:11.5px;
-  font-weight:800;
-}
-.joint-fixed-editor-grid input[type="text"],
-.joint-fixed-editor-grid input[type="number"]{
-  width:100%;
-  min-height:42px;
-  font-size:14px;
-  border-radius:12px;
-}
-.joint-fixed-editor-check{
-  grid-column:1/-1;
-  display:flex !important;
-  grid-template-columns:none !important;
-  align-items:center;
-  gap:8px !important;
-  padding:8px 10px;
-  border:1px solid var(--border-soft);
-  border-radius:12px;
-  background:#fffaf4;
-}
-.joint-fixed-editor-check input{
-  flex:0 0 auto;
-}
-.joint-fixed-editor-hint{
-  margin-top:8px;
-  color:var(--text-faint);
-  font-size:11.5px;
-  font-weight:750;
-}
-.joint-fixed-editor-actions{
-  position:sticky;
-  bottom:0;
-  padding:12px 0 0;
-  background:linear-gradient(180deg, rgba(251,244,234,0), #fbf4ea 35%);
-}
-.joint-fixed-editor-actions button{
-  width:100%;
-  min-height:48px;
-  border-radius:16px;
 }
 
 body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-card-head{
@@ -1195,59 +1046,14 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-edit-btn svg{
   padding:12px 14px calc(14px + env(safe-area-inset-bottom)) !important;
 }
 
-.joint-fixed-editor-header{
-  margin-bottom:10px !important;
-  gap:8px !important;
-}
 
-.joint-fixed-editor-header h2{
-  margin:1px 0 2px !important;
-  font-size:21px !important;
-  line-height:1.05 !important;
-}
 
-.joint-fixed-editor-header p{
-  font-size:11.5px !important;
-  line-height:1.25 !important;
-}
 
-.joint-fixed-editor-close{
-  min-height:30px !important;
-  padding:7px 10px !important;
-}
 
-.joint-fixed-editor-summary{
-  padding:10px 12px !important;
-  margin-bottom:10px !important;
-  border-radius:14px !important;
-}
 
-.joint-fixed-editor-row{
-  padding:10px !important;
-  border-radius:14px !important;
-}
 
-.joint-fixed-editor-list{
-  gap:8px !important;
-}
 
-.joint-fixed-editor-subhead{
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:10px;
-  margin:8px 2px 2px;
-  color:var(--text-dim);
-  font-size:11px;
-  font-weight:900;
-  text-transform:uppercase;
-  letter-spacing:.05em;
-}
 
-.joint-fixed-editor-subhead strong{
-  color:var(--green);
-  font-size:10px;
-}
 
 .joint-fixed-5050-pill,
 .joint-fixed-note{
@@ -1284,119 +1090,24 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-edit-btn svg{
   padding:10px 12px calc(10px + env(safe-area-inset-bottom)) !important;
 }
 
-#incomeEditModal .joint-fixed-editor-header{
-  margin-bottom:8px !important;
-  gap:6px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-header h2{
-  font-size:19px !important;
-  line-height:1.04 !important;
-  margin:0 0 1px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-header p{
-  font-size:10.5px !important;
-  line-height:1.2 !important;
-  margin:0 !important;
-}
 
-#incomeEditModal .joint-fixed-editor-close{
-  min-height:28px !important;
-  padding:6px 9px !important;
-  font-size:12px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-summary{
-  padding:8px 10px !important;
-  margin-bottom:8px !important;
-  border-radius:12px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-list{
-  gap:6px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-subhead{
-  margin:6px 2px 1px !important;
-  font-size:10px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-row{
-  padding:8px !important;
-  border-radius:12px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-row-top{
-  gap:8px !important;
-  margin-bottom:6px !important;
-  align-items:center !important;
-}
 
-#incomeEditModal .joint-fixed-editor-row-top strong{
-  font-size:12px !important;
-  line-height:1.1 !important;
-}
 
-#incomeEditModal .joint-fixed-editor-row-icon{
-  width:26px !important;
-  height:26px !important;
-  min-width:26px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-row-icon svg{
-  width:14px !important;
-  height:14px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-grid{
-  gap:8px 10px !important;
-  grid-template-columns:repeat(2, minmax(0,1fr)) !important;
-  align-items:end !important;
-}
 
-#incomeEditModal .joint-fixed-editor-grid label{
-  font-size:10px !important;
-  line-height:1.1 !important;
-  gap:4px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-grid input,
-#incomeEditModal .joint-fixed-editor-grid select{
-  min-height:38px !important;
-  height:38px !important;
-  padding:7px 10px !important;
-  border-radius:12px !important;
-  font-size:12px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-check{
-  min-height:38px !important;
-  padding:0 10px !important;
-  border-radius:12px !important;
-  display:flex !important;
-  align-items:center !important;
-  gap:8px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-check input[type="checkbox"]{
-  width:18px !important;
-  height:18px !important;
-  min-height:18px !important;
-  padding:0 !important;
-  margin:0 !important;
-}
 
-#incomeEditModal .joint-fixed-editor-check span{
-  font-size:11px !important;
-  line-height:1.15 !important;
-}
 
-#incomeEditModal .joint-fixed-editor-hint{
-  margin-top:6px !important;
-  font-size:10.5px !important;
-  line-height:1.15 !important;
-}
 
 #incomeEditModal .joint-fixed-row-delete{
   min-width:24px !important;
@@ -1413,10 +1124,6 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-edit-btn svg{
   padding:2px 6px !important;
 }
 
-#incomeEditModal .joint-fixed-editor-actions{
-  margin-top:8px !important;
-  padding-top:2px !important;
-}
 
 #incomeEditModal .joint-fixed-editor-actions .primary,
 #incomeEditModal .joint-fixed-add-mortgage{
@@ -1426,152 +1133,27 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-edit-btn svg{
   font-size:12px !important;
 }
 
-@media (min-width:768px){
-  #incomeEditModal .joint-fixed-editor-grid{
-    grid-template-columns:1.05fr 1.05fr .72fr auto !important;
-  }
-
-  #incomeEditModal .joint-fixed-editor-grid label{
-    min-width:0 !important;
-  }
-
-  #incomeEditModal .joint-fixed-editor-check{
-    align-self:end !important;
-    height:38px !important;
-  }
-}
-
 
 #incomeEditModal .joint-fixed-fullscreen-editor{
   padding:8px 10px calc(8px + env(safe-area-inset-bottom)) !important;
 }
 
-#incomeEditModal .joint-fixed-editor-header{
-  margin-bottom:6px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-summary{
-  padding:7px 10px !important;
-  margin-bottom:6px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-list{
-  gap:0 !important;
-  border:1px solid var(--border) !important;
-  border-radius:16px !important;
-  overflow:hidden !important;
-  background:rgba(255,250,244,.68) !important;
-}
 
-#incomeEditModal .joint-fixed-editor-subhead{
-  margin:0 !important;
-  padding:8px 10px 5px !important;
-  background:#fffaf4 !important;
-  border-top:1px solid rgba(227,213,195,.7) !important;
-}
 
-#incomeEditModal .joint-fixed-editor-subhead:first-child{
-  border-top:0 !important;
-}
 
-#incomeEditModal .joint-fixed-editor-table-head{
-  display:grid !important;
-  grid-template-columns:34px minmax(115px,1fr) minmax(135px,1.2fr) minmax(92px,.65fr) 74px 28px !important;
-  gap:8px !important;
-  align-items:center !important;
-  padding:7px 10px !important;
-  background:#fff7ee !important;
-  border-top:1px solid rgba(227,213,195,.65) !important;
-  border-bottom:1px solid rgba(227,213,195,.65) !important;
-  color:var(--text-dim) !important;
-  font-size:9px !important;
-  line-height:1 !important;
-  font-weight:900 !important;
-  text-transform:uppercase !important;
-  letter-spacing:.06em !important;
-}
 
-#incomeEditModal .joint-fixed-editor-row.joint-fixed-editor-row-compact{
-  display:grid !important;
-  grid-template-columns:34px minmax(115px,1fr) minmax(135px,1.2fr) minmax(92px,.65fr) 74px 28px !important;
-  gap:8px !important;
-  align-items:center !important;
-  padding:7px 10px !important;
-  border-radius:0 !important;
-  border:0 !important;
-  border-bottom:1px solid rgba(227,213,195,.65) !important;
-  background:transparent !important;
-  box-shadow:none !important;
-}
 
-#incomeEditModal .joint-fixed-editor-row.joint-fixed-editor-row-compact:last-child{
-  border-bottom:0 !important;
-}
 
-#incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-row-icon{
-  width:24px !important;
-  height:24px !important;
-  min-width:24px !important;
-  justify-self:center !important;
-}
 
-#incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-row-icon svg{
-  width:13px !important;
-  height:13px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-input{
-  height:32px !important;
-  min-height:32px !important;
-  width:100% !important;
-  padding:5px 9px !important;
-  border-radius:10px !important;
-  font-size:12px !important;
-  line-height:1.1 !important;
-  background:#fffaf4 !important;
-}
 
-#incomeEditModal .joint-fixed-editor-amount-cell{
-  min-width:0 !important;
-}
 
-#incomeEditModal .joint-fixed-editor-amount{
-  text-align:right !important;
-}
 
-#incomeEditModal .joint-fixed-editor-amount-cell small{
-  display:block !important;
-  margin-top:2px !important;
-  font-size:9px !important;
-  line-height:1 !important;
-  color:var(--text-dim) !important;
-  white-space:nowrap !important;
-}
 
-#incomeEditModal .joint-fixed-editor-check-compact{
-  height:32px !important;
-  min-height:32px !important;
-  padding:0 !important;
-  border:0 !important;
-  background:transparent !important;
-  display:flex !important;
-  align-items:center !important;
-  justify-content:center !important;
-  gap:4px !important;
-}
 
-#incomeEditModal .joint-fixed-editor-check-compact input[type="checkbox"]{
-  width:18px !important;
-  height:18px !important;
-  min-height:18px !important;
-  margin:0 !important;
-}
 
-#incomeEditModal .joint-fixed-editor-check-compact span{
-  font-size:9px !important;
-  font-weight:900 !important;
-  color:var(--green) !important;
-}
 
 #incomeEditModal .joint-fixed-row-delete-compact{
   width:24px !important;
@@ -1588,18 +1170,7 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-edit-btn svg{
   justify-content:center !important;
 }
 
-#incomeEditModal .joint-fixed-editor-hint-compact{
-  grid-column:2 / -2 !important;
-  margin:0 !important;
-  font-size:9px !important;
-  line-height:1 !important;
-  color:var(--text-dim) !important;
-  display:none !important;
-}
 
-#incomeEditModal .joint-fixed-editor-actions{
-  margin-top:6px !important;
-}
 
 #incomeEditModal .joint-fixed-editor-actions .primary,
 #incomeEditModal .joint-fixed-add-mortgage{
@@ -1609,8 +1180,6 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-edit-btn svg{
 }
 
 @media (max-width:767px){
-  .dashboard-year-table{ min-width:500px; }
-  .dashboard-year-table th,.dashboard-year-table td{ padding:9px 10px; font-size:12px; }
   #transactionModal:has(.transaction-entry-menu){ align-items:flex-end; padding:0; }
   #transactionModal .transaction-entry-menu{ width:100%; border-radius:22px 22px 0 0; padding:18px 16px calc(18px + env(safe-area-inset-bottom)); }
   .transaction-entry-option{ padding:13px 12px; }
@@ -4106,117 +3675,24 @@ body.v4-app[data-active-tab="dashboard"] .joint-account-card,
     padding:8px 8px calc(8px + env(safe-area-inset-bottom)) !important;
   }
 
-  #incomeEditModal .joint-fixed-editor-header{
-    margin-bottom:6px !important;
-    gap:6px !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-header h2{
-    font-size:18px !important;
-    line-height:1.03 !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-header p{
-    font-size:10px !important;
-    line-height:1.18 !important;
-    max-width:270px !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-close{
-    min-height:26px !important;
-    height:26px !important;
-    padding:0 9px !important;
-    border-radius:999px !important;
-    font-size:11px !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-summary{
-    padding:7px 10px !important;
-    margin-bottom:6px !important;
-    border-radius:12px !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-summary span{
-    font-size:10px !important;
-    line-height:1.1 !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-summary strong{
-    font-size:18px !important;
-    line-height:1 !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-subhead{
-    padding:7px 8px 4px !important;
-    font-size:9px !important;
-    line-height:1 !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-list{
-  }
 
-  #incomeEditModal .joint-fixed-editor-table-head{
-    grid-template-columns:20px minmax(78px, .92fr) minmax(102px, 1.08fr) minmax(56px, .55fr) 44px 14px !important;
-    gap:4px !important;
-    min-width:0 !important;
-    width:100% !important;
-    padding:6px 8px !important;
-    font-size:8px !important;
-    letter-spacing:.04em !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-row.joint-fixed-editor-row-compact{
-    grid-template-columns:20px minmax(78px, .92fr) minmax(102px, 1.08fr) minmax(56px, .55fr) 44px 14px !important;
-    gap:4px !important;
-    min-width:0 !important;
-    width:100% !important;
-    padding:6px 8px !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-row-icon{
-    width:20px !important;
-    height:20px !important;
-    min-width:20px !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-row-icon svg{
-    width:11px !important;
-    height:11px !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-input{
-    padding:4px 7px !important;
-    border-radius:9px !important;
-    font-size:10px !important;
-    line-height:1.05 !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-amount{
-    text-align:right !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-amount-cell small{
-    margin-top:1px !important;
-    font-size:7.5px !important;
-    line-height:1 !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-check-compact{
-    height:28px !important;
-    min-height:28px !important;
-    gap:2px !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-check-compact input[type="checkbox"]{
-    width:15px !important;
-    height:15px !important;
-    min-height:15px !important;
-  }
 
-  #incomeEditModal .joint-fixed-editor-check-compact span{
-    font-size:7.5px !important;
-    line-height:1 !important;
-  }
 
   #incomeEditModal .joint-fixed-row-delete-compact{
     width:14px !important;
@@ -4225,9 +3701,6 @@ body.v4-app[data-active-tab="dashboard"] .joint-account-card,
     font-size:14px !important;
   }
 
-  #incomeEditModal .joint-fixed-editor-actions{
-    margin-top:6px !important;
-  }
 
   #incomeEditModal .joint-fixed-editor-actions .primary,
   #incomeEditModal .joint-fixed-add-mortgage{
@@ -4438,155 +3911,10 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-variable-overview-card{
     overflow:visible !important;
   }
 
-#incomeEditModal .joint-fixed-editor-list{
-    display:block !important;
-    overflow-x:hidden !important;
-    overflow-y:visible !important;
-    border:1px solid var(--border) !important;
-    border-radius:14px !important;
-    background:rgba(255,250,244,.7) !important;
-    -webkit-overflow-scrolling:touch;
-  }
-  #incomeEditModal .joint-fixed-editor-subhead,
-  #incomeEditModal .joint-fixed-editor-table-head,
-  #incomeEditModal .joint-fixed-editor-row.joint-fixed-editor-row-compact{
-    min-width:0 !important;
-  }
-  #incomeEditModal .joint-fixed-editor-subhead{
-    padding:8px 10px 5px !important;
-    margin:0 !important;
-    background:#fffaf4 !important;
-    border-bottom:1px solid var(--border-soft) !important;
-  }
-  #incomeEditModal .joint-fixed-editor-admin{
-    grid-column:2/-2 !important;
-    grid-row:2 !important;
-    display:flex !important;
-    align-items:center !important;
-    flex-wrap:wrap !important;
-    gap:6px 12px !important;
-    min-width:0 !important;
-    padding-top:4px !important;
-    color:var(--text-dim) !important;
-    font-size:9px !important;
-  }
-  #incomeEditModal .joint-fixed-editor-admin label{display:flex;align-items:center;gap:6px;font-size:9px;font-weight:750;color:var(--text-dim)}
-  #incomeEditModal .joint-fixed-editor-admin .joint-fixed-editor-date{width:126px !important;font-size:9px !important}
   #incomeEditModal .joint-fixed-distribution{padding:3px 7px;border-radius:999px;background:var(--soft-green);color:var(--green)}
   #incomeEditModal .joint-fixed-distribution strong{font-weight:900}
-  #incomeEditModal .joint-fixed-editor-table-head,
-  #incomeEditModal .joint-fixed-editor-row.joint-fixed-editor-row-compact{
-    /* Icoon links; de omschrijving vult alle ruimte tussen de compacte
-       categorie en de vaste actievelden aan de rechterkant. */
-    grid-template-columns:20px 64px minmax(0,1fr) 58px 24px 78px 16px !important;
-    gap:4px !important;
-  }
-  #incomeEditModal .joint-fixed-editor-table-head{
-    position:sticky;
-    top:0;
-    z-index:2;
-    display:grid !important;
-    padding:8px 10px !important;
-    background:#fffaf4 !important;
-    border-bottom:1px solid var(--border) !important;
-  }
-  #incomeEditModal .joint-fixed-editor-row.joint-fixed-editor-row-compact{
-    grid-template-rows:auto !important;
-    grid-auto-flow:row !important;
-    align-items:center !important;
-    padding:6px 10px !important;
-    border-bottom:1px solid var(--border-soft) !important;
-  }
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-hint{ display:none !important; }
   /* Oudere mobiele stijlen maakten dit vak een rij over de volle breedte.
      Hier krijgt ieder veld weer precies zijn eigen tabelkolom. */
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-row-icon,
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-amount-cell,
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-check-compact,
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-move,
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-mortgage-note,
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-row-delete-compact{
-    grid-column:auto !important;
-    grid-row:auto !important;
-    align-self:center !important;
-  }
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-check-compact{
-    display:flex !important;
-    width:24px !important;
-    min-width:24px !important;
-    height:28px !important;
-    min-height:28px !important;
-    justify-content:center !important;
-    align-items:center !important;
-    padding:0 !important;
-    gap:0 !important;
-    border:0 !important;
-    background:transparent !important;
-  }
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-check-compact span{
-    display:none !important;
-  }
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-check-compact input[type="checkbox"]{
-    width:14px !important;
-    height:14px !important;
-    min-height:14px !important;
-  }
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-row-delete-compact{
-    display:grid !important;
-    width:16px !important;
-    min-width:16px !important;
-    height:28px !important;
-    min-height:28px !important;
-    place-items:center !important;
-    justify-self:center !important;
-    padding:0 !important;
-  }
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-amount-cell{
-    min-width:0 !important;
-  }
-  #incomeEditModal .joint-fixed-editor-row-compact .joint-fixed-editor-input{
-    min-width:0 !important;
-    height:28px !important;
-    min-height:28px !important;
-    padding:4px 5px !important;
-    border-radius:8px !important;
-    font-size:9px !important;
-  }
-  #incomeEditModal .joint-fixed-editor-table-head > span{
-    min-width:0 !important;
-    overflow:hidden !important;
-    text-overflow:ellipsis !important;
-    white-space:nowrap !important;
-    font-size:8px !important;
-    letter-spacing:.02em !important;
-  }
-  #incomeEditModal .joint-fixed-editor-move{
-    width:100% !important;
-    min-width:0 !important;
-    height:28px !important;
-    min-height:28px !important;
-    padding:4px 16px 4px 3px !important;
-    border-radius:8px !important;
-    font-size:9px !important;
-  }
-  #incomeEditModal .joint-fixed-editor-mortgage-note{
-    color:var(--green);
-    font-size:11px;
-    font-weight:800;
-    text-align:center;
-  }
-  #incomeEditModal .joint-fixed-editor-actions{
-    display:grid !important;
-    grid-template-columns:1fr 1fr !important;
-    gap:6px !important;
-    padding:6px 0 0 !important;
-  }
-  #incomeEditModal .joint-fixed-editor-actions > button{
-    width:100% !important;
-    height:38px !important;
-    min-height:38px !important;
-    border-radius:14px !important;
-  }
 
 
 
@@ -4773,14 +4101,6 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-variable-overview-card{
 
 
   body.v4-app[data-active-tab="dashboard"] .bank-import-panel{ display:grid; gap:9px; min-width:0; }
-  body.v4-app[data-active-tab="dashboard"] .bank-import-actions{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
-  body.v4-app[data-active-tab="dashboard"] .bank-import-actions > button,
-  body.v4-app[data-active-tab="dashboard"] .bank-csv-button{ min-height:36px; display:flex; align-items:center; justify-content:center; border-radius:12px; font-size:11px; font-weight:800; text-align:center; }
-  .bank-csv-button{ position:relative; overflow:hidden; cursor:pointer; border:1px solid var(--border); background:var(--card); color:var(--text); }
-  .bank-csv-button input{ position:absolute; inset:0; opacity:0; cursor:pointer; }
-  .bank-import-owner{ grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--text-dim); font-size:11px; font-weight:800; }
-  .bank-import-owner select{ width:130px; min-height:32px; padding:4px 8px; font-size:11px; }
-  .bank-import-hint{ margin:0; font-size:10px; line-height:1.25; }
   .bank-mapping{ display:grid; gap:6px; padding:8px; border:1px solid var(--border-soft); border-radius:12px; background:rgba(255,250,244,.72); }
   .bank-mapping > strong{ font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .bank-mapping > div{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
@@ -5056,16 +4376,6 @@ body.v4-app .modal-content{ min-width:0; }
     body.v4-app .goal-manager-row{ padding:5px 3px !important; }
     body.v4-app .goal-manager-head{ font-size:6px !important; }
     body.v4-app .goal-manager-row input{ padding:3px !important; font-size:8px !important; }
-    body.v4-app #incomeEditModal .joint-fixed-editor-table-head,
-    body.v4-app #incomeEditModal .joint-fixed-editor-row.joint-fixed-editor-row-compact{
-      grid-template-columns:17px 46px minmax(0,1fr) 47px 18px 61px 12px !important;
-      gap:2px !important;
-      padding-left:6px !important;
-      padding-right:6px !important;
-    }
-    body.v4-app #incomeEditModal .joint-fixed-editor-input,
-    body.v4-app #incomeEditModal .joint-fixed-editor-move{ font-size:8px !important; }
-    body.v4-app #incomeEditModal .joint-fixed-editor-move{ padding:4px 11px 4px 2px !important; }
     body.v4-app .v4-bottom-nav{ left:6px !important; right:6px !important; max-width:calc(100% - 12px); }
     body.v4-app .v4-bottom-nav .bottom-nav-btn{ min-width:0; padding-left:1px !important; padding-right:1px !important; }
     body.v4-app .v4-bottom-nav .bottom-nav-btn .bn-icon{ width:28px !important; height:28px !important; }

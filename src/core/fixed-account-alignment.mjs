@@ -2,7 +2,6 @@
 import {assertPlanningMonth,resolveRecurringConfig,setRecurringFromMonth} from './planning-timeline.mjs';
 const copy=value=>JSON.parse(JSON.stringify(value));
 const owners=new Set(['gezamenlijk','dion','dara']);
-const own=(object,key)=>Object.prototype.hasOwnProperty.call(object,key);
 
 export function prepareFixedAccountAlignment(state,fromMonth='2026-11'){
   assertPlanningMonth(fromMonth);

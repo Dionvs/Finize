@@ -23,7 +23,8 @@ test('F2 account table and month saving action; dashboard preview remains separa
   assert.match(goals,/data-personal-saving-edit/);
   assert.match(goals,/data-saving-edit/);
   assert.match(goals,/Bekijk alle doelen/);
-  assert.match(runtime,/function renderDashboardGoalPreviewCard/);
+  const dashboard=fs.readFileSync('src/ui/dashboard.mjs','utf8');
+  assert.match(dashboard,/p3-goal-list/);
 });
 test('F3 UTF-8 shell contains actual ellipsis and chevron, no known mojibake',()=>{const visibleSource=html.replace(/<style>([\s\S]*?)<\/style>/g,(_,css)=>`<style>${css.replace(/\/\*[\s\S]*?\*\//g,'')}</style>`);assert.match(visibleSource,/Finize wordt voorbereid…/);assert.doesNotMatch(visibleSource,/â€¦|â€¹|Ã.|�/);assert.match(fs.readFileSync('scripts/build.mjs','utf8'),/charset: "utf8"/);});
 for(const [from,to] of [['uitgave','sparen'],['sparen','uitgave'],['sparen','terugbetaling'],['terugbetaling','sparen'],['uitgave','terugbetaling'],['terugbetaling','uitgave']])test(`F4 ${from} -> ${to}: immutable source and no previous-type metadata`,()=>{const r=row('transition',from,-120,{fixedExpenseId:'stale',fixedOccurrenceId:'stale',fixedOccurrenceMonth:'2026-09',savingsGoalId:'goal',refundCategory:'Kleding',refundMonth:'2026-09',sourceAccountProfileId:'joint',destinationAccountProfileId:'other',repaymentAllocations:[{advanceId:'stale',amount:1}]});const original=copy(r.bankOriginal);u.applyTransactionFamily(r,to);assert.deepEqual(r.bankOriginal,original);assert.equal(r.processing.fixedExpenseId,'');assert.equal(r.processing.fixedOccurrenceId,'');assert.equal(r.processing.fixedOccurrenceMonth,'');assert.equal(r.processing.sourceAccountProfileId,'');assert.equal(r.processing.destinationAccountProfileId,'');assert.deepEqual(r.processing.repaymentAllocations,[]);if(to!=='sparen')assert.equal(r.processing.savingsGoalId,'');if(to!=='terugbetaling'){assert.equal(r.processing.refundCategory,'');assert.equal(r.processing.refundMonth,'');}});

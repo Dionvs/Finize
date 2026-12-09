@@ -10,25 +10,23 @@ import { availableAccountProfiles, accountIsArchived } from '../core/account-pro
 import { createPayloadPreparation, advancePayloadPreparation } from '../storage/payload-parts.mjs';
 import { inspectSourceAvailability, sourceRepairCandidates, planSourceRepair } from './source-repair.mjs';
 import { readCommitOutcome, commitOutcomeError } from '../storage/commit-outcome.mjs';
-import { openHouseholdDatabase, HOUSEHOLD_DATABASE_VERSION } from '../storage/household-store.mjs';
+import { openHouseholdDatabase } from '../storage/household-store.mjs';
 import { runApprovalGroup, approvalGroupSummary } from './approval-group.mjs';
 import { createStateBackupStore } from '../storage/state-backups.mjs';
 import { isBankSource, bankSourceForImport, ensureImportBankSources, updateSourceApproval } from '../core/bank-sources.mjs';
 import { addProcessingSplit, removeProcessingSplit, redistributeProcessing, splitDifference, processingFamily } from '../core/processing-lines.mjs';
-import { expenseCategoriesForMonth } from '../core/planning-timeline.mjs';
+import { expenseCategoriesForMonth, resolveRecurringAmount, resolveRecurringConfig, resolveFixedExpensesForMonth, applyFixedPlanningAdjustment, undoFixedPlanningAdjustment } from '../core/planning-timeline.mjs';
 import { bindBudgetAssignment, resolveBudgetAssignment } from '../core/budget-assignment.mjs';
 import { salaryLink, proposeSalaryPerson } from '../core/salary-assignment.mjs';
-import { INCOME_TRANSACTION_TYPES, approveTransactionProcessing, reopenTransactionProcessing } from '../core/transaction-model.mjs';
-import { importVersion, sameImportOperation, assertImportBase, pendingQueueReceipt, acknowledgeMatches, findImportConflicts, mergeImportDetails } from './import-sync-protocol.mjs';
+import { INCOME_TRANSACTION_TYPES, approveTransactionProcessing, reopenTransactionProcessing, normalizeDataTransaction, getTransactionDate, getTransactionAccountContext, getTransactionSource, getTransactionProcessingStatus, isTransactionFinanciallyActive, getTransactionOriginalBankData, assertOriginalBankDataUnchanged } from '../core/transaction-model.mjs';
+import { importVersion, sameImportOperation, assertImportBase, pendingQueueReceipt, acknowledgeMatches, findImportConflicts } from './import-sync-protocol.mjs';
 import { planImportCommand, deriveBatchReviewStatus, batchLifecycle } from './import-lifecycle.mjs';
 import { classifyCsvDuplicate, importDateError, validCalendarDate, csvFileDigest, assertNoDuplicateSources } from './import-identity.mjs';
 import { plannedOccurrences } from '../core/recurring-occurrences.mjs';
-import { selectTransactionProjections, projectTransaction, validateTransactionProcessing, getTransactionFinancialMonth, confirmInternalTransferPair, confirmManualReplacement, refundCategoryIsRecognizable } from '../core/transaction-engine.mjs';
+import { selectTransactionProjections, projectTransaction, validateTransactionProcessing, confirmInternalTransferPair, confirmManualReplacement, refundCategoryIsRecognizable } from '../core/transaction-engine.mjs';
 import { reopenTransactionSource, commitProcessedSourceGroup, replaceProcessedSourceRows, createTransactionSavingsEntry, synchronizeChangedSavings, assertFinancialMutationSafe, applyFinancialCandidate } from '../core/transaction-processing.mjs';
-import { resolveRecurringAmount, resolveRecurringConfig, resolveFixedExpensesForMonth, applyFixedPlanningAdjustment, undoFixedPlanningAdjustment } from '../core/planning-timeline.mjs';
 import { cloneState as clone } from "../core/state.js";
 import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, reconcileGoalSavedAmounts } from '../core/data-normalization.mjs';
-import { normalizeDataTransaction, getTransactionDate, getTransactionAccountContext, getTransactionSource, getTransactionProcessingStatus, isTransactionFinanciallyActive, getTransactionOriginalBankData, assertOriginalBankDataUnchanged } from '../core/transaction-model.mjs';
 
 (function(root,factory){
   const api=factory();
@@ -38,8 +36,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   'use strict';
 
   const SCHEMA_VERSION=CURRENT_SCHEMA_VERSION;
-  const DB_NAME='finize-imports-v1';
-  const DB_VERSION=HOUSEHOLD_DATABASE_VERSION;
   const IMPORT_STORE='imports';
   const JOURNAL_STORE='journal';
   const SYNC_STORE='syncQueue';
@@ -951,7 +947,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     if(!activeId)return {action:'none',activeImportId:''};
     const summaries=root.state.importSummaries||[];
     const summary=summaries.find(item=>String(item.id)===activeId);
-    let local=null;
+    let local;
     try{local=await localRead(activeId);}
     catch(error){return {action:'local-error',activeImportId:activeId,error};}
     if(local){
@@ -1376,21 +1372,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   }
   async function approveStoredSource(root,draft,row){if(ImportEditors.get(String(draft.id))?.draft===draft)return commitImportEditor(root,draft,{approveIds:[row.id]});return commitImportCommand(root,draft,{type:'source-approve',rowId:row.id});}
   async function replaceManualSource(root,draft,row,manualId){const session=ImportEditors.get(String(draft.id));if(session?.draft===draft)await commitImportEditor(root,draft);const result=await commitImportCommand(root,draft,{type:'source-replacement',rowId:row.id,manualId});if(session?.draft===draft)session.base=clone(result.batch);return result;}
-  async function undoImport(root,draft){
-    if(root.DataAdapter?.supportsAtomicImports||(root.state.transactions||[]).some(source=>isBankSource(source)&&source.importReferences.some(ref=>ref.batchId===draft.id))){await commitImportCommand(root,draft,{type:'withdraw'});root.renderActiveTab();renderDraftModal(root,draft);return true;}
-    if(draft.status==='teruggedraaid')return true;
-    undoImportEffects(clone(root.state),draft);
-    const journal={id:`undo-${draft.id}`,importId:draft.id,operation:'undo',status:'pending',createdAt:new Date().toISOString()};
-    await ImportStore.putJournal(journal);
-    const ok=await root.commitChange(()=>undoImportEffects(root.state,draft),{render:false});
-    if(!ok){journal.status='rolled-back';journal.updatedAt=new Date().toISOString();await ImportStore.putJournal(journal);throw new Error('Ongedaan maken is afgebroken; er zijn geen halve wijzigingen bewaard.');}
-    draft.status='teruggedraaid';draft.undoneAt=new Date().toISOString();
-    await ImportStore.putImport(draft);await queueImportSync(draft);
-    journal.status='completed';journal.completedAt=new Date().toISOString();await ImportStore.putJournal(journal);
-    flushImportSync(root).catch(()=>{});
-    root.renderActiveTab();renderDraftModal(root,draft);
-    return true;
-  }
   async function reconcileImport(root,draft){
     if(root.DataAdapter?.supportsAtomicImports||(root.state.transactions||[]).some(source=>isBankSource(source)&&source.importReferences.some(ref=>ref.batchId===draft.id))){
       const editor=ImportEditors.get(String(draft.id))?.draft===draft?draft:await beginImportEditor(root,draft);
@@ -1412,9 +1393,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     journal.status='completed';journal.completedAt=new Date().toISOString();await ImportStore.putJournal(journal);
     flushImportSync(root).catch(()=>{});root.renderActiveTab();renderDraftModal(root,draft);
     return true;
-  }
-  function processedSummaryHtml(plan){
-    return `<div class="u4-import-summary"><div><span>Uitgaven</span><strong>${plan.counts.expenses}</strong></div><div><span>Inkomsten</span><strong>${plan.counts.income}</strong></div><div><span>Interne overboekingen</span><strong>${plan.counts.internal}</strong></div><div><span>Sparen</span><strong>${plan.counts.savings}</strong></div><div><span>Terugbetalingen</span><strong>${plan.counts.refunds}</strong></div><div><span>Voorschotten</span><strong>${plan.counts.advances}</strong></div><div><span>Ongecategoriseerd</span><strong>${plan.counts.uncategorized}</strong></div><div><span>Duplicaten</span><strong>${plan.duplicateCount}</strong></div></div><p><strong>Inkomsten ${euro(plan.totalIncome)}</strong> · uitgaven ${euro(plan.totalExpenses)}</p>`;
   }
   function validationTargetLabel(draft,error){
     if(!error?.rowId)return error?.code==='profile'?'Rekeningprofiel':'Importinstellingen';
@@ -1554,7 +1532,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     {label:'Sparen en overboeken',items:[['sparen','Naar spaardoel'],['naar-spaarrekening','Naar spaarrekening'],['van-spaarrekening','Van spaarrekening'],['interne-overboeking','Interne overboeking'],['maandelijkse-bijdrage','Maandelijkse bijdrage'],['extra-bijdrage','Extra bijdrage']]},
     {label:'Correctie en verrekening',items:[['terugbetaling-voorschot','Terugbetaling voorschot']]}
   ];
-  const TYPES=TYPE_GROUPS.flatMap(group=>group.items.map(item=>item[0]));
   const INCOME_TYPES=INCOME_TRANSACTION_TYPES;
   const TRANSFER_TYPES=['naar-spaarrekening','van-spaarrekening','interne-overboeking'];
   const REPAYMENT_TYPES=['terugbetaling','terugbetaling-voorschot'];
@@ -1661,7 +1638,8 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
   function splitHtml(root,row,split,index){
     const p=row.processing,family=transactionFamily(p),month=split.refundMonth||getTransactionDate(row).slice(0,7),owner=split.budgetOwner||p.budgetOwner;
     const fixed=split.transactionType==='vaste-last',excluded=split.transactionType==='niet-meetellen'||split.include===false;
-    let destination='',extra='';
+    let destination;
+    let extra='';
     if(family==='uitgave'){
       destination=`<select data-u4-split-field="destination" aria-label="Bestemming split ${index+1}">${categoryOptions(root,owner,fixed?'Vaste lasten':excluded?'Niet meetellen':split.category,month)}${option('Niet meetellen','Niet meetellen',excluded?'Niet meetellen':'')}</select>`;
       if(fixed)extra=`<label>Vaste last<select data-u4-split-field="fixedExpenseId">${fixedOptions(root,owner,split.fixedExpenseId,split.fixedOccurrenceMonth||month)}</select></label>${occurrenceFields(root,row,split,true)}`;
@@ -1892,7 +1870,6 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     if(!importViewMonths.has(draft))importViewMonths.set(draft,selectedImportMonth(root));
     if(!UI.focusFromOverview)updateDraftSummary(draft,{touch:false});
     const isConcept=draft.status==='concept';
-    const canCorrect=draft.status==='verwerkt'||draft.status==='correctie-nodig';
     const month=importViewMonths.get(draft);
     const viewRows=UI.focusFromOverview?draft.rows.filter(row=>String(row.id)===UI.focusRow):importViewRows(draft);
     const summary=UI.focusFromOverview?updateDraftSummary({rows:viewRows},{touch:false}):importViewSummary(draft,month);
@@ -2336,33 +2313,10 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     });
     modal.addEventListener('click',async event=>{const button=event.target.closest('[data-u4-delete-rule]');if(!button)return;if(!await root.commitChange(()=>{root.state.recognitionRules=root.state.recognitionRules.filter(rule=>rule.id!==button.dataset.u4DeleteRule);},{render:false}))return;renderRules(root);});
   }
-  function injectSettlementCard(root){
-    document.querySelector('[data-dashboard-accordion="settlement"]')?.remove();
-    document.querySelector('.u4-settlement-card')?.remove();
-  }
-  function renderSettlementDetail(root,filters={}){
-    const modal=ensureModalRoot();const person=filters.person||'';const month=filters.month||'';
-    const advances=(root.state.advanceLedger||[]).filter(row=>Number(row.outstandingAmount)>0&&(!person||(row.debtor===person||row.creditor===person))&&(!month||row.month===month));
-    const months=[...new Set((root.state.advanceLedger||[]).map(row=>row.month).filter(Boolean))].sort().reverse();
-    modal.innerHTML=`<div class="u4-import-modal"><header class="u4-modal-head"><div><h2>Onderling te verrekenen</h2><p>Directionele saldi worden niet automatisch tegen elkaar weggestreept.</p></div><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body"><div class="u4-profile-grid"><label>Persoon<select data-u4-settlement-person><option value="">Iedereen</option>${OWNERS.map(owner=>option(owner,ownerLabel(owner),person)).join('')}</select></label><label>Maand<select data-u4-settlement-month><option value="">Alle maanden</option>${months.map(value=>option(value,value,month)).join('')}</select></label></div><div class="u4-import-receipts">${advances.map(advance=>{const tx=(root.state.transactions||[]).find(item=>item.id===advance.transactionId);const paid=round2(Number(advance.originalAmount||0)-Number(advance.outstandingAmount||0));return `<article class="u4-receipt"><div class="u4-receipt-head"><div><strong>${esc(tx?.description||'Voorschot')}</strong><div class="u4-muted">${esc(tx?.date||advance.month)} · ${esc(ownerLabel(advance.debtor))} → ${esc(ownerLabel(advance.creditor))}</div></div><strong>${euro(advance.outstandingAmount)}</strong></div><div class="u4-muted">Oorspronkelijk ${euro(advance.originalAmount)} · afgelost ${euro(paid)}</div></article>`;}).join('')||'<div class="u4-empty">Geen openstaande voorschotten voor dit filter.</div>'}</div></main></div>`;
-    modal.classList.add('open');modal.querySelector('[data-u4-close]').addEventListener('click',closeDraft);
-    modal.querySelector('[data-u4-settlement-person]').addEventListener('change',event=>renderSettlementDetail(root,{person:event.target.value,month:modal.querySelector('[data-u4-settlement-month]').value}));
-    modal.querySelector('[data-u4-settlement-month]').addEventListener('change',event=>renderSettlementDetail(root,{person:modal.querySelector('[data-u4-settlement-person]').value,month:event.target.value}));
-  }
   function installUI(root){
     root.renderBankImportSection=()=>renderImportPanel(root);
     root.bindBankImport=element=>bindImportPanel(element,root);
     root.openBankImportForOwner=owner=>openBankImportForOwner(root,owner);
-    if(typeof root.renderActiveTab==='function'&&!root.renderActiveTab.__u4Wrapped){
-      const legacy=root.renderActiveTab;
-      const wrapped=function(){const result=legacy.apply(this,arguments);queueMicrotask(()=>injectSettlementCard(root));return result;};
-      wrapped.__u4Wrapped=true;root.renderActiveTab=wrapped;
-    }
-    root.__finizeInstallUpdate4Hooks?.({
-      renderBankImportSection:root.renderBankImportSection,
-      bindBankImport:root.bindBankImport,
-      renderActiveTab:root.renderActiveTab
-    });
     root.FinizeUpdate4Process=draft=>processDraft(root,draft).catch(error=>{alert(error.message);return false;});
     if(root.state.activeImportId)ImportStore.getImport(root.state.activeImportId).then(draft=>{UI.draft=draft||null;}).catch(()=>{});
   }

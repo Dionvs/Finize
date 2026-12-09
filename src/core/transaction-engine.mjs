@@ -402,7 +402,6 @@ function applySavingsAndRefundEffects(rows,state){
     }
   });
   refundGroups.forEach((refunds,key)=>{
-    const total=refunds.reduce((sum,p)=>sum+cents(p.amount),0);
     // A refund has no purchase link: do not allocate a mixed fixed/variable category correction.
     refunds.forEach(p=>{p.effects.refundCorrection=p.amount;p.effects.categoryOnlyRefundCorrection=fixedCategories.has(key)?p.amount:0;p.effects.budgetImpact=fixedCategories.has(key)?0:-p.amount;});
   });

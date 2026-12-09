@@ -4,10 +4,10 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 const html = require('./helpers/runtime-source.cjs');
-const impactStart = html.indexOf('function normalizedTransactionType');
+const impactStart = html.indexOf('function getTransactionExpenseImpact');
 const impactEnd = html.indexOf('function sumTransactions', impactStart);
-const start = html.indexOf('function u3ConfirmedTransactions');
-const end = html.indexOf('// Update 41/42', start);
+const start = html.indexOf('function u3IncomeOccurrences');
+const end = html.indexOf('window.FinizePlanning', start);
 assert.ok(start >= 0 && end > start, 'Update 3 administratierekenlaag is niet gevonden');
 
 const state = {

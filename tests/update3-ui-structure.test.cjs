@@ -24,8 +24,8 @@ for (const id of ['tab-dashboard', 'tab-gezamenlijk', 'tab-dion', 'tab-dara', 't
 
 assert.match(html, /function renderMobileAccountOverview\(owner\)/, 'Gezamenlijke mobiele weergave ontbreekt');
 assert.match(html, /joint\?renderJointTransactionsCard\(view\):renderPersonalTransactionsCard\(owner,view\)/);
-assert.match(html, /function renderU3AdminPanel\(\)/, 'Maandadministratie ontbreekt');
-assert.match(html, /renderManageSection\('Maandadministratie',body,false,'data-dashboard-accordion="month-admin"'\)/, 'Maandadministratie is geen dashboardaccordeon');
-assert.match(html, /data-u3-open="planning"/, 'Maandadministratie-acties ontbreken');
+assert.match(html, /function u3OpenPlanning\(owner='',\{includeIncome=false\}=\{\}\)/, 'Maandplanning ontbreekt');
+assert.match(html, /u3OpenPlanning\('gezamenlijk',\{includeIncome:true\}\)/, 'Inkomstenoverzicht opent de maandplanning');
+assert.match(html, /function u3OpenFixedOverview\(fixed,owner\)/, 'Rekeningoverzicht opent het beheer van vaste lasten');
 
 console.log('UPDATE3_UI_STRUCTURE_OK');

@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 const html = require('./helpers/runtime-source.cjs');
-const start = html.indexOf('function normalizedTransactionType');
+const start = html.indexOf('function getTransactionExpenseImpact');
 const end = html.indexOf('function budgetStatus', start);
 assert.ok(start >= 0 && end > start, 'Centrale transactie-impact is niet gevonden');
 
