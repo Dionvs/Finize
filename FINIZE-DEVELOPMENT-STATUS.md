@@ -11,13 +11,45 @@ Bijgewerkt op 9 december 2026.
 | V119-P3 | Geaccepteerd. Lokaal opgeleverd op `codex/finize-v119-p3`. Zie het [V119-P3-eindrapport](FINIZE-V119-P3-EINDRAPPORT.md). |
 | V119.0 | Gepubliceerd op 7 december 2026 vanaf `codex/finize-v119-release`. Zie het [releaseverslag](FINIZE-V119.0-RELEASEVERSLAG.md). |
 | V119-P4.1 en P4.2 | Gezamenlijk afgerond in V119.1. Zie het [gecombineerde technische rapport](FINIZE-V119-P4.1-P4.2-RAPPORT.md). |
-| V119-P4.3 en P5 tot en met P7 | P4.3 is uitgesteld. P5 is de volgende fase na een afzonderlijke startopdracht. Zie de [V119-roadmap](FINIZE-V119-ROADMAP.md). |
+| V119-P4.3 | Uitgesteld. Zie de [V119-roadmap](FINIZE-V119-ROADMAP.md). |
+| V119-P5 | Functioneel gereed voor beoordeling op ontwikkelbranch `codex/finize-v119-p5`, runtimecommit `0420fb1`. |
+| V119-P6 en P7 | Gepland. |
 
-## Overdracht voor P5
+## P5-eindrapport
 
-- Begin bij de gepubliceerde V119.1 en controleer de actuele GitHub-main. Lees de [roadmap](FINIZE-V119-ROADMAP.md), [PRODUCT.md](PRODUCT.md) en de relevante testinstructies in [FINIZE-TESTEN.md](docs/FINIZE-TESTEN.md).
-- Beperk P5 tot functionele interface en navigatie. Controleer behoud van tab, maand, rekening, scroll, dialoogvensters en financiële context. Laat codevereenvoudiging voor P6 en de integrale eindvalidatie voor P7. Plan een afzonderlijk traject voor het visuele herontwerp en toepassing van DESIGN.md.
-- Bekende aandachtspunten zijn koude opening zonder bewezen projectie, koude navigatie bij grote boeken en de dubbele melding bij herhaalde salarisimport. De eerdere salarisproef bevestigde de financiële uitkomst onafhankelijk van de melding.
+Uitgangspunt is GitHub-`main` op de V119.1-releasecommit `224cf66`. Runtime en regressieproeven staan op commit `0420fb1` van `codex/finize-v119-p5`.
+
+| Probleem in V119.1 | Gedrag in P5 |
+| --- | --- |
+| De synchronisatieroute sloeg een schermupdate over als een invoerveld actief was. Een open rekeningformulier verloor bij een herbouw zijn invoer. | Uitgestelde updates blijven gekoppeld aan de geopende weergave. Finize markeert bedragen die nog kunnen afwijken en werkt de weergave bij zodra de gebruiker klaar is met het formulier of venster. Een transactie die op een ander apparaat gewijzigd is, geeft bij opslaan een melding in het open formulier. |
+| Het dashboard meldde een herberekening pas na de projectieleesactie. Bij een mislukte herberekening verdween de voorlopige aanduiding. | Bij een herberekening van dezelfde rekening en maand blijft de laatst bevestigde prognose zichtbaar met status. Een mislukte berekening houdt de waarschuwing zichtbaar en geeft aan hoe de gebruiker kan herstellen. |
+| De desktoprekening herbouwde ook ongewijzigde kaarten. Asynchrone leesacties konden na een navigatiewissel een verouderde weergave toepassen. | Dezelfde desktoprekening vervangt de gewijzigde onderdelen. De app bewaart de scrollpositie bij een update binnen dezelfde maand en rekeningcontext. Vertraagde projecties en transactievensters controleren of de navigatie nog overeenkomt. |
+| Tijdens de cloudcontrole werd de eerder bevestigde ledenlijst tijdelijk leeggemaakt. Een geldige warme projectie kon daardoor terugvallen op volledige boeklezing. Een doorlopende dashboardprojectie kon ook geldig blijven terwijl de lokale revisie van de schrijfwerkset was verlopen. | De geverifieerde ledenlijst blijft tijdens de controle beschikbaar. Bij hergebruik van een geverifieerd dashboard met een geladen boek bereidt Finize de schrijfwerkset zo nodig opnieuw voor via de bestaande revisie- en hashcontrole. |
+
+Koude opening zonder bewezen projectie, koude navigatie bij grote boeken en de dubbele melding bij herhaalde salarisimport blijven bekende aandachtspunten. De eerdere salarisproef bevestigde de financiële uitkomst. P5 gebruikt de bestaande financiële rekenregels, maandhistorie, projecties, opslag en outbox.
+
+### Functionele toets
+
+- 96 browsergevallen gedekt met fictieve gegevens. Van 90 gevallen in de gerichte eindreeks slaagden er 86 direct. De vier overige slaagden in de hertest na een nauwkeuriger kopselectie en een controle dat het geopende bankstatuspaneel open blijft. De aanvullende reeks bevestigde zes aanmeldgevallen en herhaalde de rechtstreeks geraakte projectieproeven.
+- De browserproeven omvatten tab- en maandwissels, rondgang langs verschillende rekeningen, transacties toevoegen, wijzigen en verwijderen, historische budgetten en vaste lasten, spaardoelen, bankimport en offlinegebruik. De nieuwe gevallen toetsen conceptbehoud, behoud van een ongewijzigde kaart, en de tijdelijke status bij bevestigde prognosebedragen.
+- Drie Firebase Auth- en Firestore-emulatorproeven slaagden elk tweemaal. Ze toetsen een wijziging vanuit een tweede account, herstel na netwerkverlies en warme cloudverificatie met een bewust vertraagde ledenlezing. V119.1 faalde de controle op ledenbehoud tijdens die vertraging. P5 behield de twee leden en publiceerde de daaropvolgende lokale uitgave via de gerichte schrijver. Daarnaast slaagden 41 gerichte Node-proeven en de controles op syntax en reproduceerbare build. De CSS-controle meldt de bestaande waarschuwing voor `--line`.
+
+### Prestatiemeting
+
+Twee meetrondes per warme handeling in Chromium met 10.000 fictieve bankbronnen, 1× CPU en gecontroleerde lokale projecties. De tijden voor schrijven lopen tot de bijgewerkte financiële weergave.
+
+| Handeling | V119.1-referentie | P5 | Grens |
+| --- | ---: | ---: | ---: |
+| Warme opstart | 491–538 ms | 453–457 ms | 1.000 ms |
+| Tabwisseling | 124–129 ms | 113–130 ms | 300 ms |
+| Maandwisseling | 61–72 ms | 56–60 ms | 500 ms |
+| Transacties openen | 64–94 ms | 78–94 ms | 500 ms |
+| Handmatige uitgave toevoegen, wijzigen of verwijderen | maximaal 920 ms | 660–741 ms | 1.000 ms |
+| Dashboard herberekenen na een warme wijziging | 266–371 ms | 273–299 ms | 1.000 ms |
+
+De eerste schaalrun op de tussenkandidaat liep tegelijk met andere tests. Daarin duurde warme opstart 1.081–1.594 ms en bereikten enkele schrijfacties de financiële weergave na 1.020–1.050 ms. De tweede meting viel binnen alle grenzen. De proef toont geen merkbare regressie in normale lokale bediening ten opzichte van de V119.1-referentie. Metingen op fysieke apparaten en integrale validatie horen bij P7. De koude opening kostte in de tweede run circa 23 seconden.
+
+De werkzaamheden duurden circa 31 minuten. De sessieteller registreerde circa 23,3 miljoen tokens inclusief hergebruikte context. Daarvan waren circa 23,0 miljoen invoertokens uit de cache, 246.000 overige invoertokens en 57.000 uitvoertokens.
 
 ## Ontwikkelhistorie P4.1 en P4.2
 
