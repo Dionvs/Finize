@@ -43,7 +43,8 @@ assert.match(html + js, /Elke maand een stap dichter bij wat jullie belangrijk v
 assert.match(html, /Alles veilig op .* plek/);
 assert.match(js, /reuseMobileNavigationIcons/);
 assert.match(js, /function markNegativeValues\(root=document\)/);
-assert.match(html, /FinizeUpdate5\?\.markNegativeValues\(root\)/);
+assert.match(js, /const changed=changedParts\?\?\[root\]/);
+assert.match(js, /for\(const part of changed\)\{\s+window\.FinizeUpdate5\?\.markNegativeValues\(part\)/);
 
 for (const marker of [
   '@media (min-width:768px)',

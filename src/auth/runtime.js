@@ -397,14 +397,16 @@ async function createFirebaseDriver(){
       }
       if (saved.exists() || !snapshot.exists()) {
         const profile=saved.exists() ? saved.data() : await household('profile');
-        currentHouseholdMembers=[];
+        let members=[];
         if(profile.householdId){
-          try{currentHouseholdMembers=await loadHouseholdMembers(profile);}
+          try{members=await loadHouseholdMembers(profile);}
           catch(error){
             if(error.code!=='unavailable' || cached?.profile?.householdId!==profile.householdId)throw error;
-            currentHouseholdMembers=cached.members || [];
+            members=cached.members || [];
           }
         }
+        // The verified local audience stays available while the server read is pending.
+        currentHouseholdMembers=members;
         localStorage.setItem(key,JSON.stringify({uid:user.uid,profile,members:currentHouseholdMembers}));
         currentMemberProfile=currentHouseholdMembers.find(member=>member.uid===user.uid) || profile;
         if(profile.householdId){

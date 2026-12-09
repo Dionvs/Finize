@@ -151,7 +151,7 @@ function yearHtml(year,getMonth){
 }
 export function createDashboard(deps){
   let controller=null,chartObserver=null,chartFrame=0,recapTimer=0,selectedDay=null,lastChartWidth=0;
-  let outlookBasis=null,chartMarkup='',lowerMarkup='',updatingProjection=false;
+  let outlookBasis=null,chartMarkup='',lowerMarkup='';
   let generation=0,projection=null,filter='month',custom='',context='gezamenlijk',year=null,localPerson='dion',selectedMonth=null;
   try{const pref=JSON.parse(localStorage.getItem('finize-dashboard-context')||'null');if(pref?.context==='persoonlijk')context=pref.context;if(['dion','dara'].includes(pref?.person))localPerson=pref.person;if(['month','7','14','custom','salary'].includes(pref?.filter))filter=pref.filter;if(pref?.month===deps.month())custom=pref.custom || '';else filter='month';if(filter==='custom'){try{dashboardPeriod({month:deps.month(),today:deps.today(),filter,custom});}catch{custom='';filter='month';}}}catch{}
   function owner(){return context==='gezamenlijk'?'gezamenlijk':deps.personalRole()||localPerson;}
@@ -188,7 +188,7 @@ export function createDashboard(deps){
   }
   function unmount(){
     ++generation;controller?.abort();clearTimeout(recapTimer);chartObserver?.disconnect();chartObserver=null;
-    if(chartFrame)cancelAnimationFrame(chartFrame);chartFrame=0;lastChartWidth=0;projection=null;outlookBasis=null;chartMarkup='';lowerMarkup='';updatingProjection=false;
+    if(chartFrame)cancelAnimationFrame(chartFrame);chartFrame=0;lastChartWidth=0;projection=null;outlookBasis=null;chartMarkup='';lowerMarkup='';
   }
   function drawChart(root,force=false){
     const host=root.querySelector('[data-p3-chart]');
@@ -238,20 +238,28 @@ export function createDashboard(deps){
     const balance=card?.querySelector('.p3-savings-balance'),nextBalance=next?.querySelector('.p3-savings-balance');
     if(!balance||!nextBalance){outlook.replaceChildren(template.content);return;}
     const main=card.querySelector('.p3-savings-main'),nextMain=next.querySelector('.p3-savings-main');
-    if(main?.outerHTML!==nextMain?.outerHTML){
+    const panel=main?.querySelector('#p3-info-free'),nextPanel=nextMain?.querySelector('#p3-info-free');
+    if(panel&&nextPanel){
+      for(const selector of ['.p3-savings-amount','.p3-savings-date']){
+        const target=main.querySelector(selector),source=nextMain.querySelector(selector);
+        if(target.textContent!==source.textContent)target.textContent=source.textContent;
+        if(target.dataset.beforeBankUpdate!==undefined)target.dataset.beforeBankUpdate=source.textContent;
+      }
+      if(panel.innerHTML!==nextPanel.innerHTML)panel.innerHTML=nextPanel.innerHTML;
+    }else if(main?.outerHTML!==nextMain?.outerHTML){
       main?.remove();
       if(nextMain)card.prepend(nextMain);
     }
     patchBalance(balance,nextBalance);
-    const siblings=Array.from(template.content.children).slice(1);
-    const previous=Array.from(outlook.children).slice(1);
-    const open=previous.find(node=>node.matches('details[open]'))?.dataset.p3BufferWarning;
-    if(previous.map(node=>node.outerHTML).join('')!==siblings.map(node=>node.outerHTML).join('')){
-      for(const node of previous)node.remove();
-      for(const node of siblings){
-        if(open&&node.dataset.p3BufferWarning===open)node.open=true;
-        outlook.append(node);
-      }
+    for(const selector of ['[data-p3-buffer-warning]','.p3-warning','.p3-outlook-footer']){
+      const current=outlook.querySelector(':scope > '+selector),incoming=template.content.querySelector(selector);
+      if(!incoming){current?.remove();continue;}
+      if(current?.open&&current.dataset.p3BufferWarning===incoming.dataset.p3BufferWarning)incoming.open=true;
+      if(current?.outerHTML===incoming.outerHTML)continue;
+      if(current)current.replaceWith(incoming);
+      else if(selector==='.p3-outlook-footer')outlook.append(incoming);
+      else if(selector==='.p3-warning')outlook.insertBefore(incoming,outlook.querySelector(':scope > .p3-outlook-footer'));
+      else card.after(incoming);
     }
   }
   function patchBalance(section,next){
@@ -280,8 +288,7 @@ export function createDashboard(deps){
     const savingStatus = root.querySelector('.p3-savings-date');
     if(savingStatus){
       const message = status === 'refreshing' ? ' · Bankgegevens worden bijgewerkt' :
-        status === 'failed' ? ' · Bankgegevens konden niet volledig worden bijgewerkt' :
-        updatingProjection ? ' · Prognose wordt bijgewerkt' : '';
+        status === 'failed' ? ' · Bankgegevens konden niet volledig worden bijgewerkt' : '';
       const original = savingStatus.dataset.beforeBankUpdate ?? savingStatus.textContent;
       savingStatus.dataset.beforeBankUpdate = original;
       if(savingStatus.textContent !== original+message) savingStatus.textContent = original+message;
@@ -306,11 +313,14 @@ export function createDashboard(deps){
     const payments=root.querySelector('[data-p3-payments]');
     const periodLabel=root.querySelector('[data-p3-period]');
     const asOfDate=deps.today(),month=deps.month(),candidate=deps.state(),scope=deps.scope(),balanceBasis=deps.balanceBasis();
+    const keepView=refresh&&profile&&outlookBasis?.accountProfileId===profile.id&&outlookBasis.scope===scope
+      &&outlookBasis.month===month&&outlookBasis.asOfDate===asOfDate;
+    if(keepView)error.textContent='Prognose wordt bijgewerkt. De getoonde bedragen kunnen nog afwijken.';
     const retain=profile&&outlookBasis?.state===candidate&&outlookBasis?.accountProfileId===profile.id
       &&outlookBasis.scope===scope&&outlookBasis.month===month&&outlookBasis.asOfDate===asOfDate&&outlookBasis.balanceBasis===balanceBasis;
     const key=profile&&{scope,accountProfileId:profile.id,month,kind:'dashboard',
       variant:deps.projectionVariant?.(owner(),asOfDate,filter,custom)||JSON.stringify([owner(),asOfDate,filter,custom])};
-    const current=()=>token===generation&&root.isConnected&&deps.scope()===scope;
+    const current=()=>token===generation&&root.isConnected&&deps.scope()===scope&&deps.month()===month;
     if(key&&deps.readProjection&&!deps.latestBankObservations?.(profile.id)?.length){
       const recorded=await deps.readProjection(key).catch(()=>null);
       if(!current())return;
@@ -323,11 +333,13 @@ export function createDashboard(deps){
         updateBankSync(root,profile);
         deps.bindBank?.(outlook,profile);
         renderLower(root,summary);
-        stats.innerHTML=chartStatsHtml(kpis,deps.iconSvg);
+        const nextStats=chartStatsHtml(kpis,deps.iconSvg);
+        if(stats.innerHTML!==nextStats)stats.innerHTML=nextStats;
         error.textContent='';
         periodLabel.textContent=forecastPeriod(chart);
         drawChart(root,true);
-        payments.innerHTML=paymentsHtml(chart,deps.eventLabel,deps.canOpenEvent,deps.iconSvg);
+        const nextPayments=paymentsHtml(chart,deps.eventLabel,deps.canOpenEvent,deps.iconSvg);
+        if(payments.innerHTML!==nextPayments)payments.innerHTML=nextPayments;
         return;
       }
     }
@@ -338,13 +350,14 @@ export function createDashboard(deps){
           renderLower(root);
           return load(root,retry,refresh);
         }
-      }catch(problem){if(current())error.textContent=problem.message;}
+      }catch(problem){
+        if(current())error.textContent=keepView
+          ? 'Prognose niet bijgewerkt. De getoonde bedragen kunnen afwijken. Open het dashboard opnieuw.'
+          : problem.message;
+      }
       return;
     }
     const local=profile&&deps.localBalance?.(profile.id,asOfDate);
-    const keepView=refresh&&profile&&outlookBasis?.accountProfileId===profile.id&&outlookBasis.scope===scope
-      &&outlookBasis.month===month&&outlookBasis.asOfDate===asOfDate;
-    updatingProjection=!!keepView;
     if(!retain&&!keepView){
       outlookBasis=null;
       updateOutlook(outlook,outlookHtml(null,profile,deps.eventLabel,deps.iconSvg,'',!!deps.recap,local));
@@ -373,6 +386,16 @@ export function createDashboard(deps){
     try{
       const period=dashboardPeriod({month,today:asOfDate,filter,custom});
       const accountProfileId=profile.id;
+      const showKpis=basis=>{
+        outlookBasis=basis;
+        const {kpis}=basis;
+        updateOutlook(outlook,outlookHtml(kpis,profile,deps.eventLabel,deps.iconSvg,deps.bankMarkup?.(profile)||'',!!deps.recap));
+        updateRecapLink(root);
+        updateBankSync(root,profile);
+        const nextStats=chartStatsHtml(kpis,deps.iconSvg);
+        if(stats.innerHTML!==nextStats)stats.innerHTML=nextStats;
+        deps.bindBank?.(outlook,profile);
+      };
       let basis=retain&&!refresh&&outlookBasis.dashboardImports?outlookBasis:null;
       if(!basis){
         const projectionInput=key&&await deps.captureProjectionInput?.().catch(()=>null);
@@ -400,21 +423,16 @@ export function createDashboard(deps){
           throw new Error('De gegevens wijzigden tijdens het berekenen.');
         }
         basis={state:deps.state(),scope,accountProfileId,month,asOfDate,balanceBasis:deps.balanceBasis(),kpis,dashboardImports,projectionInput};
-        outlookBasis=basis;
-        updateOutlook(outlook,outlookHtml(kpis,profile,deps.eventLabel,deps.iconSvg,deps.bankMarkup?.(profile)||'',!!deps.recap));
-        updateRecapLink(root);
-        updateBankSync(root,profile);
-        const nextStats=chartStatsHtml(kpis,deps.iconSvg);
-        if(stats.innerHTML!==nextStats)stats.innerHTML=nextStats;
-        deps.bindBank?.(outlook,profile);
+        if(!keepView)showKpis(basis);
       }
       const p=await deps.project({accountProfileId,asOfDate,withFinancialBasis:true,chartOnly:true,dashboardImports:basis.dashboardImports,...period});
       if(!current())return;
       if(basis.state!==deps.state()||basis.balanceBasis!==deps.balanceBasis()||basis.kpis.financialBasis!==p.financialBasis){
-        outlookBasis=null;
         if(retry<1)return load(root,retry+1,refresh);
+        if(!keepView)outlookBasis=null;
         throw new Error('De gegevens wijzigden tijdens het berekenen. Open het dashboard opnieuw.');
       }
+      if(keepView)showKpis(basis);
       projection=p;
       error.textContent='';
       periodLabel.textContent=forecastPeriod(p);
@@ -430,7 +448,10 @@ export function createDashboard(deps){
       }
     }catch(e){
       if(!current())return;
-      if(keepView){error.textContent=e.message;return;}
+      if(keepView){
+        error.textContent='Prognose niet bijgewerkt. De getoonde bedragen kunnen afwijken. Open het dashboard opnieuw.';
+        return;
+      }
       if((outlookBasis?.state!==deps.state()||outlookBasis?.balanceBasis!==deps.balanceBasis())
         &&(candidate!==deps.state()||balanceBasis!==deps.balanceBasis())){
         outlookBasis=null;
@@ -441,14 +462,12 @@ export function createDashboard(deps){
       periodLabel.textContent=forecastPeriod(null);
       chart.innerHTML=chartHtml(null);
       payments.innerHTML='<li class="p3-empty">Betalingen konden niet worden geladen.</li>';
-    }finally{
-      if(current()&&updatingProjection){updatingProjection=false;updateBankSync(root,profile);}
     }
   }
   return {unmount,refresh(root){
     if(!controller||controller.signal.aborted||selectedMonth!==deps.month()||!root?.querySelector('[data-p3-outlook-content]'))return false;
     renderLower(root);
-    void load(root,0,true);
+    if(filter!=='custom'||custom)void load(root,0,true);
     return true;
   },mount(root){
     unmount();controller=new AbortController();const signal=controller.signal;

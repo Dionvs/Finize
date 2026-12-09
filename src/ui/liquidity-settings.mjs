@@ -25,11 +25,14 @@ export function renderLiquiditySettings(profile,month) {
 export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,month}) {
  const form=panel.querySelector('[data-liquidity-form]');if(!form)return;
  const operationId=crypto.randomUUID(),createdAt=new Date().toISOString(),expectedProfile=structuredClone(profile);let busy=false;
+ const markDraft=()=>{form.dataset.finizeDraft='';};
+ form.addEventListener('input',markDraft);
+ form.addEventListener('change',markDraft);
  const budgetError=form.querySelector('#budget-before-income-error');
  form.elements.budgetBeforeIncome.oninput=()=>{budgetError.textContent='';budgetError.hidden=true;form.elements.budgetBeforeIncome.removeAttribute('aria-invalid');};
  form.elements.primaryForOwner.onchange=()=>{if(profile.accountOwner==='gezamenlijk')form.elements.buffer.value=form.elements.primaryForOwner.checked?'200':'0';};
- form.querySelector('[data-income-add]').onclick=()=>{form.querySelector('[data-income-receipts]').insertAdjacentHTML('beforeend',receiptHtml({person:profile.accountOwner==='gezamenlijk'?'dion':profile.accountOwner}));form.querySelector('[data-income-receipt]:last-child [data-income-kind]').focus();};
- form.addEventListener('click',e=>{if(e.target.closest('[data-income-remove]'))e.target.closest('[data-income-receipt]').remove();});
+ form.querySelector('[data-income-add]').onclick=()=>{markDraft();form.querySelector('[data-income-receipts]').insertAdjacentHTML('beforeend',receiptHtml({person:profile.accountOwner==='gezamenlijk'?'dion':profile.accountOwner}));form.querySelector('[data-income-receipt]:last-child [data-income-kind]').focus();};
+ form.addEventListener('click',e=>{if(e.target.closest('[data-income-remove]')){markDraft();e.target.closest('[data-income-receipt]').remove();}});
  form.addEventListener('change',e=>{const row=e.target.closest('[data-income-receipt]');if(!row)return;const kind=row.querySelector('[data-income-kind]').value,person=row.querySelector('[data-income-person]').value;const day=row.querySelector('[data-income-day]');day.removeAttribute('name');if(kind==='salary')day.name='salary-'+person;});
  form.onsubmit=async event=>{
   event.preventDefault();if(busy||!form.reportValidity())return;

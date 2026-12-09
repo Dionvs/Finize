@@ -45,6 +45,38 @@ const recapLink = page=>page.getByRole('button',{name:'Bekijk maandrecap'});
 const dialog = page=>page.getByRole('dialog',{name:/Maandrecap/});
 const sceneTitles = ['Een terugblik op deze maand.','Deze maand ontvingen jullie','Deze maand uitgegeven','Budgetten','Daadwerkelijk beschikbaar om te sparen','Te verdelen over spaardoelen','Een blik vooruit · Buffer'];
 
+test('refresh labels retained forecast amounts and preserves the selected period and payment rows',async({page})=>{
+  await boot(page,{width:390,time:'2026-10-25T12:00:00Z'});
+  const period=page.locator('[data-p3-period]');
+  const filter=page.locator('[data-p3-filter]');
+  await filter.selectOption('14');
+  await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
+  await expect(period).toContainText('25 okt');
+  const savings=page.locator('.p3-savings-main');
+  const amount=await savings.textContent();
+  const before=await period.textContent();
+  await page.evaluate(()=>{
+    const projections=DataAdapter.store().projections;
+    const read=projections.readProjection.bind(projections);
+    const pending=new Promise(resolve=>{window.finishP5Projection=resolve;});
+    projections.readProjection=async key=>{
+      if(key.kind==='dashboard')await pending;
+      return read(key);
+    };
+    window.p5PaymentRow=document.querySelector('[data-p3-payments] > li');
+    window.dispatchEvent(new Event('finize:members-changed'));
+  });
+  const status=page.locator('[data-p3-projection-error]');
+  await expect(status).toContainText('getoonde bedragen kunnen nog afwijken');
+  await expect(savings).toHaveText(amount);
+  await expect(period).toHaveText(before);
+  await expect(filter).toHaveValue('14');
+  await page.evaluate(()=>window.finishP5Projection());
+  await expect(status).toBeEmpty();
+  await expect(filter).toHaveValue('14');
+  expect(await page.evaluate(()=>window.p5PaymentRow===document.querySelector('[data-p3-payments] > li'))).toBe(true);
+});
+
 for(const [width,height] of [[320,568],[390,844],[768,1024],[1440,900]]) {
   test(`alle zeven scènes en gesloten terugkeer op ${width}px`,async({page},info)=>{
     const errors=[];
