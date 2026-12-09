@@ -132,6 +132,7 @@ async function snapshot(page,cloud=false){
       const data=await adapter.cloudStore().hydrate(snap.data());
       return {rows:rows(data.state),version:data.syncVersion,commit:data.commitId,path:adapter.docRef.path,chunked:data.activeGeneration===data.commitId};
     }
+    await window.__finizeLoadFinancialBook();
     const journal=await FinizeUpdate4Runtime.ImportStore.getJournal('conflict-compact-state');
     const pending=await store.pendingCloud();
     const receipt=pending&&await store.inspectOperation(pending.operationId);
@@ -591,5 +592,62 @@ test('P3 SDK heropent een gebundelde bankimport en bevestigt pas na cloudpublica
     },durable.operationId);
     expect(final).toEqual({...durable,importQueue:0});
     expect((await snapshot(f.other,true)).version).toBe(before+1);
+  }finally{await f.close();}
+});
+test('P4.1 warm dashboard compares the confirmed cloud manifest without loading financial records',async({browser})=>{
+  const f=await household(browser);
+  try{
+    await f.page.clock.setFixedTime(new Date('2026-07-14T12:00:00Z'));
+    const saved=await f.page.evaluate(async()=>{
+      const common={id:'projection-sdk-account',createdAt:new Date().toISOString()};
+      const profile=await FinizeAccountsSave({...common,type:'create',operationId:'projection-profile-create',
+        values:{name:'Synthetische betaalrekening',bank:'Fixture',accountOwner:'gezamenlijk',
+          accountType:'payment',identifier:'NL91ABNA0417164300'}});
+      return FinizeAccountsSave({...common,type:'liquidity-settings',operationId:'projection-profile-liquidity',
+        expectedProfile:profile,values:{primaryForOwner:true,bufferCents:25000,salaryDays:{},allowanceDays:{}}});
+    });
+    expect(saved.liquidity.bufferCents).toBe(25000);
+    await synced(f.page);
+    const url='/?cloud-test=1&r56-dashboard=1';
+    await f.page.goto(url);
+    await f.page.waitForFunction(()=>window.__finizeBootstrap?.rendered&&CloudAdapter.initialSyncComplete);
+    const result=async()=>f.page.evaluate(async()=>{
+      const store=DataAdapter.store();
+      const members=FinizeAuth.householdMembers.map(member=>[member.uid,member.role,member.fromMonth,member.displayName])
+        .sort(([a],[b])=>String(a).localeCompare(String(b)));
+      const audience=JSON.stringify([FinizeAuth.user.uid,FinizeAuth.assignment.role,members]);
+      const key=JSON.stringify(['gezamenlijk','2026-07-14','month','',audience]);
+      const value=await store.projections.readPrimaryDashboard(getSelectedMonth(),key);
+      return value.status;
+    });
+    await expect.poll(result,{timeout:20_000}).toBe('verified');
+    const before=await snapshot(f.other,true);
+    await f.page.addInitScript(()=>{
+      window.cloudWarmProjectionDiagnostics=[];
+      window.__finizePerformance=name=>{
+        if(name.startsWith('startup.dashboardProjection')||name.startsWith('cloud.')||name.startsWith('storage.manualWrite'))
+          window.cloudWarmProjectionDiagnostics.push(name);
+      };
+    });
+    await f.page.reload();
+    await f.page.waitForFunction(()=>window.__finizeBootstrap?.rendered&&CloudAdapter.initialSyncComplete);
+    const diagnostics=await f.page.evaluate(()=>window.cloudWarmProjectionDiagnostics);
+    expect(await f.page.evaluate(()=>({loaded:!!window.state,head:DataAdapter.store().head,version:CloudAdapter.cloudVersion})),
+      diagnostics.join(', '))
+      .toEqual({loaded:false,head:null,version:before.version});
+    await f.page.locator('#tabs [data-tab="gezamenlijk"]').click();
+    await expect(f.page.locator('#tab-gezamenlijk')).toHaveClass(/active/);
+    expect(await f.page.evaluate(()=>Boolean(window.state))).toBe(false);
+    expect(await save(f.page,'r55-p4-direct-publication',16.43)).toBe(true);
+    expect(await f.page.evaluate(()=>Boolean(window.state)),
+      (await f.page.evaluate(()=>window.cloudWarmProjectionDiagnostics)).join(', ')).toBe(false);
+    await synced(f.page);
+    expect((await snapshot(f.other,true)).rows).toContainEqual(['r55-p4-direct-publication',1643]);
+    expect(await f.page.evaluate(()=>Boolean(window.state)),
+      (await f.page.evaluate(()=>window.cloudWarmProjectionDiagnostics)).join(', ')).toBe(false);
+    expect(await save(f.other,'r55-p4-another-device',7.05)).toBe(true);
+    await synced(f.other);
+    await expect.poll(()=>f.page.evaluate(()=>window.state?.transactions.some(tx=>tx.id==='r55-p4-another-device')))
+      .toBe(true);
   }finally{await f.close();}
 });

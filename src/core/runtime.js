@@ -1,24 +1,26 @@
 import { usesLegacyPersonalPlanning } from './planning-timeline.mjs';
 import { historicalAccountBalances } from './account-profiles.mjs';
 import { incomeSourceLabel, personalMonthIncome } from './personal-month-summary.mjs';
-import { attachCurrentBalance, selectCurrentAccountBalance, selectStoredProviderBalance } from './current-account-balance.mjs';
+import { newerProviderBalance, attachCurrentBalance, selectCurrentAccountBalance, selectStoredProviderBalance } from './current-account-balance.mjs';
 import { installBankConnection } from '../ui/bank-connection.mjs';
 import { personalMonthRemaining } from './personal-month-summary.mjs';
 import { fixedPaymentDay, fixedCashDate } from './liquidity-settings.mjs';
-import { createDashboard } from '../ui/dashboard.mjs';
-import { recapMonths, selectMonthRecap } from './month-recap.mjs';
-import { balanceRequiredMonths } from './balance-checkpoints.mjs';
+import { createDashboard, dashboardPeriod, primaryAccount } from '../ui/dashboard.mjs';
+import { prepareHistoricalSavings, readHistoricalSavings, recordHistoricalSavings } from './historical-savings.mjs';
+import { recapAvailable, recapDate, recapMonths, selectMonthRecap } from './month-recap.mjs';
+import { balanceRequiredMonths, checkpointHistory } from './balance-checkpoints.mjs';
 import { providerBalanceAnchor } from './provider-balances.mjs';
 import { profileSync, profileStart, profileCount } from '../storage/performance.mjs';
 import { salaryPerson } from './salary-assignment.mjs';
 import { budgetAssignmentMatches } from './budget-assignment.mjs';
 import { budgetActual, bankText, unmatchedMonthlyRefundTotal, representedFixedRefund } from './transaction-engine.mjs';
-import { selectBankTransactions, selectAdministrativeBankTransactions, isBankSource, sourceRecordKey } from './bank-sources.mjs';
+import { selectBankTransactions, selectAdministrativeBankTransactions, administrativeBankTransactionPages, administrativeBankTransactionIndex, isBankSource, sourceRecordKey } from './bank-sources.mjs';
 import { createAccountBalanceUI } from '../ui/account-balances.mjs';
 import { createBankAccountsUI } from '../ui/bank-accounts.mjs';
-import { selectDailyLiquidity, liquidityRequiredMonths, monthEnd } from './daily-liquidity.mjs';
+import { createLiquiditySelector, selectDailyLiquidity, liquidityRequiredMonths, monthEnd } from './daily-liquidity.mjs';
 import { applyAccountProfileCommand, assertAccountProfileMutation } from './account-profiles.mjs';
 import { createStateBackupStore, readLegacyStateBackup } from '../storage/state-backups.mjs';
+import { FINANCIAL_CHANGE_CHANNEL } from '../storage/financial-projections.mjs';
 import { createHouseholdStore } from '../storage/household-store.mjs';
 import { reviewLegacyChanges, showLegacyReview } from '../ui/legacy-review.mjs';
 import { installRecordSessions } from '../storage/record-session.mjs';
@@ -42,9 +44,9 @@ import { allowanceDivision, setAllowanceDivision, resolveRecurringAmount, resolv
 import { markManualTransaction, normalizeDataTransaction, assertOriginalBankDataUnchanged } from './transaction-model.mjs';
 import { describeMutationError } from './mutation-errors.mjs';
 import { plannedOccurrences, occurrenceDates } from './recurring-occurrences.mjs';
-import { projectTransaction, selectTransactionProjections, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, financialForecastForMonth, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
+import { projectTransaction, selectTransactionProjections, withRenderTransactionProjections, updateStandaloneExpenseProjection, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, financialForecastForMonth, forecastVariableExpense, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
 import { getTransactionClassification, getTransactionFinancialDestination, getTransactionAccountContext, getTransactionSource, getTransactionDate, INCOME_TRANSACTION_TYPES } from './transaction-model.mjs';
-import { synchronizeChangedSavings, assertFinancialMutationSafe, upsertManualFinancialTransaction, setSavingsCoverageAllocation, removeSavingsCoverageAllocation, correctGoalBalance, localTransactionToday, assertManualCandidateSafe } from './transaction-processing.mjs';
+import { synchronizeChangedSavings, assertFinancialMutationSafe, prepareManualFinancialTransaction, manualExpenseDependencies, upsertManualFinancialTransaction, setSavingsCoverageAllocation, removeSavingsCoverageAllocation, correctGoalBalance, localTransactionToday, assertManualCandidateSafe } from './transaction-processing.mjs';
 import { DEFAULT_FIREBASE_CONFIG, FIREBASE_SDK_VERSION } from "../config/firebase.js";
 import {
   CLOUD_CONFLICT_CODE,
@@ -70,6 +72,8 @@ import {
   normalizeProductUrl,
   shouldFetchProductSnapshot
 } from "../goals/product-link.mjs";
+import { dashboardWorkset, projectDashboardWorkset } from './dashboard-workset.mjs';
+
 
 /* ---------- helpers ---------- */
 function round2(n){ return Math.round((n + Number.EPSILON) * 100) / 100; }
@@ -93,7 +97,8 @@ function uid(){
   return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,10);
 }
 function findItemById(path, id){
-  const rows = getPath(state, path);
+  const rows = dashboardPreview?.result.goalView&&path.startsWith('spaardoelen.')
+    ?goalsForView(path.split('.')[1]):getPath(state,path);
   return Array.isArray(rows) ? rows.find(item=>item?.id === id) || null : null;
 }
 function updateItemById(path, id, changes){
@@ -146,7 +151,7 @@ function bindDirectGoalOrdering(root){
         const card=row.closest('.u2-goal-accordion')||row;
         card.dataset.reorderGoal='';card.dataset.goalOwner=rowOwner||owner;card.dataset.goalId=id;
         if(!card.querySelector(':scope > .goal-direct-order-controls')){
-          const label=attrSafe(state.spaardoelen[rowOwner||owner]?.find(goal=>goal.id===id)?.naam||'Spaardoel');
+          const label=attrSafe(goalsForView(rowOwner||owner).find(goal=>goal.id===id)?.naam||'Spaardoel');
           card.insertAdjacentHTML('afterbegin',`<span class="goal-direct-order-controls" aria-label="Volgorde aanpassen"><button type="button" class="goal-direct-order-arrow up" data-goal-move="-1" aria-label="${label} omhoog" title="Omhoog"></button><button type="button" class="goal-direct-order-arrow down" data-goal-move="1" aria-label="${label} omlaag" title="Omlaag"></button></span>`);
         }
       });
@@ -159,7 +164,7 @@ function bindDirectGoalOrdering(root){
   };
   root.querySelectorAll('[data-reorder-goal]').forEach(card=>{
     const owner=card.dataset.goalOwner,id=card.dataset.goalId;
-    const goals=state.spaardoelen?.[owner]||[];
+    const goals=goalsForView(owner);
     const index=goals.findIndex(goal=>goal.id===id);
     card.querySelectorAll('[data-goal-move]').forEach(button=>{
       const direction=Number(button.dataset.goalMove)||0;
@@ -244,6 +249,7 @@ function monthOptions(centerKey=getSelectedMonth()){
   return years.flatMap(year => Array.from({length:12}, (_,i)=> monthKey(new Date(year, i, 1))));
 }
 function yearsWithMonthData(selected=getSelectedMonth()){
+  if(dashboardPreview?.result.knownYears)return dashboardPreview.result.knownYears;
   const years = new Set([String(selected).slice(0,4), String(monthKey()).slice(0,4)]);
   Object.keys(state.monthlyIncome || {}).forEach(key=>{ if (/^\d{4}-\d{2}$/.test(key)) years.add(key.slice(0,4)); });
   Object.keys(state.monthlyBudgets || {}).forEach(key=>{ if (/^\d{4}-\d{2}$/.test(key)) years.add(key.slice(0,4)); });
@@ -632,23 +638,49 @@ function normalizedTransactionType(tx){return getTransactionClassification(tx);}
 function isBudgetExpenseTransaction(tx){const p=projectTransaction(tx,{state});return !p.fixedOccurrenceId&&(p.effects.realExpense>0||['sparen','naar-spaarrekening','van-spaarrekening','terugbetaling','refund'].includes(p.transactionType));}
 function getTransactionExpenseImpact(tx){return projectTransaction(tx,{state,materialized:!!tx.importBatchId}).effects.budgetImpact;}
 
-function sumTransactions(owner=null, category=null, month=getSelectedMonth(), budgetItemId=''){
-  if(category&&owner)return budgetActual(state,month,owner,category,budgetItemId);
-  const actuals=categoryActuals(state,month,owner);
+function sumTransactions(owner=null, category=null, month=getSelectedMonth(), budgetItemId='',source=state){
+  if(category&&owner)return budgetActual(source,month,owner,category,budgetItemId);
+  const actuals=categoryActuals(source,month,owner);
   return round2(Object.entries(actuals).reduce((sum,[label,amount])=>category&&!budgetCategoryMatches({category:label},category)?sum:sum+amount,0));
 }
 function transactionsByCategory(owner,month=getSelectedMonth()){return categoryActuals(state,month,owner);}
 
 let jointBudgetForAllowance=null;
-function monthlyFinancialForecast(month=getSelectedMonth(),candidate=state){
-  const members=globalThis.FinizeAuth?.householdMembers || [];
-  let personalAllowance=0;
-  if(currentBook()==='personal' && jointBudgetForAllowance){
-    const role=activeAuthSession.assignment.role;
-    personalAllowance=financialForecastForMonth(jointBudgetForAllowance,month,{members}).owners[role].allowance;
+let jointAllowanceHash=null;
+let jointCloudAllowanceHash=null;
+let jointCloudAllowanceLoaded=false;
+let renderForecasts=null;
+let confirmedView=null;
+function withConfirmedFinancialView(compute){
+  const verified=DataAdapter.verifiedBase;
+  if(dashboardPreview||!verified||verified.state!==committedStateSnapshot||state.__finizePartialHistory)
+    return withRenderTransactionProjections(compute);
+  const audience=projectionAudience();
+  if(confirmedView?.verified!==verified||confirmedView.state!==state||confirmedView.audience!==audience||
+      confirmedView.householdHash!==jointAllowanceHash){
+    confirmedView={verified,state,audience,householdHash:jointAllowanceHash,forecasts:new Map(),projections:new WeakMap()};
   }
-  return financialForecastForMonth(candidate,month,{fixedOccurrences:u3PlannedOccurrences(resolveFixedExpensesForMonth(candidate,month),month),
-    members:currentBook()==='household'?members:null,personalAllowance});
+  const previous=renderForecasts;
+  renderForecasts=confirmedView.forecasts;
+  try{return withRenderTransactionProjections(compute,confirmedView.projections);}
+  finally{renderForecasts=previous;}
+}
+function inheritedMonthlyAllowance(month,members){
+  if(currentBook()!=='personal'||!jointBudgetForAllowance)return 0;
+  const role=activeAuthSession.assignment.role;
+  return financialForecastForMonth(jointBudgetForAllowance,month,{members}).owners[role].allowance;
+}
+function monthlyFinancialForecast(month=getSelectedMonth(),candidate=state,confirmedAllowance){
+  const forecasts=candidate===state&&confirmedAllowance===undefined?renderForecasts:null;
+  if(forecasts?.has(month))return forecasts.get(month);
+  const members=globalThis.FinizeAuth?.householdMembers||[];
+  const personalAllowance=confirmedAllowance??inheritedMonthlyAllowance(month,members);
+  const forecast=financialForecastForMonth(candidate,month,{
+    fixedOccurrences:u3PlannedOccurrences(resolveFixedExpensesForMonth(candidate,month),month),
+    members:currentBook()==='household'?members:null,personalAllowance
+  });
+  forecasts?.set(month,forecast);
+  return forecast;
 }
 function dashboardIncomeBreakdown(month=getSelectedMonth()){
   const distributionIncome=round2(calcScenario(state,month).totaalSalaris);
@@ -716,6 +748,7 @@ function bindIncomeSourceLinks(root){
   }));
 }
 function openIncomeSourceTransactions(owner,label,month,trigger){
+  if(dashboardPreview)return withFinancialBook(()=>openIncomeSourceTransactions(owner,label,month,trigger));
   if(owner!=='gezamenlijk'&&(!canViewPersonalTab(owner)||!personalKpiVisible(owner,'income')))return;
   const overview=owner==='gezamenlijk'?dashboardIncomeBreakdown(month):personalIncomeOverview(owner,calcScenario(state,month)[owner].zakgeld,month);
   const item=overview.items.find(row=>row.label===label);if(!item)return;
@@ -982,7 +1015,12 @@ function renderDashboardCardHead(title, hint='', tone='green'){
   return `<div class="card-head"><div class="card-head-title">${iconBadge(dashboardSectionIconName(title), tone, 'card-head-icon')}<h2>${title}</h2></div>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
 }
 
+let dashboardPreview=null, openingFinancialBook=null;
+const previewHeadHash=()=>dashboardPreview?.accountChangeHash??dashboardPreview?.basis.sha256;
+
 function ownerLabel(owner){
+  const projected=dashboardPreview?.result.ownerLabels?.[owner];
+  if(projected)return projected;
   if(owner!=='gezamenlijk' && currentBook()){
     if(currentBook()==='personal' && owner===update6AccountContext().role)return activeAuthSession.assignment.displayName;
     const member=currentBook()==='personal'?update6AccountContext().otherProfile:globalThis.FinizeAuth.householdMembers.find(member=>member.role===owner);
@@ -1006,9 +1044,12 @@ function fixedPaymentTrack(row,label){
   const percent=row.planned>0?Math.round(row.paid/row.planned*100):null,fill=percent===null?0:Math.max(0,Math.min(100,percent));
   return `<div class="progress-track fixed-payment-track" role="progressbar" aria-label="${attrSafe(label)} betaald" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${fill}" aria-valuetext="${attrSafe(fixedPaymentAmounts(row))} betaald van gepland${percent===null?'':', '+percent+'%'}"><div class="progress-fill" style="width:${fill}%"></div><span class="fixed-payment-percent">${percent===null?'—':percent+'%'}</span></div>`;
 }
-function fixedPaymentKpi(owner){
+function fixedPaymentTotal(owner){
   const progress=fixedPaymentProgress(owner),row={paid:0,planned:0};
   for(const category of progress.categories.values()){row.paid=round2(row.paid+category.paid);row.planned=round2(row.planned+category.planned);}
+  return row;
+}
+function fixedPaymentKpi(owner,row=fixedPaymentTotal(owner)){
   return `<div class="fixed-payment-kpi" data-fixed-payment-total="${attrSafe(owner)}"><span class="fixed-payment-amounts"><span>${eur(row.paid)}</span><span>/ ${eur(row.planned)}</span></span><span class="fixed-payment-label">Betaald / gepland</span>${fixedPaymentTrack(row,'Vaste lasten totaal')}</div>`;
 }
 function renderJointFixedCostsCardHead(owner='gezamenlijk', options={}){
@@ -1026,8 +1067,8 @@ function renderJointVariableCostsCardHead(owner='gezamenlijk'){
     <span class="joint-variable-edit-label">Wijzig</span>${finizeIconWrap('edit','finize-action-icon joint-variable-edit-icon')}
   </button>`;
 }
-function jointVariableCategoryOptions(selectedCategory='',owner='gezamenlijk',month=getSelectedMonth()){
-  return expenseCategoriesForMonth(state,month,owner,{existingCategory:selectedCategory});
+function jointVariableCategoryOptions(selectedCategory='',owner='gezamenlijk',month=getSelectedMonth(),candidate=state){
+  return expenseCategoriesForMonth(candidate,month,owner,{existingCategory:selectedCategory});
 }
 function currentBankTransactions(options={}){
   const imports=[...(window.FinizeUpdate4?.importStore?.bankReadCache?.values?.()||[])];
@@ -1036,9 +1077,23 @@ function currentBankTransactions(options={}){
 function getAccountMonthTransactions(account,month=getSelectedMonth()){
   return selectAdministrativeBankTransactions(state,{account,month,imports:[...(window.FinizeUpdate4?.importStore?.bankReadCache?.values?.()||[])]});
 }
-function transactionDisplayAmount(tx){
+const transactionPageSize=50;
+function accountTransactionPages(account,month=getSelectedMonth(),imports){
+  const sources=imports??[...(window.FinizeUpdate4?.importStore?.bankReadCache?.values?.()||[])];
+  if(confirmedView?.verified!==DataAdapter.verifiedBase||confirmedView?.state!==state)
+    return administrativeBankTransactionPages(state,{account,month,imports:sources});
+  const selections=confirmedView.administrativeSelections??=new Map();
+  const cached=selections.get(month);
+  if(cached?.sources.length===sources.length&&cached.sources.every((batch,index)=>batch===sources[index]))
+    return cached.read(account);
+  const read=administrativeBankTransactionIndex(state,{month,imports:sources});
+  if(selections.size>=6)selections.delete(selections.keys().next().value);
+  selections.set(month,{sources,read});
+  return read(account);
+}
+function transactionDisplayAmount(tx,source=state){
   if(tx.bankAmount!==undefined)return tx.bankAmount;
-  const p=projectTransaction(tx,{state,materialized:!!tx.importBatchId});
+  const p=projectTransaction(tx,{state:source,materialized:!!tx.importBatchId});
   const credit=p.transactionType==='inkomen'||INCOME_TRANSACTION_TYPES.includes(p.transactionType)||['van-spaarrekening','terugbetaling','refund'].includes(p.transactionType)||tx.kind==='inkomen';
   return (credit?1:-1)*p.amount;
 }
@@ -1048,7 +1103,7 @@ function renderJointTransactionsCardHead(){
     <button type="button" class="ghost small" data-all-transactions="gezamenlijk">Alle transacties bekijken</button>
   </div>`;
 }
-function compactTransactionLabel(tx) {
+function compactTransactionLabel(tx,imports=window.FinizeUpdate4?.importStore?.bankReadCache) {
     const bank = tx.bankOriginal || {};
     const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
     const stop = /\s+(?:IBAN|BIC|Kenmerk|Machtigingskenmerk|Incassant(?:\s*ID)?|Rekeningnummer|Pasvolgnr|Pasnr|Kaartnr|Terminal|Transactie(?:nummer)?|Valutadatum|Boekdatum|Datum|Tijd)\s*:/i;
@@ -1058,7 +1113,7 @@ function compactTransactionLabel(tx) {
       const match = raw.match(new RegExp('(?:^|\\s)' + label + ':\\s*(.*?)(?=\\s+(?:Naam|Omschrijving|Mededelingen|IBAN|BIC|Kenmerk|Machtigingskenmerk|Incassant(?:\\s*ID)?|Rekeningnummer|Pasvolgnr|Pasnr|Kaartnr|Terminal|Transactie(?:nummer)?|Valutadatum|Boekdatum|Datum|Tijd|Plaats):|$)', 'i'));
       return match ? trimBankDetails(match[1]) : '';
     };
-    const imported = window.FinizeUpdate4?.importStore?.bankReadCache?.get?.(tx.importBatchId)?.rows?.find(row => row.id === tx.importTransactionId);
+    const imported=tx.providerInput||tx.bankInput?null:imports?.get(tx.importBatchId)?.rows?.find(row=>row.id===tx.importTransactionId);
     const payload = (tx.providerInput || tx.bankInput || imported?.providerInput || {}).provenance?.payload || {};
     const party = tx.bankAmount > 0 || bank.amount > 0 ? payload.debtor : payload.creditor;
     const name = field('Naam') || clean(bank.counterpartyName || tx.counterpartyName || party?.name);
@@ -1078,17 +1133,20 @@ function compactTransactionLabel(tx) {
     return parts.join(' – ') || 'Banktransactie';
   }
 
+function transactionRowView(tx,imports,source=state){
+  return {id:tx.id,date:tx.date,category:tx.category,label:compactTransactionLabel(tx,imports),
+    amount:transactionDisplayAmount(tx,source),source:getTransactionSource(tx)};
+}
 function renderOverviewTransactionRow(tx,owner){
-  const label=compactTransactionLabel(tx),separator=label.indexOf(' – ');
+  const {label,amount}=tx,separator=label.indexOf(' – ');
   const title=separator<0?label:label.slice(0,separator),detail=separator<0?'':label.slice(separator+3);
-  const amount=transactionDisplayAmount(tx),attr=owner==='gezamenlijk'?'data-edit-joint-transaction':'data-edit-personal-transaction';
+  const attr=owner==='gezamenlijk'?'data-edit-joint-transaction':'data-edit-personal-transaction';
   return `<div class="joint-transaction-row ux-action-card transaction-overview-row" ${attr}="${attrSafe(tx.id)}" data-owner="${attrSafe(owner)}"><button type="button" class="ux-card-primary" aria-label="${attrSafe(formatDayMonth(tx.date)+' · '+label)} ${eur(amount)} · Transactie bewerken"></button><span class="joint-transaction-meta"><span class="joint-transaction-date" title="${formatDateNL(tx.date)}">${formatDayMonth(tx.date)}</span></span><span class="transaction-overview-icon" aria-hidden="true">${iconSvg(categoryIconName(tx.category||''))}</span><span class="joint-transaction-description"><strong class="transaction-overview-name">${textSafe(title)}</strong>${detail?`<small class="transaction-overview-detail">${textSafe(detail)}</small>`:''}</span><strong class="joint-transaction-amount ${amount>0?'transaction-overview-credit':''}">${eur(amount)}</strong></div>`;
 }
 
-function renderJointTransactionsCard() {
-    const rows = getAccountMonthTransactions("gezamenlijk").sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
-    const rowsHtml = rows.map(tx=>renderOverviewTransactionRow(tx,'gezamenlijk')).join('');
-    return `<div class="card joint-two-column-card joint-transactions-card">${renderJointTransactionsCardHead()}<div class="joint-transactions-list">${rowsHtml || '<p class="joint-transactions-empty">Nog geen uitgaven deze maand.</p>'}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(sumTransactionEffects(state, "realExpense", { month: getSelectedMonth(), account: "gezamenlijk" }))}</strong></div></div>`;
+function renderJointTransactionsCard({transactions,expenses}) {
+    const rowsHtml = transactions.slice(0,transactionPageSize).map(tx=>renderOverviewTransactionRow(tx,'gezamenlijk')).join('');
+    return `<div class="card joint-two-column-card joint-transactions-card">${renderJointTransactionsCardHead()}<div class="joint-transactions-list">${rowsHtml || '<p class="joint-transactions-empty">Nog geen uitgaven deze maand.</p>'}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(expenses)}</strong></div></div>`;
   }
 
 function legacyIconName(icon){
@@ -2248,6 +2306,9 @@ const CloudAdapter = {
             throw new Error('De gezamenlijke cloudadministratie kon niet worden bevestigd.');
           confirmed=cloudManifestIdentity(joint);
           jointBudgetForAllowance=joint.state;
+          jointCloudAllowanceLoaded=true;
+          jointAllowanceHash=joint.totalSha256||null;
+          jointCloudAllowanceHash=jointAllowanceHash||'';
         }
         this.stopHousehold=firestore.onSnapshot(ref,async snap=>{
           if(this.docRef!==personalRef||snap.metadata?.hasPendingWrites||!snap.exists()&&snap.metadata?.fromCache)return;
@@ -2257,13 +2318,29 @@ const CloudAdapter = {
           const request=++sequence;
           pending=identity;
           try{
+            const preview=dashboardPreview;
+            if(identity&&preview?.result.householdBasis?.sha256===documentData.totalSha256){
+              const household=allowanceHouseholdStore();
+              const base=await household?.readGenerationBase({metadataOnly:true});
+              if(request!==sequence||this.docRef!==personalRef)return;
+              if(preview===dashboardPreview&&base?.identity===identity&&base.path===ref.path&&
+                base.project===this.app?.options.projectId&&base.sha256===preview.result.householdBasis.sha256){
+                confirmed=identity;
+                jointCloudAllowanceHash=documentData.totalSha256;
+                return;
+              }
+            }
             const hydrated=documentData?await chunks.hydrate(documentData):null;
             if(request!==sequence||this.docRef!==personalRef)return;
             if(hydrated&&(hydrated.state?.meta?.book!=='household'||hydrated.state.meta.bookOwner!==householdId))
               throw new Error('De ontvangen gezamenlijke administratie hoort bij een ander boek.');
             confirmed=identity;
             jointBudgetForAllowance=hydrated?.state || null;
-            if(window.__finizeBootstrap.rendered)refreshFinancialView();
+            jointCloudAllowanceLoaded=true;
+            jointAllowanceHash=hydrated?.totalSha256||null;
+            jointCloudAllowanceHash=jointAllowanceHash||'';
+            if(dashboardPreview)await ensureFinancialBook();
+            if(request===sequence&&this.docRef===personalRef&&window.__finizeBootstrap.rendered)refreshFinancialView();
           }catch(error){console.error('Huishoudzakgeld laden mislukt',error);}
           finally{if(request===sequence)pending='';}
         });
@@ -2283,7 +2360,8 @@ const CloudAdapter = {
   },
   async generationBase(documentData,remote){
     return {id:'generation-base',path:this.docRef?.path||'',project:this.app?.options.projectId||'',version:cloudDocumentVersion(documentData),
-      commitId:String(documentData.commitId||''),sha256:await backupDigest(JSON.stringify(remote)),state:remote};
+      commitId:String(documentData.commitId||''),sha256:await backupDigest(JSON.stringify(remote)),state:remote,
+      identity:cloudManifestIdentity(documentData),revision:Number(remote.meta?.revision)||0,signature:cloudStateSignature(remote)};
   },
   useGenerationBase(documentData,remote){
     this.cloudVersion=cloudDocumentVersion(documentData);
@@ -2432,6 +2510,8 @@ const CloudAdapter = {
     state = candidate;
     window.state = state;
     committedStateSnapshot = clone(state);
+    const store=DataAdapter.store();
+    DataAdapter.verifiedBase={state:committedStateSnapshot,store,sha256:store.head.sha256};
     this.lastRemoteAcceptanceSnapshot=committedStateSnapshot;
     window.FinizeImportSync?.setScope?.();
     this.applyingRemote = false;
@@ -2552,6 +2632,8 @@ const CloudAdapter = {
       if(this.generationRecovery)await this.generationRecovery;
       if(this.docRef!==subscriptionRef||this.conflict)return;
       if (!snap.exists()){
+        if(dashboardPreview)await ensureFinancialBook();
+        if(this.docRef!==subscriptionRef)return;
         if(this.initialSyncComplete&&this.cloudVersion>0)return;
         const base=await DataAdapter.store().readGenerationBase();
         if(this.docRef!==subscriptionRef||this.initialSyncComplete)return;
@@ -2578,6 +2660,36 @@ const CloudAdapter = {
       if(identity){receivingIdentity=identity;receiving.add(identity);}
       const publication=this.activePublication;
       const ownCommitAtArrival=!!identity&&publication?.ref===subscriptionRef&&publication.identity===identity;
+      if(dashboardPreview&&!ownCommitAtArrival){
+        const preview=dashboardPreview,store=DataAdapter.store();
+        const [base,pending,recovery]=await Promise.all([
+          store.readGenerationBase({metadataOnly:true}),store.pendingCloud(),store.needsProjectionRecovery({online:true})
+        ]);
+        if(this.docRef!==subscriptionRef||store!==DataAdapter.store())return;
+        const isCurrent=base?.identity&&base.identity===identity&&base.sha256===previewHeadHash()&&
+          await store.matchesVerifiedHead(base.sha256);
+        if(this.docRef!==subscriptionRef||store!==DataAdapter.store())return;
+        if(preview!==dashboardPreview)profileCount('cloud.hydrate.previewChanged');
+        else if(pending)profileCount('cloud.hydrate.previewPending');
+        else if(recovery)profileCount('cloud.hydrate.previewRecovery');
+        else if(!isCurrent)profileCount('cloud.hydrate.previewBasisMismatch');
+        else if(base.path!==subscriptionRef.path||base.project!==this.app?.options.projectId)profileCount('cloud.hydrate.previewScopeMismatch');
+        if(preview===dashboardPreview&&!pending&&!recovery&&isCurrent&&base.path===subscriptionRef.path&&base.project===this.app?.options.projectId){
+          this.cloudVersion=base.version;
+          this.lastCloudSignature=base.signature;
+          this.lastConfirmedCommitId=base.commitId;
+          this.lastConfirmedRevision=base.revision;
+          this.confirmedManifest=identity;
+          this.initialSyncComplete=true;
+          this.status='Cloud opgeslagen';
+          renderCloudStatus();
+          profileCount('cloud.hydrate.projectedEcho');
+          window.dispatchEvent(new Event('finize:cloud-ready'));
+          return;
+        }
+        await ensureFinancialBook();
+        if(this.docRef!==subscriptionRef)return;
+      }
       profileCount(ownCommitAtArrival?'cloud.hydrate.verifiedPublication':'cloud.hydrate');
       const documentData = ownCommitAtArrival
         ? {...rawDocumentData,state:publication.state} : await this.cloudStore().hydrate(rawDocumentData);
@@ -2755,6 +2867,7 @@ const CloudAdapter = {
     this.lastFailureRetryable = true;
     const targetStore=DataAdapter.store(),targetRef=this.docRef,targetDb=this.db;
     const cloudStore=this.cloudStore();
+    const finishPublication=profileStart('cloud.publish.wall');
     const expectedVersion = this.cloudVersion;
     const expectedSignature = this.lastCloudSignature;
     const commitId = uid();
@@ -2792,7 +2905,7 @@ const CloudAdapter = {
       }
       const descriptor=await cloudStore.prepare(cloudSnapshot,commitId);
       console.info('Finize cloudgeneration bevestigd: '+JSON.stringify({schema:descriptor.schema,generation:commitId,chunkCount:descriptor.chunkCount,totalByteLength:descriptor.totalByteLength,totalSha256:descriptor.totalSha256,integrity:'readback-sha256-ok',components:Object.entries(cloudSnapshot).map(([field,value])=>({field,byteLength:new TextEncoder().encode(JSON.stringify(value)).length})).sort((a,b)=>b.byteLength-a.byteLength)}));
-      const nextVersion = await firestore.runTransaction(targetDb, async transaction=>{
+      await firestore.runTransaction(targetDb, async transaction=>{
         if(this.docRef!==targetRef)throw new Error('De administratie is intussen gewisseld.');
         const currentSnapshot = await transaction.get(targetRef);
         const currentData = currentSnapshot.exists() ? currentSnapshot.data() : null;
@@ -2809,11 +2922,10 @@ const CloudAdapter = {
         });
         this.activePublication={ref:targetRef,identity:cloudManifestIdentity(publishedManifest),state:cloudSnapshot};
         transaction.set(targetRef,publishedManifest);
-        return version;
       });
       if(this.docRef!==targetRef)return false;
       await importStage?.acknowledge();
-      const generationBase=await this.generationBase({syncVersion:nextVersion,commitId},cloudSnapshot);
+      const generationBase=await this.generationBase(publishedManifest,cloudSnapshot);
       if(this.docRef!==targetRef)return false;
       try{await DataAdapter.confirmCloudSnapshot(snapshot,generationBase,targetStore);}catch(error){console.warn('Cloud bevestigd; lokale outboxbevestiging wordt later herhaald.',error);}
       if(this.docRef!==targetRef)return false;
@@ -2825,6 +2937,8 @@ const CloudAdapter = {
     }catch(e){
       if(this.docRef!==targetRef)return false;
       if(e?.importConflict){
+        if(dashboardPreview)await ensureFinancialBook();
+        if(this.docRef!==targetRef)return false;
         await window.FinizeImportSync.preserveConflict(e.importConflict.local,e.importConflict.remote);
         const firestore=this.modules.firestore;
         const guarded=!!this.recoveringPending||!!currentBook();
@@ -2849,6 +2963,8 @@ const CloudAdapter = {
         this.lastFailureRetryable = true;
         console.warn('Cloud wijzigde tijdens opslaan; lokale wijziging wordt op de nieuwste cloudstand herhaald.', e);
         try{
+          if(dashboardPreview)await ensureFinancialBook();
+          if(this.docRef!==targetRef)return false;
           let latest = this.remoteStateWaiting;
           if (!latest){
             const firestore=this.modules.firestore;
@@ -2874,6 +2990,7 @@ const CloudAdapter = {
       renderCloudStatus();
       return false;
     }finally{
+      finishPublication();
       if(this.activeCommitId===commitId){this.activeCommitId='';this.activePublication=null;}
     }
   },
@@ -2923,6 +3040,8 @@ const CloudAdapter = {
   },
   async signOut(){
     this.stopHousehold?.();this.stopHousehold=null;jointBudgetForAllowance=null;
+    jointCloudAllowanceHash=jointAllowanceHash=null;
+    jointCloudAllowanceLoaded=false;
     this.recordSession=null;this.recordAutomatic=false;this.recoveringPending=false;this.generationRecovery=null;this.pendingState=null;this.importSyncRequested=false;this.writeInFlight=false;this.confirmedState=null;clearTimeout(this.saveTimer);clearTimeout(this.retryTimer);
     if (this.unsubscribe){ this.unsubscribe(); this.unsubscribe = null; }
     this.app = null;
@@ -2983,9 +3102,13 @@ const DataAdapter = {
   async verifyLegacySource(migration){
     if(!migration)return;
     const raw=localStorage.getItem(migration.sourceKey);
+    const previous=this.legacyVerification;
+    if(previous?.sourceKey===migration.sourceKey&&previous.sha256===migration.sourceSha256&&previous.raw===raw)return;
     if((raw?await backupDigest(raw):null)!==migration.sourceSha256)throw Object.assign(new Error('De beschermde oude opslag is door een oudere client gewijzigd. Beide standen blijven behouden; los dit migratieconflict eerst op.'),{code:'storage-migration-conflict'});
+    this.legacyVerification={sourceKey:migration.sourceKey,sha256:migration.sourceSha256,raw};
   },
   async save(target,options={}){
+    if(dashboardPreview&&!options.loadedCanonicalState)throw new Error('Open eerst de benodigde financiële werkset.');
     const store=this.store(),snapshot=options.ownedCandidate?target:clone(target),base=committedStateSnapshot,scope=activeStorageKeys().state;
     const operationId=options.operationId||crypto.randomUUID();
     const enqueue=value=>{
@@ -3120,6 +3243,7 @@ const TODAY = new Date();
 
 let financialWriteTail=Promise.resolve();
 const coordinatedCommit=Symbol('coordinatedCommit');
+const manualInputError=Symbol('manualInputError');
 
 function coordinateFinancialWrite(operation){
   const next=financialWriteTail.then(operation);
@@ -3127,7 +3251,13 @@ function coordinateFinancialWrite(operation){
   return next;
 }
 
+function revisedFinancialMeta(meta){
+  return {...meta,schemaVersion:U3_SCHEMA_VERSION,revision:Math.max(0,Number(meta?.revision)||0)+1,
+    updatedAt:new Date().toISOString(),updatedBy:getDeviceId()};
+}
+
 function commitChange(change, options={}){
+  if(dashboardPreview)return withFinancialBook(()=>commitChange(change,options));
   if(options[coordinatedCommit])return commitChangeNow(change,options);
   const scope=activeStorageKeys()?.state;
   return coordinateFinancialWrite(()=>{
@@ -3177,11 +3307,7 @@ async function commitChangeNow(change, options={}){
     const sameAccountProfiles=JSON.stringify(accountIdentity(before.accountProfiles))===JSON.stringify(accountIdentity(state.accountProfiles));
     state.transactions=state.transactions.map(tx=>sameAccountProfiles&&JSON.stringify(previousTransactions.get(tx.id))===JSON.stringify(tx)?tx:normalizeDataTransaction(tx,{accountProfiles:state.accountProfiles}));
     finishAccountNormalization();
-    state.meta = isPlainObject(state.meta) ? state.meta : {};
-    state.meta.schemaVersion = U3_SCHEMA_VERSION;
-    state.meta.revision = Math.max(0, Number(state.meta.revision)||0) + 1;
-    state.meta.updatedAt = new Date().toISOString();
-    state.meta.updatedBy = getDeviceId();
+    state.meta = revisedFinancialMeta(isPlainObject(state.meta)?state.meta:{});
     const validation = validateScopedBudgetState(state);
     if (!validation.ok) throw new Error(validation.errors.join(' '));
     finishFinancial();
@@ -3202,6 +3328,7 @@ async function commitChangeNow(change, options={}){
       DataAdapter.adoptDurableState(e.durableState);CloudAdapter.status='Lokaal opgeslagen — actuele stand herladen';renderCloudStatus();return true;
     }
     if(activeStorageKeys()?.state===scope){state=clone(committedStateSnapshot||before);window.state=state;}
+    if(e[manualInputError])throw e;
     CloudAdapter.status = e.commitOutcome==='uncertain'
       ?'Opslaguitkomst onzeker — herlaad vóór opnieuw proberen'
       :e.commitOutcome==='committed'
@@ -3391,7 +3518,7 @@ function handleTableClicks(root){
   root.querySelectorAll('[data-remove-transaction]').forEach(btn=>{
     btn.addEventListener('click', async ()=>{
       const id = btn.dataset.removeTransaction;
-      const tx=(state.transactions||[]).find(item=>item.id===id)||currentBankTransactions().find(item=>item.id===id);
+      const tx=state&&((state.transactions||[]).find(item=>item.id===id)||currentBankTransactions().find(item=>item.id===id));
       if(routeImportedTransactionEdit(tx))return;
 
       await removeWithUndo('transactions', id, 'Transactie verwijderd');
@@ -3618,10 +3745,12 @@ function handleGoalClicks(root){
     btn.addEventListener('click', async ()=>{
       const [path,id,directionText] = btn.dataset.moveGoal.split('|');
       const direction = Number(directionText);
-      const arr = getPath(state, path);
+      const arr=dashboardPreview?.result.goalView&&path.startsWith('spaardoelen.')
+        ?goalsForView(path.split('.')[1]):getPath(state,path);
+      if(!Array.isArray(arr))return;
       const idx = arr.findIndex(goal=>goal.id === id);
       const next = idx + direction;
-      if (!Array.isArray(arr) || next < 0 || next >= arr.length) return;
+      if (idx<0 || next < 0 || next >= arr.length) return;
       if(!await commitChange(()=>moveItemById(path,path,id,next), {render:false}))return; renderActiveTab();
     });
   });
@@ -3630,6 +3759,39 @@ function handleGoalClicks(root){
 
 /* ---------- dashboard ---------- */
 let p3Dashboard;
+
+function projectionAudience(){
+  if(!currentBook())return null;
+  const members=(globalThis.FinizeAuth?.householdMembers||[]).map(member=>
+    [member.uid,member.role,member.fromMonth,member.displayName]).sort(([a],[b])=>String(a).localeCompare(String(b)));
+  return JSON.stringify([activeAuthSession?.user?.uid,activeAuthSession?.assignment?.role,members]);
+}
+
+function allowanceHouseholdStore(){
+  const householdId=activeAuthSession?.assignment?.householdId;
+  return currentBook()==='personal'&&householdId?createHouseholdStore('household:'+householdId):null;
+}
+
+async function verifiedHouseholdBasis(store){
+  const basis=await store.projections.getBasis();
+  if(!basis||(jointCloudAllowanceHash!==null&&jointCloudAllowanceHash!==basis.sha256))return null;
+  await DataAdapter.verifyLegacySource(JSON.parse(basis.migrationBinding));
+  return basis;
+}
+
+async function matchesDashboardHouseholdBasis(result){
+  const household=allowanceHouseholdStore();
+  if(!household)return !result?.householdBasis;
+  if(!result?.householdBasis)return false;
+  const basis=await verifiedHouseholdBasis(household);
+  return !!basis&&JSON.stringify(basis)===JSON.stringify(result.householdBasis)&&
+    (dashboardPreview||jointAllowanceHash===basis.sha256);
+}
+
+function dashboardProjectionVariant(owner,date,filter,custom){
+  const audience=projectionAudience();
+  return JSON.stringify([owner,date,filter,custom,...(audience?[audience]:[])]);
+}
 function refreshFinancialView(previous=null){
   if(activeTab==='dashboard'){
     try{
@@ -3646,6 +3808,33 @@ function refreshFinancialView(previous=null){
   }
   renderActiveTab();
 }
+let dashboardEventBasis=null;
+function dashboardEventSources(){
+  const revision=DataAdapter.verifiedBase,transactions=state?.transactions;
+  if(!dashboardEventBasis||dashboardEventBasis.state!==state||dashboardEventBasis.revision!==revision||
+    dashboardEventBasis.transactions!==transactions||dashboardEventBasis.size!==transactions?.length){
+    dashboardEventBasis={state,revision,transactions,size:transactions?.length,bank:null,plans:new Map()};
+  }
+  return dashboardEventBasis;
+}
+function dashboardBankSource(sourceId){
+  const basis=dashboardEventSources();
+  if(!basis.bank){
+    basis.bank=new Map();
+    for(const row of basis.transactions||[]){
+      const key=sourceRecordKey(row);
+      if(!basis.bank.has(key))basis.bank.set(key,row);
+    }
+  }
+  return basis.bank.get(sourceId);
+}
+function dashboardPlanningSource(event){
+  const basis=dashboardEventSources(),key=event.type+':'+event.month;
+  if(!basis.plans.has(key))basis.plans.set(key,event.type==='fixed'?
+    resolveFixedExpensesForMonth(state,event.month):resolveIncomeSourcesForMonth(state,event.month));
+  return basis.plans.get(key).find(row=>row.id===event.planningSourceId);
+}
+
 function renderDashboard(){
   rescueMonthControl();
   const root=document.getElementById('tab-dashboard');
@@ -3667,21 +3856,94 @@ function renderDashboard(){
     </div>
 `;
   p3Dashboard??=createDashboard({
-    profiles:()=>state.accountProfiles||[],personalRole:()=>update6AccountContext().role,
+    profiles:()=>dashboardPreview?[dashboardPreview.result.profile]:state.accountProfiles||[],
+    personalRole:()=>update6AccountContext().role,
     book:currentBook,hasHousehold:()=>!!activeAuthSession?.assignment?.householdId,
     changeBook:context=>openBook(context==='gezamenlijk'?'household':'personal','dashboard'),
     today:localTransactionToday,month:getSelectedMonth,monthLabel:()=>monthLabel(getSelectedMonth()),ownerLabel,eur,
-    project:options=>window.FinizeLiquidity.project(options),balance:openBankAccountDetails,
-    state:()=>state,scope:()=>CloudAdapter.importScope(),
-    balanceBasis:()=>JSON.stringify([state.balanceCheckpoints,state.bankBalanceObservations]),
+    project:options=>window.FinizeLiquidity.project(options),
+    balance:openBankAccountDetails,
+    hasPreview:()=>dashboardPreview!==null,loadBook:async()=>ensureFinancialBook(),
+    readProjection:async key=>{
+      const store=DataAdapter.store(),verified=DataAdapter.verifiedBase;
+      if(dashboardPreview){
+        if(dashboardPreview.firstPaint&&JSON.stringify(dashboardPreview.key)===JSON.stringify(key)){
+          dashboardPreview.firstPaint=false;
+          return dashboardPreview;
+        }
+      }else if(verified?.store!==store||verified.state!==committedStateSnapshot)return null;
+      let result=verified?.manualExpense?await reuseDashboardWorkset(store,key):null;
+      const attempted=!!verified?.manualExpense;
+      result??=await store.projections.readProjection(key);
+      if(!attempted&&result.status==='stale'&&result.key)result=await reuseDashboardWorkset(store,result.key)??result;
+      const hasHouseholdBasis=await matchesDashboardHouseholdBasis(result.result);
+      const sourceHash=previewHeadHash()??
+        (DataAdapter.verifiedBase===verified?verified?.sha256:null);
+      return hasHouseholdBasis&&result.basis?.sha256===sourceHash?result:null;
+    },
+    captureProjectionInput:async()=>{
+      const household=allowanceHouseholdStore();
+      const store=DataAdapter.store(),verified=DataAdapter.verifiedBase;
+      if(verified?.store!==store||verified.state!==committedStateSnapshot)return null;
+      const audience=projectionAudience();
+      const [source,householdBasis]=await Promise.all([
+        store.projections.readSourceImports(),household&&verifiedHouseholdBasis(household)
+      ]);
+      if(household&&(!householdBasis||householdBasis.sha256!==jointAllowanceHash))return null;
+      return source.basis?.sha256===verified.sha256&&DataAdapter.verifiedBase===verified?
+        {...source,store,audience,householdBasis}:null;
+    },
+    saveProjection:(key,result,{basis,importBasis,store,audience,householdBasis,imports})=>{
+      const session=activeAuthSession,candidate=state,verified=DataAdapter.verifiedBase;
+      setTimeout(()=>{
+        if(session!==activeAuthSession||DataAdapter.store()!==store||audience!==projectionAudience()||
+          candidate!==state||verified!==DataAdapter.verifiedBase||verified?.sha256!==basis.sha256||
+          key.variant!==dashboardProjectionVariant(...JSON.parse(key.variant).slice(0,4))||
+          householdBasis&&householdBasis.sha256!==jointAllowanceHash)return;
+        const bankProfiles=state.accountProfiles||[];
+        const balanceHistory=checkpointHistory(state,key.accountProfileId,{householdId:store.scope,accountProfiles:bankProfiles});
+        const shell=projectedBookShell(key.month);
+        const goalView={groups:withConfirmedFinancialView(goalViewGroups),history:Object.fromEntries(Object.entries(goalViewHistory())
+          .filter(([,entry])=>visibleGoalOwnerKeys().includes(entry.eigenaar)))};
+        const durableResult=JSON.parse(JSON.stringify({...result,...shell,householdBasis,balanceHistory,goalView}));
+        const {chart,kpis}=result;
+        const months=[...new Set([key.month,...chart.requiredMonths,...kpis.requiredMonths])];
+        const alwaysVisibleYears=[key.month.slice(0,4),monthKey().slice(0,4)];
+        const filters=[{collection:'*',standaloneExpense:{months,alwaysVisibleYears}}];
+        const goals={shell,householdBasis,goalView:durableResult.goalView,month:key.month};
+        void saveDashboardWorkset(store,key,durableResult,verified,{basis,importBasis,imports},filters).catch(error=>
+          console.warn('De prognosewerkset kon niet lokaal worden bewaard.',error));
+        const goalFilters=[{collection:'*',standaloneExpense:{months:[key.month],alwaysVisibleYears}}];
+        void Promise.all([
+          store.rememberWriteBasis(verified.state,basis.sha256)
+            .catch(error=>console.warn('De schrijfwerkset kon lokaal niet worden voorbereid.',error))
+            .then(()=>store.projections.saveProjection({key,result:durableResult,importBasis,filters},basis)),
+          store.projections.saveProjection({key:goalOverviewKey(store,key.month),result:goals,importBasis,filters:goalFilters},basis),
+          ...U3_ACCOUNTS.filter(eligibleAccountMonth).flatMap(owner=>[
+            saveAccountMonthView(owner,key.month,verified,{basis,importBasis,imports},householdBasis),
+            saveAccountTransactionPages(owner,0,verified,{basis,importBasis,imports})
+          ])
+        ]).catch(error=>console.warn('De financiële overzichten konden niet lokaal worden bewaard.',error));
+      },0);
+    },
+    state:()=>state,scope:()=>CloudAdapter.importScope(),projectionVariant:dashboardProjectionVariant,
+    balanceBasis:()=>dashboardPreview?.basis.sha256??JSON.stringify([
+      DataAdapter.verifiedBase?.sha256,state.balanceCheckpoints,state.bankBalanceObservations,jointAllowanceHash
+    ]),
     readImports:async()=>{
       const finish=profileStart('dashboard.importRead.wall');
       try{return await window.FinizeUpdate4.importStore.listImports();}
       finally{finish();}
     },
     bankSyncStatus:id=>window.FinizeBank?.syncStatus(id),
-    localBalance:(accountProfileId,toDate,additionalObservations)=>selectStoredProviderBalance(state,{accountProfileId,toDate,additionalObservations,
-      scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}}),
+    localBalance:(accountProfileId,toDate,additionalObservations)=>{
+      const profiles=dashboardPreview?.result.bankProfiles||state.accountProfiles||[];
+      const calculated=selectStoredProviderBalance(dashboardPreview?{accountProfiles:profiles}:state,{
+        accountProfileId,toDate,additionalObservations,scope:{householdId:CloudAdapter.importScope(),accountProfiles:profiles}
+      });
+      const previous=dashboardPreview?.result.kpis.externalCurrentBalance;
+      return newerProviderBalance(previous,calculated);
+    },
     latestBankObservations:id=>window.FinizeBank?.latestObservations(id),
     selectBalance:(accountProfileId,toDate,imports)=>state.__finizePartialHistory?null:profileSync('dashboard.currentBalance',()=>selectCurrentAccountBalance(state,{
       accountProfileId,toDate,imports,importsAvailable:true,scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}
@@ -3689,17 +3951,18 @@ function renderDashboard(){
     recap:loadDashboardRecap,categoryIconName,goalIconName,
     bankMarkup:profile=>window.FinizeBank?.render(profile,{compact:true})||'',
     bindBank:(panel,profile)=>window.FinizeBank?.bind(panel,profile),
-    settings:id=>window.FinizeLiquidity.openSettings(id),getMonth:getMonthFinancialResult,
+    settings:id=>withFinancialBook(()=>window.FinizeLiquidity.openSettings(id)),getMonth:getMonthFinancialResult,
     goalIcon:goalImageIcon,iconSvg,
-    canOpenEvent:event=>event.type==='bank'?state.transactions.some(tx=>sourceRecordKey(tx)===event.sourceId):!!event.planningSourceId&&event.month===getSelectedMonth(),
-    openEvent:event=>{
+    canOpenEvent:event=>dashboardPreview?.result.display?.[event.id]?.canOpen??(event.type==='bank'?Boolean(dashboardBankSource(event.sourceId)):!!event.planningSourceId&&event.month===getSelectedMonth()),
+    openEvent:event=>withFinancialBook(()=>{
       document.getElementById('incomeEditModal')?.classList.remove('open','u3-admin-open');
-      if(event.type==='bank'){const tx=state.transactions.find(tx=>sourceRecordKey(tx)===event.sourceId);if(tx)routeImportedTransactionEdit(tx);}
+      if(event.type==='bank'){const tx=dashboardBankSource(event.sourceId);if(tx)routeImportedTransactionEdit(tx);}
       else if(event.type==='fixed')u3OpenPlanning(state.accountProfiles.find(p=>p.id===event.accountProfileId)?.accountOwner||'gezamenlijk');
       else if(event.type==='income')u3OpenPlanning(state.accountProfiles.find(p=>p.id===event.accountProfileId)?.accountOwner||'gezamenlijk');
-    },navigate:tab=>{activeTab=tab;renderActiveTab();},
+    }),navigate:tab=>{activeTab=tab;renderActiveTab();},
     modal:(html,onEvent)=>{const opened=u3AdminModal(`<div class="u3-admin-head"><div>Vooruitblik</div><button type="button" class="ghost" data-u3-close>Sluiten</button></div>`+html);opened.modal.querySelectorAll('[data-p3-event]').forEach(button=>button.onclick=()=>onEvent(button.dataset.p3Event));},
-    summary:owner=>{
+    summary:owner=>withConfirmedFinancialView(()=>{
+      if(dashboardPreview)return dashboardPreview.result.summary;
       const r=calcScenario(state),month=getSelectedMonth();
       const budgets=resolveVariableBudgetsForMonth(state,month,owner);
       const budget=round2(budgets.reduce((sum,b)=>sum+(Number(b.bedrag)||0),0));
@@ -3707,17 +3970,17 @@ function renderDashboard(){
       const allowances=(owner==='gezamenlijk'?['dion','dara']:[owner]).map(person=>({name:ownerLabel(person),amount:r[person].zakgeld}));
       const goals=calcGroep(state.spaardoelen[owner]||[],owner==='gezamenlijk'?r.spaarpotDezeMaand:r[owner].beschikbaarVoorSparen,TODAY).sort((a,b)=>Number(!!b.doel.favoriet)-Number(!!a.doel.favoriet));
       return {budget,used,allowances,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
-    },
+    }),
     eventLabel:event=>{
+      if(dashboardPreview)return dashboardPreview.result.display?.[event.id]?.label || 'Betaling';
       if(event.type==='allowance')return 'Zakgeld '+ownerLabel(event.person)+(event.amountCents>0?' ontvangen':' overboeken');
       if(event.type==='salary')return 'Salaris '+ownerLabel(event.person);
       if(event.type==='bank'){
-        const mutation=state.transactions.find(tx=>sourceRecordKey(tx)===event.sourceId);
+        const mutation=dashboardBankSource(event.sourceId);
         return mutation?.bankOriginal?.description||mutation?.description||'Bankbetaling';
       }
       if(event.planningSourceId){
-        const rows=event.type==='fixed'?resolveFixedExpensesForMonth(state,event.month):resolveIncomeSourcesForMonth(state,event.month);
-        const row=rows.find(item=>item.id===event.planningSourceId);
+        const row=dashboardPlanningSource(event);
         return row?.post||row?.naam||row?.description||row?.categorie||'Geplande betaling';
       }
       return event.type==='internal-transfer'?'Interne overboeking':'Betaling';
@@ -3735,14 +3998,19 @@ function transactionAddButton(owner, className='primary small'){
   const name = ownerLabel(owner);
   return `<button type="button" class="${className}" data-open-personal-transaction="${attrSafe(owner)}">+ Uitgave van ${textSafe(name)}</button>`;
 }
-function renderTransactionsTable(owner){
-  const rows = getAccountMonthTransactions(owner).sort((a,b)=>String(b.date).localeCompare(String(a.date))).map(tx=>{
-    const label=compactTransactionLabel(tx),index=label.indexOf(' – '),title=index<0?label:label.slice(0,index),detail=index<0?'':label.slice(index+3),amount=transactionDisplayAmount(tx);
+let accountTransactionPage=null;
+function renderTransactionsTable(owner,transactions){
+  const key=JSON.stringify([CloudAdapter.importScope(),owner,getSelectedMonth()]);
+  const last=Math.max(0,Math.floor((transactions.length-1)/transactionPageSize)*transactionPageSize);
+  const offset=accountTransactionPage?.key===key?Math.min(last,accountTransactionPage.offset):0;
+  accountTransactionPage={key,offset};
+  const rows = transactions.slice(offset,offset+transactionPageSize).map(tx=>{
+    const {label,amount}=tx,index=label.indexOf(' – '),title=index<0?label:label.slice(0,index),detail=index<0?'':label.slice(index+3);
     return `<tr ${owner==='gezamenlijk'?'data-edit-joint-transaction':'data-edit-personal-transaction'}="${attrSafe(tx.id)}" data-owner="${attrSafe(owner)}" tabindex="0" aria-label="Transactie ${attrSafe(label)} bewerken">
       <td>${formatDateNL(tx.date)}</td>
       <td><span class="transaction-table-identity"><span class="transaction-overview-icon" aria-hidden="true">${iconSvg(categoryIconName(tx.category||''))}</span><span><strong>${textSafe(title)}</strong>${detail?`<small>${textSafe(detail)}</small>`:''}</span></span></td>
       <td class="num"><span class="${amount>0?'value pos':'value neg'}">${eur(amount)}</span></td>
-      <td class="row-actions"><button class="danger-ghost" data-remove-transaction="${attrSafe(tx.id)}" title="${getTransactionSource(tx)==='csv'?'Import beheren':'Verwijderen'}">×</button></td>
+      <td class="row-actions"><button class="danger-ghost" data-remove-transaction="${attrSafe(tx.id)}" title="${tx.source==='csv'?'Import beheren':'Verwijderen'}">×</button></td>
     </tr>`;}).join('');
   const emptyIcon = owner ? '⌘' : '▤';
   const emptyText = owner==='gezamenlijk' ? 'Gezamenlijke uitgaven verschijnen hier zodra je ze toevoegt.' : owner ? 'Je persoonlijke uitgaven verschijnen hier zodra je ze toevoegt.' : 'Toegevoegde uitgaven verschijnen hier.';
@@ -3750,13 +4018,13 @@ function renderTransactionsTable(owner){
   return `<div class="scroll-area large"><table>
     <thead><tr><th>Datum</th><th>Naam en omschrijving</th><th style="text-align:right">Bedrag</th><th></th></tr></thead>
     <tbody>${rows || emptyRow}</tbody>
-  </table></div>`;
+  </table></div>
+  ${last?transactionPageControls(offset,transactions.length,'data-account-month-page'):''}`;
 }
-function renderBudgetUsageList(owner='gezamenlijk'){
-  const data = getMonthlyScenarioData();
-  return `<div class="progress-list">${(data[owner]?.variabel||[]).filter(row=>row.post || row.bedrag).map(row=>{
+function renderBudgetUsageList(owner,items){
+  return `<div class="progress-list">${items.map(row=>{
     const budget = Number(row.bedrag)||0;
-    const used = sumTransactions(owner, row.post,getSelectedMonth(),row.id);
+    const used = row.used;
     const status = budgetStatus(used, budget);
     const label=row.post || row.categorie || 'Budget';
     return `<button type="button" class="progress-item budget-usage-button" data-open-budget-transactions="${textSafe(label)}" data-budget-id="${textSafe(row.id||'')}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(label)}">
@@ -3765,24 +4033,170 @@ function renderBudgetUsageList(owner='gezamenlijk'){
     </button>`;
   }).join('') || '<p class="hint">Nog geen budgetten.</p>'}</div>`;
 }
+let projectedAccountMonth=null;
+function eligibleAccountMonth(owner){
+  if(owner==='gezamenlijk')return currentBook()!=='personal';
+  return ['dion','dara'].includes(owner)&&canViewPersonalTab(owner)&&
+    (!currentBook()||currentBook()==='personal'&&update6AccountContext().role===owner);
+}
+function projectedBookShell(month){
+  return JSON.parse(JSON.stringify({
+    ownerLabels:Object.fromEntries(U3_ACCOUNTS.map(owner=>[owner,ownerLabel(owner)])),
+    knownYears:yearsWithMonthData(month),bankProfiles:state.accountProfiles||[]
+  }));
+}
 
-function renderFixedCostsOverviewCard(owner, data, total){
+function goalOverviewKey(store,month){
+  return {scope:store.scope,accountProfileId:'',month,kind:'savings-goal',
+    variant:JSON.stringify([localTransactionToday(),projectionAudience()])};
+}
+
+function accountMonthProjectionKey(store,owner,month){
+  return {scope:store.scope,accountProfileId:'',month,kind:'account-month',
+    variant:JSON.stringify([owner,localTransactionToday(),projectionAudience()])};
+}
+function accountMonthView(owner,imports){
+  const month=getSelectedMonth();
+  if(dashboardPreview&&projectedAccountMonth?.owner===owner&&projectedAccountMonth.month===month&&
+    projectedAccountMonth.sha256===previewHeadHash())return projectedAccountMonth.view;
+  const verified=DataAdapter.verifiedBase;
+  const reusable=confirmedView?.verified===verified&&confirmedView?.state===state&&eligibleAccountMonth(owner);
+  const sourceImports=imports??[...(window.FinizeUpdate4?.importStore?.bankReadCache?.values?.()||[])];
+  const previous=reusable&&confirmedView.account;
+  if(previous?.owner===owner&&previous.month===month&&previous.sha256===verified.sha256&&
+     previous.imports.length===sourceImports.length&&previous.imports.every((batch,index)=>batch===sourceImports[index]))
+    return previous.view;
+  const joint=owner==='gezamenlijk',r=calcScenario(state,month),data=getMonthlyScenarioData()[owner];
+  const {spaarpotDezeMaand,vasteLastenTotaal,overigeVasteLastenTotaal,variabelTotaal,variabelBudgetTotaal}=r;
+  const scenario={spaarpotDezeMaand,vasteLastenTotaal,overigeVasteLastenTotaal,variabelTotaal,variabelBudgetTotaal,
+    [owner]:r[owner],forecast:{owners:{gezamenlijk:{available:r.forecast.owners.gezamenlijk.available}}}};
+  const importMap=new Map(sourceImports.map(batch=>[batch.id,batch]));
+  const transactions=accountTransactionPages(owner,month,sourceImports).slice(0).map(row=>transactionRowView(row,importMap));
+  const view={scenario,data,transactions,expenses:sumTransactionEffects(state,'realExpense',{month,account:owner}),
+    income:joint?dashboardIncomeBreakdown(month):personalIncomeOverview(owner,r[owner].zakgeld),
+    baseIncome:joint?0:getMonthlyBaseIncome(owner),refunds:joint?0:sumVasteTeruggaven(owner),
+    totalIncome:joint?0:getTotalMonthlyIncome(owner),goals:state.spaardoelen[owner]||[],
+    fixedPaid:fixedPaymentTotal(owner),fixedRows:fixedRowsForMonth(owner),
+    mobileBudgets:mobileBudgetUsage(owner,data),desktopBudgets:(data.variabel||[]).filter(row=>row.post||row.bedrag)
+      .map(row=>({...row,used:sumTransactions(owner,row.post,month,row.id)})),
+    missingAllowance:currentBook()==='personal'&&Boolean(activeAuthSession.assignment.householdId)&&!jointBudgetForAllowance};
+  if(reusable)confirmedView.account={owner,month,view,sha256:verified.sha256,imports:sourceImports};
+  return view;
+}
+async function saveAccountMonthView(owner,month,verified,sourceBasis=null,householdProof=null){
+  const store=DataAdapter.store(),key=accountMonthProjectionKey(store,owner,month);
+  if(verified?.store!==store||verified.state!==committedStateSnapshot||state.__finizePartialHistory)return;
+  const cached=await store.projections.readProjection(key);
+  if(cached.status==='verified'&&cached.basis.sha256===verified.sha256&&await matchesDashboardHouseholdBasis(cached.result))return;
+  const household=allowanceHouseholdStore();
+  const [source,householdBasis]=await Promise.all([
+    sourceBasis??store.projections.readSourceImports(),householdProof??(household&&verifiedHouseholdBasis(household))
+  ]);
+  if(verified!==DataAdapter.verifiedBase||DataAdapter.store()!==store||getSelectedMonth()!==month||
+      !eligibleAccountMonth(owner)||source.basis?.sha256!==verified.sha256||
+      household&&(!householdBasis||householdBasis.sha256!==jointAllowanceHash))return;
+  const view=JSON.parse(JSON.stringify(withConfirmedFinancialView(()=>accountMonthView(owner,source.imports))));
+  const shell=projectedBookShell(month);
+  await store.projections.saveProjection({key,result:{owner,month,view,householdBasis,shell},importBasis:source.importBasis,
+    filters:[{collection:'*',standaloneExpense:{months:[month],alwaysVisibleYears:[month.slice(0,4),monthKey().slice(0,4)]}}]},source.basis);
+}
+async function readAccountMonthView(owner,month){
+  const preview=dashboardPreview,store=DataAdapter.store();
+  if(!preview||!eligibleAccountMonth(owner))return null;
+  const {status,basis,result}=await store.projections.readProjection(accountMonthProjectionKey(store,owner,month));
+  if(status!=='verified'||basis.sha256!==previewHeadHash()||result.owner!==owner||result.month!==month||
+      !await matchesDashboardHouseholdBasis(result))return null;
+  await loadGoalViewImages({groups:[{goals:result.view.goals}]}).catch(()=>{});
+  return dashboardPreview===preview&&store===DataAdapter.store()?result:null;
+}
+
+function unchangedLegacyIncome(settings,month,oldTransactions,nextTransactions){
+  return U3_ACCOUNTS.every(person=>
+    unmatchedMonthlyRefundTotal(settings,person,month,oldTransactions)===
+      unmatchedMonthlyRefundTotal(settings,person,month,nextTransactions)&&
+    representedFixedRefund(settings,person,month,oldTransactions)===
+      representedFixedRefund(settings,person,month,nextTransactions));
+}
+
+function updateAccountMonthExpense(previous,result){
+  return withRenderTransactionProjections(()=>updateAccountMonthView(previous,result));
+}
+
+function canAdvanceAccountMonthForExpense(month,existing,value){
+  const years=new Set([month.slice(0,4),monthKey().slice(0,4)]);
+  return [existing,value].every(row=>!row||years.has(getTransactionDate(row).slice(0,4)));
+}
+
+function updateAccountMonthView(previous,{settings,existing,value,receipt}){
+  const {owner,month,view}=previous;
+  const before={...settings,transactions:existing?[existing]:[]};
+  const after={...settings,transactions:value?[value]:[]};
+  const oldTransactions=selectActiveTransactions(before,{month}),nextTransactions=selectActiveTransactions(after,{month});
+  if(!unchangedLegacyIncome(settings,month,oldTransactions,nextTransactions))return null;
+  const entries=source=>administrativeBankTransactionPages(source,{month,account:owner}).slice(0);
+  const oldRow=entries(before)[0],nextRow=entries(after)[0];
+  const transactions=view.transactions.slice();
+  const index=transactions.findIndex(row=>row.id===(existing||value).id);
+  if(Boolean(oldRow)!==(index>=0))return null;
+  if(oldRow?.date===nextRow?.date){
+    if(nextRow)transactions[index]=transactionRowView(nextRow,undefined,after);
+  }else{
+    if(index>=0)transactions.splice(index,1);
+    if(nextRow){
+      // Canonical additions are appended. A moved row with ties needs the original order.
+      if(existing&&transactions.some(row=>row.date===nextRow.date))return null;
+      const next=transactions.findIndex(row=>row.date.localeCompare(nextRow.date)<0);
+      transactions.splice(next<0?transactions.length:next,0,transactionRowView(nextRow,undefined,after));
+    }
+  }
+  const real=source=>sumTransactionEffects(source,'realExpense',{month,account:owner});
+  const used=round2(sumTransactions(owner,null,month,'',after)-sumTransactions(owner,null,month,'',before));
+  const budgets=(rows,field,actual)=>rows.map(row=>{
+    const amount=source=>actual(row,source);
+    return {...row,[field]:round2(row[field]+amount(after)-amount(before))};
+  });
+  const rows=budgets(view.mobileBudgets.rows,'amount',(row,source)=>budgetActual(source,month,owner,row.label,row.id));
+  const usedDelta=rows.reduce((sum,row,i)=>sum+row.amount-view.mobileBudgets.rows[i].amount,0);
+  const scenario={...view.scenario};
+  const variableBurden=source=>selectTransactionProjections(source,{month,owner}).reduce((sum,row)=>
+    sum+forecastVariableExpense(row),0);
+  const availableDelta=round2(variableBurden(before)-variableBurden(after));
+  if(owner==='gezamenlijk'){
+    scenario.variabelTotaal=round2(scenario.variabelTotaal+used);
+    const joint=scenario.forecast.owners.gezamenlijk;
+    scenario.forecast={owners:{gezamenlijk:{available:round2(joint.available+availableDelta)}}};
+  }else{
+    const person=scenario[owner];
+    scenario[owner]={...person,variabeleUitgaven:round2(person.variabeleUitgaven+used),
+      available:round2(person.available+availableDelta)};
+  }
+  return {...previous,sha256:receipt.sha256,view:{...view,scenario,transactions,
+    expenses:round2(view.expenses+real(after)-real(before)),
+    mobileBudgets:{rows,uncategorized:round2(view.mobileBudgets.uncategorized+used-usedDelta)},
+    desktopBudgets:budgets(view.desktopBudgets,'used',(row,source)=>sumTransactions(owner,row.post,month,row.id,source))}};
+}
+
+function renderFixedCategoryRows(data,total,{cap=false}={}){
   const fixedByCategory = {};
   (data?.vasteLasten || []).forEach(row=>{
     const category = normalizeCategoryName(row.categorie);
     fixedByCategory[category] = round2((fixedByCategory[category] || 0) + effectiveBedrag(row));
   });
 
-  const rows = Object.entries(fixedByCategory)
+  return Object.entries(fixedByCategory)
     .sort((a,b)=>b[1]-a[1])
     .map(([category, amount])=>{
-      const ratio = total > 0 ? Math.min(1, amount / total) : 0;
+      const ratio = total > 0 ? (cap?Math.min(1,amount/total):amount/total) : 0;
       return `<div class="progress-item">
         <div class="progress-item-icon tone-green">${iconSvg(jointFixedCategoryIconName(category))}</div>
         <div class="progress-top"><strong>${textSafe(category)}</strong><span>${eur(amount)} · ${pct(ratio)}</span></div>
         <div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio*100)}%"></div></div>
       </div>`;
     }).join('');
+}
+
+function renderFixedCostsOverviewCard(owner,data,total){
+  const rows=renderFixedCategoryRows(data,total,{cap:true});
   return `<div class="card span-12 u5-fixed-costs-overview">
     ${renderJointFixedCostsCardHead(owner, {planning:true})}
     <div class="u5-fixed-costs-overview-list">${rows || '<p class="hint">Nog geen vaste lasten.</p>'}</div>
@@ -3811,30 +4225,33 @@ function renderRecurringFixedManage(owner){
 }
 
 /* ---------- gezamenlijk / dion / dara ---------- */
-function ownerVariableBudgetRows(owner, data){
-  const budgets = new Map();
-  (data?.variabel || []).forEach(row=>{
-    const label=String(row.post || row.categorie || '').trim();
-    if(label) budgets.set(row.id||label.toLocaleLowerCase(),{id:row.id,label,budget:Number(row.bedrag)||0});
-  });
-  const used = {};
-  let uncategorized = 0;
-  for(const [key,row] of budgets)used[key]=budgetActual(state,getSelectedMonth(),owner,row.label,row.id);
-  uncategorized=round2(sumTransactions(owner)-Object.values(used).reduce((sum,n)=>sum+n,0));
-  const rows = [...budgets.entries()].map(([key,row])=>{
-    const amount=used[key]||0;
-    const ratio=row.budget>0?Math.min(1,amount/row.budget):0;
-    return `<button type="button" class="budget-preview-item budget-preview-button" data-open-budget-transactions="${textSafe(row.label)}" data-budget-id="${textSafe(row.id||'')}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(row.label)}"><div class="budget-preview-thumb tone-green">${iconSvg(categoryIconName(row.label))}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>${textSafe(row.label)}</strong><span>${eur(amount)} / ${eur(row.budget)}</span></div><div class="progress-track budget-gradient"><div class="progress-fill budget-gradient" style="width:${Math.round(ratio*100)}%"></div></div></div></button>`;
-  });
-  if (uncategorized>0){
-    rows.push(`<button type="button" class="budget-preview-item budget-preview-button joint-variable-unassigned" data-open-budget-transactions="Ongecategoriseerd" data-budget-owner="${owner}"><div class="budget-preview-thumb">${iconSvg('more')}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>Ongecategoriseerd</strong><span>${eur(uncategorized)}</span></div><div class="progress-track"><div class="progress-fill" style="width:100%"></div></div></div></button>`);
+function mobileBudgetUsage(owner,data){
+  const joint=owner==='gezamenlijk',budgets=new Map();
+  for(const row of data?.variabel||[]){
+    const label=String(row.post||row.categorie||'').trim();
+    if(!label&&(!joint||!Number(row.bedrag)))continue;
+    const key=row.id||label.toLocaleLowerCase(),previous=budgets.get(key);
+    budgets.set(key,{id:row.id,label:label||'Budget',
+      budget:joint?round2((previous?.budget||0)+(Number(row.bedrag)||0)):Number(row.bedrag)||0});
   }
+  const rows=[...budgets.values()].map(row=>({...row,amount:budgetActual(state,getSelectedMonth(),owner,row.label,row.id)}));
+  return {rows,uncategorized:round2(sumTransactions(owner)-rows.reduce((sum,row)=>sum+row.amount,0))};
+}
+
+function renderMobileBudgetUsage(owner,{rows:items,uncategorized}){
+  const joint=owner==='gezamenlijk';
+  const display=amount=>joint?`<span class="neutral-amount">${eur(amount)}</span>`:eur(amount);
+  const rows=items.map(row=>{
+    const ratio=row.budget>0?Math.min(1,row.amount/row.budget):0;
+    return `<button type="button" class="budget-preview-item budget-preview-button" data-open-budget-transactions="${textSafe(row.label)}" data-budget-id="${textSafe(row.id||'')}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(row.label)}"><div class="budget-preview-thumb tone-green">${iconSvg(categoryIconName(row.label))}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>${textSafe(row.label)}</strong><span>${display(row.amount)} / ${display(row.budget)}</span></div><div class="progress-track budget-gradient"><div class="progress-fill budget-gradient" style="width:${Math.round((joint?Math.max(0,ratio):ratio)*100)}%"></div></div></div></button>`;
+  });
+  if(uncategorized>0)rows.push(`<button type="button" class="budget-preview-item budget-preview-button joint-variable-unassigned" data-open-budget-transactions="Ongecategoriseerd" data-budget-owner="${owner}"><div class="budget-preview-thumb">${iconSvg('more')}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>Ongecategoriseerd</strong>${joint?display(uncategorized):'<span>'+display(uncategorized)+'</span>'}</div><div class="progress-track"><div class="progress-fill" style="width:100%"></div></div></div></button>`);
   return rows;
 }
 
 function update6AccountContext(){
   const auth = globalThis.FinizeAuth;
-  const role = auth?.enabled ? (currentBook()==='personal' ? (state?.meta?.personalRole || 'dion') : auth.assignment?.role) : '';
+  const role = auth?.enabled ? (currentBook()==='personal' ? (dashboardPreview?.result.profile.accountOwner || state?.meta?.personalRole || 'dion') : auth.assignment?.role) : '';
   const otherRole = role === 'dion' ? 'dara' : role === 'dara' ? 'dion' : '';
   const members = auth?.householdMembers || [];
   return {
@@ -3871,6 +4288,26 @@ function visibleGoalOwnerKeys(){
 
 function manageableGoalOwnerKeys(){
   return visibleGoalOwnerKeys();
+}
+
+function goalViewGroups(){
+  if(dashboardPreview?.result.goalView)return dashboardPreview.result.goalView.groups;
+  const result=calcScenario(state);
+  return visibleGoalOwnerKeys().map(owner=>({owner,label:ownerLabel(owner),
+    pot:owner==='gezamenlijk'?result.spaarpotDezeMaand:result[owner].beschikbaarVoorSparen,
+    goals:state.spaardoelen[owner]||[]}));
+}
+function goalViewHistory(){
+  return dashboardPreview?.result.goalView?.history??state.spaardoelGeschiedenis??{};
+}
+function goalsForView(owner){
+  return dashboardPreview?.result.goalView
+    ?dashboardPreview.result.goalView.groups.find(group=>group.owner===owner)?.goals??[]
+    :state.spaardoelen?.[owner]??[];
+}
+async function loadGoalViewImages(view){
+  const keys=new Set(view.groups.flatMap(group=>group.goals.map(goal=>GoalImageStore.keyFromRef(goal.afbeelding))).filter(Boolean));
+  await Promise.all([...keys].map(key=>GoalImageStore.get(key)));
 }
 
 function personalKpiVisible(owner,kpiId){
@@ -3945,49 +4382,47 @@ function renderPersonOrJoint(tabId, key, label){
     renderSettings();
     return;
   }
-  const s = getMonthlyScenarioData();
-  const r = calcScenario(state);
+  const view=accountMonthView(key),r=view.scenario;
   const isJoint = key === 'gezamenlijk';
-  const data = s[key];
+  const data = view.data;
   const rr = isJoint ? null : r[key];
-  const basisInkomen = isJoint ? 0 : getMonthlyBaseIncome(key);
-  const vasteTeruggaven = isJoint ? 0 : sumVasteTeruggaven(key);
-  const totaalInkomen = isJoint ? 0 : getTotalMonthlyIncome(key);
-  const personalIncome = isJoint ? null : personalIncomeOverview(key,rr.zakgeld);
+  const basisInkomen = view.baseIncome;
+  const vasteTeruggaven = view.refunds;
+  const totaalInkomen = view.totalIncome;
+  const personalIncome = isJoint?null:view.income;
   const pageGreeting = isJoint
     ? 'Samen houden jullie grip op deze maand.'
     : `Jouw maand, jouw keuzes — zo sta je ervoor, ${label}.`;
 
   const spaarpotVoorGroep = isJoint ? r.spaarpotDezeMaand : rr.beschikbaarVoorSparen;
-  const doelenVoorGroep = state.spaardoelen[key];
+  const doelenVoorGroep = view.goals;
   const hypotheekCard = '';
   const transactionCard = `
     <div class="card card-scroll span-7">
       <div class="card-head"><h2>${isJoint?'Gezamenlijke transacties':'Persoonlijke uitgaven'} — ${monthLabel(getSelectedMonth())}</h2>${transactionAddButton(key)}</div>
       <button type="button" class="ghost small" data-all-transactions="${attrSafe(key)}">Alle transacties bekijken</button>
-      ${renderTransactionsTable(key)}
-      <div class="card-total"><span>Totaal uitgaven</span><span class="value neg">${eur(sumTransactionEffects(state,'realExpense',{month:getSelectedMonth(),account:key}))}</span></div>
+      ${renderTransactionsTable(key,view.transactions)}
+      <div class="card-total"><span>Totaal uitgaven</span><span class="value neg">${eur(view.expenses)}</span></div>
     </div>`;
 
   const variableBudget = isJoint ? r.variabelBudgetTotaal : sumBedrag(data.variabel || []);
   const variableUsed = isJoint ? r.variabelTotaal : rr.variabeleUitgaven;
   const variablePct = variableBudget > 0 ? Math.min(100, Math.round((variableUsed / variableBudget) * 100)) : 0;
-  const jointIncome = isJoint ? dashboardIncomeBreakdown(getSelectedMonth()) : null;
+  const jointIncome = isJoint?view.income:null;
   const jointVisibleIncome = isJoint ? jointIncome.total : 0;
-  const jointAllowance = isJoint ? round2(r.dion.zakgeld + r.dara.zakgeld) : 0;
   const remainingThisMonth = isJoint?r.forecast.owners[key].available:personalMonthRemaining({income:personalIncome.total,fixed:rr.persoonlijkeVasteLasten,usedBudget:rr.variabeleUitgaven});
 
   const jointKpis = isJoint ? `
     <div class="overview-kpi-row">
       ${renderIconKpi('€','green','Totaal gezamenlijk inkomen', eur(jointVisibleIncome), renderIncomeSources(jointIncome)+'<button type="button" class="ghost small" data-open-income-overview="gezamenlijk">Inkomensoverzicht</button>', {valueClass:jointVisibleIncome<0?'value neg':'value pos'})}
-      ${renderIconKpi('▤','blue','Vaste lasten totaal', fixedPaymentKpi('gezamenlijk'), 'Klik om te wijzigen', {valueClass:'value neg', openFixedOwner:'gezamenlijk'})}
+      ${renderIconKpi('▤','blue','Vaste lasten totaal', fixedPaymentKpi('gezamenlijk',view.fixedPaid), 'Klik om te wijzigen', {valueClass:'value neg', openFixedOwner:'gezamenlijk'})}
       ${renderIconKpi('◎','green','Over deze maand', eur(remainingThisMonth), '', {valueClass:remainingThisMonth<0?'value neg':'value pos'})}
       ${renderIconKpi('▥','blue','Variabel gebruikt', `${eur(variableUsed)} / ${eur(variableBudget)}`, `<span class="overview-budget-track" style="--used-pct:${variablePct}%"></span>`)}
     </div>` : '';
   const personalKpis = !isJoint ? `
     <div class="overview-kpi-row">
       ${personalKpiVisible(key,'income')?renderIconKpi('€','green','Totaal inkomen', eur(personalIncome.total), renderPersonalIncomeSources(personalIncome,key)+(currentBook()==='personal'?'<button type="button" class="ghost small" data-open-income-overview="'+key+'">Inkomensoverzicht</button>':''), {valueClass:personalIncome.total<0?'value neg':'value pos',kpiId:'income'}):''}
-      ${personalKpiVisible(key,'fixed')?renderIconKpi('▤','blue','Vaste lasten', fixedPaymentKpi(key), 'Klik om te wijzigen', {valueClass: rr.persoonlijkeVasteLasten>0?'value neg':'value pos', openFixedOwner:key,kpiId:'fixed'}):''}
+      ${personalKpiVisible(key,'fixed')?renderIconKpi('▤','blue','Vaste lasten', fixedPaymentKpi(key,view.fixedPaid), 'Klik om te wijzigen', {valueClass: rr.persoonlijkeVasteLasten>0?'value neg':'value pos', openFixedOwner:key,kpiId:'fixed'}):''}
       ${personalKpiVisible(key,'saving')?renderIconKpi('◎','green','Over deze maand', eur(remainingThisMonth), 'Inkomen en teruggaven − vaste lasten − gebruikt budget', {valueClass:remainingThisMonth<0?'value neg':'value pos',kpiId:'saving'}):''}
       ${personalKpiVisible(key,'variable')?renderIconKpi('▥','blue','Variabel gebruikt', `${eur(variableUsed)} / ${eur(variableBudget)}`, `<span class="overview-budget-track" style="--used-pct:${variablePct}%"></span>`,{kpiId:'variable'}):''}
     </div>` : '';
@@ -4005,7 +4440,7 @@ function renderPersonOrJoint(tabId, key, label){
     ${renderPageHeading(`Gezamenlijk overzicht — ${monthLabel(getSelectedMonth())}`, pageGreeting)}
     ${jointKpis}
     <div class="dashboard-grid u5-joint-activity-row">
-      <div class="card span-5 u5-joint-budget-card"><div class="card-head"><h2>Budgetgebruik deze maand</h2><button type="button" class="ghost small" data-open-owner-variable="gezamenlijk" aria-label="Gezamenlijke maandbudgetten wijzigen">Bewerken</button></div>${renderBudgetUsageList()}</div>
+      <div class="card span-5 u5-joint-budget-card"><div class="card-head"><h2>Budgetgebruik deze maand</h2><button type="button" class="ghost small" data-open-owner-variable="gezamenlijk" aria-label="Gezamenlijke maandbudgetten wijzigen">Bewerken</button></div>${renderBudgetUsageList(key,view.desktopBudgets)}</div>
       ${transactionCard}
     </div>
     <div class="dashboard-grid">
@@ -4020,9 +4455,9 @@ function renderPersonOrJoint(tabId, key, label){
   ` : `
     ${renderPageHeading(`${label} overzicht — ${monthLabel(getSelectedMonth())}`, pageGreeting)}
     ${personalKpis}
-    ${currentBook()==='personal' && activeAuthSession.assignment.householdId && !jointBudgetForAllowance?'<p class="hint">Synchroniseer om het geplande zakgeld te laden.</p>':''}
+    ${view.missingAllowance?'<p class="hint">Synchroniseer om het geplande zakgeld te laden.</p>':''}
     <div class="dashboard-grid u5-joint-activity-row">
-      <div class="card span-5 u5-joint-budget-card"><div class="card-head"><h2>Budgetgebruik deze maand</h2><button type="button" class="ghost small" data-open-owner-variable="${key}" aria-label="Maandbudgetten van ${textSafe(label)} wijzigen">Bewerken</button></div>${renderBudgetUsageList(key)}</div>
+      <div class="card span-5 u5-joint-budget-card"><div class="card-head"><h2>Budgetgebruik deze maand</h2><button type="button" class="ghost small" data-open-owner-variable="${key}" aria-label="Maandbudgetten van ${textSafe(label)} wijzigen">Bewerken</button></div>${renderBudgetUsageList(key,view.desktopBudgets)}</div>
       ${transactionCard}
     </div>
     <div class="dashboard-grid">
@@ -4053,10 +4488,33 @@ function renderMobileGoalGroup(group){
   const items = calcGroep(group.doelen, group.pot, TODAY);
   return `<section class="mobile-goal-section" data-goal-owner="${group.key}"><h2>${group.label}</h2><div class="card mobile-goal-list">${items.length ? items.map(item=>renderMobileGoalRow(item,group.key)).join('') : '<p class="hint">Nog geen spaardoelen.</p>'}</div></section>`;
 }
+function goalEditorGroup(owner){
+  if(dashboardPreview?.result.goalView&&dashboardPreview.month===getSelectedMonth()&&
+    (!dashboardPreview.accountChangeHash||dashboardPreview.goalViewVerified))
+    return dashboardPreview.result.goalView.groups.find(group=>group.owner===owner);
+  if(dashboardPreview){
+    const previous=projectedAccountMonth;
+    if(previous?.owner!==owner||previous.month!==getSelectedMonth()||previous.sha256!==previewHeadHash())return null;
+    const {scenario,goals}=previous.view;
+    return {goals,pot:owner==='gezamenlijk'?scenario.spaarpotDezeMaand:scenario[owner].beschikbaarVoorSparen};
+  }
+  return goalViewGroups().find(group=>group.owner===owner);
+}
+
 function openMobileGoalEditor(owner,id){
-  const index = state.spaardoelen?.[owner]?.findIndex(goal=>goal.id === id) ?? -1;
-  const goal = index >= 0 ? state.spaardoelen?.[owner]?.[index] : null;
-  if (!goal) return;
+  if(!manageableGoalOwnerKeys().includes(owner))return;
+  const group=goalEditorGroup(owner);
+  if(!group&&dashboardPreview)return withFinancialBook(()=>openMobileGoalEditor(owner,id));
+  const index=group?.goals.findIndex(goal=>goal.id===id)??-1;
+  if(index<0)return;
+  const goal=group.goals[index],preview=dashboardPreview,scope=activeStorageKeys()?.state;
+  const original=preview&&JSON.stringify(goal);
+  const verifyGoalEdit=async()=>{
+    if(preview)await ensureFinancialBook();
+    if(scope!==activeStorageKeys()?.state||original&&
+      JSON.stringify(state.spaardoelen[owner]?.find(item=>item.id===id))!==original)
+      throw new Error('Het spaardoel is intussen gewijzigd. Open het opnieuw om de actuele stand te bekijken.');
+  };
   const modal = document.getElementById('incomeEditModal');
   modal.finizeGoalEdit=null;
   const name = ownerLabel(owner);
@@ -4089,9 +4547,8 @@ function openMobileGoalEditor(owner,id){
   const calculation = modal.querySelector('#goalEditCalculation');
   const draftItem=()=>{
     const draft={...goal,algespaard:round2(bankAmount(modal.querySelector('#goalEditSaved').value)||0),doelbedrag:round2(bankAmount(modal.querySelector('#goalEditTarget').value)||0),doeldatum:modal.querySelector('#goalEditDate').value,vasteInleg:round2(bankAmount(modal.querySelector('#goalEditMonthly').value)||0),rendement:(bankAmount(modal.querySelector('#goalEditReturn').value)||0)/100,rendementPeriode:modal.querySelector('#goalEditPeriod').value,vastBedrag:modal.querySelector('#goalEditFixedOnly').checked};
-    const drafts=state.spaardoelen[owner].map((item,itemIndex)=>itemIndex===index?draft:item);
-    const r=calcScenario(state); const pot=owner==='gezamenlijk'?r.spaarpotDezeMaand:r[owner].beschikbaarVoorSparen;
-    return calcGroep(drafts,pot,TODAY)[index];
+    const drafts=group.goals.map((item,itemIndex)=>itemIndex===index?draft:item);
+    return calcGroep(drafts,group.pot,TODAY)[index];
   };
   const renderCalculation=()=>{const item=draftItem(); calculation.innerHTML=`<h3>Berekening deze maand</h3><div class="goal-calculation-total"><span>Nodig per maand</span><strong>${item.benodigdPerMaand === null ? 'Geen einddatum' : eur(item.benodigdPerMaand)}</strong></div><div class="goal-calculation-total"><span>Inleg deze maand</span><strong>${eur(item.werkelijkeInleg)}</strong></div>${goalMonthlyInlegBreakdown(item)}<p class="goal-calculation-note">Spaargeld totaal ${eur(item.spaarpotDezeMaand)} − vaste inleg ${eur(item.totaalVasteInleg)} = ${eur(item.extraPot)} voor verdeling naar rato.</p>`;};
   ['goalEditSaved','goalEditTarget','goalEditDate','goalEditMonthly','goalEditReturn','goalEditPeriod','goalEditFixedOnly'].forEach(id=>modal.querySelector('#'+id).addEventListener('input',renderCalculation));
@@ -4102,6 +4559,8 @@ function openMobileGoalEditor(owner,id){
     if(imageProcessing||saveButton.disabled)return;
     const previousImage = goalImageSource(goal);
     saveButton.disabled=true;
+    try{await verifyGoalEdit();}
+    catch(error){alert(error.message);saveButton.disabled=false;return;}
     try{
       const imageReference = await GoalImageStore.storeOrFallback(id, goalImageData);
       const savedAmount=round2(bankAmount(modal.querySelector('#goalEditSaved').value)||0);
@@ -4133,14 +4592,21 @@ function openMobileGoalEditor(owner,id){
       saveButton.disabled=false;
     }
   });
-  modal.querySelector('#goalEditDelete').addEventListener('click',async ()=>{ close(); await removeWithUndo(`spaardoelen.${owner}`,id,'Spaardoel verwijderd'); });
+  modal.querySelector('#goalEditDelete').addEventListener('click',async ()=>{
+    try{await verifyGoalEdit();}
+    catch(error){alert(error.message);return;}
+    close();
+    await removeWithUndo(`spaardoelen.${owner}`,id,'Spaardoel verwijderd');
+  });
+  return goal;
 }
 function openMobileGoalManager(owner){
-  const goals = state.spaardoelen?.[owner] || [];
+  const group=goalViewGroups().find(group=>group.owner===owner);
+  if(!group)return;
+  const goals=group.goals;
   const modal = document.getElementById('incomeEditModal');
   const name = ownerLabel(owner);
-  const r=calcScenario(state); const pot=owner==='gezamenlijk'?r.spaarpotDezeMaand:r[owner].beschikbaarVoorSparen;
-  const items=calcGroep(goals,pot,TODAY);
+  const items=calcGroep(goals,group.pot,TODAY);
   const rows = items.map((item,index)=>{const goal=item.doel;const goalImage=safeImageUrl(goalImageSource(goal));const imageStyle=goalImage?` style="background-image:url('${goalImage}')"`:'';return `<div class="goal-manager-row" data-open-manager-goal="${attrSafe(goal.id)}" role="button" tabindex="0"><span class="goal-manager-goal-icon${goalImage?' has-image':''}"${imageStyle}>${goalImage?'':goalIcon(goal)}</span><span class="goal-manager-copy"><strong>${textSafe(goal.naam || 'Spaardoel')}</strong><small>${eur(Number(goal.algespaard)||0)} / ${eur(Number(goal.doelbedrag)||0)}</small></span><span class="goal-manager-metric"><span>Nodig p/m</span><b>${item.benodigdPerMaand === null ? '—' : eur(item.benodigdPerMaand)}</b></span><span class="goal-manager-metric"><span>Deze maand</span><b>${eur(item.werkelijkeInleg)}</b></span><span class="goal-manager-moves"><button type="button" data-move-manager-goal="${attrSafe(goal.id)}:-1" ${index===0?'disabled':''} aria-label="Doel omhoog">▲</button><button type="button" data-move-manager-goal="${attrSafe(goal.id)}:1" ${index===items.length-1?'disabled':''} aria-label="Doel omlaag">▼</button></span><button type="button" class="joint-fixed-row-delete-compact" data-remove-manager-goal="${attrSafe(goal.id)}" aria-label="Doel verwijderen">×</button></div>`;}).join('');
   modal.innerHTML=`<div class="modal goal-manager-editor"><div class="joint-variable-editor-header"><div><div class="section-kicker">${name} · ${monthLabel(getSelectedMonth())}</div><h2>Spaardoelen beheren</h2><p>Tik op een doel voor alle instellingen en de berekening.</p></div><button type="button" class="ghost" data-close-goal-manager>Sluiten</button></div><div class="goal-manager-list">${rows || '<p class="hint">Nog geen spaardoelen.</p>'}</div><div class="joint-variable-editor-actions"><button type="button" class="primary" data-close-goal-manager>Klaar</button><button type="button" class="ghost" data-add-manager-goal>+ Spaardoel</button></div></div>`;
   modal.classList.add('open','goal-manager-editor-open');
@@ -4156,9 +4622,7 @@ function openMobileGoalManager(owner){
   });
 }
 function renderMobileSpaardoelen(){
-  const r=calcScenario(state);
-  const visibleOwners=visibleGoalOwnerKeys();
-  const groups=[{key:'gezamenlijk',label:'Gezamenlijk',pot:r.spaarpotDezeMaand,doelen:state.spaardoelen.gezamenlijk},{key:'dion',label:textSafe(ownerLabel('dion')),pot:r.dion.beschikbaarVoorSparen,doelen:state.spaardoelen.dion},{key:'dara',label:textSafe(ownerLabel('dara')),pot:r.dara.beschikbaarVoorSparen,doelen:state.spaardoelen.dara}].filter(group=>visibleOwners.includes(group.key));
+  const groups=goalViewGroups().map(({owner,label,pot,goals})=>({key:owner,label:textSafe(label),pot,doelen:goals}));
   const calculated=groups.map(group=>({...group,items:calcGroep(group.doelen,group.pot,TODAY)}));
   const all=calculated.flatMap(group=>group.items); const saved=round2(all.reduce((sum,item)=>sum+(Number(item.doel.algespaard)||0),0)); const target=round2(all.reduce((sum,item)=>sum+(Number(item.doel.doelbedrag)||0),0)); const average=target>0?saved/target:0; const monthly=round2(all.reduce((sum,item)=>sum+(item.werkelijkeInleg||0),0));
   const groupSummary=calculated.map(group=>{const goalTarget=round2(group.items.reduce((sum,item)=>sum+(Number(item.doel.doelbedrag)||0),0));const goalSaved=round2(group.items.reduce((sum,item)=>sum+(Number(item.doel.algespaard)||0),0));const ratio=target>0?goalTarget/target:0;return {label:group.label,saved:goalSaved,target:goalTarget,ratio,monthly:round2(group.items.reduce((sum,item)=>sum+(item.werkelijkeInleg||0),0))};});
@@ -4579,29 +5043,29 @@ function manualDefaultDate(month,today=localTransactionToday()){
   const [year,number]=month.split('-').map(Number),last=new Date(year,number,0).getDate();
   return `${month}-${String(Math.min(Number(today.slice(-2)),last)).padStart(2,'0')}`;
 }
-function financialProcessingFields(prefix,owner,tx={}){
-  const type=(tx.fixedExpenseId||tx.fixedOccurrenceId||tx.processing?.fixedExpenseId)?'vaste-last':getTransactionClassification(tx),goals=U3_ACCOUNTS.flatMap(key=>(state.spaardoelen?.[key]||[]).map(goal=>({...goal,owner:key})));
+function financialProcessingFields(prefix,owner,tx={},candidate=state){
+  const type=(tx.fixedExpenseId||tx.fixedOccurrenceId||tx.processing?.fixedExpenseId)?'vaste-last':getTransactionClassification(tx),goals=U3_ACCOUNTS.flatMap(key=>(candidate.spaardoelen?.[key]||[]).map(goal=>({...goal,owner:key})));
   const typeOptions=MANUAL_PROCESSING_TYPES.some(([value])=>value===type)?MANUAL_PROCESSING_TYPES:[...MANUAL_PROCESSING_TYPES,[type,'Bestaand type · '+type]];
-  return `<label data-manual-distribution class="u2-checkbox"><input id="${prefix}Distribution" type="checkbox" ${(tx.processing?.meetellenVoorVerdeling??tx.meetellenVoorVerdeling)!==false?'checked':''}> Meetellen voor zakgeldverdeling</label><p data-manual-distribution class="hint">Uitgevinkt blijft dit inkomen bij gezamenlijk, bijvoorbeeld om te sparen.</p><label>Soort<select id="${prefix}Type">${typeOptions.map(([value,label])=>`<option value="${value}" ${value===type?'selected':''}>${textSafe(label)}</option>`).join('')}</select></label><label data-p4-goal>Spaardoel<select id="${prefix}Goal"><option value="">Kies spaardoel</option>${goals.map(goal=>`<option value="${attrSafe(goal.id)}" ${goal.id===(tx.savingsGoalId||tx.processing?.savingsGoalId)?'selected':''}>${textSafe(ownerLabel(goal.owner)+' · '+goal.naam)}</option>`).join('')}</select></label><label data-p4-refund>Refundcategorie<input id="${prefix}RefundCategory" value="${attrSafe(tx.refundCategory||tx.processing?.refundCategory||'')}" placeholder="Historische categorie"></label><label data-p4-refund>Refundmaand<input id="${prefix}RefundMonth" type="month" value="${attrSafe(tx.refundMonth||tx.processing?.refundMonth||'')}"></label><label data-manual-fixed>Maand vaste last<input id="${prefix}FixedMonth" type="month" value="${attrSafe(tx.fixedOccurrenceMonth||tx.processing?.fixedOccurrenceMonth||getTransactionDate(tx).slice(0,7))}"></label><label data-manual-fixed>Betaalmoment vaste last<select id="${prefix}Fixed"><option value="">Kies vast betaalmoment</option></select></label><label data-manual-salary>Salaris van<select id="${prefix}SalaryPerson"><option value="">Kies de persoon</option>${financialPeople().map(person=>`<option value="${person}" ${person===(salaryPerson(tx,state)||owner)?'selected':''}>${textSafe(ownerLabel(person))}</option>`).join('')}</select></label><label data-manual-income>Inkomstenbron<select id="${prefix}Income"><option value="">Geen koppeling</option></select></label>`;
+  return `<label data-manual-distribution class="u2-checkbox"><input id="${prefix}Distribution" type="checkbox" ${(tx.processing?.meetellenVoorVerdeling??tx.meetellenVoorVerdeling)!==false?'checked':''}> Meetellen voor zakgeldverdeling</label><p data-manual-distribution class="hint">Uitgevinkt blijft dit inkomen bij gezamenlijk, bijvoorbeeld om te sparen.</p><label>Soort<select id="${prefix}Type">${typeOptions.map(([value,label])=>`<option value="${value}" ${value===type?'selected':''}>${textSafe(label)}</option>`).join('')}</select></label><label data-p4-goal>Spaardoel<select id="${prefix}Goal"><option value="">Kies spaardoel</option>${goals.map(goal=>`<option value="${attrSafe(goal.id)}" ${goal.id===(tx.savingsGoalId||tx.processing?.savingsGoalId)?'selected':''}>${textSafe(ownerLabel(goal.owner)+' · '+goal.naam)}</option>`).join('')}</select></label><label data-p4-refund>Refundcategorie<input id="${prefix}RefundCategory" value="${attrSafe(tx.refundCategory||tx.processing?.refundCategory||'')}" placeholder="Historische categorie"></label><label data-p4-refund>Refundmaand<input id="${prefix}RefundMonth" type="month" value="${attrSafe(tx.refundMonth||tx.processing?.refundMonth||'')}"></label><label data-manual-fixed>Maand vaste last<input id="${prefix}FixedMonth" type="month" value="${attrSafe(tx.fixedOccurrenceMonth||tx.processing?.fixedOccurrenceMonth||getTransactionDate(tx).slice(0,7))}"></label><label data-manual-fixed>Betaalmoment vaste last<select id="${prefix}Fixed"><option value="">Kies vast betaalmoment</option></select></label><label data-manual-salary>Salaris van<select id="${prefix}SalaryPerson"><option value="">Kies de persoon</option>${financialPeople().map(person=>`<option value="${person}" ${person===(salaryPerson(tx,candidate)||owner)?'selected':''}>${textSafe(ownerLabel(person))}</option>`).join('')}</select></label><label data-manual-income>Inkomstenbron<select id="${prefix}Income"><option value="">Geen koppeling</option></select></label>`;
 }
-function bindFinancialProcessingFields(modal,prefix,owner,existing,account=owner){
+function bindFinancialProcessingFields(modal,prefix,owner,existing,account,candidate){
   const date=modal.querySelector(`#${prefix}Date`),type=modal.querySelector(`#${prefix}Type`),category=modal.querySelector(`#${prefix}Category`);
   const update=()=>{
     const month=String(date.value).slice(0,7),valid=/^\d{4}-(0[1-9]|1[0-2])$/.test(month),value=type.value;
     const income=value==='inkomen'||INCOME_TRANSACTION_TYPES.includes(value),savings=['sparen','naar-spaarrekening','van-spaarrekening'].includes(value),refund=['terugbetaling','refund'].includes(value);
     for(const [selector,visible] of [['[data-p4-goal]',savings],['[data-p4-refund]',refund],['[data-manual-fixed]',value==='vaste-last'],['[data-manual-income]',income],['[data-manual-distribution]',currentBook()!=='personal'&&income&&value!=='salaris'],['[data-manual-salary]',value==='salaris'],['[data-manual-category]',value==='uitgave']])modal.querySelectorAll(selector).forEach(el=>{el.hidden=!visible;el.style.display=visible?'':'none';});
     const previous=category.value,keep=existing&&getTransactionDate(existing).slice(0,7)===month?existing.category:'';
-    const categories=valid?jointVariableCategoryOptions(keep,owner,month):['Overig'];
+    const categories=valid?jointVariableCategoryOptions(keep,owner,month,candidate):['Overig'];
     category.innerHTML=categories.map(label=>`<option value="${attrSafe(label)}">${textSafe(label)}</option>`).join('');if(categories.includes(previous))category.value=previous;else if(categories.includes(keep))category.value=keep;
     const fixed=modal.querySelector(`#${prefix}Fixed`),oldFixed=fixed.value||existing?.fixedOccurrenceId||existing?.processing?.fixedOccurrenceId;
     // An explicit fixed link may reference a different occurrence month from its bank date.
-    const fixedMonthField=modal.querySelector(`#${prefix}FixedMonth`);if(!fixedMonthField.value)fixedMonthField.value=month;const fixedMonth=fixedMonthField.value,occurrences=/^\d{4}-(0[1-9]|1[0-2])$/.test(fixedMonth)?u3FixedOccurrences(fixedMonth).filter(row=>row.financialFor===owner):[];
+    const fixedMonthField=modal.querySelector(`#${prefix}FixedMonth`);if(!fixedMonthField.value)fixedMonthField.value=month;const fixedMonth=fixedMonthField.value,occurrences=/^\d{4}-(0[1-9]|1[0-2])$/.test(fixedMonth)?u3FixedOccurrences(fixedMonth,null,candidate).filter(row=>row.financialFor===owner):[];
     fixed.innerHTML='<option value="">Kies vast betaalmoment</option>'+occurrences.map(row=>`<option value="${attrSafe(row.id)}">${textSafe(row.naam+' · '+row.month)} · ${eur(row.amount)}</option>`).join('');if(occurrences.some(row=>row.id===oldFixed))fixed.value=oldFixed;
-    const source=modal.querySelector(`#${prefix}Income`),oldSource=source.value||existing?.incomeSourceId||existing?.processing?.incomeSourceId,rows=valid?resolveIncomeSourcesForMonth(state,month).filter(row=>row.rekening===account||(!row.rekening&&(row.eigenaar||row.financialFor)===owner)):[];
+    const source=modal.querySelector(`#${prefix}Income`),oldSource=source.value||existing?.incomeSourceId||existing?.processing?.incomeSourceId,rows=valid?resolveIncomeSourcesForMonth(candidate,month).filter(row=>row.rekening===account||(!row.rekening&&(row.eigenaar||row.financialFor)===owner)):[];
     source.innerHTML='<option value="">Geen koppeling</option>'+rows.map(row=>`<option value="${attrSafe(row.id)}">${textSafe(row.naam)}</option>`).join('');if(oldSource&&!rows.some(row=>row.id===oldSource))source.insertAdjacentHTML('beforeend','<option value="'+attrSafe(oldSource)+'" selected disabled>Bestaande historische inkomstenkoppeling</option>');if(oldSource)source.value=oldSource;
   };
   modal.querySelector('#'+prefix+'Income').addEventListener('change',event=>{
-    const source=resolveIncomeSourcesForMonth(state,String(date.value).slice(0,7)).find(row=>row.id===event.target.value);
+    const source=resolveIncomeSourcesForMonth(candidate,String(date.value).slice(0,7)).find(row=>row.id===event.target.value);
     if(type.value==='salaris'&&source?.legacyKind==='salary')modal.querySelector('#'+prefix+'SalaryPerson').value=source.eigenaar;
   });
   type.addEventListener('change',update);date.addEventListener('change',update);modal.querySelector('#'+prefix+'FixedMonth').addEventListener('change',update);update();
@@ -4610,19 +5074,29 @@ function readFinancialProcessingFields(prefix){
   const transactionType=document.getElementById(prefix+'Type').value;
   return {transactionType,...((transactionType==='inkomen'||INCOME_TRANSACTION_TYPES.includes(transactionType))&&transactionType!=='salaris'?{meetellenVoorVerdeling:document.getElementById(prefix+'Distribution').checked}:{}),savingsGoalId:['sparen','naar-spaarrekening','van-spaarrekening'].includes(transactionType)?document.getElementById(prefix+'Goal').value:'',refundCategory:['terugbetaling','refund'].includes(transactionType)?document.getElementById(prefix+'RefundCategory').value.trim():'',refundMonth:['terugbetaling','refund'].includes(transactionType)?document.getElementById(prefix+'RefundMonth').value:''};
 }
-function openContextTransactionModal(owner,transactionId='',returnToList){
+async function openContextTransactionModal(owner,transactionId='',returnToList){
   if(!U3_ACCOUNTS.includes(owner))return;
+  let workset=null;
+  if(dashboardPreview){
+    const preview=dashboardPreview,store=DataAdapter.store(),sourceMonth=getSelectedMonth();
+    workset=await store.readManualForm(transactionId,previewHeadHash()).catch(()=>null);
+    if(store!==DataAdapter.store()||getSelectedMonth()!==sourceMonth||dashboardPreview!==preview)return;
+    if(!workset||transactionId&&!isStandaloneExpense(workset.existing))
+      return withFinancialBook(()=>openContextTransactionModal(owner,transactionId,returnToList));
+  }
+  const formState=workset?.settings??state;
   const modal=document.getElementById('transactionModal'),joint=owner==='gezamenlijk',prefix=joint?'jointTx':'personalTx',suffix=joint?'JointTransaction':'PersonalTransaction',month=getSelectedMonth();
-  const existing=(state.transactions||[]).find(tx=>tx.id===transactionId)||(transactionId?currentBankTransactions().find(tx=>tx.id===transactionId):null);
+  const existing=workset?workset.existing:(state.transactions||[]).find(tx=>tx.id===transactionId)||
+    (transactionId?currentBankTransactions().find(tx=>tx.id===transactionId):null);
   if(transactionId&&!existing){showQuickToast('De transactie bestaat niet meer.');return;}
   if(routeImportedTransactionEdit(existing,returnToList))return;
   const today=localTransactionToday();
   if(!existing&&month>today.slice(0,7)){showQuickToast('Toekomstige maanden zijn voor planning. Kies de huidige of een eerdere maand voor een transactie.');return;}
-  const account=existing?getTransactionAccountContext(existing,{accountProfiles:state.accountProfiles||[]}):owner,destination=existing?getTransactionFinancialDestination(existing):owner;
+  const account=existing?getTransactionAccountContext(existing,{accountProfiles:formState.accountProfiles||[]}):owner,destination=existing?getTransactionFinancialDestination(existing):owner;
   if(!account){alert('Deze legacy transactie heeft geen betrouwbare fysieke rekeningcontext. Bewerken is geblokkeerd; bestaande gegevens blijven behouden.');return;}
-  const date=existing?getTransactionDate(existing):manualDefaultDate(month,today),categories=jointVariableCategoryOptions(existing?.category||'',destination,date.slice(0,7)),name=ownerLabel(account);
-  modal.innerHTML=`<div class="modal joint-transaction-fullscreen-editor transaction-detail-editor"><div class="transaction-detail-head"><h2>Transactie ${existing?'aanpassen':'toevoegen'}</h2><button class="ghost" id="btnClose${suffix}" aria-label="Sluiten">${iconSvg('close')}</button></div>${existing?`<div class="transaction-detail-identity"><span class="transaction-overview-icon" aria-hidden="true">${iconSvg(categoryIconName(existing.category||''))}</span><div><strong>${textSafe(compactTransactionLabel(existing))}</strong><small>${textSafe(formatDateNL(date))}</small></div></div>`:''}<div class="modal-grid transaction-detail-fields"><label class="full">Omschrijving<input id="${prefix}Description" type="text" value="${attrSafe(existing?.description||'')}"></label><label>Bedrag<input id="${prefix}Amount" type="number" step="0.01" inputmode="decimal" value="${existing?Number(existing.amount)||'':''}"></label><label>Betaaldatum<input id="${prefix}Date" type="date" required max="${today}" value="${attrSafe(date)}"></label><label data-manual-category>Categorie<select id="${prefix}Category">${categories.map(category=>`<option value="${attrSafe(category)}" ${category===existing?.category?'selected':''}>${textSafe(category)}</option>`).join('')}</select></label><div class="transaction-detail-account"><span>Betaald vanuit</span><strong>${textSafe(name)}</strong></div><label class="full">Notitie<input id="${prefix}Note" value="${attrSafe(existing?.note||'')}"></label><div class="transaction-processing-fields full">${financialProcessingFields(prefix,destination,existing||{})}</div></div><p class="hint" data-p4-error role="alert"></p>${existing?`<button class="ghost" data-p4-open-coverage="${attrSafe(existing.id)}">Spaardekking beheren</button>`:''}<div class="modal-actions"><button class="ghost" id="btnCancel${suffix}">Annuleren</button><button class="primary" id="btnSave${suffix}">${existing?'Wijzigingen opslaan':'Transactie opslaan'}</button></div></div>`;
-  modal.classList.add('open','joint-transaction-modal-open');bindFinancialProcessingFields(modal,prefix,destination,existing,account);
+  const date=existing?getTransactionDate(existing):manualDefaultDate(month,today),categories=jointVariableCategoryOptions(existing?.category||'',destination,date.slice(0,7),formState),name=ownerLabel(account);
+  modal.innerHTML=`<div class="modal joint-transaction-fullscreen-editor transaction-detail-editor"><div class="transaction-detail-head"><h2>Transactie ${existing?'aanpassen':'toevoegen'}</h2><button class="ghost" id="btnClose${suffix}" aria-label="Sluiten">${iconSvg('close')}</button></div>${existing?`<div class="transaction-detail-identity"><span class="transaction-overview-icon" aria-hidden="true">${iconSvg(categoryIconName(existing.category||''))}</span><div><strong>${textSafe(compactTransactionLabel(existing))}</strong><small>${textSafe(formatDateNL(date))}</small></div></div>`:''}<div class="modal-grid transaction-detail-fields"><label class="full">Omschrijving<input id="${prefix}Description" type="text" value="${attrSafe(existing?.description||'')}"></label><label>Bedrag<input id="${prefix}Amount" type="number" step="0.01" inputmode="decimal" value="${existing?Number(existing.amount)||'':''}"></label><label>Betaaldatum<input id="${prefix}Date" type="date" required max="${today}" value="${attrSafe(date)}"></label><label data-manual-category>Categorie<select id="${prefix}Category">${categories.map(category=>`<option value="${attrSafe(category)}" ${category===existing?.category?'selected':''}>${textSafe(category)}</option>`).join('')}</select></label><div class="transaction-detail-account"><span>Betaald vanuit</span><strong>${textSafe(name)}</strong></div><label class="full">Notitie<input id="${prefix}Note" value="${attrSafe(existing?.note||'')}"></label><div class="transaction-processing-fields full">${financialProcessingFields(prefix,destination,existing||{},formState)}</div></div><p class="hint" data-p4-error role="alert"></p>${existing?`<button class="ghost" data-p4-open-coverage="${attrSafe(existing.id)}">Spaardekking beheren</button>`:''}<div class="modal-actions"><button class="ghost" id="btnCancel${suffix}">Annuleren</button><button class="primary" id="btnSave${suffix}">${existing?'Wijzigingen opslaan':'Transactie opslaan'}</button></div></div>`;
+  modal.classList.add('open','joint-transaction-modal-open');bindFinancialProcessingFields(modal,prefix,destination,existing,account,formState);
   const trigger=document.activeElement;
   const close=()=>{
     modal.classList.remove('open','joint-transaction-modal-open');
@@ -4631,24 +5105,26 @@ function openContextTransactionModal(owner,transactionId='',returnToList){
   };
   modal.querySelector('#btnClose'+suffix).onclick=close;modal.querySelector('#btnCancel'+suffix).onclick=close;bindModalBackdrop(modal,close);
   modal.querySelector('[data-p4-open-coverage]')?.addEventListener('click',()=>openSavingsCoverageModal(existing.id));
+  const manualId=existing?.id||uid(),createdAt=existing?.createdAt||new Date().toISOString();
+  const operationId=crypto.randomUUID();
   modal.querySelector('#btnSave'+suffix).onclick=async ()=>{
     const button=modal.querySelector('#btnSave'+suffix);if(button.disabled)return;
     try{
       const amount=bankAmount(document.getElementById(prefix+'Amount').value),fields=readFinancialProcessingFields(prefix),date=document.getElementById(prefix+'Date').value,type=fields.transactionType;
-      const income=type==='inkomen'||INCOME_TRANSACTION_TYPES.includes(type),fixed=type==='vaste-last'?u3FixedOccurrences(document.getElementById(prefix+'FixedMonth').value).find(row=>row.id===document.getElementById(prefix+'Fixed').value):null;
+      const income=type==='inkomen'||INCOME_TRANSACTION_TYPES.includes(type),fixed=type==='vaste-last'?u3FixedOccurrences(document.getElementById(prefix+'FixedMonth').value,null,formState).find(row=>row.id===document.getElementById(prefix+'Fixed').value):null;
       if(type==='vaste-last'&&!fixed)throw new Error('Kies een geldig gepland betaalmoment.');
       const category=income?'Inkomen':fields.savingsGoalId?'Sparen':['terugbetaling','refund'].includes(type)?'Terugbetaling':fixed?.categorie||document.getElementById(prefix+'Category').value;
-      const incomeSourceId=income?document.getElementById(prefix+'Income').value:'',incomeSource=incomeSourceId?resolveIncomeSourcesForMonth(state,date.slice(0,7)).find(row=>row.id===incomeSourceId):null;
+      const incomeSourceId=income?document.getElementById(prefix+'Income').value:'',incomeSource=incomeSourceId?resolveIncomeSourcesForMonth(formState,date.slice(0,7)).find(row=>row.id===incomeSourceId):null;
       // An explicitly selected salary source identifies whose salary this is, independently of its bank account.
       const explicitNewLink=!existing||incomeSourceId!==(existing.incomeSourceId||existing.processing?.incomeSourceId||'');
       const chosenSalaryPerson=document.getElementById(prefix+'SalaryPerson').value;
       if(type==='salaris'&&!['dion','dara'].includes(chosenSalaryPerson)&&incomeSource?.legacyKind!=='salary')throw new Error('Kies de persoon voor deze salarisbetaling.');
       const leavingSalary=existing&&getTransactionClassification(existing)==='salaris'&&type!=='salaris';
       const financialDestination=type==='salaris'&&['dion','dara'].includes(chosenSalaryPerson)?chosenSalaryPerson:explicitNewLink&&['salaris','inkomen'].includes(type)&&incomeSource?.legacyKind==='salary'&&['dion','dara'].includes(incomeSource.eigenaar)?incomeSource.eigenaar:leavingSalary?account:destination;
-      const next={...(existing||{}),...fields,salaryPersonId:type==='salaris'?financialDestination:'',id:existing?.id||uid(),date,transactionDate:date,owner:financialDestination,financialFor:financialDestination,budgetOwner:financialDestination,category,amount,description:document.getElementById(prefix+'Description').value.trim(),note:document.getElementById(prefix+'Note').value.trim(),kind:income?'inkomen':'uitgave',createdAt:existing?.createdAt||new Date().toISOString(),fixedExpenseId:fixed?.itemId||'',fixedOccurrenceId:fixed?.id||'',fixedOccurrenceMonth:fixed?.month||'',incomeSourceId};
+      const next={...(existing||{}),...fields,salaryPersonId:type==='salaris'?financialDestination:'',id:manualId,date,transactionDate:date,owner:financialDestination,financialFor:financialDestination,budgetOwner:financialDestination,category,amount,description:document.getElementById(prefix+'Description').value.trim(),note:document.getElementById(prefix+'Note').value.trim(),kind:income?'inkomen':'uitgave',createdAt,fixedExpenseId:fixed?.itemId||'',fixedOccurrenceId:fixed?.id||'',fixedOccurrenceMonth:fixed?.month||'',incomeSourceId};
       if(existing?.processing)next.processing={...existing.processing,...fields,processingDate:date,transactionType:type,category,budgetOwner:financialDestination,processedAmount:amount,fixedExpenseId:next.fixedExpenseId,fixedOccurrenceId:next.fixedOccurrenceId,fixedOccurrenceMonth:next.fixedOccurrenceMonth,incomeSourceId:next.incomeSourceId};
-      const candidate=clone(state);upsertManualFinancialTransaction(candidate,next,account,{today:localTransactionToday()});button.disabled=true;
-      if(!await commitChange(()=>upsertManualFinancialTransaction(state,next,account,{today:localTransactionToday()}),{render:false})){button.disabled=false;throw new Error('Opslaan is afgebroken.');}
+      button.disabled=true;
+      if(!await saveManualFinancialTransaction(next,account,{operationId,expectedHash:workset?.sha256,throwOnError:true}))throw new Error('Opslaan is afgebroken.');
       renderActiveTab();
       close();
       if(!returnToList&&!trigger?.isConnected&&existing){
@@ -4656,10 +5132,14 @@ function openContextTransactionModal(owner,transactionId='',returnToList){
         const row=[...document.querySelectorAll(selector)].find(element=>element.getClientRects().length);
         (row?.querySelector('.ux-card-primary')||row)?.focus({preventScroll:true});
       }
-    }catch(error){modal.querySelector('[data-p4-error]').textContent=error.message;}
+    }catch(error){
+      if(error.commitOutcome!=='uncertain')button.disabled=false;
+      modal.querySelector('[data-p4-error]').textContent=error.message;
+    }
   };
 }
 function openSavingsCoverageModal(transactionId){
+  if(dashboardPreview)return withFinancialBook(()=>openSavingsCoverageModal(transactionId));
   const rows=selectDependencyProjections(state,{includeInactive:true}),anchor=rows.find(p=>p.id===transactionId),month=anchor?.calendarMonth||getSelectedMonth();
   const eligible=rows.filter(p=>p.active&&p.calendarMonth===month),withdrawals=eligible.filter(p=>p.transactionType==='van-spaarrekening'&&p.savingsGoalId),expenses=eligible.filter(p=>p.regularExpenseBase>0&&(!p.fixedOccurrenceId||p.fixedMonth===month));
   const modal=document.getElementById('transactionModal');let editing='';
@@ -4700,11 +5180,11 @@ function openTransactionEntryMenu(owner){
   modal.querySelector('[data-close-transaction-entry]').addEventListener('click',close);
   bindModalBackdrop(modal,close);
   modal.querySelector('[data-entry-manual]').addEventListener('click',()=>{close();owner==='gezamenlijk'?openJointTransactionModal():openPersonalTransactionModal(owner);});
-  modal.querySelector('[data-entry-bank]').addEventListener('click',()=>{
+  modal.querySelector('[data-entry-bank]').addEventListener('click',()=>withFinancialBook(()=>{
     close();
     if(typeof window.openBankImportForOwner==='function')window.openBankImportForOwner(owner);
     else alert('Bankimport is nog niet beschikbaar. Vernieuw de app en probeer opnieuw.');
-  });
+  }));
 }
 
 function showQuickToast(message){
@@ -4742,10 +5222,27 @@ function showUndoToast(message, undo){
 }
 
 async function removeWithUndo(path, id, message, rerender=true){
-  if(path==='transactions'&&routeImportedTransactionEdit((state.transactions||[]).find(tx=>tx.id===id)))return;
-  if(path==='transactions'){try{const candidate=clone(state);candidate.transactions=candidate.transactions.filter(tx=>tx.id!==id);synchronizeChangedSavings(candidate,state);assertManualCandidateSafe(state,candidate,id);}catch(error){alert(error.message);return false;}}
+  if(path==='transactions'&&routeImportedTransactionEdit((state?.transactions||[]).find(tx=>tx.id===id)))return;
   let removed = null;
-  const ok = await commitChange(()=>{ removed = removeItemById(path, id); }, {render:false});
+  let ok;
+  if(path==='transactions'){
+    try{
+      if(dashboardPreview)removed=await changeWarmManualExpense(null,null,{removeId:id,throwOnError:true});
+      if(removed!==null)ok=Boolean(removed);
+      else ok=await commitManualChange(async()=>{
+        if(routeImportedTransactionEdit(state.transactions.find(row=>row.id===id)))return false;
+        removed=await changeManualExpense(null,null,{removeId:id,throwOnError:true});
+        if(removed!==null)return Boolean(removed);
+        return commitChangeNow(()=>{
+          const candidate=clone(state);
+          candidate.transactions=candidate.transactions.filter(tx=>tx.id!==id);
+          synchronizeChangedSavings(candidate,state);
+          assertManualCandidateSafe(state,candidate,id);
+          removed=removeItemById(path,id);
+        },{render:false,throwOnError:true});
+      });
+    }catch(error){alert(error.message);return false;}
+  }else ok=await commitChange(()=>{removed=removeItemById(path,id);},{render:false});
   if (!ok || !removed) return false;
   if (rerender) renderActiveTab();
   showUndoToast(message, async ()=>{
@@ -4833,6 +5330,7 @@ function renderJointVariableBudgetEditorRows(rows){
 }
 
 function openJointVariableCostsModal(focusLast=false, owner='gezamenlijk'){
+  if(dashboardPreview)return withFinancialBook(()=>openJointVariableCostsModal(focusLast,owner));
   const modal = document.getElementById('incomeEditModal');
   const month = getSelectedMonth();
   const key = `${owner}Variabel`;
@@ -4945,6 +5443,7 @@ function openJointFixedCostsModal(focusLast=false,owner='gezamenlijk'){
   u3OpenPlanning(owner);
 }
 function openSavingEditModal(){
+  if(dashboardPreview)return withFinancialBook(openSavingEditModal);
   const modal = document.getElementById('incomeEditModal');
   const month=getSelectedMonth();
   const data = getMonthlyScenarioData();
@@ -5003,6 +5502,7 @@ function openSavingEditModal(){
 }
 
 function openPersonalSavingEditModal(owner){
+  if(dashboardPreview)return withFinancialBook(()=>openPersonalSavingEditModal(owner));
   if(!['dion','dara'].includes(owner))return;
   const modal=document.getElementById('incomeEditModal');
   const month=getSelectedMonth();
@@ -5059,6 +5559,7 @@ function openPersonalSavingEditModal(owner){
 
 
 function openIncomeOverview(origin,trigger){
+  if(dashboardPreview)return withFinancialBook(()=>openIncomeOverview(origin,trigger));
   const personal=['dion','dara'].includes(origin);
   if(personal&&(!canViewPersonalTab(origin)||!personalKpiVisible(origin,'income')))return;
   const modal=document.getElementById('incomeEditModal');
@@ -5090,6 +5591,7 @@ function openIncomeOverview(origin,trigger){
   modal.querySelector('[data-close-income-overview]').focus();
 }
 function openIncomeEditModal(person, label){
+  if(dashboardPreview)return withFinancialBook(()=>openIncomeEditModal(person,label));
   label=textSafe(label);
   const modal = document.getElementById('incomeEditModal');
   const month=getSelectedMonth(),planned=resolvePlannedIncomeForMonth(state,month,person);
@@ -5234,131 +5736,16 @@ function jointFixedCategoryIconName(categorie){
   return categoryIconName(categorie);
 }
 
-function renderJointFirstRow(){
-  const r = calcScenario(state);
-  const scenarioData = getMonthlyScenarioData();
-  const variabelBudgetPct = r.variabelBudgetTotaal > 0 ? Math.min(100, Math.round((r.variabelTotaal / r.variabelBudgetTotaal) * 100)) : 0;
-  const variableBudgetMap = new Map();
-  (scenarioData.gezamenlijk.variabel||[]).forEach(row=>{
-    const label = String(row.post || row.categorie || '').trim();
-    if (!label && !Number(row.bedrag)) return;
-    const key = row.id||label.toLocaleLowerCase();
-    const current = variableBudgetMap.get(key) || {id:row.id,label: label || 'Budget', budget:0};
-    current.budget = round2(current.budget + (Number(row.bedrag)||0));
-    variableBudgetMap.set(key, current);
-  });
-  const usedByBudgetKey = {};
-  let unassignedUsed = 0;
-  for(const [key,row] of variableBudgetMap)usedByBudgetKey[key]=budgetActual(state,getSelectedMonth(),'gezamenlijk',row.label,row.id);
-  unassignedUsed=round2(sumTransactions('gezamenlijk')-Object.values(usedByBudgetKey).reduce((sum,n)=>sum+n,0));
-  const variableRows = Array.from(variableBudgetMap.entries()).map(([key,row])=>{
-    const used = usedByBudgetKey[key] || 0;
-    const ratio = row.budget > 0 ? Math.max(0, Math.min(1, used / row.budget)) : 0;
-    return `<button type="button" class="budget-preview-item budget-preview-button" data-open-budget-transactions="${textSafe(row.label)}" data-budget-id="${textSafe(row.id||'')}" data-budget-owner="gezamenlijk" aria-label="Open transacties voor ${textSafe(row.label)}">
-      <div class="budget-preview-thumb tone-green">${iconSvg(categoryIconName(row.label))}</div>
-      <div class="budget-preview-main">
-        <div class="budget-preview-top"><strong>${textSafe(row.label)}</strong><span><span class="neutral-amount">${eur(used)}</span> / <span class="neutral-amount">${eur(row.budget)}</span></span></div>
-        <div class="progress-track budget-gradient"><div class="progress-fill budget-gradient" style="width:${Math.round(ratio*100)}%"></div></div>
-      </div>
-    </button>`;
-  });
-  if (unassignedUsed > 0){
-    variableRows.push(`<button type="button" class="budget-preview-item budget-preview-button joint-variable-unassigned" data-open-budget-transactions="Ongecategoriseerd" data-budget-owner="gezamenlijk">
-      <div class="budget-preview-thumb">${iconSvg('more')}</div>
-      <div class="budget-preview-main">
-        <div class="budget-preview-top"><strong>Ongecategoriseerd</strong><span class="neutral-amount">${eur(unassignedUsed)}</span></div>
-        <div class="progress-track"><div class="progress-fill" style="width:100%"></div></div>
-      </div>
-    </button>`);
-  }
-  const vasteByCat = {};
-  (scenarioData.gezamenlijk.vasteLasten||[]).forEach(row=>{
-    const cat = normalizeCategoryName(row.categorie);
-    vasteByCat[cat] = round2((vasteByCat[cat]||0) + effectiveBedrag(row));
-  });
-  const vasteEntriesSorted = Object.entries(vasteByCat).sort((a,b)=>b[1]-a[1]);
-  const vasteRows = vasteEntriesSorted.map(([cat, amount])=>{
-    const ratio = r.overigeVasteLastenTotaal > 0 ? amount / r.overigeVasteLastenTotaal : 0;
-    return `<div class="progress-item">
-      <div class="progress-item-icon tone-green">${iconSvg(jointFixedCategoryIconName(cat))}</div><div class="progress-top"><strong>${cat}</strong><span>${eur(amount)} · ${pct(ratio)}</span></div>
-      <div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio*100)}%"></div></div>
-    </div>`;
-  }).join('');
-  return `<div class="mobile-kpi-grid v4-mobile-only-grid joint-first-row" aria-label="Gezamenlijk rij 1">
-    <button type="button" class="mobile-kpi-card joint-kpi-card joint-total-income-card" data-open-income-overview="gezamenlijk" aria-label="Inkomensoverzicht gezamenlijk inkomen" aria-haspopup="dialog">
-      <div class="mobile-kpi-top">
-        <span class="mobile-kpi-icon tone-green">${iconSvg('jointfund')}</span>
-      </div>
-      <div class="mobile-kpi-label">Totaal gezamenlijk inkomen</div>
-      <div class="mobile-kpi-value value pos">${eur(dashboardIncomeBreakdown(getSelectedMonth()).total)}</div>
-      <div class="mobile-kpi-edit-hint-placeholder" aria-hidden="true">.</div>
-    </button>
-    <div class="mobile-kpi-card joint-kpi-card joint-fixed-costs-card">
-      <div class="mobile-kpi-top">
-        <span class="mobile-kpi-icon tone-green">${iconSvg('wallet')}</span>
-      </div>
-      <div class="mobile-kpi-label">Vaste lasten totaal</div>
-      <div class="mobile-kpi-value value neg">${fixedPaymentKpi('gezamenlijk')}</div>
-      <div class="mobile-kpi-edit-hint-placeholder" aria-hidden="true">.</div>
-    </div>
-    <div class="mobile-kpi-card joint-kpi-card joint-saving-card joint-month-available-card">
-      <div class="mobile-kpi-top">
-        <span class="mobile-kpi-icon tone-green">${iconSvg('target')}</span>
-      </div>
-      <div class="mobile-kpi-label">Over deze maand</div>
-      <div class="mobile-kpi-value ${r.forecast.owners.gezamenlijk.available<0?'value neg':'value pos'}">${eur(r.forecast.owners.gezamenlijk.available)}</div>
-    </div>
-    <div class="mobile-kpi-card joint-kpi-card static joint-variable-card">
-      <div class="mobile-kpi-top">
-        <span class="mobile-kpi-icon tone-green">${iconSvg('chart')}</span>
-      </div>
-      <div class="mobile-kpi-label">Variabel gebruikt</div>
-      <div class="mobile-kpi-value mobile-kpi-value-budget neu">${eur(r.variabelTotaal)} / ${eur(r.variabelBudgetTotaal)}</div>
-      <div class="mobile-kpi-budget-track" style="--used-pct:${variabelBudgetPct}%" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${variabelBudgetPct}" aria-label="Gezamenlijk variabel budget gebruikt"></div>
-    </div>
-  </div>
-  <div class="card joint-fullwidth-card joint-fixed-category-card v4-mobile-only-block" aria-label="Gezamenlijk vaste lasten per categorie">
-    ${renderJointFixedCostsCardHead()}
-    <div class="joint-fixed-category-body">${vasteRows || '<p class="hint">Nog geen vaste lasten.</p>'}</div>
-  </div>
-  <div class="joint-two-column-row v4-mobile-only-grid" aria-label="Gezamenlijk rij 2">
-    <div class="card joint-two-column-card joint-variable-overview-card">${renderJointVariableCostsCardHead()}<div class="joint-variable-overview-list">${variableRows.join('') || '<p class="hint" style="margin:0">Nog geen variabele budgetten.</p>'}</div></div>
-    ${renderJointTransactionsCard()}
-  </div>
-  ${renderDesktopGoalsPreview(state.spaardoelen.gezamenlijk||[],r.spaarpotDezeMaand)}`;
-}
 
-function renderPersonalTransactionsCard(owner) {
+function renderPersonalTransactionsCard(owner,{transactions,expenses}) {
     const name = ownerLabel(owner);
-    const rows = getAccountMonthTransactions(owner).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    const rows=transactions.slice(0,transactionPageSize);
     const rowsHtml = rows.map(tx=>renderOverviewTransactionRow(tx,owner)).join('');
-    const total = round2(sumTransactionEffects(state, "realExpense", { month: getSelectedMonth(), account: owner }));
+    const total=expenses;
     return `<div class="card joint-two-column-card joint-transactions-card"><div class="card-head joint-transactions-card-head"><div class="card-head-title"><h2>${name} transacties <span>— ${monthLabel(getSelectedMonth())}</span></h2><button type="button" class="joint-transaction-add-btn" data-open-personal-transaction="${owner}" aria-label="Uitgave toevoegen">${iconSvg("receipt")}</button></div><button type="button" class="ghost small" data-all-transactions="${attrSafe(owner)}">Alle transacties bekijken</button></div><div class="joint-transactions-list">${rowsHtml || '<p class="joint-transactions-empty">Nog geen uitgaven deze maand.</p>'}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(total)}</strong></div></div>`;
   }
 
 function openPersonalTransactionModal(owner,transactionId=''){if(['dion','dara'].includes(owner)&&!isReadOnlyPersonalTab(owner))openContextTransactionModal(owner,transactionId);}
-
-function renderPersonalFirstRow(owner){
-  const r = calcScenario(state);
-  const person = r[owner];
-  const data = getMonthlyScenarioData()[owner];
-  const name = ownerLabel(owner);
-  const personalIncome=personalIncomeOverview(owner,person.zakgeld);
-  const remainingThisMonth=personalMonthRemaining({income:personalIncome.total,fixed:person.persoonlijkeVasteLasten,usedBudget:person.variabeleUitgaven});
-  const variableRows = ownerVariableBudgetRows(owner,data);
-  const fixed={}; (data.vasteLasten||[]).forEach(row=>{ const cat=normalizeCategoryName(row.categorie); fixed[cat]=round2((fixed[cat]||0)+effectiveBedrag(row)); });
-  const fixedRows=Object.entries(fixed).sort((a,b)=>b[1]-a[1]).map(([cat,amount])=>{ const ratio=person.persoonlijkeVasteLasten>0?amount/person.persoonlijkeVasteLasten:0; return `<div class="progress-item"><div class="progress-item-icon tone-green">${iconSvg(jointFixedCategoryIconName(cat))}</div><div class="progress-top"><strong>${cat}</strong><span>${eur(amount)} · ${pct(ratio)}</span></div><div class="progress-track"><div class="progress-fill" style="width:${Math.round(ratio*100)}%"></div></div></div>`; }).join('');
-  const variableBudget=sumBedrag(data.variabel||[]); const variablePct=variableBudget>0?Math.min(100,Math.round((person.variabeleUitgaven/variableBudget)*100)):0;
-  return `<div class="mobile-kpi-grid v4-mobile-only-grid joint-first-row" aria-label="${name} rij 1">
-    ${personalKpiVisible(owner,'income')?`<div class="mobile-kpi-card joint-kpi-card joint-total-income-card ux-action-card" data-personal-kpi-mobile="income" data-open-income-overview="${owner}"><button type="button" class="ux-card-primary" aria-label="Totaal inkomen ${eur(personalIncome.total)} · Inkomensoverzicht ${textSafe(name)}" aria-haspopup="dialog"></button><div class="mobile-kpi-top"><span class="mobile-kpi-icon tone-green">${iconSvg('allowance')}</span></div><div class="mobile-kpi-label">Totaal inkomen</div><div class="mobile-kpi-value ${personalIncome.total<0?'value neg':'value pos'}">${eur(personalIncome.total)}</div>${renderPersonalIncomeSources(personalIncome,owner)}</div>`:''}
-    <div class="mobile-kpi-card joint-kpi-card joint-fixed-costs-card"><div class="mobile-kpi-top"><span class="mobile-kpi-icon tone-green">${iconSvg('wallet')}</span></div><div class="mobile-kpi-label">Vaste lasten</div><div class="mobile-kpi-value value neg">${fixedPaymentKpi(owner)}</div><div class="mobile-kpi-edit-hint-placeholder">.</div></div>
-    ${personalKpiVisible(owner,'saving')?`<div class="mobile-kpi-card joint-kpi-card joint-saving-card" data-personal-kpi-mobile="saving"><div class="mobile-kpi-top"><span class="mobile-kpi-icon tone-green">${iconSvg('piggy')}</span></div><div class="mobile-kpi-label">Over deze maand</div><div class="mobile-kpi-value ${remainingThisMonth<0?'value neg':'value pos'}">${eur(remainingThisMonth)}</div><div class="mobile-kpi-edit-hint">Inkomen en teruggaven − vaste lasten − gebruikt budget</div></div>`:''}
-    <div class="mobile-kpi-card joint-kpi-card static joint-variable-card"><div class="mobile-kpi-top"><span class="mobile-kpi-icon tone-green">${iconSvg('chart')}</span></div><div class="mobile-kpi-label">Variabel gebruikt</div><div class="mobile-kpi-value mobile-kpi-value-budget neu">${eur(person.variabeleUitgaven)} / ${eur(variableBudget)}</div><div class="mobile-kpi-budget-track" style="--used-pct:${variablePct}%" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${variablePct}" aria-label="${textSafe(name)} variabel budget gebruikt"></div></div>
-  </div>
-  <div class="card joint-fullwidth-card joint-fixed-category-card v4-mobile-only-block">${renderJointFixedCostsCardHead(owner)}<div class="joint-fixed-category-body">${fixedRows || '<p class="hint">Nog geen vaste lasten.</p>'}</div></div>
-  <div class="joint-two-column-row v4-mobile-only-grid"><div class="card joint-two-column-card joint-variable-overview-card">${renderJointVariableCostsCardHead(owner)}<div class="joint-variable-overview-list">${variableRows.join('') || '<p class="hint" style="margin:0">Nog geen variabele budgetten.</p>'}</div></div>${renderPersonalTransactionsCard(owner)}</div>
-  ${renderDesktopGoalsPreview(state.spaardoelen[owner]||[],person.beschikbaarVoorSparen,owner)}`;
-}
 
 // Mobile presentation only: the existing monthly selectors remain the source of every amount.
 function renderMobileVisualGoal(item,owner,preview=false){
@@ -5367,27 +5754,29 @@ function renderMobileVisualGoal(item,owner,preview=false){
     ${goalImageIcon(goal)}<span class="mt-goal-copy"><strong>${textSafe(goal.naam||'Spaardoel')} ${preview?'':`<span class="mt-star" aria-label="${goal.favoriet?'Favoriet':'Geen favoriet'}">${goal.favoriet?'★':'☆'}</span>`}</strong><span>${eur(Number(goal.algespaard)||0)} van ${eur(Number(goal.doelbedrag)||0)}</span><span class="mt-goal-progress"><span class="progress-track"><span class="progress-fill" style="width:${progress}%"></span></span>${preview?`<b>${progress}%</b>`:''}</span><span class="mt-goal-month">Inleg deze maand <b>${eur(item.werkelijkeInleg)}</b></span></span><span class="mt-chevron" aria-hidden="true">›</span></button></div>`;
 }
 
-function renderMobileFixedRows(owner){
+function fixedRowsForMonth(owner){
   const rows=u3FixedOccurrences(getSelectedMonth()).filter(row=>row.financialFor===owner).map(row=>({row,date:fixedCashDate(row)||'',actual:fixedOccurrenceActuals(state,row)}));
   rows.sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||String(a.row.naam||'').localeCompare(String(b.row.naam||''),'nl'));
-  return rows.map(({row,date,actual})=>`<button type="button" class="mt-fixed-row" data-mt-fixed="${attrSafe(row.itemId)}" data-mt-owner="${owner}" aria-label="${attrSafe(row.naam||'Vaste last')} bekijken"><time>${date?textSafe(new Date(date+'T12:00:00').toLocaleDateString('nl-NL',{day:'numeric',month:'short'})):'—'}</time><span class="mt-icon">${iconSvg(categoryIconName(`${row.naam||''} ${row.categorie||''}`))}</span><span class="mt-fixed-copy"><strong>${textSafe(row.naam||'Vaste last')}</strong><small>${actual.paid?'Betaald':'Nog niet betaald'}</small></span><strong>${eur(actual.planned)}</strong><span class="mt-chevron" aria-hidden="true">›</span></button>`).join('')||'<p class="hint">Geen vaste lasten gepland deze maand.</p>';
+  return rows.map(({row,date,actual})=>({itemId:row.itemId,naam:row.naam,categorie:row.categorie,date,paid:actual.paid,planned:actual.planned}));
+}
+function renderMobileFixedRows(owner,rows){
+  return rows.map(({itemId,naam,categorie,date,paid,planned})=>`<button type="button" class="mt-fixed-row" data-mt-fixed="${attrSafe(itemId)}" data-mt-owner="${owner}" aria-label="${attrSafe(naam||'Vaste last')} bekijken"><time>${date?textSafe(new Date(date+'T12:00:00').toLocaleDateString('nl-NL',{day:'numeric',month:'short'})):'—'}</time><span class="mt-icon">${iconSvg(categoryIconName(`${naam||''} ${categorie||''}`))}</span><span class="mt-fixed-copy"><strong>${textSafe(naam||'Vaste last')}</strong><small>${paid?'Betaald':'Nog niet betaald'}</small></span><strong>${eur(planned)}</strong><span class="mt-chevron" aria-hidden="true">›</span></button>`).join('')||'<p class="hint">Geen vaste lasten gepland deze maand.</p>';
 }
 
 function renderMobileAccountOverview(owner){
-  const joint=owner==='gezamenlijk',r=calcScenario(state),data=getMonthlyScenarioData()[owner],person=joint?null:r[owner];
+  const view=accountMonthView(owner),joint=owner==='gezamenlijk',r=view.scenario,data=view.data,person=joint?null:r[owner];
   const visible=key=>joint||personalKpiVisible(owner,key);
-  const income=joint?dashboardIncomeBreakdown(getSelectedMonth()).total:personalIncomeOverview(owner,person.zakgeld).total;
+  const income=view.income.total;
   const remaining=joint?r.forecast.owners.gezamenlijk.available:personalMonthRemaining({income,fixed:person.persoonlijkeVasteLasten,usedBudget:person.variabeleUitgaven});
   const used=joint?r.variabelTotaal:person.variabeleUitgaven,budget=joint?r.variabelBudgetTotaal:sumBedrag(data.variabel||[]);
   const ratio=budget>0?Math.min(100,Math.max(0,Math.round(used/budget*100))):0;
   const pot=joint?r.spaarpotDezeMaand:person.beschikbaarVoorSparen;
-  const goals=calcGroep(state.spaardoelen[owner]||[],pot,TODAY);
+  const goals=calcGroep(view.goals,pot,TODAY);
   const savingsAction=joint?'data-saving-edit':`data-personal-saving-edit="${owner}"`;
-  const variableRows=joint?renderJointFirstRow():renderPersonalFirstRow(owner);
-  // Reuse the existing category rows so refunds and uncategorized spending keep their exact display semantics.
-  const template=document.createElement('template');template.innerHTML=variableRows;
-  const variableList=template.content.querySelector('.joint-variable-overview-list')?.innerHTML||'';
-  const fixedDetails=template.content.querySelector('.joint-fixed-category-body')?.innerHTML||'';
+  const variableList=renderMobileBudgetUsage(owner,view.mobileBudgets).join('')||
+    (joint?'<p class="hint" style="margin:0">Nog geen variabele budgetten.</p>':'');
+  const fixedDetails=renderFixedCategoryRows(data,joint?r.overigeVasteLastenTotaal:person.persoonlijkeVasteLasten)||
+    (joint?'<p class="hint">Nog geen vaste lasten.</p>':'');
   return `<div class="mt-surface" data-mobile-account="${owner}">
     <section class="mt-hero">
       <img class="mt-art" src="dashboard-house.webp" alt="">
@@ -5395,13 +5784,13 @@ function renderMobileAccountOverview(owner){
       ${visible('income')?`<button type="button" class="mt-income" data-personal-kpi-mobile="income" data-open-income-overview="${owner}"><span>Inkomen</span> <strong>${eur(income)}</strong></button>`:''}
     </section>
     <div class="mt-kpis">
-      ${visible('fixed')?`<section class="mt-kpi"><span class="mt-icon">${iconSvg('house')}</span><div><h3>Vaste lasten</h3>${fixedPaymentKpi(owner)}</div></section>`:''}
+      ${visible('fixed')?`<section class="mt-kpi"><span class="mt-icon">${iconSvg('house')}</span><div><h3>Vaste lasten</h3>${fixedPaymentKpi(owner,view.fixedPaid)}</div></section>`:''}
       ${visible('variable')?`<section class="mt-kpi"><span class="mt-icon">${iconSvg('chart')}</span><div><h3>Variabel</h3><strong>${eur(used)}</strong> <small>gebruikt</small><span class="mt-budget-total">van ${eur(budget)}</span><div class="progress-track" role="progressbar" aria-label="Variabel budget gebruikt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${ratio}"><span class="progress-fill" style="width:${ratio}%"></span><span class="fixed-payment-percent">${ratio}%</span></div></div></section>`:''}
     </div>
-    <section class="mt-section mt-fixed"><div class="mt-heading"><h2>Vaste lasten</h2><button type="button" class="mt-link" data-u3-open="planning" data-u3-planning-owner="${owner}">Verdeling bekijken →</button><button type="button" class="mt-add" data-mt-add-fixed="${owner}" aria-label="Vaste last toevoegen">+</button></div><div class="mt-fixed-list">${renderMobileFixedRows(owner)}</div><details class="mt-extra"><summary>Lasten per categorie</summary>${fixedDetails}</details></section>
+    <section class="mt-section mt-fixed"><div class="mt-heading"><h2>Vaste lasten</h2><button type="button" class="mt-link" data-u3-open="planning" data-u3-planning-owner="${owner}">Verdeling bekijken →</button><button type="button" class="mt-add" data-mt-add-fixed="${owner}" aria-label="Vaste last toevoegen">+</button></div><div class="mt-fixed-list">${renderMobileFixedRows(owner,view.fixedRows)}</div><details class="mt-extra"><summary>Lasten per categorie</summary>${fixedDetails}</details></section>
     <section class="mt-section"><div class="mt-heading"><h2>Variabele lasten</h2><button type="button" class="mt-link" data-open-owner-variable="${owner}">Wijzig →</button></div><div class="joint-variable-overview-list">${variableList}</div></section>
-    <section class="mt-section mt-transactions">${joint?renderJointTransactionsCard():renderPersonalTransactionsCard(owner)}</section>
-    <section class="mt-section u5-joint-goals-preview"><div class="mt-heading"><h2>Spaardoelen preview</h2><button type="button" class="mt-pot" ${savingsAction} aria-label="Spaargeld van ${attrSafe(ownerLabel(owner))} voor deze maand aanpassen">Spaarpot <strong>${eur(pot)}</strong></button></div>${goals.slice(0,2).map(item=>renderMobileVisualGoal(item,owner,true)).join('')||'<p class="hint">Nog geen spaardoelen.</p>'}<button type="button" class="mt-link" data-tab-shortcut="spaardoelen">Bekijk alle doelen →</button><details class="mt-extra"><summary>Alle doelbedragen en maandinleg</summary>${renderGoalOverviewTable(state.spaardoelen[owner]||[],pot,owner)}</details></section>
+    <section class="mt-section mt-transactions">${joint?renderJointTransactionsCard(view):renderPersonalTransactionsCard(owner,view)}</section>
+    <section class="mt-section u5-joint-goals-preview"><div class="mt-heading"><h2>Spaardoelen preview</h2><button type="button" class="mt-pot" ${savingsAction} aria-label="Spaargeld van ${attrSafe(ownerLabel(owner))} voor deze maand aanpassen">Spaarpot <strong>${eur(pot)}</strong></button></div>${goals.slice(0,2).map(item=>renderMobileVisualGoal(item,owner,true)).join('')||'<p class="hint">Nog geen spaardoelen.</p>'}<button type="button" class="mt-link" data-tab-shortcut="spaardoelen">Bekijk alle doelen →</button><details class="mt-extra"><summary>Alle doelbedragen en maandinleg</summary>${renderGoalOverviewTable(view.goals,pot,owner)}</details></section>
   </div>`;
 }
 
@@ -5428,16 +5817,18 @@ function applyMobileSavingsDesign(root){
   monthly.insertAdjacentHTML('afterbegin',`<span class="mt-icon">${iconSvg('euro')}</span>`);
   hero.insertAdjacentElement('afterend',monthly);
   kpis.remove();
-  const r=calcScenario(state);
+  const groups=goalViewGroups();
   surface.querySelectorAll('.mobile-goal-section').forEach(section=>{
-    const owner=section.dataset.goalOwner,pot=owner==='gezamenlijk'?r.spaarpotDezeMaand:r[owner].beschikbaarVoorSparen;
+    const owner=section.dataset.goalOwner,group=groups.find(row=>row.owner===owner);
+    if(!group)return;
+    const {pot,goals}=group;
     section.classList.add('mt-section');
     const h2=section.querySelector('h2'),actions=section.querySelector('.u2-inline-actions');
     const heading=document.createElement('div');heading.className='mt-heading mt-owner-heading';
     section.prepend(heading);heading.append(h2);
     if(actions){heading.append(actions);actions.querySelector('span').innerHTML=`Spaarpot <strong>${eur(pot)}</strong>`;actions.querySelector('button').className='mt-process';}
     actions?.insertAdjacentHTML('beforeend',`<button type="button" class="mt-pot" data-add-goal="${owner}">+ Spaardoel</button>`);
-    section.querySelector('.mobile-goal-list').innerHTML=calcGroep(state.spaardoelen[owner]||[],pot,TODAY).map(item=>renderMobileVisualGoal(item,owner)).join('')||'<p class="hint">Nog geen spaardoelen.</p>';
+    section.querySelector('.mobile-goal-list').innerHTML=calcGroep(goals,pot,TODAY).map(item=>renderMobileVisualGoal(item,owner)).join('')||'<p class="hint">Nog geen spaardoelen.</p>';
   });
   const summaries=surface.querySelector('.mobile-savings-summary-grid');
   [...summaries.children].forEach((card,index)=>{
@@ -5479,13 +5870,97 @@ function parkMonthControlBeforeRender(){
   }
 }
 
-function openAccountTransactions(owner,trigger,{scrollTop=0,focusId}={}){
+function transactionPageKey(store,owner,offset){
+  return {scope:store.scope,accountProfileId:'',month:monthKey(),kind:'transactions',
+    variant:JSON.stringify([owner,offset,projectionAudience()])};
+}
+const transactionPageWrites=new Map();
+async function saveAccountTransactionPages(owner,offset,verified,sourceBasis=null){
+  const store=DataAdapter.store(),key=transactionPageKey(store,owner,offset);
+  if(verified?.store!==store||verified.state!==committedStateSnapshot||state.__finizePartialHistory)return;
+  const firstOnly=sourceBasis!==null;
+  const job=JSON.stringify([store.scope,verified.sha256,owner,key.month,projectionAudience(),firstOnly]);
+  if(transactionPageWrites.has(job))return transactionPageWrites.get(job);
+  const write=(async()=>{
+    const known=await store.projections.readProjection(key);
+    const alreadyStored=known.status==='verified'&&known.basis.sha256===verified.sha256;
+    if(alreadyStored){
+      if(firstOnly||known.result.count<=transactionPageSize)return;
+      const last=Math.floor((known.result.count-1)/transactionPageSize)*transactionPageSize;
+      const finalPage=last===offset?known:await store.projections.readProjection(transactionPageKey(store,owner,last));
+      if(finalPage.status==='verified'&&finalPage.basis.sha256===verified.sha256)return;
+    }
+    const source=sourceBasis??await store.projections.readSourceImports();
+    const current=()=>verified===DataAdapter.verifiedBase&&store===DataAdapter.store()&&
+      key.month===monthKey()&&key.variant===transactionPageKey(store,owner,offset).variant;
+    if(!current()||!eligibleAccountMonth(owner)||source.basis?.sha256!==verified.sha256)return;
+    const rows=accountTransactionPages(owner,null,source.imports);
+    const imports=new Map(source.imports.map(batch=>[batch.id,batch]));
+    const filters=[{collection:'*',standaloneExpense:{physicalAccount:owner}}];
+    // Prepare pages from the same ordered source selection. Readback keeps
+    // using the standard verified projection path for each requested page.
+    const page=(start)=>({
+      key:transactionPageKey(store,owner,start),filters,
+      result:{owner,offset:start,count:rows.length,
+        entries:rows.slice(start,start+transactionPageSize).map(row=>transactionRowView(row,imports))}
+    });
+    if(!alreadyStored&&await store.projections.saveProjections([page(offset)],source.basis,source.importBasis)!=='stored')return;
+    if(firstOnly)return;
+    const group=[];
+    for(let start=0;start<rows.length;start+=transactionPageSize){
+      if(start===offset)continue;
+      if(!current())return;
+      group.push(page(start));
+      if(group.length===12&&await store.projections.saveProjections(group.splice(0),source.basis,source.importBasis)!=='stored')
+        return;
+    }
+    if(group.length&&current())await store.projections.saveProjections(group,source.basis,source.importBasis);
+  })();
+  transactionPageWrites.set(job,write);
+  try{await write;}
+  finally{transactionPageWrites.delete(job);}
+}
+
+async function openAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset=0}={}){
   if(owner!=='gezamenlijk'&&(!canViewPersonalTab(owner)||isReadOnlyPersonalTab(owner)))return;
+  if(dashboardPreview&&eligibleAccountMonth(owner)){
+    const preview=dashboardPreview,store=DataAdapter.store();
+    const projection=await store.projections.readProjection(transactionPageKey(store,owner,offset)).catch(()=>null);
+    if(dashboardPreview===preview&&store===DataAdapter.store()&&projection?.status==='verified'&&
+       projection.basis.sha256===previewHeadHash()&&projection.result.owner===owner&&projection.result.offset===offset&&
+       (!focusId||projection.result.entries.some(row=>row.id===focusId))){
+      const {entries,count}=projection.result;
+      return renderAccountTransactions(owner,trigger,{scrollTop,focusId,offset,entries,count,
+        navigate:next=>openAccountTransactions(owner,trigger,{offset:next})});
+    }
+  }
+  if(dashboardPreview)return withFinancialBook(()=>openAccountTransactions(owner,trigger,{scrollTop,focusId,offset}));
+  const rows=accountTransactionPages(owner,null),position=focusId?rows.indexOf(focusId):-1;
+  const page=position>=0?Math.floor(position/transactionPageSize)*transactionPageSize:offset;
+  const verified=DataAdapter.verifiedBase;
+  const show=(next,options={})=>{
+    setTimeout(()=>void saveAccountTransactionPages(owner,next,verified).catch(error=>
+      console.warn('Transactiepagina lokaal bewaren mislukt',error)),0);
+    return renderAccountTransactions(owner,trigger,{...options,offset:next,count:rows.length,navigate:show,
+      entries:rows.slice(next,next+transactionPageSize).map(row=>transactionRowView(row))});
+  };
+  return show(page,{scrollTop,focusId});
+}
+function transactionPageControls(offset,count,attribute='data-transaction-pages'){
+  const end=Math.min(offset+transactionPageSize,count);
+  return `<div class="modal-actions" ${attribute} aria-label="Transactiepagina’s" ${count<=transactionPageSize?'hidden':''}>
+    <button type="button" class="ghost" data-transaction-previous ${offset?'':'disabled'}>Vorige</button>
+    <span class="hint" data-transaction-range aria-live="polite">${offset+1}–${end} van ${count}</span>
+    <button type="button" class="ghost" data-transaction-next ${end>=count?'disabled':''}>Volgende</button>
+  </div>`;
+}
+
+function renderAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset,entries,count,navigate}){
   const modal=document.getElementById('transactionModal');
-  const rows=getAccountMonthTransactions(owner,null).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   modal.innerHTML=`<div class="modal budget-transactions-modal" role="dialog" aria-modal="true" aria-labelledby="accountTransactionsTitle">
-    <div class="modal-head"><div><h2 id="accountTransactionsTitle">Alle transacties</h2><p>${textSafe(ownerLabel(owner))} · ${state.__finizePartialHistory?'Geladen maanden':'Alle maanden'}</p></div><button type="button" class="ghost" data-close-account-transactions>Sluiten</button></div>
-    <div class="budget-transactions-list">${rows.map(tx=>renderOverviewTransactionRow(tx,owner)).join('')||'<p class="muted-empty">Geen transacties beschikbaar.</p>'}</div>
+    <div class="modal-head"><div><h2 id="accountTransactionsTitle">Alle transacties</h2><p>${textSafe(ownerLabel(owner))} · ${state?.__finizePartialHistory?'Geladen maanden':'Alle maanden'}</p></div><button type="button" class="ghost" data-close-account-transactions>Sluiten</button></div>
+    <div class="budget-transactions-list"></div>
+    ${transactionPageControls(offset,count)}
   </div>`;
   modal.classList.add('open');
   const close=()=>{
@@ -5496,22 +5971,38 @@ function openAccountTransactions(owner,trigger,{scrollTop=0,focusId}={}){
   };
   const button=modal.querySelector('[data-close-account-transactions]');
   const list=modal.querySelector('.budget-transactions-list');
+  const pages=modal.querySelector('[data-transaction-pages]');
+  const previous=pages.querySelector('[data-transaction-previous]');
+  const next=pages.querySelector('[data-transaction-next]');
+  list.innerHTML=entries.map(tx=>renderOverviewTransactionRow(tx,owner)).join('')||
+    '<p class="muted-empty">Geen transacties beschikbaar.</p>';
+  const move=async(direction)=>{
+    previous.disabled=true;next.disabled=true;
+    await navigate(offset+direction*transactionPageSize);
+    const controls=modal.querySelector('[data-transaction-pages]');
+    const after=controls?.querySelector(direction>0?'[data-transaction-next]:enabled':'[data-transaction-previous]:enabled');
+    (after||controls?.querySelector('button:enabled'))?.focus({preventScroll:true});
+  };
+  previous.onclick=()=>void move(-1);
+  next.onclick=()=>void move(1);
   button.onclick=close;
   list.scrollTop=scrollTop;
   button.focus({preventScroll:true});
   bindModalBackdrop(modal,close);
-  list.querySelectorAll('.transaction-overview-row').forEach(row=>{
+  const focusIndex=focusId?entries.findIndex(row=>row.id===focusId):-1;
+  if(focusIndex>=0)list.children[focusIndex]?.querySelector('button')?.focus({preventScroll:true});
+  list.onclick=event=>{
+    const row=event.target.closest('.transaction-overview-row');
+    if(!row)return;
     const id=row.dataset.editJointTransaction||row.dataset.editPersonalTransaction;
-    if(id===focusId)row.querySelector('button').focus({preventScroll:true});
-    row.addEventListener('click',()=>{
-      const navigation={scrollTop:list.scrollTop,focusId:id};
-      close();
-      openContextTransactionModal(owner,id,()=>openAccountTransactions(owner,trigger,navigation));
-    });
-  });
+    const navigation={scrollTop:list.scrollTop,focusId:id,offset};
+    close();
+    openContextTransactionModal(owner,id,()=>openAccountTransactions(owner,trigger,navigation));
+  };
 }
 
 function openBudgetTransactionsModal(category,owner='gezamenlijk',budgetItemId=''){
+  if(dashboardPreview)return withFinancialBook(()=>openBudgetTransactionsModal(category,owner,budgetItemId));
   const modal=document.getElementById('transactionModal');
   const month=getSelectedMonth();
   const rows=categoryProcessingDetails(state,month,owner,{budgetOnly:true}).filter(tx=>budgetCategoryMatches(tx,category,owner,month,budgetItemId)).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
@@ -5525,7 +6016,16 @@ function openBudgetTransactionsModal(category,owner='gezamenlijk',budgetItemId='
 }
 
 let bankAccountsSettingsOpen=false;
+function projectedBankAccount(id){
+  const result=dashboardPreview?.result;
+  if(!id||result?.profile.id!==id||!result.balanceHistory||result.kpis?.asOfDate!==localTransactionToday())return null;
+  const current=result.kpis.externalCurrentBalance||result.kpis.currentBalance;
+  if(!current||current.source!=='external'&&!current.quality)return null;
+  return {profile:result.profile,current,history:result.balanceHistory};
+}
+
 function openBankAccountDetails(id=''){
+  if(dashboardPreview&&id&&!projectedBankAccount(id))return withFinancialBook(()=>openBankAccountDetails(id));
   bankAccountsSettingsOpen=true;activeTab='settings';
   document.getElementById('u4ImportModalRoot')?.classList.remove('open');
   window.FinizeAccounts.open(id);
@@ -5648,7 +6148,56 @@ function renderSettings(){
   root.querySelector('[data-u6-signout]')?.addEventListener('click',async()=>{await CloudAdapter.signOut();await globalThis.FinizeAuth.signOut();});
 }
 
-function renderActiveTab(){return profileSync('ui.activeTabRender',()=>renderActiveTabMeasured());}
+let dashboardNavigation=0;
+function renderActiveTab(){
+  const navigation=++dashboardNavigation;
+  const projectedAccount=!dashboardPreview?.accountChangeHash&&activeTab==='settings'&&bankAccountsSettingsOpen&&
+    getSelectedMonth()===dashboardPreview?.month&&
+    (!window.FinizeAccounts?.selectedId()||projectedBankAccount(window.FinizeAccounts.selectedId()));
+  const projectedGoals=activeTab==='spaardoelen'&&getSelectedMonth()===dashboardPreview?.month&&
+    dashboardPreview.goalImagesReady&&(!dashboardPreview.accountChangeHash||dashboardPreview.goalViewVerified);
+  const cachedAccount=dashboardPreview&&projectedAccountMonth?.owner===activeTab&&
+    projectedAccountMonth.month===getSelectedMonth()&&projectedAccountMonth.sha256===previewHeadHash();
+  if(dashboardPreview&&!projectedAccount&&!projectedGoals&&!cachedAccount&&
+    (activeTab!=='dashboard'||getSelectedMonth()!==dashboardPreview.month||dashboardPreview.accountChangeHash)){
+    const month=getSelectedMonth();
+    const update=async()=>{
+      if(eligibleAccountMonth(activeTab)){
+        const account=await readAccountMonthView(activeTab,month);
+        if(navigation!==dashboardNavigation)return;
+        if(account){
+          projectedAccountMonth={...account,sha256:previewHeadHash()};
+          return renderActiveTab();
+        }
+      }
+      if(activeTab==='dashboard'||activeTab==='spaardoelen'){
+        const next=activeTab==='spaardoelen'
+          ? await readWarmGoals(activeAuthSession,month)??await readWarmDashboard(activeAuthSession,month)
+          : await readWarmDashboard(activeAuthSession,month);
+        if(navigation!==dashboardNavigation)return;
+        if(next&&dashboardPreview&&(activeTab==='dashboard'||next.result.goalView)){
+          if(activeTab==='spaardoelen'){
+            await loadGoalViewImages(next.result.goalView).catch(()=>{});
+            next.goalImagesReady=true;
+          }
+          if(navigation!==dashboardNavigation)return;
+          dashboardPreview=next;
+          return renderActiveTab();
+        }
+      }
+      await withFinancialBook(()=>{if(navigation===dashboardNavigation)renderActiveTab();});
+    };
+    void update().catch(()=>{});
+    return;
+  }
+  const result=profileSync('ui.activeTabRender',()=>withConfirmedFinancialView(renderActiveTabMeasured));
+  if(!dashboardPreview&&eligibleAccountMonth(activeTab)){
+    const owner=activeTab,month=getSelectedMonth(),verified=DataAdapter.verifiedBase;
+    setTimeout(()=>void saveAccountMonthView(owner,month,verified).catch(error=>
+      console.warn('Maandoverzicht lokaal bewaren mislukt',error)),0);
+  }
+  return result;
+}
 function renderActiveTabMeasured(){
   if(currentBook()){
     const assignment=activeAuthSession.assignment;
@@ -5702,11 +6251,21 @@ function renderActiveTabMeasured(){
   if(window.innerWidth<768)bindMobileTabDesign(root);
   bindInputs(root);
   handleTableClicks(root);
+  root.querySelector('[data-account-month-page]')?.addEventListener('click',event=>{
+    const button=event.target.closest('button');
+    if(!button||!accountTransactionPage)return;
+    const next=button.hasAttribute('data-transaction-next');
+    accountTransactionPage.offset+=(next?1:-1)*transactionPageSize;
+    renderActiveTab();
+    const controls=root.querySelector('[data-account-month-page]');
+    (controls?.querySelector(next?'[data-transaction-next]:enabled':'[data-transaction-previous]:enabled')||
+      controls?.querySelector('button:enabled'))?.focus({preventScroll:true});
+  });
   handleGoalClicks(root);
   bindU3Admin(root);
   if (activeTab === 'dashboard'){
     bindDashboardAccordionKeyboard(root);
-    bindBankImport(root);
+    if(!dashboardPreview)bindBankImport(root);
   }
   root.querySelectorAll('[data-tab-shortcut]').forEach(btn=>{
     btn.addEventListener('click', ()=>{
@@ -6158,7 +6717,7 @@ function u2PotForOwner(owner){
   return Math.max(0,round2(owner==='gezamenlijk' ? result.spaarpotDezeMaand : result[owner].beschikbaarVoorSparen));
 }
 function u2HistoryKey(owner,month=getSelectedMonth()){ return `${owner}:${month}`; }
-function u2IsProcessed(owner,month=getSelectedMonth()){ return !!state.spaardoelGeschiedenis?.[u2HistoryKey(owner,month)]; }
+function u2IsProcessed(owner,month=getSelectedMonth()){ return !!goalViewHistory()[u2HistoryKey(owner,month)]; }
 function getCalculationDateForSelectedMonth(selectedMonth=getSelectedMonth(),owner='gezamenlijk'){
   const match=String(selectedMonth||'').match(/^(\d{4})-(\d{2})$/);
   if(!match)return new Date(TODAY.getFullYear(),TODAY.getMonth(),1);
@@ -6173,6 +6732,7 @@ function u2FixedFallback(items,pot){
   return items.map((item,index)=>round2((result.output.get(index)||0)/100));
 }
 function u2OpenProcessModal(owner){
+  if(dashboardPreview)return withFinancialBook(()=>u2OpenProcessModal(owner));
   const month=getSelectedMonth();
 
   if (u2IsProcessed(owner,month)){ alert(`${monthLabel(month)} is voor ${ownerLabel(owner)} al verwerkt.`); return; }
@@ -6269,13 +6829,8 @@ renderMobileGoalRow=function(item,owner){
 renderMobileSpaardoelen=function(){
   u2OriginalMobileSpaardoelen();
   const root=document.getElementById('tab-spaardoelen');
-  const result=calcScenario(state);
   const visibleOwners=visibleGoalOwnerKeys();
-  const groups=[
-    {owner:'gezamenlijk',pot:Math.max(0,Number(result.spaarpotDezeMaand)||0)},
-    {owner:'dion',pot:Math.max(0,Number(result.dion.beschikbaarVoorSparen)||0)},
-    {owner:'dara',pot:Math.max(0,Number(result.dara.beschikbaarVoorSparen)||0)}
-  ].filter(group=>visibleOwners.includes(group.owner));
+  const groups=goalViewGroups().map(group=>({...group,pot:Math.max(0,Number(group.pot)||0)}));
   root.querySelectorAll('.mobile-goal-section').forEach(section=>{
     const group=groups.find(item=>item.owner===section.dataset.goalOwner);
     if(!group)return;
@@ -6285,7 +6840,7 @@ renderMobileSpaardoelen=function(){
     actions.innerHTML=`<span>Spaarpot ${monthLabel(getSelectedMonth())}: ${eur(group.pot)}</span><button type="button" class="ghost small" data-u2-process-owner="${group.owner}" ${processed?'disabled':''}>${processed?'Maand verwerkt':'Spaarpot verwerken'}</button>`;
     section.querySelector('h2')?.insertAdjacentElement('afterend',actions);
   });
-  const history=Object.values(state.spaardoelGeschiedenis||{}).filter(entry=>visibleOwners.includes(entry.eigenaar)).sort((a,b)=>String(b.maand).localeCompare(String(a.maand)));
+  const history=Object.values(goalViewHistory()).filter(entry=>visibleOwners.includes(entry.eigenaar)).sort((a,b)=>String(b.maand).localeCompare(String(a.maand)));
   const historyHtml=`<div class="u2-history-list">${history.map(entry=>`<article><strong>${textSafe(ownerLabel(entry.eigenaar))} · ${monthLabel(entry.maand)}</strong><span>Spaarpot ${eur(entry.spaarpot)} · verdeeld ${eur(entry.verdeeld)} · onverdeeld ${eur(entry.onverdeeld)}</span><small>${entry.transacties.map(tx=>`${textSafe(tx.doelNaam)} ${eur(tx.bedrag)}`).join(' · ')}</small></article>`).join('')||'<p class="hint">Nog geen maanden verwerkt.</p>'}</div>`;
   root.insertAdjacentHTML('beforeend',`<div class="manage-stack u2-history-stack">${renderManageSection('Spaargeschiedenis',historyHtml,false)}</div>`);
   if(window.innerWidth<768)applyMobileSavingsDesign(root);
@@ -6298,10 +6853,9 @@ renderMobileSpaardoelen=function(){
 
 const u2BaseGoalEditor=openMobileGoalEditor;
 openMobileGoalEditor=function(owner,id){
-  u2BaseGoalEditor(owner,id);
+  const goal=u2BaseGoalEditor(owner,id);
+  if(!goal||typeof goal.then==='function')return goal;
   const modal=document.getElementById('incomeEditModal');
-  const goal=state.spaardoelen?.[owner]?.find(item=>item.id===id);
-  if(!goal||!modal.classList.contains('open')) return;
   const grid=modal.querySelector('.modal-grid');
   const targetInput=modal.querySelector('#goalEditTarget');
   let drafts=clone(goal.subdoelen||[]);
@@ -6437,8 +6991,8 @@ function u3IncomeOccurrences(month=getSelectedMonth()){
     return {...row,source,type:source?.type||'overig',owner:source?.eigenaar||'gezamenlijk',meetellenVoorVerdeling:!!source?.meetellenVoorVerdeling};
   });
 }
-function u3FixedOccurrences(month=getSelectedMonth(),scenario=null){
-  return u3PlannedOccurrences(resolveFixedExpensesForMonth(state,month),month);
+function u3FixedOccurrences(month=getSelectedMonth(),scenario=null,candidate=state){
+  return u3PlannedOccurrences(resolveFixedExpensesForMonth(candidate,month),month);
 }
 function u3LinkedActual(kind,occurrenceId,month=getSelectedMonth()){
   if(kind==='fixed'){
@@ -6767,6 +7321,7 @@ function u3OpenFixedOverview(fixed,owner){
   modal.querySelectorAll('[data-joint-fixed-id]').forEach(row=>row.addEventListener('click',()=>u3OpenRecurringEditor('fixed',row.dataset.jointFixedId,{planningOwner:owner})));
 }
 function u3OpenPlanning(owner='',{includeIncome=false}={}){
+  if(dashboardPreview)return withFinancialBook(()=>u3OpenPlanning(owner,{includeIncome}));
   const planningOwner=U3_ACCOUNTS.includes(owner)?owner:'';
   const fixed=resolveFixedExpensesForMonth(state,getSelectedMonth()).filter(item=>(!planningOwner||(item.financialFor||item.rekening||'gezamenlijk')===planningOwner));
   if(planningOwner&&!includeIncome)return u3OpenFixedOverview(fixed,planningOwner);
@@ -6782,6 +7337,7 @@ function u3OpenPlanning(owner='',{includeIncome=false}={}){
   modal.querySelectorAll('[data-u3-edit-recurring]').forEach(button=>button.addEventListener('click',()=>{const [kind,id]=button.dataset.u3EditRecurring.split(':');u3OpenRecurringEditor(kind,id,{planningOwner});}));
 }
 function u3OpenRecurringEditor(kind,id='',defaults={}){
+  if(dashboardPreview)return withFinancialBook(()=>u3OpenRecurringEditor(kind,id,defaults));
   const record=u3RecurringRows(kind).find(item=>item.id===id);
   const income=kind==='income';
   const current=getSelectedMonth();
@@ -6962,17 +7518,273 @@ window.FinizePlanning=Object.freeze({
   budgets:(month,owner)=>resolveVariableBudgetsForMonth(state,month,owner),
   income:(month,owner)=>resolvePlannedIncomeForMonth(state,month,owner)
 });
-window.FinizeManual=Object.freeze({open:(owner,id='')=>openContextTransactionModal(owner,id),categories:(owner,month)=>expenseCategoriesForMonth(state,month,owner),save:async (tx,account)=>{upsertManualFinancialTransaction(clone(state),tx,account);return await commitChange(()=>upsertManualFinancialTransaction(state,tx,account),{render:false});}});
-window.FinizeBalances=createAccountBalanceUI({getState:()=>state,getScope:()=>({householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}),getImports:()=>window.FinizeUpdate4.importStore.listImports(),commit:(change,options)=>commitChange(change,options),today:localTransactionToday,actor:()=>globalThis.FinizeAuth?.user?.uid||null});
-window.FinizeBank=installBankConnection(window,{refresh:refreshFinancialView});
+function isStandaloneExpense(tx){
+  if(!tx||getTransactionClassification(tx)!=='uitgave'||tx.kind==='inkomen'||tx.recordRole||
+     tx.source&&tx.source!=='manual'||getTransactionSource(tx)==='csv'||getTransactionSource(tx)==='bank-api')return false;
+  const keys=['sourceTransactionId','bankSourceId','importTransactionId','splitId','fixedExpenseId','fixedOccurrenceId',
+    'fixedOccurrenceMonth','incomeSourceId','incomeOccurrenceId','savingsGoalId','savingsContributionId',
+    'refundCategory','refundMonth','salaryPersonId'];
+  return [tx,tx.processing].every(row=>!row||
+    !row.splits?.length&&!row.directBudgetAllocations?.length&&keys.every(key=>!row[key]));
+}
+
+function commitManualChange(change){
+  if(dashboardPreview)return withFinancialBook(()=>commitManualChange(change));
+  const scope=activeStorageKeys()?.state;
+  return coordinateFinancialWrite(()=>{
+    if(activeStorageKeys()?.state!==scope)throw new Error('Het huishouden is intussen gewijzigd.');
+    return change();
+  });
+}
+
+function prepareStandaloneExpense(base,id,existing,intent,account){
+    const removeId=!intent;
+    const scope=normalizeAccountSession(activeAuthSession);
+    if(scope?.book&&(base.meta.book!==scope.book||base.meta.bookOwner!==scope.bookOwner))return null;
+    if(existing&&!isStandaloneExpense(existing)||removeId&&!existing||intent&&!isStandaloneExpense(intent))return null;
+    account??=getTransactionAccountContext(existing,{accountProfiles:base.accountProfiles});
+    const profiles=(base.accountProfiles||[]).filter(row=>row.accountOwner===account&&row.accountType==='payment'&&row.status==='active');
+    const profileId=intent?.accountProfileId||existing?.accountProfileId;
+    if(profileId?!profiles.some(row=>row.id===profileId):profiles.length!==1&&!primaryAccount(profiles,account))return null;
+    if((base.savingsCoverageAllocations||[]).length||
+       (base.savingsGoalLedger||[]).some(row=>row.transactionId===id||row.sourceTransactionId===id)||
+       (base.advanceLedger||[]).some(row=>row.transactionId===id)||
+       (base.advanceRepayments||[]).some(row=>row.transactionId===id)||
+       (base.manualTransactionReplacements||[]).some(row=>(row.manualTransactionId||row.manualTransaction?.id)===id)||
+       (base.internalTransferPairs||[]).some(row=>row.transactionIds?.includes(id)))return null;
+    let value=null;
+    if(intent){
+      value=profileSync('commit.manualTransactionValidation',()=>normalizeDataTransaction(
+        prepareManualFinancialTransaction(base,intent,account,{existing}),{accountProfiles:base.accountProfiles}));
+      if(!isStandaloneExpense(value)||getTransactionAccountContext(value,{accountProfiles:base.accountProfiles})!==account)return null;
+      if(JSON.stringify(existing)===JSON.stringify(value))return {unchanged:true};
+    }
+    return {value,meta:revisedFinancialMeta(base.meta)};
+}
+
+async function changeManualExpense(intent,account,{removeId=null,throwOnError=false,command=null}={}){
+    const scope=activeStorageKeys()?.state;
+    const store=DataAdapter.store(),base=committedStateSnapshot,verified=DataAdapter.verifiedBase;
+    if(command?.replay&&!command.receiptChecked&&await store.readManualReceipt(command.operationId,command.intentFingerprint))return {unchanged:true};
+    if(command?.formHash&&verified?.sha256!==command.formHash)
+      throw new Error('De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.');
+    if(!base||base.__finizePartialHistory||verified?.state!==base||verified.store!==store)return null;
+    const id=removeId||intent.id;
+    if(typeof id!=='string'||!id)return null;
+    const requiresFullBook=store.requiresFullBookForManualExpense(id,verified.sha256)??
+      manualExpenseDependencies(base.transactions,id).requiresFullBook;
+    if(requiresFullBook)return null;
+    const existing=base.transactions.find(row=>row.id===id);
+    const prepared=prepareStandaloneExpense(base,id,existing,intent,account);
+    if(!prepared||prepared.unchanged)return prepared;
+    const {value,meta}=prepared;
+    command??=await manualExpenseCommand(store.scope,removeId,intent,account);
+    let result;
+    try{
+      result=await store.commitTransaction(base,{id,value,meta},{expectedHash:verified.sha256,...command});
+    }catch(error){
+      if(throwOnError)throw describeMutationError(error);
+      renderCloudStatus();
+      console.error('Wijziging opslaan mislukt',error);
+      return false;
+    }
+    if(!result)return null;
+    if(activeStorageKeys()?.state!==scope)throw Object.assign(new Error('Het huishouden wijzigde tijdens opslag; de wijziging is in het oorspronkelijke huishouden bevestigd.'),{commitOutcome:'committed'});
+    const index=state.transactions.findIndex(row=>row.id===id);
+    if(!value){
+      if(index>=0)state.transactions.splice(index,1);
+    }
+    else if(index===-1)state.transactions.push(clone(value));
+    else state.transactions[index]=clone(value);
+    state.meta=clone(meta);
+    committedStateSnapshot=result.candidate;
+    DataAdapter.verifiedBase={state:committedStateSnapshot,store,sha256:result.receipt.sha256,manualExpense:true};
+    if(confirmedView?.verified===verified&&confirmedView.state===state){
+      const previous=confirmedView.account;
+      if(previous){
+        const change={settings:base,existing,value,receipt:result.receipt};
+        try{
+          confirmedView.account=updateAccountMonthExpense(previous,change);
+          const {owner,month}=previous;
+          if(confirmedView.account&&canAdvanceAccountMonthForExpense(month,existing,value)){
+            void store.projections.advanceProjection(accountMonthProjectionKey(store,owner,month),saved=>{
+              if(saved?.owner!==owner||saved.month!==month)return null;
+              const next=updateAccountMonthExpense(saved,change);
+              return next&&{...saved,view:next.view};
+            },verified.sha256,result.receipt.sha256).catch(error=>
+              console.warn('Maandoverzicht lokaal bewaren mislukt',error));
+          }
+        }
+        catch(error){confirmedView.account=null;console.warn('Het bevestigde maandoverzicht wordt opnieuw opgebouwd.',error);}
+      }
+      updateStandaloneExpenseProjection(confirmedView.projections,state,id,value);
+      confirmedView.liquidity=null;
+      if(confirmedView.administrativeSelections){
+        confirmedView.administrativeSelections.delete(null);
+        for(const row of [existing,value])if(row)confirmedView.administrativeSelections.delete(getTransactionFinancialMonth(row));
+      }
+      for(const row of [existing,value])if(row)confirmedView.forecasts.delete(getTransactionFinancialMonth(row));
+      confirmedView.verified=DataAdapter.verifiedBase;
+    }
+    try{CloudAdapter.queueSave(committedStateSnapshot,{verifiedSnapshot:true});}
+    catch(error){console.warn('Lokaal bevestigd; de duurzame outbox bewaart de synchronisatie.',error);}
+    return removeId?{item:clone(existing),index:result.index,path:'transactions'}:{};
+}
+
+async function manualExpenseCommand(scope,removeId,intent,account,operationId){
+  return {operationId:operationId||crypto.randomUUID(),replay:Boolean(operationId),
+    intentFingerprint:await backupDigest(JSON.stringify([scope,removeId,intent,account]))};
+}
+
+async function queueDirectedPublication(store,sha256){
+  if(store!==DataAdapter.store()||!navigator.onLine||!cloudConnectionAllowed())return;
+  if(!CloudAdapter.isConnected()||!CloudAdapter.initialSyncComplete||CloudAdapter.recordSession)
+    return ensureFinancialBook();
+  if(!await store.matchesVerifiedHead(sha256)||store!==DataAdapter.store())return;
+  const snapshot=profileSync('cloud.directedSnapshot',()=>store.readDirectedPublication(sha256));
+  if(snapshot)CloudAdapter.queueSave(snapshot,{verifiedSnapshot:true});
+  else await ensureFinancialBook();
+}
+
+async function changeWarmManualExpense(intent,account,{removeId=null,throwOnError=false,command=null}={}){
+  const id=removeId??intent?.id;
+  if(typeof id!=='string'||!id||intent&&!isStandaloneExpense(intent))return null;
+  const preview=dashboardPreview,scope=activeStorageKeys()?.state,store=DataAdapter.store();
+  try{
+    const written=await coordinateFinancialWrite(async()=>{
+      if(activeStorageKeys()?.state!==scope)throw new Error('Het huishouden is intussen gewijzigd.');
+      if(dashboardPreview!==preview)return null;
+      command??=await manualExpenseCommand(store.scope,removeId,intent,account);
+      if(command.replay&&!command.receiptChecked&&await store.readManualReceipt(command.operationId,command.intentFingerprint))return {unchanged:true};
+      const expectedHash=previewHeadHash();
+      if(command.formHash&&expectedHash!==command.formHash)
+        throw new Error('De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.');
+      const result=await store.commitTransactionFromBytes(id,
+        (basis,existing)=>prepareStandaloneExpense(basis,id,existing,intent,account),{
+          expectedHash,...command
+        });
+      if(result?.receipt&&dashboardPreview===preview){
+        const previous=projectedAccountMonth;
+        let next=null;
+        if(previous?.sha256===expectedHash&&canAdvanceAccountMonthForExpense(previous.month,result.existing,result.value)){
+          try{
+            if(await matchesDashboardHouseholdBasis(previous))next=updateAccountMonthExpense(previous,result);
+          }catch(error){console.warn('Het bevestigde maandoverzicht wordt opnieuw opgebouwd.',error);}
+        }
+        if(dashboardPreview!==preview)return result;
+        projectedAccountMonth=next;
+        dashboardPreview={...preview,firstPaint:false,accountChangeHash:result.receipt.sha256};
+        if(next){
+          const {owner,month,householdBasis,shell,view}=next;
+          setTimeout(()=>{
+            if(store!==DataAdapter.store())return;
+            void store.projections.advanceProjection(accountMonthProjectionKey(store,owner,month),
+              {owner,month,householdBasis,shell,view},expectedHash,result.receipt.sha256).catch(error=>
+              console.warn('Maandoverzicht lokaal bewaren mislukt',error));
+          },0);
+        }
+      }
+      return result;
+    });
+    if(!written)return null;
+    if(written.receipt)setTimeout(()=>{
+      void queueDirectedPublication(store,written.receipt.sha256).catch(error=>
+        console.warn('De lokale outbox wacht op cloudpublicatie.',error));
+    },0);
+    return removeId?{item:written.existing,index:written.index,path:'transactions'}:written;
+  }catch(error){
+    if(throwOnError||!error.storageFailure)throw describeMutationError(error);
+    console.error('Wijziging opslaan mislukt',error);
+    return false;
+  }
+}
+
+async function saveManualFinancialTransaction(tx,account,{operationId,expectedHash,throwOnError=false}={}){
+  const intent=structuredClone(tx);
+  const store=DataAdapter.store();
+  const command=await manualExpenseCommand(store.scope,null,intent,account,operationId);
+  command.formHash=expectedHash;
+  if(expectedHash&&command.replay){
+    if(await store.readManualReceipt(command.operationId,command.intentFingerprint))return true;
+    command.receiptChecked=true;
+  }
+  if(store!==DataAdapter.store())throw new Error('Het huishouden is intussen gewijzigd.');
+  if(dashboardPreview){
+    const warm=await changeWarmManualExpense(intent,account,{throwOnError,command});
+    if(warm!==null)return Boolean(warm);
+  }
+  if(expectedHash&&!await store.matchesVerifiedHead(expectedHash))
+    throw new Error('De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.');
+  if(store!==DataAdapter.store())throw new Error('Het huishouden is intussen gewijzigd.');
+  return commitManualChange(async()=>{
+    const directed=await changeManualExpense(intent,account,{throwOnError,command});
+    if(directed!==null)return Boolean(directed);
+    return commitChangeNow(()=>{
+      try{
+        profileSync('commit.manualTransactionValidation',()=>upsertManualFinancialTransaction(state,intent,account));
+      }catch(error){
+        throw Object.assign(error,{[manualInputError]:true});
+      }
+    },{render:false,throwOnError});
+  });
+}
+window.FinizeManual=Object.freeze({open:(owner,id='')=>openContextTransactionModal(owner,id),
+  categories:(owner,month)=>expenseCategoriesForMonth(state,month,owner),save:saveManualFinancialTransaction});
+window.FinizeBalances=createAccountBalanceUI({getState:()=>state,getScope:()=>({householdId:CloudAdapter.importScope(),accountProfiles:dashboardPreview?.result.bankProfiles||state.accountProfiles||[]}),getImports:()=>window.FinizeUpdate4.importStore.listImports(),loadBook:ensureFinancialBook,commit:(change,options)=>commitChange(change,options),today:localTransactionToday,actor:()=>globalThis.FinizeAuth?.user?.uid||null});
+window.FinizeBank=installBankConnection(window,{refresh:refreshFinancialView,
+  projectedProfiles:()=>dashboardPreview?.result.bankProfiles||[],loadBook:ensureFinancialBook});
 window.addEventListener('finize:cloud-idle',()=>{void window.FinizeBank.resumeCatchUp();});
 for(const event of ['finize:cloud-ready','online']){
-  window.addEventListener(event,()=>{void window.FinizeBank.catchUpBook();});
+  window.addEventListener(event,()=>{
+    if(event==='online'&&dashboardPreview&&!CloudAdapter.isConnected()&&cloudConnectionAllowed()){
+      void CloudAdapter.connect();
+      return;
+    }
+    void window.FinizeBank.catchUpBook();
+  });
 }
-window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,getImports:()=>window.FinizeUpdate4.importStore.listImports(),balances:window.FinizeBalances,
+async function readBankAccountOverview(){
+  const session=activeAuthSession, store=DataAdapter.store(), audience=projectionAudience();
+  const toDate=localTransactionToday();
+  const key={scope:store.scope,accountProfileId:'',month:toDate.slice(0,7),
+    kind:'account-overview',variant:JSON.stringify([toDate,audience])};
+  const isCurrent=()=>session===activeAuthSession&&store===DataAdapter.store()&&
+    audience===projectionAudience()&&toDate===localTransactionToday();
+  const cached=await store.projections.readProjection(key).catch(()=>null);
+  if(!isCurrent())throw new Error('De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.');
+  if(cached?.status==='verified'&&
+    cached.basis.sha256===(previewHeadHash()??DataAdapter.verifiedBase?.sha256))return cached.result;
+
+  await ensureFinancialBook();
+  if(!isCurrent())throw new Error('De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.');
+  const candidate=state, verified=DataAdapter.verifiedBase;
+  let source;
+  try{source=await store.projections.readSourceImports();}catch{}
+  if(!isCurrent()||candidate!==state||verified!==DataAdapter.verifiedBase)
+    throw new Error('De rekeningcontext is gewijzigd. Open Bankrekeningen opnieuw.');
+  const profiles=candidate.accountProfiles||[];
+  const result={profiles,balances:Object.fromEntries(profiles.map(profile=>{
+    const {balanceCents,status,checkpoint}=window.FinizeBalances.project({
+      accountProfileId:profile.id,imports:source?.imports||[],importsAvailable:!!source
+    });
+    return [profile.id,{balanceCents,status,checkpoint:!!checkpoint}];
+  }))};
+  if(source?.basis?.sha256===verified?.sha256&&verified?.state===committedStateSnapshot&&source?.basis){
+    const snapshot=structuredClone(result);
+    const filters=['accountProfiles','balanceCheckpoints','bankBalanceObservations','bankCoverage','bankSyncStatus',
+      'transactions','internalTransfers','manualTransactionReplacements','importSummaries','importDeletionProofs']
+      .map(collection=>({collection}));
+    void store.projections.saveProjection({key,result:snapshot,importBasis:source.importBasis,filters},source.basis)
+      .catch(error=>console.warn('Rekeningoverzicht lokaal bewaren mislukt',error));
+  }
+  return result;
+}
+
+window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getProjection:projectedBankAccount,readOverview:readBankAccountOverview,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,balances:window.FinizeBalances,
   ownerLabel,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings')bankAccountsSettingsOpen=false;activeTab='settings';renderActiveTab();},
   save:saveBankAccount,hasConflict:()=>CloudAdapter.conflict,openConflicts:()=>window.FinizeUpdate4.openConflicts()});
 async function saveBankAccount(command){
+    await ensureFinancialBook();
     if(currentBook() && command.values?.accountOwner && !manageableGoalOwnerKeys().includes(command.values.accountOwner))throw new Error('Kies een eigenaar uit de geopende administratie.');
     const scope=CloudAdapter.importScope();
     if(command.type==='liquidity-settings'&&command.values.budgetBeforeIncomeCents>0&&state.__finizePartialHistory&&CloudAdapter.recordSession){
@@ -7000,6 +7812,17 @@ window.openBankAccountDetails=openBankAccountDetails;
 async function loadDashboardRecap(profile,month,now){
   const householdId=CloudAdapter.importScope();
   const book=currentBook();
+  if(!recapAvailable(month,now))throw new Error('De maandrecap is nog niet beschikbaar.');
+  const store=DataAdapter.store(),today=recapDate(now),audience=projectionAudience();
+  const projectionKey={scope:householdId,accountProfileId:profile.id,month,kind:'month-recap',
+    variant:JSON.stringify([today.slice(0,7)===month?today:'historical',audience])};
+  const cached=await store.projections.readProjection(projectionKey).catch(()=>null);
+  if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||month!==getSelectedMonth())
+    throw new Error('De maand of rekening is gewijzigd. Open de maandrecap opnieuw.');
+  const currentHash=previewHeadHash()??
+    (DataAdapter.verifiedBase?.state===committedStateSnapshot?DataAdapter.verifiedBase?.sha256:null);
+  if(cached?.status==='verified'&&cached.basis.sha256===currentHash&&audience===projectionAudience())return cached.result;
+  await ensureFinancialBook();
   const ensureContext=()=>{
     if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||
       month!==getSelectedMonth()||!state.accountProfiles.some(row=>row.id===profile.id&&row.accountOwner===profile.accountOwner))
@@ -7019,9 +7842,14 @@ async function loadDashboardRecap(profile,month,now){
       catch(error){if(!error.storageFailure&&!['cloud-conflict','cloud-offline','firestore-error','cloud-pending'].includes(error.code))throw error;}
     }
   }
-  let imports=[],importsAvailable=true;
-  try{imports=await window.FinizeUpdate4.importStore.listImports();}
-  catch{importsAvailable=false;}
+  const originalState=state,verifiedBase=DataAdapter.verifiedBase;
+  let imports=[],importsAvailable=true,source=null;
+  try{
+    if(!state.__finizePartialHistory&&!(currentBook()==='personal'&&activeAuthSession?.assignment?.householdId)){
+      source=await store.projections.readSourceImports();
+      imports=source.imports;
+    }else imports=await window.FinizeUpdate4.importStore.listImports();
+  }catch{importsAvailable=false;}
   ensureContext();
   const owner=profile.accountOwner;
   const knownGoals=new Map((state.spaardoelen?.[owner]||[]).map(goal=>[goal.id,goal]));
@@ -7033,12 +7861,47 @@ async function loadDashboardRecap(profile,month,now){
       historicalGoals.set(entry.goalId,knownGoals.get(entry.goalId));
   }
   const reference=new Date(month+'-01T12:00:00');
-  return selectMonthRecap(state,{month,now,accountProfileId:profile.id,scope:scope(),imports,importsAvailable,
+  const recapOptions={month,now,accountProfileId:profile.id,scope:scope(),imports,importsAvailable,
     primary:profile.liquidity?.primaryForOwner===true,
     monthlyForecast:(candidate,period)=>monthlyFinancialForecast(period,candidate),
     allocate:(goals,pot)=>calcGroep(goals,pot,reference),goalTarget:u2GoalTarget,goalSaved:u2GoalSaved,
     expectedDate:(goal,monthly)=>u2ExpectedDate(goal,monthly,reference),
-    distribute:u2DistributeCents,historicalGoals:[...historicalGoals.values()]});
+    distribute:u2DistributeCents,historicalGoals:[...historicalGoals.values()]};
+  const closure=state.monthRecords?.[month];
+  const savedClosure=closure?.closureHistory?.find(entry=>entry.id===closure.activeClosureId);
+  const proof=closure?.historicalPlanBases?.[profile.id]??savedClosure?.financialSnapshot?.historicalPlanBasis;
+  if(month!==today.slice(0,7)&&proof?.manifest&&CloudAdapter.isConnected()&&!state.__finizePartialHistory&&
+      !readHistoricalSavings(state,month,profile.id,recapOptions.scope)){
+    try{
+      const original=await CloudAdapter.cloudStore().hydrate(proof.manifest);
+      ensureContext();
+      if(original.activeGeneration!==proof.generation)throw new Error('Afsluitgeneratie wijkt af van het planbewijs.');
+      let householdState=null;
+      if(proof.household){
+        if(currentBook()!=='personal'||activeAuthSession?.assignment?.householdId!==proof.household.id)
+          throw new Error('Het oorspronkelijke huishoudboek is niet toegankelijk.');
+        const firestore=CloudAdapter.modules.firestore;
+        const ref=firestore.doc(CloudAdapter.db,'householdBooks',proof.household.id,'budgetState','current');
+        householdState=(await createChunkedCloudStore(firestore,CloudAdapter.db,ref).hydrate(proof.household.manifest)).state;
+        ensureContext();
+      }
+      const sealed=await prepareHistoricalSavings(state,{month,accountProfileId:profile.id,scope:recapOptions.scope,
+        planState:original.state,householdState,source:proof,options:{...recapOptions,imports:[],importsAvailable:false}});
+      if(sealed)await commitChange(()=>{ensureContext();recordHistoricalSavings(state,sealed);},{render:false});
+    }catch(error){
+      console.warn('Oorspronkelijke planbasis voor de maandrecap niet bevestigd',error);
+    }
+  }
+  ensureContext();
+  const result=selectMonthRecap(state,recapOptions);
+  if(importsAvailable&&originalState===state&&verifiedBase?.state===committedStateSnapshot&&
+    verifiedBase===DataAdapter.verifiedBase&&source?.basis?.sha256===verifiedBase?.sha256&&source?.basis&&audience===projectionAudience()){
+    const held=JSON.parse(JSON.stringify(result));
+    setTimeout(()=>void store.projections.saveProjection({key:projectionKey,result:held,
+      importBasis:source.importBasis,filters:[{collection:'*'}]},source.basis).catch(error=>
+        console.warn('Maandrecap lokaal bewaren mislukt',error)),0);
+  }
+  return result;
 }
 
 window.FinizeLiquidity=Object.freeze({
@@ -7064,8 +7927,18 @@ window.FinizeLiquidity=Object.freeze({
         return basis.forecasts.get(month);
       };
       const inputs={...options,imports,scope:{householdId:scope,accountProfiles:state.accountProfiles||[]}};
-      const result=profileSync(options.chartOnly?'dashboard.graph':'liquidity.projection',()=>selectDailyLiquidity(state,{
-        ...inputs,monthlyForecast,currentObservation:balance?{date:options.asOfDate,balance}:null
+      const revision=DataAdapter.verifiedBase;
+      if(shared&&basis.liquidityRevision!==revision){
+        basis.liquidity=null;
+        basis.forecasts.clear();
+      }
+      const result=profileSync(options.chartOnly?'dashboard.graph':'liquidity.projection',()=>withConfirmedFinancialView(()=>{
+        const confirmed=confirmedView?.verified===revision&&confirmedView?.state===state?confirmedView:null;
+        if(confirmed&&confirmed.liquidity?.imports!==imports)confirmed.liquidity={imports,select:createLiquiditySelector(state,imports)};
+        const calculate=confirmed?.liquidity.select??
+          (shared?(basis.liquidity??=createLiquiditySelector(state,imports)):createLiquiditySelector(state,imports));
+        if(shared)basis.liquidityRevision=revision;
+        return calculate({...inputs,monthlyForecast,currentObservation:balance?{date:options.asOfDate,balance}:null});
       }));
       const view=options.chartOnly?result:attachCurrentBalance(state,inputs,result,balance);
       return options.withFinancialBasis?{...view,financialBasis:DataAdapter.store().head?.sha256}:view;
@@ -7147,6 +8020,333 @@ async function openLegacyReview(session){
   }
 }
 
+async function loadFinancialBook(session){
+  const household=allowanceHouseholdStore();
+  if(household&&!jointCloudAllowanceLoaded){
+    const allowance=await household.load();
+    if(allowance&&(allowance.meta?.book!=='household'||allowance.meta.bookOwner!==session.assignment.householdId))
+      throw new Error('De lokale zakgeldbasis hoort bij een ander huishouden.');
+    if(!jointCloudAllowanceLoaded){
+      jointBudgetForAllowance=allowance;
+      jointAllowanceHash=household.head?.sha256||null;
+    }
+  }
+  const scopedState = await DataAdapter.load();
+  if(session!==activeAuthSession)throw new Error('De accountcontext wijzigde tijdens het lezen van de administratie.');
+  if (scopedState){
+    state=scopedState;
+    window.state=state;
+    committedStateSnapshot=clone(state);
+    const sourceKey=DataAdapter.store().head.migration?.sourceKey;
+    const legacySource=sourceKey?JSON.parse(localStorage.getItem(sourceKey)||'null'):null;
+    const imagesChanged=await GoalImageStore.initializeState(state,{legacySource});
+    if(imagesChanged){
+      await DataAdapter.save(state,{queueCloud:false,throwOnError:true,loadedCanonicalState:true});
+      committedStateSnapshot=clone(state);
+    }else{
+      const store=DataAdapter.store(),head=store.head;
+      DataAdapter.verifiedBase={state:committedStateSnapshot,store,sha256:head.sha256};
+      void store.rememberWriteBasis(committedStateSnapshot,head.sha256).catch(error=>
+        console.warn('De schrijfwerkset kon lokaal niet worden voorbereid.',error));
+    }
+    const pending=await DataAdapter.store().pendingCloud();
+    if(pending)CloudAdapter.queueSave(committedStateSnapshot,{verifiedSnapshot:true});
+    if(session.assignment?.bankAccess&&!state.meta.revision&&!pending){
+      if(!await CloudAdapter.connect({initialBook:true}))
+        throw new Error('Open Finize met internet om je gemigreerde administratie op te halen.');
+    }
+  }
+}
+
+function liquidityWorksetKey(key){return {...key,kind:'liquidity'};}
+
+function projectStoredDashboard(workset,key,profile,{captureAllowances=false}={}){
+  const [,asOfDate,filter,custom]=JSON.parse(key.variant);
+  const period=dashboardPeriod({month:key.month,today:asOfDate,filter,custom});
+  const forecasts=new Map(),personal=currentBook()==='personal';
+  const allowances=personal?(workset.householdAllowances??={}):null;
+  const monthlyForecast=(candidate,month)=>{
+    if(!forecasts.has(month)){
+      if(allowances&&!Object.hasOwn(allowances,month)){
+        if(!captureAllowances)throw new Error('Het bewezen zakgeld voor deze prognosemaand ontbreekt.');
+        allowances[month]=inheritedMonthlyAllowance(month,globalThis.FinizeAuth?.householdMembers||[]);
+      }
+      forecasts.set(month,monthlyFinancialForecast(month,candidate,allowances?.[month]));
+    }
+    return forecasts.get(month);
+  };
+  return projectDashboardWorkset(workset,{month:key.month,asOfDate,period,profile,scope:key.scope,monthlyForecast});
+}
+
+function dashboardProjectionContent(projection){
+  const {financialBasis,...content}=projection;
+  return JSON.stringify(content);
+}
+
+async function saveDashboardWorkset(store,key,result,verified,source,filters){
+  if(!result.profile?.id||state.__finizePartialHistory||allowanceHouseholdStore()&&!result.householdBasis)return;
+  if(!result.kpis?.externalCurrentBalance){profileCount('dashboard.workset.noVerifiedAnchor');return;}
+  const worksetKey=liquidityWorksetKey(key),known=await store.projections.readProjection(worksetKey);
+  if(known.status==='verified'&&known.basis.sha256===source.basis.sha256)return;
+  if(store!==DataAdapter.store()||verified!==DataAdapter.verifiedBase||getSelectedMonth()!==key.month||
+    key.variant!==dashboardProjectionVariant(...JSON.parse(key.variant).slice(0,4)))return;
+
+  const workset=dashboardWorkset(state,source.imports,key.month,result.chart,result.kpis);
+  if(!workset)return;
+  const reference=projectStoredDashboard(workset,key,result.profile,{captureAllowances:true});
+  if(dashboardProjectionContent(reference.kpis)!==dashboardProjectionContent(result.kpis)||
+      dashboardProjectionContent(reference.chart)!==dashboardProjectionContent(result.chart)){
+    for(const kind of ['kpis','chart'])for(const key of Object.keys(result[kind])){
+      if(key!=='financialBasis'&&JSON.stringify(reference[kind][key])!==JSON.stringify(result[kind][key]))
+        profileCount('dashboard.workset.difference.'+kind+'.'+key);
+    }
+    return;
+  }
+
+  const {kpis,chart,...display}=result;
+  if(await store.projections.saveProjection({key:worksetKey,result:{workset,display},importBasis:source.importBasis,filters},source.basis)==='stored')
+    profileCount('dashboard.workset.saved');
+}
+
+let rebuildingDashboard=null;
+function reuseDashboardWorkset(store,key){
+  const revision=previewHeadHash(),identity=JSON.stringify(key);
+  if(rebuildingDashboard?.store===store&&rebuildingDashboard.revision===revision&&rebuildingDashboard.identity===identity)
+    return rebuildingDashboard.promise;
+  const entry={store,revision,identity,promise:null};
+  entry.promise=rebuildWarmDashboard(store,key).finally(()=>{
+    if(rebuildingDashboard===entry)rebuildingDashboard=null;
+  });
+  rebuildingDashboard=entry;
+  return entry.promise;
+}
+
+async function rebuildWarmDashboard(store,key){
+  const finishRead=profileStart('dashboard.workset.read.wall');
+  const recorded=await store.projections.readProjection(liquidityWorksetKey(key),{repairLiquidity:true}).finally(finishRead);
+  if(recorded.status!=='rebuildable'){
+    profileCount('dashboard.workset.base.'+recorded.status);
+    return null;
+  }
+  const {workset,display}=recorded.result;
+  if(allowanceHouseholdStore()&&!await verifyWarmScreen(activeAuthSession,store,{basis:recorded.basis,result:display}))return null;
+  if(currentBook()==='personal'&&!workset.householdAllowances)return null;
+  const stableYears=new Set([key.month.slice(0,4),monthKey().slice(0,4)]);
+  const settings=workset.state,rows=new Map(settings.transactions.map(row=>[row.id,row]));
+  for(const change of recorded.changes){
+    if(!change.touched.length||change.touched.some(month=>!stableYears.has(month.slice(0,4)))){
+      profileCount('dashboard.workset.yearSelectionChanged');return null;
+    }
+    const id=JSON.parse(change.id)[1],before=rows.get(id),value=change.value;
+    if([before,value].some(row=>row&&!isStandaloneExpense(row)))return null;
+    for(const month of new Set(change.touched)){
+      const oldRows=before&&getTransactionFinancialMonth(before)===month?[before]:[];
+      const newRows=value&&getTransactionFinancialMonth(value)===month?[value]:[];
+      if(!unchangedLegacyIncome(settings,month,oldRows,newRows))return null;
+    }
+    if(value&&change.periods.some(month=>workset.months.includes(month))){
+      if(!before&&!change.inserted)return null;
+      rows.set(id,value);
+    }else rows.delete(id);
+  }
+  const transactions=[...rows.values()];
+  const next={...workset,state:{...settings,transactions}};
+  const {kpis,chart}=profileSync('dashboard.workset.rebuild',()=>projectStoredDashboard(next,key,display.profile));
+  // A changed receipt or opening anchor needs a wider proven selection.
+  if([...kpis.requiredMonths,...chart.requiredMonths].some(month=>!workset.months.includes(month)))return null;
+  const owner=display.profile.accountOwner;
+  const actual=withRenderTransactionProjections(()=>{
+    const budgets=resolveVariableBudgetsForMonth(next.state,key.month,owner);
+    return round2(budgets.reduce((sum,row)=>sum+budgetActual(next.state,key.month,owner,row.post||row.categorie,row.id),0));
+  });
+  const result={...display,kpis:{...kpis,financialBasis:recorded.basis.sha256},
+    chart:{...chart,financialBasis:recorded.basis.sha256},summary:{...display.summary,used:actual}};
+  if(!await store.matchesVerifiedHead(recorded.basis.sha256))return null;
+  const {fromHash,basis}=recorded;
+  setTimeout(()=>void Promise.all([
+    store.projections.advanceProjection(key,result,fromHash,basis.sha256),
+    store.projections.advanceProjection(liquidityWorksetKey(key),{workset:next,display:{...display,summary:result.summary}},fromHash,basis.sha256)
+  ]).catch(error=>console.warn('De herbouwde prognose kon niet lokaal worden bewaard.',error)),0);
+  return {...recorded,key,result,status:'verified'};
+}
+
+async function readWarmDashboard(session, selectedMonth=null){
+  // A personal book that inherits household allowances needs two proven book bases.
+  const view=readBookView(localStorage,bookViewKey());
+  const entry=readBookView(sessionStorage,session?.user?.uid&&'finize-view:'+session.user.uid);
+  const tab=selectedMonth?'dashboard':entry.book===currentBook()&&entry.tab?entry.tab:view.tab;
+  if(selectedMonth)view.month=selectedMonth;
+  if(!['dashboard','spaardoelen','gezamenlijk','dion','dara','persoonlijk'].includes(tab)||!/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month)||
+    /^#uitnodiging=/.test(location.hash)){
+    profileCount('startup.dashboardProjection.viewUnavailable');return null;
+  }
+  const preference=readBookView(localStorage,'finize-dashboard-context');
+  const scope=normalizeAccountSession(session);
+  const owner=scope?.book==='personal'?scope.role||'dion':scope?.book==='household'?'gezamenlijk':
+    preference.context==='persoonlijk'?(scope?.role||(['dion','dara'].includes(preference.person)?preference.person:'dion')):'gezamenlijk';
+  const filter=preference.month===view.month&&['7','14','custom','salary'].includes(preference.filter)?preference.filter:'month';
+  const custom=preference.month===view.month?preference.custom||'':'';
+  try{
+    const store=DataAdapter.store(),audience=projectionAudience();
+    const variant=dashboardProjectionVariant(owner,localTransactionToday(),filter,custom);
+    const known=dashboardPreview?.key;
+    let recorded=tab==='dashboard'&&dashboardPreview?.accountChangeHash&&known?.kind==='dashboard'&&
+      known.month===view.month&&known.variant===variant?await reuseDashboardWorkset(store,known):null;
+    recorded??=await store.projections.readPrimaryDashboard(view.month,variant);
+    if(recorded.status==='stale'&&recorded.key&&tab==='dashboard'&&(!known||known.month!==view.month||known.variant!==variant||
+      !dashboardPreview?.accountChangeHash)){
+      profileCount('dashboard.workset.tryRebuild');
+      recorded=await reuseDashboardWorkset(store,recorded.key)??recorded;
+    }
+    if(recorded.status!=='verified'||!recorded.result?.profile||recorded.result.profile.accountOwner!==owner||
+      !recorded.result?.display){
+      profileCount('startup.dashboardProjection.'+recorded.status);
+      return null;
+    }
+    if(tab==='spaardoelen'){
+      if(!recorded.result.goalView)return null;
+      await loadGoalViewImages(recorded.result.goalView).catch(()=>{});
+    }
+    const keys=activeStorageKeys(),migration=JSON.parse(recorded.basis.migrationBinding);
+    if(!keys||!migration||migration.sourceKey!==keys.state){
+      profileCount('startup.dashboardProjection.scopeChanged');return null;
+    }
+    const household=allowanceHouseholdStore();
+    const [householdBasis]=await Promise.all([
+      household&&verifiedHouseholdBasis(household),DataAdapter.verifyLegacySource(migration)
+    ]);
+    if(household&&(!householdBasis||JSON.stringify(householdBasis)!==JSON.stringify(recorded.result.householdBasis))){
+      profileCount('startup.dashboardProjection.householdChanged');return null;
+    }
+    if(activeAuthSession!==session||store!==DataAdapter.store()||audience!==projectionAudience()){
+      profileCount('startup.dashboardProjection.sessionChanged');return null;
+    }
+    profileCount('startup.dashboardProjection.accepted');
+    return {...recorded,month:view.month,firstPaint:true,goalImagesReady:tab==='spaardoelen'};
+  }catch(error){profileCount('startup.dashboardProjection.error');console.warn('Dashboardprojectie lokaal openen mislukt',error);return null;}
+}
+
+async function verifyWarmScreen(session,store,recorded){
+  const migration=JSON.parse(recorded.basis.migrationBinding),household=allowanceHouseholdStore();
+  if(migration?.sourceKey!==activeStorageKeys()?.state)return false;
+  const [basis]=await Promise.all([household&&verifiedHouseholdBasis(household),DataAdapter.verifyLegacySource(migration)]);
+  return activeAuthSession===session&&store===DataAdapter.store()&&
+    (!household||!!basis&&JSON.stringify(basis)===JSON.stringify(recorded.result.householdBasis));
+}
+
+async function readWarmGoals(session,selectedMonth){
+  const view=readBookView(localStorage,bookViewKey());
+  const entry=readBookView(sessionStorage,session?.user?.uid&&'finize-view:'+session.user.uid);
+  const tab=entry.book===currentBook()&&entry.tab?entry.tab:view.tab;
+  const month=selectedMonth??view.month;
+  if((!selectedMonth&&tab!=='spaardoelen')||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||
+    /^#uitnodiging=/.test(location.hash))return null;
+  try{
+    const store=DataAdapter.store(),key=goalOverviewKey(store,month);
+    const recorded=await store.projections.readProjection(key);
+    if(recorded.status!=='verified'||recorded.result?.month!==month||!recorded.result.goalView||
+      !await verifyWarmScreen(session,store,recorded))return null;
+    await loadGoalViewImages(recorded.result.goalView).catch(()=>{});
+    if(activeAuthSession!==session||store!==DataAdapter.store()||goalOverviewKey(store,month).variant!==key.variant)return null;
+    const {shell,goalView,householdBasis}=recorded.result;
+    const profile={accountOwner:normalizeAccountSession(session)?.role||'gezamenlijk'};
+    return {basis:recorded.basis,month,accountChangeHash:recorded.basis.sha256,goalImagesReady:true,goalViewVerified:true,
+      result:{...shell,profile,goalView,householdBasis}};
+  }catch{return null;}
+}
+
+async function readWarmAccount(session){
+  const view=readBookView(localStorage,bookViewKey());
+  const entry=readBookView(sessionStorage,session?.user?.uid&&'finize-view:'+session.user.uid);
+  const tab=entry.book===currentBook()&&entry.tab?entry.tab:view.tab;
+  const owner=tab==='persoonlijk'&&currentBook()==='personal'?normalizeAccountSession(session)?.role:tab;
+  if(!eligibleAccountMonth(owner)||!/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month)||
+    /^#uitnodiging=/.test(location.hash))return null;
+  try{
+    const store=DataAdapter.store();
+    const recorded=await store.projections.readProjection(accountMonthProjectionKey(store,owner,view.month));
+    if(recorded.status!=='verified'||recorded.result?.owner!==owner||recorded.result?.month!==view.month||
+      !recorded.result.shell)return null;
+    if(!await verifyWarmScreen(session,store,recorded))return null;
+    await loadGoalViewImages({groups:[{goals:recorded.result.view.goals}]}).catch(()=>{});
+    if(activeAuthSession!==session||store!==DataAdapter.store())return null;
+    const householdBasis=recorded.result.householdBasis;
+    const profile=recorded.result.shell.bankProfiles.find(row=>row.accountOwner===owner&&row.liquidity?.primaryForOwner);
+    projectedAccountMonth={...recorded.result,sha256:recorded.basis.sha256};
+    return {basis:recorded.basis,month:view.month,accountChangeHash:recorded.basis.sha256,
+      result:{...recorded.result.shell,profile:profile||{accountOwner:owner},householdBasis}};
+  }catch{return null;}
+}
+
+async function ensureFinancialBook(){
+  if(!dashboardPreview)return;
+  openingFinancialBook??=loadFinancialBook(activeAuthSession).then(()=>{
+    dashboardPreview=null;
+    resolveDataReady();
+    if(cloudConnectionAllowed()&&navigator.onLine)void CloudAdapter.connect();
+  }).finally(()=>{openingFinancialBook=null;});
+  await openingFinancialBook;
+}
+
+function withFinancialBook(action){
+  if(!dashboardPreview)return action();
+  return ensureFinancialBook().then(action).catch(error=>{
+    const status=document.querySelector('[data-p3-projection-error]');
+    if(status)status.textContent=error.message;
+    throw error;
+  });
+}
+
+function observeDashboardBasis(){
+  const controller=new AbortController(),{signal}=controller;
+  const refresh=async()=>{
+    const initial=dashboardPreview;
+    if(!initial||document.hidden)return;
+    const store=DataAdapter.store();
+    const confirmedAccount=activeTab===projectedAccountMonth?.owner&&getSelectedMonth()===projectedAccountMonth.month;
+    const confirmedGoals=activeTab==='spaardoelen'&&initial.goalViewVerified&&getSelectedMonth()===initial.month;
+    if(initial.accountChangeHash&&(confirmedAccount||confirmedGoals)){
+      const [current,household]=await Promise.all([store.matchesVerifiedHead(initial.accountChangeHash),
+        matchesDashboardHouseholdBasis(confirmedAccount?projectedAccountMonth:initial.result)]);
+      if(dashboardPreview!==initial||store!==DataAdapter.store()||current&&household)return;
+    }
+    const next=await readWarmDashboard(activeAuthSession,initial.month);
+    if(dashboardPreview!==initial||!['dashboard','spaardoelen','gezamenlijk','dion','dara'].includes(activeTab))return;
+    if(next?.basis?.sha256===initial.basis.sha256&&
+      JSON.stringify(next.result.householdBasis)===JSON.stringify(initial.result.householdBasis))return;
+    if(next&&(activeTab!=='spaardoelen'||next.result.goalView)){
+      if(activeTab==='spaardoelen'){
+        await loadGoalViewImages(next.result.goalView).catch(()=>{});
+        if(dashboardPreview!==initial)return;
+        next.goalImagesReady=true;
+      }
+      dashboardPreview=next;
+      renderActiveTab();
+      return;
+    }
+    const indicator=document.querySelector('[data-p3-projection-error]');
+    if(indicator)indicator.textContent='Financiële gegevens worden bijgewerkt…';
+    await ensureFinancialBook();
+    controller.abort();
+    if(activeTab==='dashboard')refreshFinancialView();
+    else renderActiveTab();
+  };
+  const report=()=>void refresh().catch(error=>{
+    const indicator=document.querySelector('[data-p3-projection-error]');
+    if(indicator)indicator.textContent=error.message;
+  });
+  document.addEventListener('visibilitychange',report,{signal});
+  window.addEventListener('focus',report,{signal});
+  if(globalThis.BroadcastChannel){
+    const channel=new BroadcastChannel(FINANCIAL_CHANGE_CHANNEL);
+    channel.addEventListener('message',event=>{
+      if(!dashboardPreview){controller.abort();return;}
+      if(event.data?.scope===CloudAdapter.importScope()||event.data?.scope===allowanceHouseholdStore()?.scope)report();
+    },{signal});
+    signal.addEventListener('abort',()=>channel.close(),{once:true});
+  }
+}
+
 window.__finizeMaybeFinishBootstrap=function(){
   const bootstrap=window.__finizeBootstrap;
   if(bootstrap.rendered||!bootstrap.coreReady)return false;
@@ -7157,35 +8357,14 @@ window.__finizeMaybeFinishBootstrap=function(){
         activeAuthSession=session;
         if (session?.status === 'ready' || session?.status === 'disabled'){
           document.body.classList.add('finize-book-loading');
-          if(currentBook()==='personal' && session.assignment.householdId){
-            jointBudgetForAllowance=await createHouseholdStore('household:'+session.assignment.householdId).load();
-          }
-          const scopedState = await DataAdapter.load();
-          if (scopedState){
-            state=scopedState;
-            window.state=state;
-            committedStateSnapshot=clone(state);
-            const legacySource=JSON.parse(localStorage.getItem(DataAdapter.store().head.migration.sourceKey)||'null');
-            const imagesChanged=await GoalImageStore.initializeState(state,{legacySource});
-            if(imagesChanged){
-              await localSave(state);
-              committedStateSnapshot=clone(state);
-            }else{
-              const store=DataAdapter.store(),head=store.head;
-              DataAdapter.verifiedBase={state:committedStateSnapshot,store,sha256:head.sha256};
-            }
-            const pending=await DataAdapter.store().pendingCloud();
-            if(pending)CloudAdapter.queueSave(committedStateSnapshot,{verifiedSnapshot:true});
-            if(session.assignment?.bankAccess&&!state.meta.revision&&!pending){
-              if(!await CloudAdapter.connect({initialBook:true}))
-                throw new Error('Open Finize met internet om je gemigreerde administratie op te halen.');
-            }
-          }
+          dashboardPreview=await readWarmDashboard(session)??await readWarmAccount(session)??await readWarmGoals(session);
+          if(!dashboardPreview)await loadFinancialBook(session);
+          else delete window.state;
         }
-        window.FinizeImportSync?.setScope?.();
+        if(!dashboardPreview)window.FinizeImportSync?.setScope?.();
         const view=readBookView(localStorage,bookViewKey());
         if(/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) &&
-          (!state.__finizePartialHistory||state.verifiedPeriods.includes(view.month)))bookView.month=view.month;
+          (!state?.__finizePartialHistory||state.verifiedPeriods.includes(view.month)))bookView.month=view.month;
         const entryKey=session?.user?.uid && 'finize-view:'+session.user.uid;
         const entry=readBookView(sessionStorage,entryKey);
         const tab=entry.book===currentBook()&&entry.tab ? entry.tab : view.tab;
@@ -7196,7 +8375,7 @@ window.__finizeMaybeFinishBootstrap=function(){
         configureUpdate6Navigation();
         bootstrap.authReady=true;
         bootstrap.authSession=session;
-        resolveDataReady();
+        if(!dashboardPreview)resolveDataReady();
         window.__finizeMaybeFinishBootstrap();
       }).catch(error=>{
         window.__finizeInitError={message:String(error?.message||error),stack:String(error?.stack||'')};
@@ -7212,20 +8391,27 @@ window.__finizeMaybeFinishBootstrap=function(){
     }
     return false;
   }
-  if(!bootstrap.update4Ready||!bootstrap.update5Ready)return false;
+  if((!dashboardPreview&&!bootstrap.update4Ready)||!bootstrap.update5Ready)return false;
   bootstrap.rendered=true;
   bootstrap.initialRenderCount+=1;
   renderActiveTab();
   document.body.classList.remove('finize-book-loading');
   if(!window.FinizeAuth?.assignmentPending)void openLegacyReview(bootstrap.authSession);
   if(CloudAdapter.initialSyncComplete)void window.FinizeBank?.catchUpBook();
-  if (cloudConnectionAllowed()) CloudAdapter.connect();
+  if (navigator.onLine&&cloudConnectionAllowed()) void CloudAdapter.connect();
+  if(dashboardPreview){
+    observeDashboardBasis();
+    const store=DataAdapter.store();
+    void store.needsProjectionRecovery().then(recovery=>{
+      if(recovery&&dashboardPreview&&store===DataAdapter.store())return ensureFinancialBook();
+    }).catch(error=>console.warn('Lokaal importherstel vereist aandacht.',error));
+  }
   return true;
 };
 window.addEventListener('finize:assignment-verified',()=>{
   if(window.__finizeBootstrap.rendered){
     void openLegacyReview(window.__finizeBootstrap.authSession);
-    if(cloudConnectionAllowed())void CloudAdapter.connect();
+    if(navigator.onLine&&cloudConnectionAllowed())void CloudAdapter.connect();
   }
 });
 async function initializeApp(){
@@ -7267,6 +8453,7 @@ Object.assign(window,{
   renderBankImportSection,
   renderTransactionsTable,
   safeImageUrl,
+  __finizeLoadFinancialBook:ensureFinancialBook,
   __finizeInstallUpdate4Hooks:installUpdate4Hooks
 });
 
@@ -7286,6 +8473,8 @@ export {
   getTransactionExpenseImpact,
   goalIcon,
   goalImageSource,
+  goalViewGroups,
+  goalViewHistory,
   GoalImageStore,
   iconSvg,
   localSave,

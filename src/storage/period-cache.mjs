@@ -2,10 +2,15 @@ import { backupDigest } from './migration-backups.mjs';
 import { workspaceState } from './period-workspace.mjs';
 import { contributionAmount } from '../core/data-normalization.mjs';
 import { protectedStorageUsage } from './storage-inventory.mjs';
-import { PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE, decodePayloadRow, createPayloadDecoder, payloadReferences } from './payload-parts.mjs';
+import { PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE, createPayloadDecoder, payloadReferences } from './payload-parts.mjs';
 
 export const PERIOD_CACHE_TARGET = 64 * 1024 * 1024;
-export const storageBytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
+export const storageBytes = value => {
+  const data=value?.bytes;
+  const length=data instanceof Blob?data.size:
+    data instanceof ArrayBuffer||ArrayBuffer.isView(data)?data.byteLength:0;
+  return new TextEncoder().encode(JSON.stringify(length?{...value,bytes:undefined}:value)).length+length;
+};
 const clone = value => structuredClone(value);
 const error = (code,message) => Object.assign(new Error(message),{code,storageFailure:true});
 
@@ -71,7 +76,8 @@ export function createPeriodCache({scope,openDatabase}) {
   async function usage(){
     const physical=await inventory(),parts=new Map((physical[PAYLOAD_STORE]||[]).map(row=>[row.id,row])),all={};
     const internal=new Set([PAYLOAD_STORE,PAYLOAD_PROTECTION,REPRESENTATION_META,REPRESENTATION_BACKUP,REPRESENTATION_STAGE]);
-    for(const [name,rows]of Object.entries(physical))if(!internal.has(name))all[name]=await Promise.all(rows.map(row=>decodePayloadRow(row,id=>parts.get(id))));
+    const decodeRow=createPayloadDecoder(id=>parts.get(id));
+    for(const [name,rows]of Object.entries(physical))if(!internal.has(name))all[name]=await Promise.all(rows.map(decodeRow));
     const head=all.financialHead?.find(row=>row.id==='current'),active=new Set(Object.entries(head?.layout||{}).flatMap(([key,layout])=>(layout.kind==='list'?layout.ids:['']).map(id=>JSON.stringify([key,id]))));
     const size=rows=>(rows||[]).reduce((sum,row)=>sum+storageBytes(row),0),cache=all.periodCache||[];
     const categories=Object.fromEntries(['activeFinancialRecords','offlinePeriods','openCsvImports','historicalCsvImports','syncOutbox','operationReceipts','conflictsAndRecovery','protectedMigrationCopies','replaceablePeriodCache','storageMetadata'].map(name=>[name,0]));
@@ -105,7 +111,9 @@ export function createPeriodCache({scope,openDatabase}) {
     categories.planningAssets=external.goalImages;
     const externalIndexedDbBytes=external.migrationBackups+external.emergencyBackups+external.goalImages;
     const totalBytes=indexedDbPayloadBytes+externalIndexedDbBytes+Object.values(external.localStorage).reduce((a,b)=>a+b,0);
-    return {scope,measurement:'UTF-8 JSON of stored roots and immutable parts, counted once; excludes IndexedDB index/page overhead',categories,totalBytes,indexedDbPayloadBytes:indexedDbPayloadBytes+externalIndexedDbBytes,householdDatabaseBytes:indexedDbPayloadBytes,logicalHydratedBytes,reachableBytes,retainedUnreferencedBytes,sharedPayloadOverlapBytes:Object.values(reachableBytes).reduce((sum,bytes)=>sum+bytes,0)+retainedUnreferencedBytes-indexedDbPayloadBytes,externalStorage:external,legacyMigrationBytes,categoryBytes:Object.values(categories).reduce((a,b)=>a+b,0),overlapBytes:0,periods:cache.map(({id,pinned,lastUsed,cloudRevision,epoch})=>({id,pinned:Boolean(pinned),lastUsed,cloudRevision,epoch})),browserEstimate:globalThis.navigator?.storage?.estimate?await navigator.storage.estimate():null};
+    const periods=cache.filter(row=>/^\d{4}-(0[1-9]|1[0-2])$/.test(row.id))
+      .map(({id,pinned,lastUsed,cloudRevision,epoch})=>({id,pinned:Boolean(pinned),lastUsed,cloudRevision,epoch}));
+    return {scope,measurement:'UTF-8 JSON of stored roots and immutable parts, counted once; excludes IndexedDB index/page overhead',categories,totalBytes,indexedDbPayloadBytes:indexedDbPayloadBytes+externalIndexedDbBytes,householdDatabaseBytes:indexedDbPayloadBytes,logicalHydratedBytes,reachableBytes,retainedUnreferencedBytes,sharedPayloadOverlapBytes:Object.values(reachableBytes).reduce((sum,bytes)=>sum+bytes,0)+retainedUnreferencedBytes-indexedDbPayloadBytes,externalStorage:external,legacyMigrationBytes,categoryBytes:Object.values(categories).reduce((a,b)=>a+b,0),overlapBytes:0,periods,browserEstimate:globalThis.navigator?.storage?.estimate?await navigator.storage.estimate():null};
   }
   async function remember(state,expectedHash){
     const entries=await cacheEntries(state,scope);if(!entries.length)return;
@@ -147,7 +155,8 @@ export function createPeriodCache({scope,openDatabase}) {
     const openImports=imports.filter(row=>!['completed','processed','verwerkt'].includes(row.status)).length;
     if(!head?.verified||outbox.some(row=>['pending','conflict'].includes(row.status))||queue.length||openImports||journal.some(row=>['conflict','pending','prepared','processing','uncertain'].includes(row.status))){await done;return {removed:[],blocked:true};}
     const meta=await decodeRow(await request(tx.objectStore('financialRecords').get(JSON.stringify(['meta','']))));
-    const plan=planCacheEviction(entries,{selectedMonth:meta?.value?.selectedMonth||selectedMonth,targetBytes});
+    const plan=planCacheEviction(entries.filter(row=>!row.id.startsWith('financial-projection:revision:')),
+      {selectedMonth:meta?.value?.selectedMonth||selectedMonth,targetBytes});
     for(const row of plan.remove)tx.objectStore('periodCache').delete(row.id);
     // Remove only cache-created parts with no remaining reference and no
     // financial protection. The root checks and removals share this transaction.

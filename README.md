@@ -16,7 +16,7 @@ pnpm run build
 pnpm test
 ```
 
-De actieve V118-runtime wordt reproduceerbaar gebouwd naar `app.js` en `app.css`. De releasepagina `index.html` bevat dezelfde JavaScript en CSS inline, zodat de statische app ook als één HTML-bestand werkt. De service worker bewaart de HTML-shell per release. Los JavaScript en CSS zijn builduitvoer en hoeven voor de inline release niet in de PWA-cache.
+De actieve V119-runtime wordt reproduceerbaar gebouwd naar `app.js` en `app.css`. De releasepagina `index.html` bevat dezelfde JavaScript en CSS inline, zodat de statische app ook als één HTML-bestand werkt. De service worker bewaart de HTML-shell per release. Los JavaScript en CSS zijn builduitvoer en hoeven voor de inline release niet in de PWA-cache.
 
 De maandrecap leest dezelfde transactieprojecties, historische planning en saldobewijzen als het dashboard. Het bijbehorende Inter-lettertype staat lokaal in `fonts/`, met de OFL-licentie.
 
@@ -33,7 +33,9 @@ Gegevens worden lokaal opgeslagen in localStorage en IndexedDB. Als Firebase/Fir
 
 Gewone wijzigingen en importcommits delen per geopende app dezelfde lokale commitvolgorde. De database bewaart de revisie, het operatiebewijs en de duurzame outbox. Netwerkverzoeken vinden buiten die volgorde plaats. Bij een eerder geverifieerd boek opent Finize de lokale administratie terwijl het de actuele cloudtoegang controleert.
 
-Maand en tab blijven als voorkeur per gebruiker en boek op het apparaat bewaard. Een maandwissel schrijft geen financiële revisie. De laatst geverifieerde werkset kan binnen dezelfde sessie opnieuw gebruikt worden als de lokale hoofdrevisie nog dezelfde SHA-256 heeft. Heropening zonder werkset, herstel en migratie blijven de volledige financiële stand controleren.
+Maand en tab blijven als voorkeur per gebruiker en boek op het apparaat bewaard. Een maandwissel schrijft geen financiële revisie. Geverifieerde lokale projecties van dashboard, maand, rekening, spaardoelen en transactiepagina’s worden hergebruikt zolang hun bronbasis geldig is. Heropening zonder passend bewijs, herstel en migratie controleren de gezaghebbende stand via de canonieke leesroute.
+
+Een losstaande handmatige uitgave gebruikt een schrijfwerkset voor de betrokken transactieregel en financiële instellingen. De canonieke commit behoudt dezelfde SHA-256 over de volledige, geordende JSON-bytes. Een vervangbare cache bewaart daarvoor UTF-8-fragmenten. De gewijzigde records, financiële head, ontvangstbevestiging en outbox worden samen opgeslagen. De bestaande uitgebreide route behandelt wijzigingen met gekoppelde effecten of ontbrekend bewijs.
 
 Bij gewone generatiepublicatie controleert Finize de duurzame outbox en het bijbehorende lokale operatiebewijs. Opeenvolgende lokale wijzigingen kunnen gezamenlijk worden gepubliceerd. Elk lokaal operatiebewijs blijft bewaard. Een exact bekende serverpointer wordt overgeslagen en onbekende generaties krijgen opnieuw de volledige integriteitscontrole.
 

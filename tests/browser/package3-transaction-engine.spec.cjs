@@ -30,6 +30,7 @@ for(const width of [390,1440])test(`V117 vaste last buiten budgetdetail en inter
  const verify=()=>page.evaluate(()=>({available:FinizeTransactions.forecast('2026-10').owners.gezamenlijk.available,goal:state.spaardoelen.gezamenlijk.find(g=>g.id==='capital-garden').algespaard,linked:FinizeTransactions.effects({month:'2026-10'}).find(p=>p.id==='tx-capital-1').effects.existingCapitalDeposit}));
  expect(await verify()).toEqual({available:baseline.owners.gezamenlijk.available,goal:6100,linked:6100});
  await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ await page.evaluate(()=>window.__finizeLoadFinancialBook());
  expect(await verify()).toEqual({available:baseline.owners.gezamenlijk.available,goal:6100,linked:6100});
 });
 test.setTimeout(60_000);test.use({actionTimeout:5000});
@@ -110,7 +111,9 @@ for(const width of [390,1440])test(`Pakket 3 transacties, splits, fixed actuals,
  await page.locator('[data-month-value="2026-09"]').click();
  expect(await page.evaluate(()=>getSelectedMonth())).toBe('2026-09');
  expect(await page.evaluate(()=>FinizeUpdate3.actualIncome('2026-09'))).toBe(0);
- await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);expect(await fixed()).toMatchObject({actual:120,status:'Betaald'});
+ await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ await page.evaluate(()=>window.__finizeLoadFinancialBook());
+ expect(await fixed()).toMatchObject({actual:120,status:'Betaald'});
  expect(await page.evaluate(()=>({tx:state.transactions,ledger:state.savingsGoalLedger,planning:state.planning,revision:state.meta.revision}))).toEqual(before);
  expect(errors).toEqual([]);await page.screenshot({path:test.info().outputPath('package3-'+width+'.png'),fullPage:false});
 });

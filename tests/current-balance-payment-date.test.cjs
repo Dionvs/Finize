@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {selectCurrentAccountBalance,attachCurrentBalance}=require('../src/core/current-account-balance.mjs');
+const {newerProviderBalance,selectCurrentAccountBalance,attachCurrentBalance}=require('../src/core/current-account-balance.mjs');
 const {normalizeProviderBalances,stageProviderSnapshot}=require('../src/import/enable-banking-adapter.mjs');
 const {getTransactionDate}=require('../src/core/transaction-model.mjs');
 const {selectTransactionProjections,fixedOccurrenceActuals}=require('../src/core/transaction-engine.mjs');
@@ -47,4 +47,13 @@ test('administrative overview follows paid date in full and partial windows; ban
 });
 test('conflicting external evidence falls back rather than guessing a balance',()=>{
  const {s,options}=setup();const other=structuredClone(s.bankBalanceObservations[0]);other.facts.amountCents++;s.bankBalanceObservations.push(other);const balance=selectCurrentAccountBalance(s,options);assert.equal(balance.source,'reconstruction');assert.equal(balance.externalConflict,true);
+});
+
+test('projected balance keeps the newest amount, type and fetch timestamp together',()=>{
+ const recorded={sortAt:100,fetchedAt:'2026-11-01T10:30:00Z',providerType:'XPCD',balanceCents:250000};
+ const stale={...recorded,fetchedAt:'2026-11-01T10:20:00Z',providerType:'ITBD',balanceCents:220000};
+ const latest={...stale,fetchedAt:'2026-11-01T10:35:00Z'};
+ assert.equal(newerProviderBalance(recorded,stale),recorded);
+ assert.equal(newerProviderBalance(recorded,latest),latest);
+ assert.equal(newerProviderBalance(recorded,{...stale,fetchedAt:recorded.fetchedAt}),recorded);
 });

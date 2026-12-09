@@ -12,7 +12,10 @@ for(const width of [320,390,430,1440])test('month-end budget timing, full next m
  await expect(page.locator('#p3-info-free')).toContainText('30 nov');await page.locator('[data-p3-close-info="free"]').click();
  expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
  const minimumBefore=await page.locator('.p3-chart-stat').first().locator('>span>strong').innerText();
- await page.evaluate(()=>{state.monthlySavingOverrides={'2026-10':{gezamenlijk:600}};renderActiveTab();});
+ await page.evaluate(async()=>{
+   await commitChange(()=>{state.monthlySavingOverrides={'2026-10':{gezamenlijk:600}};},{throwOnError:true,render:false});
+   renderActiveTab();
+ });
  await expect(card.locator('.p3-savings-amount')).toHaveText('€ 6.850,00');await expect(page.locator('#p3-info-free')).toContainText('Extra ruimte: € 6.250,00');
  expect(await page.locator('.p3-chart-stat').first().locator('>span>strong').innerText()).toBe(minimumBefore);expect(errors).toEqual([]);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);await page.screenshot({path:info.outputPath('budgettiming-'+width+'.png')});

@@ -17,7 +17,8 @@ const failure=(code,message)=>Object.assign(new Error(message),{code,storageFail
 const isRef=value=>value&&typeof value==='object'&&!Array.isArray(value)&&value[refKey]===PAYLOAD_FORMAT&&typeof value.hash==='string'&&Object.keys(value).length===2;
 export function payloadReferences(value,found=new Set()){
   if(isRef(value))found.add(value.hash);
-  else if(value&&typeof value==='object')for(const child of Object.values(value))payloadReferences(child,found);
+  else if(value&&typeof value==='object'&&!ArrayBuffer.isView(value))
+    for(const child of Object.values(value))payloadReferences(child,found);
   return found;
 }
 
@@ -172,6 +173,73 @@ export function createPayloadDecoder(readPart){
 }
 export async function decodePayloadRow(row,readPart){return createPayloadDecoder(readPart)(row);}
 
+// Edit the existing immutable keyed-array index for a transaction append or
+// removal. The stored node types and ordered list semantics are unchanged.
+async function updateTransactionLayout(layout,change,readNode,reference){
+  if(!change)return layout;
+  const {id,previousId,nextId,firstId,length,remove}=change;
+  if(length<=16||length+(remove?-1:1)<=16)return null;
+  const root=await readNode(layout);
+  const transactions=await readNode(root.entries.find(([key])=>key==='transactions')[1]);
+  const ids=await readNode(transactions.entries.find(([key])=>key==='ids')[1]);
+  if(ids.type!=='keyed-array'||ids.length!==length||ids.first!=='s:'+firstId)
+    throw failure('storage-payload-integrity','De volgorde van de financiële records wijkt af.');
+  const digests=new Map();
+  const digest=key=>{
+    if(!digests.has(key))digests.set(key,csvFileDigest(key,'encode'));
+    return digests.get(key);
+  };
+  const branch=children=>reference({type:'index-branch',children:children.map(([,child])=>child)});
+  function join(a,aKey,b,bKey,depth){
+    if(depth>=64)throw failure('storage-payload-collision','Onverwachte botsing in de bronidentiteit.');
+    const first=digest(aKey)[depth],second=digest(bKey)[depth];
+    if(first===second)return branch([[first,join(a,aKey,b,bKey,depth+1)]]);
+    return branch([[first,a],[second,b]].sort(([left],[right])=>left.localeCompare(right)));
+  }
+  async function firstKey(ref){
+    const node=await readNode(ref);
+    if(node.type==='index-entry')return node.key;
+    if(node.type!=='index-branch'||!node.children.length)throw failure('storage-payload-integrity','Ongeldige index van financiële records.');
+    return firstKey(node.children[0]);
+  }
+  async function edit(ref,key,depth,{entry,expectedNext}){
+    if(!ref){
+      if(expectedNext!==undefined||!entry)throw failure('storage-payload-integrity','Een financieel record ontbreekt in de volgorde.');
+      return entry;
+    }
+    const node=await readNode(ref);
+    if(node.type==='index-entry'){
+      if(node.key===key){
+        if(expectedNext===undefined||node.next!==expectedNext)throw failure('storage-payload-integrity','Een financiële volgordeverwijzing wijkt af.');
+        return entry;
+      }
+      if(expectedNext!==undefined||!entry)throw failure('storage-payload-integrity','Een financieel record ontbreekt in de volgorde.');
+      return join(ref,node.key,entry,key,depth);
+    }
+    if(node.type!=='index-branch'||depth>=64)throw failure('storage-payload-integrity','Ongeldige index van financiële records.');
+    const children=await Promise.all(node.children.map(async child=>[digest(await firstKey(child))[depth],child]));
+    const digit=digest(key)[depth],index=children.findIndex(([code])=>code===digit);
+    const patched=await edit(children[index]?.[1],key,depth+1,{entry,expectedNext});
+    if(index>=0)children.splice(index,1);
+    if(patched)children.push([digit,patched]);
+    if(!children.length)return null;
+    if(children.length===1&&(await readNode(children[0][1])).type==='index-entry')return children[0][1];
+    return branch(children.sort(([left],[right])=>left.localeCompare(right)));
+  }
+  const changed='s:'+id,prev=previousId===null?null:'s:'+previousId,next=nextId===null?null:'s:'+nextId;
+  let index=await edit(ids.index,changed,0,{
+    entry:remove?null:reference({type:'index-entry',key:changed,value:id,next}),
+    expectedNext:remove?next:undefined
+  });
+  if(prev)index=await edit(index,prev,0,{
+    entry:reference({type:'index-entry',key:prev,value:previousId,next:remove?next:changed}),
+    expectedNext:remove?changed:next
+  });
+  const adjusted=reference({...ids,first:remove&&!prev?next:ids.first,length:length+(remove?-1:1),index});
+  const updated=reference({...transactions,entries:transactions.entries.map(([key,value])=>[key,key==='ids'?adjusted:value])});
+  return reference({...root,entries:root.entries.map(([key,value])=>[key,key==='transactions'?updated:value])});
+}
+
 const result=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
 const complete=tx=>{const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||failure('storage-aborted','Opslagtransactie afgebroken.'));});done.catch(()=>{});return done;};
 
@@ -241,6 +309,12 @@ export function payloadDatabase(db,logicalStores){
       const adaptStore=store=>new Proxy(store,{get(target,key){
         if(key==='getFields')return (id,fields)=>bridge(target.get(id),row=>row&&decodeRow(
           Object.fromEntries(fields.map(field=>[field,row[field]]))));
+        if(key==='fingerprint'&&target.name==='imports')return ()=>bridge(target.getAll(),rows=>csvFileDigest(json(rows)));
+        if(key==='readWithFingerprint'&&target.name==='imports')return previous=>bridge(target.getAll(),async rows=>{
+          const fingerprint=csvFileDigest(json(rows));
+          if(previous?.fingerprint===fingerprint)return previous;
+          return {fingerprint,records:await Promise.all(rows.map(row=>decodeRow(row)))};
+        });
         if(key==='getAllMatching')return (criteria,fields)=>{
           // Query only native scalar metadata; never guess from encoded refs.
           const entries=Object.entries(criteria);
@@ -253,18 +327,49 @@ export function payloadDatabase(db,logicalStores){
         if(key==='get')return (...args)=>bridge(target.get(...args),row=>decodeRow(row));
         if(key==='getAll')return (...args)=>bridge(target.getAll(...args),rows=>Promise.all(rows.map(row=>decodeRow(row))));
         if(key==='index')return name=>adaptIndex(target.index(name));
-        if(key==='put'||key==='add')return (row,...args)=>{
-          const encoded=encodePayloadRow(row,digests,preparation),id=args[0]??row[target.keyPath],read=target.get(id);
+        if(key==='put'||key==='add'||key==='putWithLayout')return (row,...args)=>{
+          const layout=key==='putWithLayout'?args.shift():null;
+          if(layout&&(!['financialHead','financialOutbox'].includes(target.name)||!isRef(layout)))throw failure('storage-contract','Ongeldig bewijs voor de financiële volgorde.');
+          const encoded=encodePayloadRow(row,digests,preparation),id=args[0]??row[target.keyPath],read=target.get(id),method=key==='add'?'add':'put';
+          if(layout)encoded.stored.layout=layout;
           // Compare physical representations before scheduling any write. A
           // repeated journal finalization must not rewrite its unchanged payload.
           return bridge(read,old=>{
-            if(key==='put'&&json(old)===json(encoded.stored))return id;
-            writeParts(encoded.parts,target.name!=='periodCache',payloadReferences(encoded.stored));return result(target[key](encoded.stored,...args));
+            if(method==='put'&&json(old)===json(encoded.stored))return id;
+            writeParts(encoded.parts,target.name!=='periodCache',payloadReferences(encoded.stored));return result(target[method](encoded.stored,...args));
           });
         };
         const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
       }});
       return new Proxy(native,{get(target,key){
+        if(key==='rawObjectStore')return name=>{
+          if(name!=='periodCache')throw failure('storage-contract','Ongeldige cacheopslag.');
+          return rawStore(name);
+        };
+        if(key==='updateTransactionLayout')return async change=>{
+          const {layout}=await result(rawStore('financialHead').get('current'));
+          if(!isRef(layout)||!writeParts)return null;
+          const parts=new Map(),nodes=new Map();
+          const readNode=async ref=>{
+            if(!isRef(ref))throw failure('storage-payload-integrity','Het volgordebewijs is onvolledig.');
+            if(nodes.has(ref.hash))return nodes.get(ref.hash);
+            const part=await readPart(ref.hash);
+            if(!part||part.format!==PAYLOAD_FORMAT||csvFileDigest(part.payload)!==ref.hash)
+              throw failure('storage-payload-integrity','Het volgordebewijs is beschadigd.');
+            const node=JSON.parse(part.payload);
+            nodes.set(ref.hash,node);
+            return node;
+          };
+          const reference=node=>{
+            const payload=json(node),id=csvFileDigest(payload,'encode');
+            nodes.set(id,node);
+            parts.set(id,{id,format:PAYLOAD_FORMAT,payload});
+            return {[refKey]:PAYLOAD_FORMAT,hash:id};
+          };
+          const next=await updateTransactionLayout(layout,change,readNode,reference);
+          if(next)writeParts(parts,true,[next.hash]);
+          return next;
+        };
         if(key==='seedStatePayload')return state=>{
           if(!writeParts)throw failure('storage-contract','Een opslagbewijs vereist een schrijftransactie.');
           const finishSeed=profileStart('commit.seedStatePayload');

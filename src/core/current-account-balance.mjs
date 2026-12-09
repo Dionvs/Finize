@@ -41,6 +41,16 @@ export function selectMonthBoundaryBalance(state, {accountProfileId,scope,toDate
   return balance ? {...balance,scheduledSlot} : null;
 }
 
+function compareProviderBalances(a,b){
+  const types=['XPCD','ITAV','ITBD','CLBD'];
+  return b.sortAt-a.sortAt||Date.parse(b.fetchedAt)-Date.parse(a.fetchedAt)||
+    types.indexOf(a.providerType)-types.indexOf(b.providerType);
+}
+
+export function newerProviderBalance(recorded,preview){
+  return recorded&&(!preview||compareProviderBalances(recorded,preview)<=0)?recorded:preview;
+}
+
 function selectProviderBalance(state,{accountProfileId,scope,toDate},values){
   const matches=(state.accountProfiles||[]).filter(row=>row.id===accountProfileId);
   if(matches.length!==1||matches[0].status==='archived')return {balance:null,conflict:false};
@@ -53,7 +63,7 @@ function selectProviderBalance(state,{accountProfileId,scope,toDate},values){
     if(f.asOfDate>toDate||providerBankDay(p.fetchedAt)>toDate)continue;
     candidates.push({source:'external',accountProfileId,accountHash:p.accountHash,balanceCents:f.amountCents,balanceType:f.balanceType,boundary:f.boundary,providerType:p.providerType,observedAt:f.observedAt,asOfDate:f.asOfDate,fetchedAt:p.fetchedAt,authority:r.authority,observationId:r.identity.id,observationTimeBasis:p.observationTimeBasis,sortAt});
   }
-  candidates.sort((a,b)=>b.sortAt-a.sortAt||Date.parse(b.fetchedAt)-Date.parse(a.fetchedAt)||(['XPCD','ITAV','ITBD','CLBD'].indexOf(a.providerType)-['XPCD','ITAV','ITBD','CLBD'].indexOf(b.providerType)));
+  candidates.sort(compareProviderBalances);
   const selected=candidates[0];
   const conflict=selected&&candidates.some(c=>c.sortAt===selected.sortAt&&c.fetchedAt===selected.fetchedAt&&c.providerType===selected.providerType&&c.balanceCents!==selected.balanceCents);
   return {balance:conflict?null:selected||null,conflict:!!conflict};

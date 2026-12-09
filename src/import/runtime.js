@@ -1,5 +1,6 @@
 import { CLOUD_STORAGE_VERSION, CLOUD_READ_CONCURRENCY, chunkRows, canonicalValue, rowsChecksum, buildCloudImportEnvelope, assembleCloudImport, cloudImportError, hashText, readImportChunks, mapWithConcurrency } from './cloud-import-codec.mjs';
 import { applyProviderObservations } from './enable-banking-adapter.mjs';
+import { recordHistoricalPlanBasis } from '../core/historical-savings.mjs';
 import { assertProviderRestartState, assertProviderRestartParent } from './bank-import-generation.mjs';
 import { isSavingsIncomeSource, savingsContributionCapacity } from '../core/savings-contributions.mjs';
 import { savingsLinkProposals } from '../core/savings-link-proposals.mjs';
@@ -722,6 +723,8 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     target.activeImportId=draft.status==='concept'?draft.id:(target.activeImportId===draft.id?'':target.activeImportId);
     ensureImportBankSources(target,draft);
     applyProviderObservations(target,draft);
+    for(const proof of draft.historicalPlanBases||[])
+      recordHistoricalPlanBasis(target,proof,{householdId:draft.householdId,accountProfiles:target.accountProfiles||[]});
   }
   async function commitSummary(root,draft){
     if(!await root.commitChange(()=>applyImportSummary(root.state,draft),{render:false,throwOnError:true}))throw new Error('Importsamenvatting kon niet worden opgeslagen.');
@@ -1948,6 +1951,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     });
   }
   async function openDraft(root,id,{month=selectedImportMonth(root),rowId='',returnToOverview=false,sourceBatch,trigger=document.activeElement,returnToList}={}){
+    if(!root.state)await root.__finizeLoadFinancialBook?.();
     const request=UI.openSequence=(UI.openSequence||0)+1,sessionAtStart=ImportEditors.get(String(id)),revisionAtStart=sessionAtStart?.revision,baseAtStart=sessionAtStart?clone(sessionAtStart.base):null;
     const scope=ImportStore.scope;
     let local;
@@ -2312,6 +2316,8 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     modal.classList.add('open');modal.querySelector('[data-u4-close]').addEventListener('click',closeDraft);modal.querySelectorAll('[data-u4-open-receipt]').forEach(item=>item.addEventListener('click',()=>openDraft(root,item.dataset.u4OpenReceipt,{month:''})));
   }
   function openBankImportForOwner(root,owner){
+    if(!root.state&&root.__finizeLoadFinancialBook)
+      return root.__finizeLoadFinancialBook().then(()=>openBankImportForOwner(root,owner));
     if(!OWNERS.includes(owner))return;
     const modal=ensureModalRoot();
     modal.innerHTML=`<div class="u4-import-modal u4-entry-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport voor ${esc(ownerLabel(owner))}"><header class="u4-modal-head"><div><h2>Bankimport</h2><p>${esc(ownerLabel(owner))} · ${esc(importMonthLabel(selectedImportMonth(root)))}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${renderImportPanel(root,owner)}</main></div>`;
@@ -2782,6 +2788,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     flushImportSync(root).catch(()=>{});return plan;
   }
   async function openTransactionSource(root,txId,returnToList){
+    if(!root.state)await root.__finizeLoadFinancialBook?.();
     const trigger=document.activeElement;
     const request=UI.openSequence=(UI.openSequence||0)+1;
     const scope=ImportStore.scope;
@@ -2889,7 +2896,7 @@ import { normalizeDataTransaction, getTransactionDate, getTransactionAccountCont
     installUI(root);
     if(!root.__finizeUpdate4CloudListener){
       root.__finizeUpdate4CloudListener=true;
-      root.addEventListener?.('finize:cloud-connected',()=>recoverJournal(root).then(()=>flushImportSync(root)).catch(error=>console.warn('Importsynchronisatie uitgesteld.',error)));
+      root.addEventListener?.('finize:cloud-connected',()=>Promise.resolve(root.__finizeDataReady).then(()=>recoverJournal(root)).then(()=>flushImportSync(root)).catch(error=>console.warn('Importsynchronisatie uitgesteld.',error)));
     }
     Promise.resolve(root.__finizeDataReady)
       .then(async()=>{root.FinizeImportSync.setScope();for(const entry of await ImportStore.listJournal({status:'conflict',operation:'conflict'}))if(entry.status==='conflict'&&entry.operation==='conflict'){UI.conflicts.set(entry.importId,entry);if(entry.importId==='account-profiles'&&root.CloudAdapter){root.CloudAdapter.conflict=true;root.CloudAdapter.lastFailureRetryable=false;root.CloudAdapter.status='Rekeningconflict — beide versies bewaard';}}await recoverJournal(root);})

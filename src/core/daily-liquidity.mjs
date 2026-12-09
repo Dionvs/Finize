@@ -1,13 +1,13 @@
 import { selectCurrentAccountBalance } from './current-account-balance.mjs';
-import { selectAccountBalance, balanceRequiredMonths, checkpointHistory } from './balance-checkpoints.mjs';
+import { selectAccountBalance, balanceRequiredMonths, checkpointHistory, prepareBalanceSources } from './balance-checkpoints.mjs';
 import { providerBalanceHistory } from './provider-balances.mjs';
 import { validCalendarDate } from '../import/import-identity.mjs';
 import { decimalAmountToCents } from '../import/bank-input-contract.mjs';
-import { selectDependencyProjections, budgetActual, financialForecastForMonth } from './transaction-engine.mjs';
+import { selectDependencyProjections, createBudgetActuals, financialForecastForMonth, withRenderTransactionProjections } from './transaction-engine.mjs';
 import { resolveFixedExpensesForMonth, resolveIncomeSourcesForMonth, resolveVariableBudgetsForMonth, resolvePlannedIncomeForMonth, nextPlanningMonth } from './planning-timeline.mjs';
 import { plannedOccurrences } from './recurring-occurrences.mjs';
 import { salaryPerson, salarySourceId } from './salary-assignment.mjs';
-import { sourceRecordKey, bankSourceForTransaction, bankSourceActive } from './bank-sources.mjs';
+import { sourceRecordKey, isBankSource, bankSourceActive } from './bank-sources.mjs';
 import { liquidityBuffer, monthlyPaymentDate, fixedCashDate, budgetBeforeIncome } from './liquidity-settings.mjs';
 
 const owners = ['gezamenlijk','dion','dara'];
@@ -80,15 +80,20 @@ function salaryPlans(state, month) {
       amountCents:cents(amount),type:'salary',person,month,dateQuality:profile?'explicitly-planned':'unknown',horizonReceipt:true});
   }).filter(row => row.amountCents > 0);
 }
-function replacementIndex(projections,state) {
+function isLinkedBankProjection(p,state,sources) {
+  if(p.active)return true;
+  const tx=p.transaction;
+  if(tx.approvalSource!=='manual'||p.status!=='goedgekeurd')return false;
+  const source=sources.get(tx.bankSourceId);
+  return Boolean(source&&bankSourceActive(state,source));
+}
+function replacementIndex(projections,state,sources,keysFor) {
   const map = new Map();
   for (const p of projections) {
-    const source=bankSourceForTransaction(state,p.transaction);
     // A retained, manually confirmed link remains evidence while the booked source
     // awaits review again. New recognition suggestions are never replacement proof.
-    const retainedLink=p.transaction.approvalSource==='manual' && p.status==='goedgekeurd' && source && bankSourceActive(state,source);
-    if ((!p.active&&!retainedLink) || !p.transaction.bankOriginal) continue;
-    for (const key of replacementKeys(p,state)) {
+    if(!p.transaction.bankOriginal||!isLinkedBankProjection(p,state,sources))continue;
+    for (const key of keysFor.get(p)) {
       if (!map.has(key)) map.set(key,new Set());
       map.get(key).add(sourceRecordKey(p.transaction));
     }
@@ -118,7 +123,7 @@ function transferPlans(state) {
 }
 
 // Timing for the existing monthly allowance calculation, with one identity per side.
-function allowancePlans(state,month,forecast,projections) {
+function allowancePlans(state,month,forecast,projections,sources) {
   const result=[];
   for (const person of ['dion','dara']) {
     const shared=state.meta?.book==='household';
@@ -131,11 +136,10 @@ function allowancePlans(state,month,forecast,projections) {
     for (const [side,accountProfileId,amountCents] of [['out',joint,-amount],['in',target?.id,amount]]) {
       const actualIds=transferRows.flatMap(r=>[r.actualTransactionId,...(r.transactionIds || [])]).filter(Boolean);
       const replacedBy=projections.filter(p=>{
-        const tx=p.transaction,source=bankSourceForTransaction(state,tx);
-        const linked=p.active || tx.approvalSource==='manual'&&p.status==='goedgekeurd'&&source&&bankSourceActive(state,source);
-        return linked&&tx.bankOriginal&&tx.accountProfileId===accountProfileId&&
+        const tx=p.transaction;
+        return tx.bankOriginal&&tx.accountProfileId===accountProfileId&&
           (actualIds.includes(tx.id)||actualIds.includes(tx.sourceTransactionId)||p.transactionType==='maandelijkse-bijdrage'&&p.financialFor===person&&p.calendarMonth===month)&&
-          Math.sign(Number(tx.bankOriginal.amount))===Math.sign(amountCents);
+          Math.sign(Number(tx.bankOriginal.amount))===Math.sign(amountCents)&&isLinkedBankProjection(p,state,sources);
       }).map(p=>sourceRecordKey(p.transaction));
       const ambiguous=!replacedBy.length&&projections.some(p=>p.transaction.bankOriginal&&p.transaction.accountProfileId===accountProfileId&&p.transactionType==='maandelijkse-bijdrage'&&p.financialFor===person&&p.calendarMonth===month&&Math.sign(Number(p.transaction.bankOriginal.amount))===Math.sign(amountCents));
       if(shared && side==='in' || state.meta?.book==='personal' && side==='out')continue;
@@ -159,29 +163,65 @@ export function liquidityRequiredMonths(state,{accountProfileId,asOfDate,endDate
 }
 
 /** Adds physical cash timing to the existing financial selectors. Never persists or changes state. */
-export function buildLiquidityInput(state,{accountProfileId,asOfDate,endDate,scope,imports=[],importsAvailable=true,coverage=[],monthlyForecast=financialForecastForMonth,salaryOnly=false,planningBasis=false,incomeOnly=false,includeReceipt=false,recapOpening=null,currentObservation=null}={}) {
+const budgetSources = Symbol('budgetSources');
+const movementSources = Symbol('movementSources');
+
+function prepareLiquidityMovements(state){
+  let projections=[],available=true;
+  try{projections=selectDependencyProjections(state,{includeInactive:true});}
+  catch{available=false;}
+  const sources=new Map(),txById=new Map(),projectedBySource=new Map(),keysFor=new Map();
+  const planCandidates=new Map(),ambiguousFixed=new Set(),ambiguousIncome=new Set();
+  for(const tx of state.transactions||[]){
+    txById.set(tx.id,tx);
+    if(isBankSource(tx)&&!sources.has(tx.bankSourceId))sources.set(tx.bankSourceId,tx);
+  }
+  const add=(map,key,row)=>{
+    if(!map.has(key))map.set(key,[]);
+    map.get(key).push(row);
+  };
+  for(const p of projections){
+    add(projectedBySource,sourceRecordKey(p.transaction),p);
+    const keys=replacementKeys(p,state);
+    keysFor.set(p,keys);
+    const bank=p.transaction.bankOriginal;
+    if(bank?.valid&&bank.currency==='EUR'&&(bank.bankStatus??'booked')==='booked'&&validCalendarDate(bank.bankDate)){
+      for(const key of keys)add(planCandidates,key,p);
+      if(p.fixedExpenseId)add(planCandidates,'fixed-source:'+JSON.stringify([p.fixedExpenseId,p.calendarMonth]),p);
+    }
+    if(p.active&&p.fixedExpenseId&&!p.fixedOccurrenceId)ambiguousFixed.add(p.fixedExpenseId);
+    if(p.active&&p.incomeSourceId&&!p.incomeOccurrenceId&&p.effects.incomeImpact>0)
+      ambiguousIncome.add(JSON.stringify([p.incomeSourceId,p.calendarMonth]));
+  }
+  return {projections,available,sources,txById,projectedBySource,keysFor,planCandidates,ambiguousFixed,ambiguousIncome,
+    replaced:replacementIndex(projections,state,sources,keysFor)};
+}
+
+export function buildLiquidityInput(state,options={}) {
+  return withRenderTransactionProjections(()=>buildLiquidityInputForBasis(state,options));
+}
+
+function buildLiquidityInputForBasis(state,{accountProfileId,asOfDate,endDate,scope,imports=[],importsAvailable=true,coverage=[],monthlyForecast=financialForecastForMonth,salaryOnly=false,planningBasis=false,incomeOnly=false,includeReceipt=false,recapOpening=null,currentObservation=null,bankSources=prepareBalanceSources(state,imports),[budgetSources]:budgetBooks=new Map(),[movementSources]:prepared=null}={}) {
   if (!validCalendarDate(asOfDate) || endDate !== undefined && (!validCalendarDate(endDate) || endDate < asOfDate)) throw new Error('Kies geldige prognosedatums; de einddatum mag niet vóór de berekendatum liggen.');
   if (!planningBasis && endDate && balanceRequiredMonths(asOfDate,endDate).length > 24) throw new Error('Kies een prognose van maximaal 24 kalendermaanden.');
   const reasons=[],events=[],reservations=[],savingsPlans=[];
   const profile = (state.accountProfiles || []).find(p => p.id === accountProfileId);
   const current = planningBasis || recapOpening ? null : currentObservation?.date===asOfDate
     ? currentObservation.balance
-    : selectCurrentAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage});
+    : selectCurrentAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage,bankSources});
   const opening = recapOpening || (current?.source==='external' ? {...current,toDate:asOfDate,openingCents:current.balanceCents,
     checkpoint:null,confirmedCents:0,provisionalCents:0,mutations:[],reasons:[],status:'observed',
     quality:{bankSources:'not-applied',coverage:'unknown',storage:'verified'}}
-    : current || selectAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage}));
+    : current || selectAccountBalance(state,{accountProfileId,toDate:asOfDate,scope,imports,importsAvailable,coverage,bankSources}));
   // Rolling an older observation forward through available bank rows does not
   // confirm that today's bank day has closed. Unmatched plans for today remain
   // on today's expected cash line; an explicit end-of-day observation does not.
   const includeAsOfPlans=opening.source==='external'&&opening.boundary==='timestamp'||!!opening.checkpoint&&(opening.boundary==='timestamp'||opening.checkpoint.asOfDate<asOfDate);
   opening.reasons.forEach(row => reasons.push(issue(row.code,row.sourceId,opening.status==='incomplete'||opening.status==='unknown'?'incomplete':'provisional')));
-  let projections=[];
-  try { projections = selectDependencyProjections(state,{includeInactive:true}); }
-  catch { reasons.push(issue('planning-dependencies-unavailable')); }
-  const replaced = replacementIndex(projections,state);
+  const {projections,available,sources,txById,projectedBySource,keysFor,planCandidates,ambiguousFixed,ambiguousIncome,replaced}=
+    prepared??prepareLiquidityMovements(state);
+  if(!available)reasons.push(issue('planning-dependencies-unavailable'));
   const transfers = transferPlans(state);
-  const txById = new Map((state.transactions || []).map(tx => [tx.id,tx]));
   for (const transfer of transfers) transfer.replacedBy = [...new Set(transfer.actualTransactionIds.map(id=>txById.get(id)).filter(tx=>tx?.bankOriginal).map(sourceRecordKey))];
   let receipt=null;
   if (!endDate) {
@@ -189,7 +229,7 @@ export function buildLiquidityInput(state,{accountProfileId,asOfDate,endDate,sco
     for (let i=0;i<13&&!receipt;i++,month=nextPlanningMonth(month)) {
       let allowances=[];
       if(incomeOnly&&profile?.accountOwner!=='gezamenlijk'){
-        try{allowances=allowancePlans(state,month,monthlyForecast(state,month),projections);}
+        try{allowances=allowancePlans(state,month,monthlyForecast(state,month),projections,sources);}
         catch{reasons.push(issue('financial-planning-unavailable',month));}
       }
       const salaries=[...salaryPlans(state,month),...allowances].flatMap(row=>{
@@ -197,7 +237,7 @@ export function buildLiquidityInput(state,{accountProfileId,asOfDate,endDate,sco
         if(!keys.size)return [row];
         // Historical as-of projections may already contain a later real receipt.
         // Its proven bank date replaces the planned date as the horizon boundary.
-        return projections.filter(p=>keys.has(sourceRecordKey(p.transaction))&&p.transaction.accountProfileId===accountProfileId)
+        return [...keys].flatMap(key=>projectedBySource.get(key)||[]).filter(p=>p.transaction.accountProfileId===accountProfileId)
           .filter(p=>p.transaction.bankOriginal?.valid&&p.transaction.bankOriginal.currency==='EUR'&&(p.transaction.bankOriginal.bankStatus??'booked')==='booked'&&validCalendarDate(p.transaction.bankOriginal.bankDate))
           .map(p=>({...row,accountProfileId,date:p.transaction.bankOriginal.bankDate,dateQuality:'confirmed',replacedBy:[]}));
       });
@@ -216,40 +256,39 @@ export function buildLiquidityInput(state,{accountProfileId,asOfDate,endDate,sco
   const last=horizonEnd || asOfDate;
   // Keep the starting checkpoint fixed even if a later observation is present.
   // External balance is the whole current cash basis. Imported bookings only affect administration.
-  const future=recapOpening||opening.source==='external'?{mutations:[],reasons:[]}:selectAccountBalance(state,{accountProfileId,toDate:last,scope,imports,importsAvailable,coverage,checkpointId:opening.checkpoint?.id});
+  const future=recapOpening||opening.source==='external'?{mutations:[],reasons:[]}:selectAccountBalance(state,{accountProfileId,toDate:last,scope,imports,importsAvailable,coverage,checkpointId:opening.checkpoint?.id,bankSources});
+  const usableMovements=new Set(future.mutations.map(row=>row.sourceId));
   future.reasons.filter(row=>!['unknown-bank-coverage','partial-bank-coverage'].includes(row.code)).forEach(row=>reasons.push(issue(row.code,row.sourceId,['awaiting-review','intraday-provider-balance'].includes(row.code)?'provisional':'incomplete')));
   for (const row of future.mutations.filter(row=>row.date>asOfDate)) {
-    const linked=projections.filter(p=>sourceRecordKey(p.transaction)===row.sourceId);
+    const linked=projectedBySource.get(row.sourceId)||[];
     events.push(event({id:'bank:'+row.sourceId,accountProfileId,date:row.date,amountCents:row.amountCents,type:'bank',status:row.status==='confirmed'?'actual':'provisional',dateQuality:'confirmed',sourceId:row.sourceId,
-      financialTypes:[...new Set(linked.map(p=>p.transactionType))],replaces:[...new Set(linked.filter(p=>p.active).flatMap(p=>replacementKeys(p,state)))]}));
+      financialTypes:[...new Set(linked.map(p=>p.transactionType))],replaces:[...new Set(linked.filter(p=>p.active).flatMap(p=>keysFor.get(p)))]}));
   }
   const relevant = row => row.accountProfileId===accountProfileId || !row.accountProfileId;
   const addPlan = row => {
     row.replacedBy=[...new Set([...row.replacedBy,...(replaced.get(row.id)||[])])];
-    row.replacedBy=row.replacedBy.filter(key=>projections.some(p=>sourceRecordKey(p.transaction)===key&&p.transaction.accountProfileId===row.accountProfileId&&Math.sign(Number(p.transaction.bankOriginal?.amount))===Math.sign(row.amountCents)));
+    row.replacedBy=row.replacedBy.filter(key=>projectedBySource.get(key)?.some(p=>p.transaction.accountProfileId===row.accountProfileId&&Math.sign(Number(p.transaction.bankOriginal?.amount))===Math.sign(row.amountCents)));
     if (!relevant(row)) return;
     if(row.warnings.includes('ambiguous-allowance-occurrence')) reasons.push(issue('ambiguous-allowance-occurrence',row.id));
-    if (row.type==='fixed' && projections.some(p=>p.active&&p.fixedExpenseId===row.planningSourceId&&!p.fixedOccurrenceId)) { row.warnings.push('ambiguous-fixed-occurrence'); reasons.push(issue('ambiguous-fixed-occurrence',row.id)); }
-    if (row.type==='income' && projections.some(p=>p.active&&p.incomeSourceId===row.planningSourceId&&!p.incomeOccurrenceId&&p.effects.incomeImpact>0&&p.calendarMonth===row.month)) {
+    if (row.type==='fixed' && ambiguousFixed.has(row.planningSourceId)) { row.warnings.push('ambiguous-fixed-occurrence'); reasons.push(issue('ambiguous-fixed-occurrence',row.id)); }
+    if (row.type==='income' && ambiguousIncome.has(JSON.stringify([row.planningSourceId,row.month]))) {
       row.date=null;row.dateQuality='unknown';row.warnings.push('ambiguous-income-occurrence');reasons.push(issue('ambiguous-income-occurrence',row.id));
     }
     if (row.replacedBy.length) {
       row.status='replaced';events.push(row);
       // A replacement outside P1's usable sources must remain visible as uncertainty.
       for (const sourceId of row.replacedBy) {
-        const p=projections.find(p=>sourceRecordKey(p.transaction)===sourceId);
+        const p=projectedBySource.get(sourceId)?.[0];
         const bankDate=p?.transaction.bankOriginal?.bankDate;
         const bank=p?.transaction.bankOriginal;
-        if (!bank?.valid || bank.currency!=='EUR' || (bank.bankStatus??'booked')!=='booked' || !validCalendarDate(bankDate) || opening.source!=='external' && bankDate>asOfDate && bankDate<=last && !future.mutations.some(m=>m.sourceId===sourceId)) reasons.push(issue('replacement-bank-source-unusable',row.id));
+        if (!bank?.valid || bank.currency!=='EUR' || (bank.bankStatus??'booked')!=='booked' || !validCalendarDate(bankDate) || opening.source!=='external' && bankDate>asOfDate && bankDate<=last && !usableMovements.has(sourceId)) reasons.push(issue('replacement-bank-source-unusable',row.id));
       }
       return;
     }
-    const overlap=projections.some(p=>{
-      if(opening.source==='external'&&!p.active)return false;
-      const tx=p.transaction,b=tx.bankOriginal;
-      if(!b?.valid||b.currency!=='EUR'||(b.bankStatus??'booked')!=='booked'||tx.accountProfileId!==row.accountProfileId||!validCalendarDate(b.bankDate)||Math.sign(Number(b.amount))!==Math.sign(row.amountCents))return false;
-      return replacementKeys(p,state).includes(row.id)||row.type==='fixed'&&p.fixedExpenseId===row.planningSourceId&&p.calendarMonth===row.month;
-    });
+    const overlaps=p=>(opening.source!=='external'||p.active)&&p.transaction.accountProfileId===row.accountProfileId&&
+      Math.sign(Number(p.transaction.bankOriginal.amount))===Math.sign(row.amountCents);
+    const overlap=planCandidates.get(row.id)?.some(overlaps)||row.type==='fixed'&&
+      planCandidates.get('fixed-source:'+JSON.stringify([row.planningSourceId,row.month]))?.some(overlaps);
     if(overlap){row.plannedDate=row.date;row.date=null;row.dateQuality='unknown';row.warnings.push('possible-planning-overlap');reasons.push(issue('possible-planning-overlap',row.id));}
     if (row.date && row.date>last) return;
     if(planningBasis&&row.date&&row.date<=asOfDate)return;
@@ -290,25 +329,36 @@ export function buildLiquidityInput(state,{accountProfileId,asOfDate,endDate,sco
       }
       // Read the existing financial meaning, including historical budget/refund/savings contracts.
       // Future bank rows after the horizon must not consume this horizon's budget reservation.
-      const budgetState={...state,__finizePartialHistory:false,transactions:(state.transactions || []).filter(tx=>String(tx.bankOriginal?.bankDate || tx.date || '')<=last)};
+      if(!budgetBooks.has(last)){
+        if(budgetBooks.size>=8)budgetBooks.delete(budgetBooks.keys().next().value);
+        const transactions=(state.transactions||[]).filter(tx=>String(tx.bankOriginal?.bankDate||tx.date||'')<=last);
+        budgetBooks.set(last,!state.__finizePartialHistory&&transactions.length===state.transactions?.length
+          ?state:{...state,__finizePartialHistory:false,transactions});
+      }
+      const budgetState=budgetBooks.get(last);
       const budgetPots=new Map();
-      for (const owner of owners) for (const budget of resolveVariableBudgetsForMonth(state,month,owner)) {
-        const account=physicalAccount(state,budget.accountProfileId,owner);
-        if (account && account!==accountProfileId) continue;
-        const plannedCents=cents(Number(budget.bedrag || 0));
-        const usedCents=cents(budgetActual(budgetState,month,owner,budget.post || budget.categorie,budget.id,{
-          acceptProjection:p=>physicalAccount(state,p.transaction.accountProfileId || p.accountContext,p.accountContext)===account
-        }));
-        const id='budget:'+owner+':'+month+':'+(account || 'unresolved');
-        if (!account) reasons.push(issue('unresolved-budget-account',id));
-        const pot=budgetPots.get(id) || {id,accountProfileId:account,type:'budget',month,budgetItemIds:[],owner,plannedCents:0,usedCents:0,
-          fromDate:month===asOfDate.slice(0,7)?shiftLiquidityDay(asOfDate,1):month+'-01',toDate:planningBasis&&last<monthEnd(month)?last:monthEnd(month),dateQuality:'estimated'};
-        pot.plannedCents=safe(pot.plannedCents+plannedCents);pot.usedCents=safe(pot.usedCents+usedCents);pot.budgetItemIds.push(budget.id);
-        budgetPots.set(id,pot);
+      for(const owner of owners){
+        const budgets=resolveVariableBudgetsForMonth(state,month,owner),actuals=new Map();
+        for(const budget of budgets){
+          const account=physicalAccount(state,budget.accountProfileId,owner);
+          if(account&&account!==accountProfileId)continue;
+          if(!actuals.has(account))actuals.set(account,createBudgetActuals(budgetState,month,owner,{
+            resolvedRows:budgets,
+            acceptProjection:p=>physicalAccount(state,p.transaction.accountProfileId||p.accountContext,p.accountContext)===account
+          }));
+          const plannedCents=cents(Number(budget.bedrag||0));
+          const usedCents=cents(actuals.get(account)(budget.post||budget.categorie,budget.id));
+          const id='budget:'+owner+':'+month+':'+(account || 'unresolved');
+          if (!account) reasons.push(issue('unresolved-budget-account',id));
+          const pot=budgetPots.get(id) || {id,accountProfileId:account,type:'budget',month,budgetItemIds:[],owner,plannedCents:0,usedCents:0,
+            fromDate:month===asOfDate.slice(0,7)?shiftLiquidityDay(asOfDate,1):month+'-01',toDate:planningBasis&&last<monthEnd(month)?last:monthEnd(month),dateQuality:'estimated'};
+          pot.plannedCents=safe(pot.plannedCents+plannedCents);pot.usedCents=safe(pot.usedCents+usedCents);pot.budgetItemIds.push(budget.id);
+          budgetPots.set(id,pot);
+        }
       }
       for(const pot of budgetPots.values())reservations.push({...pot,amountCents:Math.max(0,safe(pot.plannedCents-pot.usedCents))});
       const forecast=monthlyForecast(state.__finizePartialHistory?{...state,__finizePartialHistory:false}:state,month);
-      for(const row of allowancePlans(state,month,forecast,projections)) addPlan(row);
+      for(const row of allowancePlans(state,month,forecast,projections,sources)) addPlan(row);
       for(const owner of owners) if(physicalAccount(state,null,owner)===accountProfileId) {
         const realizedCents=sum(projections.filter(p=>p.active&&p.financialFor===owner&&p.calendarMonth===month&&String(p.transaction.bankOriginal?.bankDate || p.transaction.transactionDate || p.transaction.date || '')<=last).map(p=>safe(cents(p.effects.savingsDeposit || 0)-cents(p.effects.savingsWithdrawal || 0))));
         savingsPlans.push({month,owner,amountCents:cents(forecast.allowanceBasis.owners[owner].savingsReserve),realizedCents,monthlyRoomCents:cents(forecast.owners[owner].available)});
@@ -495,10 +545,38 @@ function planningAnchor(state,{accountProfileId,asOfDate,startDate,scope}) {
   const history=liquidityObservations(state,accountProfileId,asOfDate,scope);
   return history.find(row=>row.asOfDate<startDate) || history.filter(row=>row.asOfDate>=startDate&&row.asOfDate<=asOfDate).at(-1) || null;
 }
+export function createLiquiditySelector(state,imports){
+  const banks=prepareBalanceSources(state,imports), budgets=new Map();
+  let movements;
+  return options=>withRenderTransactionProjections(()=>{
+    movements??=prepareLiquidityMovements(state);
+    return selectDailyLiquidityForBasis(state,{
+      ...options,imports,bankSources:banks,[budgetSources]:budgets,[movementSources]:movements
+    });
+  });
+}
+
 export function selectDailyLiquidity(state, options) {
+  return createLiquiditySelector(state,options.imports??[])(options);
+}
+
+function attachReplacedPlans(events){
+  const plans=new Map();
+  for(const plan of events){
+    if(plan.status!=='replaced')continue;
+    const {id,type,amountCents,date,planningSourceId,person}=plan;
+    for(const source of new Set(plan.replacedBy)){
+      if(!plans.has(source))plans.set(source,[]);
+      plans.get(source).push({id,type,amountCents,date,planningSourceId,person});
+    }
+  }
+  for(const row of events)if(row.type==='bank')row.replacedPlans=plans.get(row.sourceId)??[];
+}
+
+function selectDailyLiquidityForBasis(state,options){
   if(options.monthEndSavingsMonth){
     const {monthEndSavingsMonth,...base}=options;
-    const result=selectDailyLiquidity(state,base),monthEndSavings=selectMonthEndSavings(state,{...base,month:monthEndSavingsMonth});
+    const result=selectDailyLiquidityForBasis(state,base),monthEndSavings=selectMonthEndSavings(state,{...base,month:monthEndSavingsMonth});
     return {...result,monthEndSavings,requiredMonths:[...new Set([...result.requiredMonths,...monthEndSavings.requiredMonths])].sort()};
   }
   if(options.incomeKpis){
@@ -536,7 +614,7 @@ export function selectDailyLiquidity(state, options) {
   input.horizon=horizon;
   if(!horizon.endDate)input.reasons.push(issue('missing-reliable-horizon'));
   const result=projectDailyLiquidity(input);
-  for(const row of result.events.filter(row=>row.type==='bank'))row.replacedPlans=result.events.filter(plan=>plan.status==='replaced'&&plan.replacedBy.includes(row.sourceId)).map(plan=>({id:plan.id,type:plan.type,amountCents:plan.amountCents,date:plan.date,planningSourceId:plan.planningSourceId,person:plan.person}));
+  attachReplacedPlans(result.events);
   if(origin>=startDate&&result.days[0]?.date===origin)result.days[0]={...result.days[0],openingBalanceCents:null,checkpointId:anchor.id};
   const reconciliations=result.events.filter(row=>row.type==='checkpoint'&&row.date>=startDate&&row.date<=horizon.endDate).map(row=>{
     return {checkpointId:row.id.slice('checkpoint:'.length),date:row.date,observedCents:row.observedBalanceCents,modeledCents:row.modeledBalanceCents,differenceCents:row.amountCents};
@@ -554,7 +632,7 @@ export function selectDailyLiquidity(state, options) {
   };
   const forwardInput=forwardInputFor(horizon.endDate);forwardInput.horizon=horizon;
   const forward=withAvailability(projectDailyLiquidity(forwardInput),forwardInput,availabilityFromDate,forwardInputFor);
-  for(const row of forward.events.filter(row=>row.type==='bank'))row.replacedPlans=forward.events.filter(plan=>plan.status==='replaced'&&plan.replacedBy.includes(row.sourceId)).map(plan=>({id:plan.id,type:plan.type,amountCents:plan.amountCents,date:plan.date,planningSourceId:plan.planningSourceId,person:plan.person}));
+  attachReplacedPlans(forward.events);
   const days=[...history.days.filter(row=>row.date<asOfDate),...forward.days.filter(row=>row.date>=startDate)];
   // Presentation only: explain the join from historical model to current cash.
   // This object never enters the input, financial events, checkpoints or storage.
@@ -633,11 +711,14 @@ function monthEndSavings(state,options,recapOpening=null){
     // Concrete spending before income already supplies part of this budget room.
     const cutoff=firstIncomeDate?shiftLiquidityDay(firstIncomeDate,-1):nextMonthEnd;
     const earlyState={...state,__finizePartialHistory:false,transactions:(state.transactions || []).filter(tx=>String(tx.bankOriginal?.bankDate || tx.date || '')<=cutoff)};
-    const earlyUsedCents=sum(owners.flatMap(owner=>resolveVariableBudgetsForMonth(state,nextMonth,owner)
-      .filter(row=>nextBudgetPots.some(pot=>pot.owner===owner&&pot.budgetItemIds.includes(row.id)))
-      .map(row=>cents(budgetActual(earlyState,nextMonth,owner,row.post || row.categorie,row.id,{
-        acceptProjection:p=>physicalAccount(state,p.transaction.accountProfileId || p.accountContext,p.accountContext)===accountProfileId
-      })))));
+    const earlyUsedCents=sum(owners.flatMap(owner=>{
+      const budgets=resolveVariableBudgetsForMonth(state,nextMonth,owner);
+      const included=budgets.filter(row=>nextBudgetPots.some(pot=>pot.owner===owner&&pot.budgetItemIds.includes(row.id)));
+      if(!included.length)return [];
+      const actual=createBudgetActuals(earlyState,nextMonth,owner,{resolvedRows:budgets,
+        acceptProjection:p=>physicalAccount(state,p.transaction.accountProfileId||p.accountContext,p.accountContext)===accountProfileId});
+      return included.map(row=>cents(actual(row.post||row.categorie,row.id)));
+    }));
     earlyBudgetCents=Math.min(sum(nextBudgetPots.map(r=>r.amountCents)),Math.max(0,appliedBudgetBeforeIncomeCents-earlyUsedCents));
   }
   const protectionDays=projection.days.map(day=>{

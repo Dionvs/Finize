@@ -2,12 +2,13 @@ import {
   TODAY,
   calcDoel,
   calcGroep,
-  calcScenario,
   eur,
   formatDateNL,
   getSelectedMonth,
   goalIcon,
   goalImageSource,
+  goalViewGroups,
+  goalViewHistory,
   iconSvg,
   monthLabel,
   pct,
@@ -17,12 +18,9 @@ import {
   renderIconKpi,
   renderPageHeading,
   safeImageUrl,
-  state,
   textSafe,
   u2IsProcessed,
-  u2OpenProcessModal,
-  visibleGoalOwnerKeys,
-  ownerLabel
+  u2OpenProcessModal
 } from "../core/runtime.js";
 
 (function(){
@@ -51,18 +49,8 @@ import {
     });
   }
 
-  function goalGroups(){
-    const result = calcScenario(state);
-    const visibleOwners=visibleGoalOwnerKeys();
-    return [
-      {owner:'gezamenlijk',label:'Gezamenlijk',pot:result.spaarpotDezeMaand,goals:state.spaardoelen.gezamenlijk || []},
-      {owner:'dion',label:ownerLabel('dion'),pot:result.dion.beschikbaarVoorSparen,goals:state.spaardoelen.dion || []},
-      {owner:'dara',label:ownerLabel('dara'),pot:result.dara.beschikbaarVoorSparen,goals:state.spaardoelen.dara || []}
-    ].filter(group=>visibleOwners.includes(group.owner));
-  }
-
-  function calculatedGoals(){
-    return goalGroups().flatMap(group=>
+  function calculatedGoals(groups){
+    return groups.flatMap(group=>
       calcGroep(group.goals, group.pot, TODAY).map(item=>({...item,owner:group.owner,ownerLabel:group.label}))
     );
   }
@@ -100,9 +88,9 @@ import {
     </div>`;
   }
 
-  function goalListContent(items){
+  function goalListContent(items,groups){
     if (goalOwnerFilter !== 'alle') return items.map(goalListCard).join('');
-    return goalGroups().map(group=>{
+    return groups.map(group=>{
       const owned = items.filter(item=>item.owner === group.owner);
       if (!owned.length) return '';
       return `<section class="u5-goal-owner-group" aria-label="${textSafe(group.label)} spaardoelen">
@@ -159,7 +147,7 @@ import {
 
   function goalProcessingPanel(groups){
     const visibleOwners=new Set(groups.map(group=>group.owner));
-    const history=Object.values(state.spaardoelGeschiedenis||{})
+    const history=Object.values(goalViewHistory())
       .filter(entry=>visibleOwners.has(entry.eigenaar))
       .sort((a,b)=>String(b.maand).localeCompare(String(a.maand)));
     return `<section class="card u5-goal-processing">
@@ -194,10 +182,10 @@ import {
   }
 
   function renderGoals(){
-    const groups = goalGroups();
+    const groups = goalViewGroups();
     const allowedFilters=new Set(['alle',...groups.map(group=>group.owner)]);
     if(!allowedFilters.has(goalOwnerFilter))goalOwnerFilter='alle';
-    const items = calculatedGoals();
+    const items = calculatedGoals(groups);
     const totals = items.reduce((sum,item)=>{
       sum.saved += Number(item.doel.algespaard)||0;
       sum.target += Number(item.doel.doelbedrag)||0;
@@ -226,7 +214,7 @@ import {
       ${goalViewMode === 'table' ? goalTableView(groups) : `<div class="u5-goal-master">
         <aside class="card u5-goal-list">
           <div class="card-head"><div><h2>Spaardoelen</h2><span class="hint">${selection.visible.length} zichtbaar</span></div></div>
-          <div class="u5-goal-list-scroll">${goalListContent(selection.visible) || '<p class="hint">Geen doelen in deze groep.</p>'}</div>
+          <div class="u5-goal-list-scroll">${goalListContent(selection.visible,groups) || '<p class="hint">Geen doelen in deze groep.</p>'}</div>
           <button type="button" class="ghost" data-add-goal="${selection.selected?.owner||(goalOwnerFilter==='alle'?'gezamenlijk':goalOwnerFilter)}">+ Spaardoel</button>
         </aside>
         ${goalDetail(selection.selected)}

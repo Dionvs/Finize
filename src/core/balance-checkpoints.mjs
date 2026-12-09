@@ -69,8 +69,33 @@ function coverageFor(coverage, checkpoint, toDate, scope) {
 }
 
 /** End-of-day bank balance, independent of budget effects and future planning. Never writes. */
-export function selectAccountBalance(state, { accountProfileId, toDate, scope, imports = [], importsAvailable = true, coverage = [], checkpointId = null, historicalClosing = false } = {}) {
-  const reasons = [], add = (code, sourceId = '') => { if (!reasons.some(row => row.code === code && row.sourceId === sourceId)) reasons.push({ code, sourceId }); };
+export function prepareBalanceSources(state,imports){
+  const dates=new Map(), selections=new Map();
+  let aliases=null;
+  return {state,imports,validDate(date){
+    if(!dates.has(date))dates.set(date,validCalendarDate(date));
+    return dates.get(date);
+  },selected(month=null){
+    if(!selections.has(month))selections.set(month,selectBankTransactions(state,{month,imports}));
+    return selections.get(month);
+  },importRows(){
+    if(aliases)return aliases;
+    const activeImports=imports.filter(batch=>!['withdrawn','deleted'].includes(batch.lifecycle)&&batch.status!=='teruggedraaid'&&
+      !(state.importDeletionProofs||[]).some(proof=>proof.id===batch.id)&&(state.importSummaries||[]).some(summary=>summary.id===batch.id));
+    aliases=activeImports.flatMap(batch=>(batch.rows||[]).map(row=>[batch.id+':'+row.id,
+      {...row,accountProfileId:row.accountProfileId||batch.accountProfileId,accountOwner:row.accountOwner||batch.accountOwner}]));
+    return aliases;
+  }};
+}
+
+export function selectAccountBalance(state, { accountProfileId, toDate, scope, imports = [], importsAvailable = true, coverage = [], checkpointId = null, historicalClosing = false, bankSources=null } = {}) {
+  const reasons=[],seenReasons=new Set();
+  const add=(code,sourceId='')=>{
+    const key=JSON.stringify([code,sourceId]);
+    if(seenReasons.has(key))return;
+    seenReasons.add(key);
+    reasons.push({code,sourceId});
+  };
   const history = checkpointHistory(state, accountProfileId, scope);
   history.issues.forEach(code => add(code));
   const manualCheckpoint = history.active.find(row => row.asOfDate <= toDate && (!checkpointId || row.id === checkpointId)) || null;
@@ -96,6 +121,7 @@ export function selectAccountBalance(state, { accountProfileId, toDate, scope, i
   result.quality.coverage = cov.status;
   if (cov.status !== 'complete') add(cov.status === 'partial' ? 'partial-bank-coverage' : 'unknown-bank-coverage');
   const profile = profiles[0];
+  const sources=bankSources?.state===state&&bankSources.imports===imports?bankSources:prepareBalanceSources(state,imports);
   const lastSync = state.bankSyncStatus?.[accountProfileId];
   if(lastSync?.complete===false&&(!historicalClosing||
       checkpoint.asOfDate!==toDate&&providerBankDay(lastSync.fetchedAt)<=toDate))add('provider-sync-incomplete');
@@ -103,29 +129,26 @@ export function selectAccountBalance(state, { accountProfileId, toDate, scope, i
     !getTransactionAccountContext(row, { accountProfiles: state.accountProfiles }) || getTransactionAccountContext(row, { accountProfiles: state.accountProfiles }) === profile.accountOwner;
   const within = row => {
     const date = row.bankOriginal?.bankDate || row.date || '';
-    return !validCalendarDate(date) || date > checkpoint.asOfDate && date <= toDate;
+    return !sources.validDate(date) || date > checkpoint.asOfDate && date <= toDate;
   };
-  const activeImports = imports.filter(batch => !['withdrawn','deleted'].includes(batch.lifecycle) && batch.status !== 'teruggedraaid' &&
-    !(state.importDeletionProofs || []).some(proof => proof.id === batch.id) && (state.importSummaries || []).some(summary => summary.id === batch.id));
   const unusable = new Set(), references = new Map();
-  for (const batch of activeImports) for (const row of batch.rows || []) {
-    const candidate = { ...row, accountProfileId: row.accountProfileId || batch.accountProfileId, accountOwner: row.accountOwner || batch.accountOwner };
-    references.set(batch.id+':'+row.id, candidate);
-    if (!relevant(candidate) || !within(candidate) || row.duplicate) continue;
+  for (const [key,row] of sources.importRows()) {
+    references.set(key,row);
+    if (!relevant(row) || !within(row) || row.duplicate) continue;
     if (row.possibleDuplicate && !row.identityDecision) {
-      unusable.add(batch.id+':'+row.id); if (row.bankSourceId) unusable.add(row.bankSourceId);
-      add('possible-duplicate', batch.id+':'+row.id);
+      unusable.add(key); if (row.bankSourceId) unusable.add(row.bankSourceId);
+      add('possible-duplicate',key);
     }
-    if (!candidate.accountProfileId || row.importError || !row.bankOriginal?.valid)
-      add(!candidate.accountProfileId ? 'unresolved-account-profile' : 'invalid-bank-source', batch.id+':'+row.id);
+    if (!row.accountProfileId || row.importError || !row.bankOriginal?.valid)
+      add(!row.accountProfileId ? 'unresolved-account-profile' : 'invalid-bank-source',key);
   }
   // Existing source selection deduplicates bankSourceId, import aliases and manual replacements.
   const selected = new Map();
   try {
     if (state.__finizePartialHistory) {
       for (const month of months.filter(month => !missing.includes(month)))
-        for (const row of selectBankTransactions(state, { month, imports })) selected.set(sourceRecordKey(row), row);
-    } else for (const row of selectBankTransactions(state, { imports })) selected.set(sourceRecordKey(row), row);
+        for (const row of sources.selected(month)) selected.set(sourceRecordKey(row), row);
+    } else for (const row of sources.selected()) selected.set(sourceRecordKey(row), row);
   } catch { result.quality.storage = 'incomplete'; add('bank-sources-unavailable'); }
   // Check source facts before the existing selector chooses the canonical header.
   const signatures = new Map(), conflicts = new Set(), proofSources = new Map();
@@ -157,7 +180,7 @@ export function selectAccountBalance(state, { accountProfileId, toDate, scope, i
     if (conflicts.has(key)) { add('conflicting-bank-source', key); continue; }
     if (unusable.has(key) || unusable.has(ref)) { add('possible-duplicate', key); continue; }
     const original = row.bankOriginal, status = original.bankStatus ?? 'booked';
-    if (!validCalendarDate(original.bankDate) || !original.valid || original.currency !== 'EUR' || !ref) { add('invalid-bank-source', key); continue; }
+    if (!sources.validDate(original.bankDate) || !original.valid || original.currency !== 'EUR' || !ref) { add('invalid-bank-source', key); continue; }
     if (status !== 'booked') { add(status === 'pending' ? 'pending-bank-source' : 'unknown-bank-status', key); continue; }
     // Import reference and physical account identify a retained source. Review confidence does not.
     if (row.possibleDuplicate && !row.identityDecision) { add('possible-duplicate', key); continue; }

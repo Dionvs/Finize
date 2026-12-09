@@ -45,10 +45,12 @@ for(const width of [390,1440]){
   expect(errors).toEqual([]);
  });
  test(`P7 Q3-Q8 financial/source/category/diagnostic strings remain inert ${width}px`,async({page})=>{
-  await boot(page,width);const result=await page.evaluate(()=>{
+  await boot(page,width);await page.evaluate(()=>window.__finizeLoadFinancialBook());const result=await page.evaluate(()=>{
    const text='<img src=x onerror="window.__p7FinancialXss=1">',id='id-" onmouseover="window.__p7FinancialXss=2';window.__p7FinancialXss=0;
    const before=JSON.stringify(state);const host=document.createElement('div');state.transactions.push({id,source:'manual',accountContext:'dion',financialFor:'dion',date:getSelectedMonth()+'-01',amount:1,category:text,description:text,note:text,processingStatus:'goedgekeurd'});
-   host.innerHTML=renderTransactionsTable('dion');state.transactions.pop();
+   const row=state.transactions.at(-1);
+   host.innerHTML=renderTransactionsTable('dion',[{id:row.id,date:row.date,category:row.category,label:row.description,amount:-row.amount,source:row.source}]);
+   state.transactions.pop();
    const draft={id:'p7-security',fileName:text,bank:text,status:'concept',accountOwner:'gezamenlijk',rows:[{id,certainty:'nakijken',reasons:[text],bankOriginal:{valid:true,bankDate:'2026-10-03',amount:-1,description:text,rawDescription:text,accountIdentifier:text,counterpartyAccount:text,lineNumber:2},processing:{processingDate:'2026-10-03',processedAmount:1,description:text,category:text,budgetOwner:'gezamenlijk',transactionType:'uitgave',include:true,splits:[],note:text}}],summary:{}};
    FinizeUpdate4Runtime.testRenderDraftModal(window,draft);const modal=document.getElementById('u4ImportModalRoot');
    return {transactionImages:host.querySelectorAll('img').length,importImages:modal.querySelectorAll('img').length,transactionText:host.textContent.includes(text),importText:modal.textContent.includes(text),safeUrl:safeImageUrl('javascript:alert(1)'),same:before===JSON.stringify(state)};

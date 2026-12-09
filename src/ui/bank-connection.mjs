@@ -36,7 +36,7 @@ const messages = {
   'bootstrap-review-required': 'De uitkomst van de toestemmingsaanvraag moet eerst door de beheerder worden gecontroleerd. Start nog geen nieuwe aanvraag.'
 };
 
-export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUrl = BANK_BACKEND_URL, refresh = () => root.renderActiveTab?.() } = {}) {
+export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUrl = BANK_BACKEND_URL, refresh = () => root.renderActiveTab?.(), projectedProfiles = () => [], loadBook = async () => {} } = {}) {
   const production = new URL(BANK_BACKEND_URL), target = new URL(baseUrl);
   const local = ['127.0.0.1', 'localhost'].includes(root.location?.hostname) && target.hostname === '127.0.0.1' && target.protocol === 'http:';
   if (!local && (target.origin !== production.origin || target.pathname !== production.pathname || target.protocol !== 'https:')) throw new Error('Ongeldige bankbackend.');
@@ -45,6 +45,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
   const automaticReads = new Map(), latestBalances = new Map();
   const retries=new Map(),failedAccounts=new Set(),deferredScopes=new Set(),manualPulls=new Set();
   let lastFailure = null;
+  const profiles=()=>root.state?.accountProfiles || projectedProfiles();
   const accountKey=id=>JSON.stringify([root.CloudAdapter.importScope(),root.FinizeAuth?.user?.uid,id]);
   function notifySync(){
     refreshControls();
@@ -218,6 +219,8 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
         if (!sameScope()) break;
         const page = response.snapshots || (response.snapshot ? [response] : []);
         if (!page.length) break;
+        if(!root.state)await loadBook();
+        if(!sameScope()||!root.state)break;
         const snapshots = page.filter(item => !proved(item)).map(({snapshot, slot, balanceOnly}) => ({
           ...snapshot,balanceOnly,...(!balanceOnly ? {scheduledSlot:slot} : {})
         }));
@@ -275,12 +278,12 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
     if(root.FinizeAuth?.assignment?.bankAccess!==true || root.CloudAdapter.initialSyncComplete === false)return;
     if(root.CloudAdapter.conflict){deferredScopes.add(scope);return;}
     deferredScopes.delete(scope);
-    const results = await Promise.all((root.state?.accountProfiles || []).map(catchUp));
+    const results = await Promise.all(profiles().map(catchUp));
     return results.some(Boolean);
   }
   function resumeCatchUp(){
     const scope=root.CloudAdapter.importScope();
-    if(deferredScopes.has(scope)||(root.state?.accountProfiles||[]).some(profile=>retries.has(accountKey(profile.id))))return catchUpBook();
+    if(deferredScopes.has(scope)||profiles().some(profile=>retries.has(accountKey(profile.id))))return catchUpBook();
   }
   function automaticStatus(result) {
     const attempt = result.lastAutomaticAttempt;
@@ -362,6 +365,8 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
       if(updating)manualPulls.add(actionKey);
       notifySync();
       try {
+        sameScope();
+        if(!root.state)await loadBook();
         sameScope();
         if (button.hasAttribute('data-bank-review')) {
           const imports = await root.FinizeUpdate4Runtime.ImportStore.listImports();

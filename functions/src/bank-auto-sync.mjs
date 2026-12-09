@@ -15,14 +15,14 @@ export function automaticBankSlot(scheduled, now) {
   if (!Number.isFinite(instant) || instant > now + 60000 || now - instant > 10 * 60000) return null;
   const [day, time] = clock.format(instant).split(' ');
   if (time !== '00:01') return null;
-  return { date:day, id:day + 'T0001' };
+  return { date:day, id:day + 'T0001', instant };
 }
 
 export async function runAutomaticBankSync(service, slot) {
   const result = { eligible: service.automaticAccounts.length, complete:0, partial:0, skipped:0, failed:0 };
   for (const profile of service.automaticAccounts) {
     try {
-      const item = await service.syncAutomatically(slot.id, slot.date, profile);
+      const item = await service.syncAutomatically(slot.id, slot.date, profile, slot.instant);
       result[item.state]++;
     } catch (error) {
       if (error.code === 'synchronization-busy') result.skipped++;

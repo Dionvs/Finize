@@ -6,28 +6,32 @@
 | P2 Lokale opslag en synchronisatie | Opgeleverd. Maand- en tabvoorkeuren, beperkte headcontroles, hergebruik van de geverifieerde basis en gebundelde cloudpublicatie met individuele operatiebewijzen. | Behoud compatibiliteit met r56 en openstaande lokale operaties. |
 | P2.1 Opslagmeting | Geaccepteerd als tussenstap. Minder kopieën, met 18.023 IndexedDB-reads bij heropening, 3.503 bij één wijziging en 2.099 recordvergelijkingen voor twee wijzigingen. | Dezelfde kosten verder terugbrengen heeft lagere prioriteit dan bronwerk vermijden. Zie [P2.1-eindrapport](FINIZE-V119-P2.1-EINDRAPPORT.md). |
 | P3 Bankarchitectuur | Aparte ontwikkelbranch. Voorrang voor bankobservaties, duurzaam slotbewijs en gebundelde import met individuele ontvangstbewijzen. | Zie [P3-eindrapport](FINIZE-V119-P3-EINDRAPPORT.md) voor de kandidaat, November en de resterende bewijsgrenzen. |
-| V119.0 Release | P1 tot en met P3 zijn geaccepteerd. De releasecontrole loopt. | [Releaseverslag](FINIZE-V119.0-RELEASEVERSLAG.md). |
-| P4.1 Maandprojecties en gerichte reads | Goedgekeurd na veilige publicatie en productiecontrole van V119.0. | Geldige projectie bij heropening zonder volledige historische laadgang. Controleer volledigheid van relevante bronnen en financiële pariteit. |
-| P4.2 Getypeerde financiële operaties | Technisch voorstel gereed. Uitvoering vereist afzonderlijk akkoord. | Een begrensde handmatige uitgave duurzaam verwerken met behoud van integriteit, chronologie, CAS, receipt en cloudbasis. Breid uit na bewijs. |
-| P4.3 Lokaal integriteitscontract | Voorwaardelijk onderzoek. | Alleen bij aantoonbaar resterende schaalgrens na P4.1 en P4.2. Nieuwe integriteitsroot, formaat en migratie vragen afzonderlijk akkoord en een bewezen terugrol. |
-| P5 Interface en navigatie | Gepland. | Controleer behoud van tab, maand, rekening, scroll, dialoogvensters en bedragen bij gerichte updates. Toon de actualisatiestatus zolang de zichtbare projectie van oudere gegevens afhangt. |
-| P6 Vereenvoudiging | Gepland. | Verwijder bewezen redundante routes nadat compatibiliteit, herstel en rollback zijn aangetoond. |
-| P7 Integrale acceptatie en releasebesluit | Gepland. | Vergelijk actuele kandidaat, P2.1 en waar relevant r56 op financiële resultaten, schaal, fysieke apparaten, herstel, twee accounts en browsers. Merge en publicatie vereisen expliciet akkoord. |
+| V119.0 Release | Op 7 december 2026 gepubliceerd met P1 tot en met P3. Frontend, bankrevisies en scheduler geverifieerd. Beide novemberstanden hersteld. | [Releaseverslag](FINIZE-V119.0-RELEASEVERSLAG.md). |
+| P4.1 Maandprojecties en gerichte leesroutes | Afgerond in V119.1. | Behoud verifieerbare projecties, gerichte heropening, historische planvastlegging en financiële gelijkwaardigheid. |
+| P4.2 Getypeerde financiële operaties | Afgerond in V119.1. | Behoud de gerichte schrijver voor handmatige uitgaven, de canonieke SHA-256, atomaire opslag en herstel via de outbox. |
+| P4.3 Lokaal integriteitscontract | Uitgesteld. Alleen heroverwegen bij aantoonbare technische noodzaak. | Een nieuwe integriteitsroot, formaat of migratie vraagt afzonderlijk akkoord en een bewezen terugrol. |
+| P5 Functionele interface en navigatie | Volgende ontwikkelfase. | Controleer behoud van tab, maand, rekening, scroll, dialoogvensters en bedragen bij gerichte updates. Toon de actualisatiestatus zolang de zichtbare projectie van oudere gegevens afhangt. Het visuele herontwerp en toepassing van DESIGN.md volgen een afzonderlijk traject. |
+| P6 Codevereenvoudiging | Gepland. | Verwijder bewezen redundante routes nadat compatibiliteit en herstel zijn aangetoond. |
+| P7 Integrale eindvalidatie | Gepland. | Valideer financiële gelijkwaardigheid, herstel, twee accounts en browsers. Meet merkbare vertragingen op fysieke apparaten en optimaliseer waar de gebruiker er last van heeft. |
 
 De administratie en haar integriteitsbewijzen blijven lokaal duurzaam. Normaal gebruik leest een gevalideerd resultaat en de kleinste bewezen werkset voor de gekozen handeling. Reken meermaandse resultaten bij door de daadwerkelijk geraakte afhankelijkheden te volgen. Volledige laadgangen horen bij expliciete exports, migratie en gecontroleerd herstel, of een tijdelijke verifieerbare terugval tijdens de overgang. Het bestaande cloudcontract is het uitgangspunt.
+
+V119.1 bundelt P4.1 en P4.2. Zie het [releaseverslag](FINIZE-V119.1-RELEASEVERSLAG.md) en de [ontwikkelstatus](FINIZE-DEVELOPMENT-STATUS.md).
 
 ## Schaalacceptatie
 
 Meet bij 100, 1.000, 5.000 en 10.000 bankbronnen met meerdere rekeningen, historische maanden, openstaande operaties en realistische overlappende imports. Gebruik dezelfde fixture, browserinstellingen, klok en koude of warme uitgangstoestand per vergelijking. Leg tijd, IndexedDB-reads, geladen en gecontroleerde records, volledige serialisaties en reconstructies, berekeningen, geraakte projecties, renders, cloudpublicaties en taken vanaf 50 ms vast. De verwerking van een eenvoudige handeling hoort beperkt te blijven tot haar gegevens en afhankelijkheden wanneer de historische administratie groeit.
 
-| Gebruikershandeling | Streefwaarde |
+| Gebruikershandeling | Acceptatiegrens voor normale lokale bediening |
 | --- | ---: |
 | Warme heropening bruikbaar | ≤ 1 s |
-| Dashboardresultaten zichtbaar | ≤ 1 s |
-| Tabwissel | ≤ 150 ms |
-| Maandwissel | ≤ 300 ms |
-| Transactie openen | ≤ 150 ms |
-| Normale lokale wijziging duurzaam | ≤ 300 ms |
+| Dashboard herberekenen | ≤ 1 s |
+| Tabwissel | ≤ 300 ms |
+| Maandwissel | ≤ 500 ms |
+| Transacties openen | ≤ 500 ms |
+| Handmatige uitgave toevoegen, wijzigen of verwijderen | ≤ 1 s |
 | Achtergrondwerk | Geen merkbare blokkade van normale bediening |
 
 [Technische voorbereiding P4.1 en P4.2](docs/FINIZE-V119-P4-VOORBEREIDING.md)
+
+Meet cloudpublicatie afzonderlijk van duurzame lokale opslag en de gereedheid van het financiële scherm. Koude opening en een volledig opnieuw op te bouwen projectie blijven meetpunten voor latere optimalisatie.

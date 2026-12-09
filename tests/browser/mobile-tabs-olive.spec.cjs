@@ -61,7 +61,10 @@ test('bestaande acties openen zonder financiële state te wijzigen',async({page}
 test('tekort en lege doelen blijven leesbaar',async({page})=>{
   await boot(page,320,'dion',{expense:800,refund:0,withdrawal:0});await tab(page,'dion');
   await expect(page.locator('.mt-amount')).toContainText('250,00');await expect(page.locator('.mt-amount')).toHaveClass(/mt-negative/);
-  await page.evaluate(()=>{state.spaardoelen={gezamenlijk:[],dion:[],dara:[]};renderActiveTab();});
+  await page.evaluate(async()=>{
+    await commitChange(()=>{state.spaardoelen={gezamenlijk:[],dion:[],dara:[]};},{throwOnError:true,render:false});
+    renderActiveTab();
+  });
   await expect(page.locator('.mt-surface')).toContainText('Nog geen spaardoelen');
   await tab(page,'spaardoelen');await expect(page.locator('.mt-savings-hero')).toContainText('0,00');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);

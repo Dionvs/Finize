@@ -56,6 +56,7 @@ for(const width of [390,1440])test(`Historische/future editors en herladen op ${
   const backupBefore=await page.evaluate(async()=>(await FinizeMigrationBackups.list())[0].payload);
   const backup=JSON.parse(backupBefore);expect(backup.package2Original.state.na).toEqual(input.na);expect(backup.package2Original.v10State.meta.schemaVersion).toBe(10);
   await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await page.evaluate(()=>window.__finizeLoadFinancialBook());
   expect(await fixedValue(page,'2026-09')).toBe(1807);expect(await fixedValue(page,'2027-01')).toBe(1900);
   expect(await page.evaluate(()=>FinizePlanning.budgets('2026-09','gezamenlijk')[0].bedrag)).toBe(500);
   expect(await page.evaluate(async()=>(await FinizeMigrationBackups.list())[0].payload)).toBe(backupBefore);

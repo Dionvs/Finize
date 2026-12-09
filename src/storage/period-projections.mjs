@@ -25,10 +25,18 @@ export function periodFinancials(state,month,{applicationProjection}={}){
     application:applicationProjection?applicationProjection(state,month):null};
 }
 
-export function transactionPeriodDependencies(state,months){
-  const records=encodeHouseholdState(state).records.filter(row=>row.collection==='transactions');
-  const byId=new Map(records.map(row=>[row.recordId,row])),groups=new Map();
-  for(const row of records){const key=transactionSourceKey(row.value);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row.recordId);}
+export function transactionPeriodDependencies(state,months,records=encodeHouseholdState({transactions:state.transactions??[]}).records){
+  const byId=new Map(),groups=new Map(),byMonth=new Map();
+  const add=(map,key,id)=>{
+    if(!map.has(key))map.set(key,[]);
+    map.get(key).push(id);
+  };
+  for(const row of records){
+    const key=transactionSourceKey(row.value);
+    byId.set(row.recordId,key);
+    add(groups,key,row.recordId);
+    for(const month of row.periods)add(byMonth,month,row.recordId);
+  }
   // Preserve every matching expense as an explicit refund dependency, including
   // variable expenses. Unrelated movements and other refunds cannot extend this
   // graph into the complete history.
@@ -37,22 +45,27 @@ export function transactionPeriodDependencies(state,months){
   for(const p of projections)if(p.effects.realExpense>0){const key=contextKey(p.financialFor,p.fixedMonth||p.calendarMonth,p.budgetCategory);if(!fixedContexts.has(key))fixedContexts.set(key,new Set());fixedContexts.get(key).add(p.sourceKey);}
   for(const p of projections)if(p.effects.refundCashflow&&p.refundMonth){if(!refundEdges.has(p.sourceKey))refundEdges.set(p.sourceKey,new Set());for(const key of fixedContexts.get(contextKey(p.financialFor,p.refundMonth,p.refundCategory))||[])refundEdges.get(p.sourceKey).add(key);}
   const links=[...(state.transactions||[]).filter(tx=>tx.processing?.savingsContributionId).map(tx=>[tx.id,tx.processing.savingsContributionId]),...(state.internalTransferPairs||[]).map(row=>row.transactionIds||[]),...(state.savingsCoverageAllocations||[]).map(row=>[row.withdrawalTransactionId,row.expenseTransactionId]),...(state.manualTransactionReplacements||[]).map(row=>[row.manualTransactionId||row.manualTransaction?.id,row.importedTransactionId||row.importTransactionId])];
+  const linked=new Map();
+  for(const ids of links)for(const id of ids)if(byId.has(id))add(linked,id,ids);
   return new Map(months.map(month=>{
-    const selected=new Set(records.filter(row=>row.periods.includes(month)).map(row=>row.recordId));let previous=-1;
-    while(previous!==selected.size){previous=selected.size;
-      for(const id of [...selected]){
-        const row=byId.get(id);if(!row)continue;
-        for(const sibling of groups.get(transactionSourceKey(row.value))||[])selected.add(sibling);
-        for(const key of refundEdges.get(transactionSourceKey(row.value))||[])for(const other of groups.get(key)||[])selected.add(other);
+    const selected=new Set(byMonth.get(month));
+    const visitGroups=new Set();
+    for(const id of selected){
+      const source=byId.get(id);
+      if(!visitGroups.has(source)){
+        visitGroups.add(source);
+        for(const sibling of groups.get(source)||[])selected.add(sibling);
+        for(const key of refundEdges.get(source)||[])for(const other of groups.get(key)||[])selected.add(other);
       }
-      for(const ids of links)if(ids.some(id=>selected.has(id)))for(const id of ids)if(byId.has(id))selected.add(id);
+      for(const ids of linked.get(id)||[])for(const sibling of ids)if(byId.has(sibling))selected.add(sibling);
     }
     return [month,selected];
   }));
 }
 
-export function financialPeriods(state,extra=[]){
-  return [...new Set([...extra,state.meta?.selectedMonth,...encodeHouseholdState(state).records.flatMap(row=>row.periods),...Object.keys(state.monthRecords||{}),...(state.savingsGoalLedger||[]).map(row=>row.month),...(state.monthCorrections||[]).map(row=>row.month)].filter(month=>validMonth(String(month))))].sort();
+export function financialPeriods(state,extra=[],records=encodeHouseholdState(state).records){
+  const periods=records.flatMap(row=>row.periods);
+  return [...new Set([...extra,state.meta?.selectedMonth,...periods,...Object.keys(state.monthRecords||{}),...(state.savingsGoalLedger||[]).map(row=>row.month),...(state.monthCorrections||[]).map(row=>row.month)].filter(month=>validMonth(String(month))))].sort();
 }
 
 export function cumulativeFinancials(state){

@@ -11,18 +11,33 @@ test('future shortage and incomplete data are explicit instead of showing old sp
  // November-only shortage: -1800 + 2000 + 1000 - 4000 = -2800;
  // required 3000 exceeds the 2750 opening. No December guard is needed.
  await boot(page,390,{late:4000});await expect(page.locator('.p3-savings-card').first()).toContainText('€ 0,00');await expect(page.locator('#p3-info-free')).toContainText('Extra ruimte: € 0,00');await expect(page.locator('[data-p3-savings-shortfall]')).toHaveCount(0);await expect(page.locator('.p3-chart-stat').first().locator('>span>strong')).toContainText('950,00');
- await page.evaluate(()=>{state.recurringFixedExpenses[0].afschrijfdag='';renderActiveTab();});await expect(page.locator('.p3-savings-card').first().locator('.p3-savings-amount')).toHaveText('—');await expect(page.locator('[data-p3-outlook]')).toContainText('Spaarbedrag nog niet te berekenen');
+ await page.evaluate(async()=>{
+   await commitChange(()=>{state.recurringFixedExpenses[0].afschrijfdag='';},{throwOnError:true,render:false});
+   renderActiveTab();
+ });await expect(page.locator('.p3-savings-card').first().locator('.p3-savings-amount')).toHaveText('—');await expect(page.locator('[data-p3-outlook]')).toContainText('Spaarbedrag nog niet te berekenen');
  await expect(page.locator('[data-p3-savings-extra]')).toHaveCount(0);await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 500,00');
 });
 test('only informative plan changes: 750/600/150; plan above capacity: 300/500/0',async({page})=>{
- await boot(page,390);await page.evaluate(()=>{state.monthlySavingOverrides={'2026-10':{gezamenlijk:600}};renderActiveTab();});
+ await boot(page,390);await page.evaluate(async()=>{
+   await commitChange(()=>{state.monthlySavingOverrides={'2026-10':{gezamenlijk:600}};},{throwOnError:true,render:false});
+   renderActiveTab();
+ });
  const card=page.locator('.p3-savings-card').first();await expect(card.locator('.p3-savings-amount')).toHaveText('€ 750,00');await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 600,00');await expect(page.locator('#p3-info-free')).toContainText('Extra ruimte: € 150,00');
- await page.evaluate(()=>{state.monthlySavingOverrides={};state.balanceCheckpoints[0].amountCents=230000;renderActiveTab();});await expect(card.locator('.p3-savings-amount')).toHaveText('€ 300,00');await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 500,00');await expect(page.locator('#p3-info-free')).toContainText('Extra ruimte: € 0,00');
+ await page.evaluate(async()=>{
+   await commitChange(()=>{state.monthlySavingOverrides={};state.balanceCheckpoints[0].amountCents=230000;},{throwOnError:true,render:false});
+   renderActiveTab();
+ });await expect(card.locator('.p3-savings-amount')).toHaveText('€ 300,00');await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 500,00');await expect(page.locator('#p3-info-free')).toContainText('Extra ruimte: € 0,00');
 });
 for(const width of [320,390,430,1440])test('coverage is advisory while unavailable payment dates still block the amount '+width,async({page},info)=>{
- await boot(page,width);await page.evaluate(()=>{state.balanceCheckpoints[0].asOfDate='2026-10-20';renderActiveTab();});const card=page.locator('.p3-savings-card').first();
+ await boot(page,width);await page.evaluate(async()=>{
+   await commitChange(()=>{state.balanceCheckpoints[0].asOfDate='2026-10-20';},{throwOnError:true,render:false});
+   renderActiveTab();
+ });const card=page.locator('.p3-savings-card').first();
  await expect(card.locator('.p3-savings-amount')).toHaveText('€ 750,00');await expect(page.locator('#p3-info-free')).toContainText('Extra ruimte: € 250,00');await expect(page.locator('[data-p3-outlook]')).not.toContainText('Spaarbedrag nog niet te berekenen');
  await card.locator('[data-p3-info="free"]').click();await expect(page.locator('#p3-info-free')).toContainText('Werk zelf je bank bij op de laatste dag van de maand');await expect(page.locator('#p3-info-free')).toContainText('Niet bevestigd');await page.locator('[data-p3-close-info="free"]').click();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);await page.screenshot({path:info.outputPath('coverage-advisory-'+width+'.png')});
- await page.evaluate(()=>{state.recurringFixedExpenses[0].afschrijfdag='';renderActiveTab();});await expect(card.locator('.p3-savings-amount')).toHaveText('—');await expect(card.locator('[data-p3-savings-extra]')).toHaveCount(0);await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 500,00');
+ await page.evaluate(async()=>{
+   await commitChange(()=>{state.recurringFixedExpenses[0].afschrijfdag='';},{throwOnError:true,render:false});
+   renderActiveTab();
+ });await expect(card.locator('.p3-savings-amount')).toHaveText('—');await expect(card.locator('[data-p3-savings-extra]')).toHaveCount(0);await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 500,00');
 });

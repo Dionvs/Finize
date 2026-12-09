@@ -45,11 +45,22 @@ export function ensureImportBankSources(state,batch){
   }
   return state;
 }
-export function selectBankTransactions(state,{month=null,account=null,accountId=null,includeInactive=false,imports=[]}={}){
+function selectBankRows(state,{month=null,account=null,accountId=null,includeInactive=false,imports=[]}={}){
   if(state?.__finizePartialHistory&&(!month||!state.verifiedPeriods?.includes(month)))throw Object.assign(new Error('De gevraagde bankperiode is niet volledig geladen.'),{code:'period-incomplete'});
   // Read-only compatibility for old pending rows that exist only in ImportStore.
   // Adapt on a clone; opening/reloading never migrates or approves stored data.
-  const missing=imports.filter(batch=>(state.importSummaries||[]).some(summary=>summary.id===batch.id)&&!(state.importDeletionProofs||[]).some(proof=>proof.id===batch.id)&&(batch.rows||[]).some(row=>row.bankOriginal?.valid&&!row.importError&&!bankSourceForImport(state,batch.id,row.id)));
+  const transactions=state.transactions||[],headers=transactions.filter(isBankSource);
+  const knownBatches=new Set((state.importSummaries||[]).map(summary=>summary.id));
+  const deletedBatches=new Set((state.importDeletionProofs||[]).map(proof=>proof.id));
+  const knownImportRows=new Map();
+  if(imports.length){
+    for(const source of headers)for(const {batchId,rowId} of source.importReferences||[]){
+      if(!knownImportRows.has(batchId))knownImportRows.set(batchId,new Set());
+      knownImportRows.get(batchId).add(rowId);
+    }
+  }
+  const missing=imports.filter(batch=>knownBatches.has(batch.id)&&!deletedBatches.has(batch.id)&&
+    (batch.rows||[]).some(row=>row.bankOriginal?.valid&&!row.importError&&!knownImportRows.get(batch.id)?.has(row.id)));
   if(missing.length){
     const projected={...state,transactions:copy(state.transactions||[]),manualTransactionReplacements:copy(state.manualTransactionReplacements||[])};
     for(const duplicates of [false,true])for(const batch of missing){
@@ -59,23 +70,32 @@ export function selectBankTransactions(state,{month=null,account=null,accountId=
       try{ensureImportBankSources(projected,{...batch,rows:copy(rows)});}
       catch{projected.transactions=previous;projected.manualTransactionReplacements=relations;}
     }
-    return selectBankTransactions(projected,{month,account,accountId,includeInactive});
+    return selectBankRows(projected,{month,account,accountId,includeInactive});
   }
-  const headers=(state.transactions||[]).filter(isBankSource),seen=new Set(),result=[];
-  for(const tx of [...headers,...(state.transactions||[]).filter(tx=>!isBankSource(tx))]){
-    const source=bankSourceForTransaction(state,tx)||tx,key=sourceRecordKey(source);
+  const sources=new Map(),seen=new Set(),result=[];
+  for(const source of headers)if(!sources.has(source.bankSourceId))sources.set(source.bankSourceId,source);
+  for(const tx of [...headers,...transactions.filter(tx=>!isBankSource(tx))]){
+    const source=sources.get(tx.bankSourceId)||tx,key=sourceRecordKey(source);
     if(seen.has(key))continue;seen.add(key);
     const csv=['csv','bank-api'].includes(getTransactionSource(source)),active=isBankSource(source)?bankSourceActive(state,source):!['withdrawn','deleted'].includes(source.batchLifecycle);
     if(!includeInactive&&!active)continue;
     if(!csv&&(state.manualTransactionReplacements||[]).some(ref=>ref.active!==false&&(ref.manualTransactionId||ref.manualTransaction?.id)===source.id))continue;
     const date=source.bankOriginal?.bankDate||source.transactionDate||source.date||'',context=getTransactionAccountContext(source,{accountProfiles:state.accountProfiles||[]});
     if(month&&date.slice(0,7)!==month||account&&context!==account||accountId&&source.accountProfileId!==accountId)continue;
-    const incoming=['inkomen','salaris','vakantiegeld','nabetaling','vergoeding','belastingteruggave','overige-inkomsten','van-spaarrekening','terugbetaling','refund'].includes(source.transactionType||source.approvedProcessing?.transactionType)||source.kind==='inkomen';
-    const amount=source.bankOriginal?.amount??source.accountDelta??Math.abs(Number(source.amount)||0)*(incoming?1:-1);
-    const liveRef=source.importReferences?.find(ref=>bankSourceActive(state,{...source,importReferences:[ref]}));
-    result.push({...source,...(liveRef?{importBatchId:liveRef.batchId,importTransactionId:liveRef.rowId}:{}),date,transactionDate:date,amount:Math.abs(amount),bankAmount:amount,accountContext:context,active,category:source.approvedProcessing?.category||source.category||'Nog te beoordelen',processing:copy(source.approvedProcessing||source.processing||{})});
+    result.push({source,date,context,active});
   }
   return result;
+}
+function presentBankRow(state,{source,date,context,active}){
+  const incoming=['inkomen','salaris','vakantiegeld','nabetaling','vergoeding','belastingteruggave','overige-inkomsten','van-spaarrekening','terugbetaling','refund'].includes(source.transactionType||source.approvedProcessing?.transactionType)||source.kind==='inkomen';
+  const amount=source.bankOriginal?.amount??source.accountDelta??Math.abs(Number(source.amount)||0)*(incoming?1:-1);
+  const liveRef=source.importReferences?.find(ref=>bankSourceActive(state,{...source,importReferences:[ref]}));
+  return {...source,...(liveRef?{importBatchId:liveRef.batchId,importTransactionId:liveRef.rowId}:{}),
+    date,transactionDate:date,amount:Math.abs(amount),bankAmount:amount,accountContext:context,active,
+    category:source.approvedProcessing?.category||source.category||'Nog te beoordelen',processing:copy(source.approvedProcessing||source.processing||{})};
+}
+export function selectBankTransactions(state,options){
+  return selectBankRows(state,options).map(row=>presentBankRow(state,row));
 }
 export function updateSourceApproval(state,batch,row){
   const source=bankSourceForImport(state,batch.id,row.id);if(!source)return;
@@ -84,13 +104,42 @@ export function updateSourceApproval(state,batch,row){
 }
 
 // Administrative list over the loaded dependency window. Physical selectors stay bank-dated.
-export function selectAdministrativeBankTransactions(state,{month,account,imports=[]}){
+function selectAdministrativeBankRows(state,{month,account,imports=[],separateAccounts=false}){
   if(month&&state.__finizePartialHistory&&!state.verifiedPeriods?.includes(month))throw Object.assign(new Error('De financiële periode is niet volledig geladen.'),{code:'period-incomplete'});
   const windows=state.__finizePartialHistory?state.verifiedPeriods:[null];
   const rows=new Map();
-  for(const bankMonth of windows)for(const tx of selectBankTransactions(state,{month:bankMonth,account,imports})){
-    const date=getTransactionDate(tx);
-    if(!month||date.slice(0,7)===month)rows.set(sourceRecordKey(tx),{...tx,date,transactionDate:date});
+  for(const bankMonth of windows)for(const row of selectBankRows(state,{month:bankMonth,account,imports})){
+    const source=row.source;
+    const processing=source.approvedProcessing||source.processing;
+    const date=getTransactionDate({transactionDate:row.date,processing,bankOriginal:source.bankOriginal,rawData:source.rawData});
+    if(month&&date.slice(0,7)!==month)continue;
+    const liveRef=source.importReferences?.find(ref=>bankSourceActive(state,{...source,importReferences:[ref]}));
+    const key=source.bankSourceId||(liveRef?liveRef.batchId&&liveRef.rowId?liveRef.batchId+':'+liveRef.rowId:source.id:sourceRecordKey(source));
+    rows.set(separateAccounts?JSON.stringify([row.context,key]):key,{row,date});
   }
   return [...rows.values()];
+}
+const presentAdministrativeBankRow=(state,{row,date})=>({...presentBankRow(state,row),date,transactionDate:date});
+export function selectAdministrativeBankTransactions(state,options){
+  return selectAdministrativeBankRows(state,options).map(row=>presentAdministrativeBankRow(state,row));
+}
+
+function administrativePages(state,rows){
+  return {length:rows.length,indexOf:id=>rows.findIndex(({row})=>row.source.id===id),
+    slice:(start,end)=>rows.slice(start,end).map(row=>presentAdministrativeBankRow(state,row))};
+}
+const byAdministrativeDate=(a,b)=>String(b.date).localeCompare(String(a.date));
+
+export function administrativeBankTransactionPages(state,options){
+  return administrativePages(state,selectAdministrativeBankRows(state,options).sort(byAdministrativeDate));
+}
+
+export function administrativeBankTransactionIndex(state,options){
+  const accounts=new Map();
+  for(const entry of selectAdministrativeBankRows(state,{...options,separateAccounts:true}).sort(byAdministrativeDate)){
+    const account=entry.row.context;
+    if(!accounts.has(account))accounts.set(account,[]);
+    accounts.get(account).push(entry);
+  }
+  return account=>administrativePages(state,accounts.get(account)||[]);
 }

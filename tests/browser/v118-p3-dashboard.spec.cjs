@@ -60,8 +60,17 @@ test('P3 budgetten zakgeld en jaarcijfers zijn exact bestaande maandprojecties',
  await page.locator('[data-p3-event]').first().click();await expect(page.locator('#incomeEditModal')).toContainText(/vaste lasten/i);
 });
 test('P3 negatieve prognose meldt onzekerheid; ontbrekende salarisdatum heeft instellingsactie',async({page})=>{
- await boot(page);await page.evaluate(()=>{state.balanceCheckpoints[0].amountCents=10000;document.querySelector('#tabs [data-tab="dashboard"]').click();});await expect(page.locator('[data-p3-buffer-warning] summary')).toContainText('onder buffer');await page.locator('[data-p3-buffer-warning] summary').click();await expect(page.locator('.p3-buffer-detail')).toContainText('nog niet bevestigd');await expect(page.locator('.p3-chart-stat').first().locator('>span>strong')).toContainText('-');
- await page.evaluate(()=>{state.accountProfiles[0].liquidity.salaryDays={};document.querySelector('#tabs [data-tab="dashboard"]').click();});await expect(page.getByRole('button',{name:'Salarisdatum instellen',exact:true})).toContainText('Salarisdatum instellen');await page.getByRole('button',{name:'Salarisdatum instellen',exact:true}).click();await expect(page.locator('[name="salary-dion"]')).toBeVisible();
+ await boot(page);
+ await page.evaluate(async()=>{
+  await commitChange(()=>{state.balanceCheckpoints[0].amountCents=10000;},{throwOnError:true,render:false});
+  renderActiveTab();
+ });
+ await expect(page.locator('[data-p3-buffer-warning] summary')).toContainText('onder buffer');await page.locator('[data-p3-buffer-warning] summary').click();await expect(page.locator('.p3-buffer-detail')).toContainText('nog niet bevestigd');await expect(page.locator('.p3-chart-stat').first().locator('>span>strong')).toContainText('-');
+ await page.evaluate(async()=>{
+  await commitChange(()=>{state.accountProfiles[0].liquidity.salaryDays={};},{throwOnError:true,render:false});
+  renderActiveTab();
+ });
+ await expect(page.getByRole('button',{name:'Salarisdatum instellen',exact:true})).toContainText('Salarisdatum instellen');await page.getByRole('button',{name:'Salarisdatum instellen',exact:true}).click();await expect(page.locator('[name="salary-dion"]')).toBeVisible();
 });
 test('P3 herstel aandelen gezamenlijk Dion Dara en ongewijzigde bedragen en state',async({page})=>{
  await boot(page);const before=await page.evaluate(()=>JSON.stringify(state));const expected=await page.evaluate(()=>{const r=FinizeUpdate3.scenarioResult(),total=r.dion.zakgeld+r.dara.zakgeld;return ['dion','dara'].map(person=>({name:person==='dion'?'Dion':'Dara',amount:new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(r[person].zakgeld),share:new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(r[person].zakgeld/total*100)+'%'}));});
@@ -70,7 +79,19 @@ test('P3 herstel aandelen gezamenlijk Dion Dara en ongewijzigde bedragen en stat
  await page.locator('[data-p3-person]').selectOption('dara');await expect(page.locator('.p3-allowance-row')).toHaveCount(1);await expect(page.locator('.p3-allowance')).toContainText(expected[1].amount);await expect(page.locator('.p3-allowance')).toContainText(expected[1].share);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
 });
 test('P3 herstel resize 1440 naar 1200 en terug behoudt dataset selectie focus en doelgrootte',async({page})=>{
- await boot(page,1440);const financialRequests=[];page.on('request',request=>{if(request.url().includes('firestore.googleapis.com'))financialRequests.push(request.url());});await page.evaluate(()=>{const original=FinizeLiquidity.project;window.__p3Calls=0;window.FinizeLiquidity={...FinizeLiquidity,project:options=>{__p3Calls++;return original(options);}};window.__p3State=JSON.stringify(state);});
+ await boot(page,1440);
+ await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-25');
+ const financialRequests=[];
+ page.on('request',request=>{if(request.url().includes('firestore.googleapis.com'))financialRequests.push(request.url());});
+ await page.evaluate(()=>{
+  const projections=DataAdapter.store().projections;
+  const readProjection=projections.readProjection;
+  projections.readProjection=(key,options)=>key.kind==='dashboard'
+    ? Promise.resolve({status:'missing'}) : readProjection(key,options);
+  const original=FinizeLiquidity.project;
+  window.__p3Calls=0;window.FinizeLiquidity={...FinizeLiquidity,project:options=>{__p3Calls++;return original(options);}};
+  window.__p3State=JSON.stringify(state);
+ });
  await page.locator('[data-p3-day]').selectOption('2026-10-18');const point=page.locator('g[data-p3-point="2026-10-18"]');await point.focus();
  const metrics=[];for(const width of [1440,1200,1440,390,320,1440]){await page.setViewportSize({width,height:1000});await expect.poll(()=>page.evaluate(()=>{const svg=document.querySelector('[data-p3-chart] svg');return Math.abs(svg.viewBox.baseVal.width-svg.getBoundingClientRect().width);})).toBeLessThan(.5);await expect(page.locator('[data-p3-day]')).toHaveValue('2026-10-18');await expect(point).toBeFocused();
  const m=await page.evaluate(()=>{const svg=document.querySelector('[data-p3-chart] svg'),r=svg.getBoundingClientRect(),text=svg.querySelector('text'),hit=svg.querySelector('.p3-hit').getBoundingClientRect();return {viewport:innerWidth,chart:r.width,viewBox:svg.viewBox.baseVal.width,font:parseFloat(getComputedStyle(text).fontSize)*r.width/svg.viewBox.baseVal.width,hitWidth:hit.width,hitHeight:hit.height,pageHeight:document.documentElement.scrollHeight,overflow:document.documentElement.scrollWidth>innerWidth};});metrics.push(m);expect(m.font).toBeGreaterThanOrEqual(11.99);expect(m.hitWidth).toBeGreaterThanOrEqual(43.99);expect(m.hitHeight).toBeGreaterThanOrEqual(43.99);expect(m.overflow).toBe(false);if(width===1200){await page.screenshot({path:'.cache/v118-p3-herstel/dashboard-1200.png',fullPage:true});await point.focus();}}

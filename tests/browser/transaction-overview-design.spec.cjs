@@ -1,4 +1,50 @@
 const {test,expect}=require('@playwright/test');const visual=require('../fixtures/v50-visual-state.json');const {state}=require('../helpers/package5-fixture.cjs');
+test('all transaction pages keep date order and return focus to an edited row',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  const seed=fixture();
+  seed.transactions=Array.from({length:107},(_,index)=>({...seed.transactions[1],id:'page-row-'+index,
+    description:'Paginaregel '+index,date:`2026-${index<60?'10':index<100?'09':'08'}-15`}));
+  await page.route('https://**',route=>route.abort());
+  await page.addInitScript(s=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s)),seed);
+  await page.goto('/');
+  await page.locator('#tabs [data-tab="dion"]').click();
+  const monthly=page.locator('#tab-dion.active');
+  const controls=monthly.locator('[data-account-month-page]');
+  await expect(monthly.locator('tbody tr[data-edit-personal-transaction]')).toHaveCount(50);
+  await controls.getByRole('button',{name:'Volgende'}).click();
+  await expect(controls.locator('[data-transaction-range]')).toHaveText('51–60 van 60');
+  await expect(monthly.locator('tbody tr[data-edit-personal-transaction]')).toHaveCount(10);
+  await expect(monthly.locator('tbody tr[data-edit-personal-transaction]').first()).toContainText('Paginaregel 50');
+  await expect(monthly.locator('tbody tr[data-edit-personal-transaction]').first().locator('[data-remove-transaction]')).toBeVisible();
+  await page.getByRole('button',{name:'Alle transacties bekijken'}).first().click();
+  const list=page.getByRole('dialog',{name:'Alle transacties'});
+  const range=list.locator('[data-transaction-range]');
+  await expect(range).toHaveText('1–50 van 107');
+  await expect(list.locator('.transaction-overview-row')).toHaveCount(50);
+  await list.getByRole('button',{name:'Volgende'}).click();
+  await expect(range).toHaveText('51–100 van 107');
+  await list.getByRole('button',{name:'Volgende'}).click();
+  await expect(range).toHaveText('101–107 van 107');
+  await expect.poll(()=>page.evaluate(async()=>{
+    const store=DataAdapter.store(),today=new Date().toLocaleDateString('sv-SE');
+    const key={scope:store.scope,accountProfileId:'',month:today.slice(0,7),kind:'transactions',
+      variant:JSON.stringify(['dion',100,null])};
+    return (await store.projections.readProjection(key)).status;
+  })).toBe('verified');
+  await page.reload();
+  await page.getByRole('button',{name:'Alle transacties bekijken'}).first().click();
+  await list.getByRole('button',{name:'Volgende'}).click();
+  await list.getByRole('button',{name:'Volgende'}).click();
+  await expect(range).toHaveText('101–107 van 107');
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+  const row=list.getByRole('button',{name:/Paginaregel 105/});
+  await row.click();
+  await expect(page.getByRole('dialog').getByLabel('Omschrijving')).toHaveValue('Paginaregel 105');
+  await page.getByRole('button',{name:'Annuleren'}).click();
+  await expect(range).toHaveText('101–107 van 107');
+  await expect(row).toBeFocused();
+  expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
+});
 function fixture(){const s={...visual,...state()};s.meta.selectedMonth='2026-10';s.monthRecords={};s.accountProfiles=['gezamenlijk','dion','dara'].map(id=>({id,name:id,accountOwner:id,identifier:'NL01'+id.toUpperCase()}));s.transactions=['gezamenlijk','dion','dara'].map((owner,index)=>({id:'example-'+owner,source:'manual',accountContext:owner,accountOwner:owner,financialFor:owner,budgetOwner:owner,date:'2026-10-20',amount:10+index,accountDelta:-10-index,transactionType:'uitgave',category:'Overig',description:'Voorbeeld '+owner,note:'Test'}));return s;}
 for(const width of [320,390,1440])for(const owner of ['gezamenlijk','dion','dara'])test(`transacties blijven zichtbaar en bewerkbaar ${owner} ${width}`,async({page},info)=>{
  await page.setViewportSize({width,height:900});await page.clock.setFixedTime(new Date('2026-10-26T12:00:00Z'));await page.route('https://**',r=>r.abort());await page.addInitScript(s=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s)),fixture());await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await page.locator(`[data-tab="${owner}"]:visible`).first().click();

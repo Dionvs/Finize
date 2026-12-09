@@ -32,6 +32,7 @@ test('r39 naar r40, offline herladen en terugrollen bewaren financiële state en
     await expect.poll(()=>page.evaluate(()=>caches.keys())).toContain(`finize-v${release}`);
     for(const offline of [false,true]){
       await context.setOffline(offline);await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+      await page.evaluate(()=>window.__finizeLoadFinancialBook());
       expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
       await expect(page.locator('meta[name="finize-inline-release"]')).toHaveAttribute('content',release);
       expect(await page.evaluate(async()=>(await FinizeUpdate4Runtime.ImportStore.getImport('r40-evidence')).rows[0].bankOriginal.amount)).toBe(-10);

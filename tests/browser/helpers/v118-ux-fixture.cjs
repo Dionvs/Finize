@@ -19,6 +19,7 @@ async function boot(page, width = 390, balance = true, url = testOrigin+'/') {
   }, { ...fixture, meta: { ...fixture.meta, selectedMonth: '2026-10' }, accountProfiles: profiles });
   await page.goto(url);
   await page.waitForFunction(() => window.__finizeBootstrap?.rendered);
+  await page.evaluate(() => window.__finizeLoadFinancialBook());
   await page.evaluate(() => {
     state.recurringFixedExpenses.forEach((row, i) => { row.afschrijfdatum = `2026-01-${String(16 + i % 8).padStart(2, '0')}`; });
   });

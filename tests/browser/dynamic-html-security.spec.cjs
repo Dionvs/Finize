@@ -2,6 +2,7 @@ const { expect, test } = require('@playwright/test');
 
 test('financiële tekst blijft letterlijke tekst en voert geen HTML uit', async ({ page }) => {
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await page.evaluate(()=>window.__finizeLoadFinancialBook());
   const result = await page.evaluate(() => {
     const payload = '<img src=x onerror="window.__finizeXss=1">';
     window.__finizeXss = 0;
@@ -18,7 +19,9 @@ test('financiële tekst blijft letterlijke tekst en voert geen HTML uit', async 
     };
     state.transactions.push(tx);
     const transactionHost = document.createElement('div');
-    transactionHost.innerHTML = renderTransactionsTable('dion');
+    transactionHost.innerHTML = renderTransactionsTable('dion',[{
+      id:tx.id,date:tx.date,category:tx.category,label:tx.description,amount:-tx.amount,source:tx.source
+    }]);
 
     document.getElementById('u4ImportModalRoot')?.remove();
     const draft = {

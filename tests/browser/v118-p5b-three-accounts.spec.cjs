@@ -65,8 +65,12 @@ for(const width of [1440,390,320])test('drie rekeningen: status, toestemming, ge
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
   await page.screenshot({path:info.outputPath('dashboard-dion.png')});
   await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
-  expect(await page.evaluate(()=>state.transactions.filter(x=>x.recordRole==='bank-source').length)).toBe(2);
-  expect(await page.evaluate(()=>state.importSummaries.filter(x=>x.channel==='bank-api').length)).toBe(2);
+  const durable=await page.evaluate(async()=>{
+    const book=await DataAdapter.store().load();
+    return {sources:book.transactions.filter(x=>x.recordRole==='bank-source').length,
+      imports:book.importSummaries.filter(x=>x.channel==='bank-api').length};
+  });
+  expect(durable).toEqual({sources:2,imports:2});
 });
 test('eigen vergrendeling laat tweede rekening ophalen en intrekken zonder Dion te blokkeren',async({page})=>{
   const f=await boot(page);f.connected.add('profile-gezamenlijk');let release,entered;

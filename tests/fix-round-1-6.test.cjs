@@ -2,8 +2,29 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const u=require('../src/import/update4-runtime.cjs'),e=require('../src/core/transaction-engine.mjs'),sync=require('../src/import/import-sync-protocol.mjs');
 const {state,row,materialize,memory,copy}=require('./helpers/package5-fixture.cjs');
 const runtime=fs.readFileSync('src/core/runtime.js','utf8'),html=fs.readFileSync('index.html','utf8');
-for(const owner of ['dion','dara'])test(`F1 ${owner}: mobile uses shared personal month arithmetic, privacy and no savings click`,()=>{const start=runtime.indexOf('function renderPersonalFirstRow'),end=runtime.indexOf('\nfunction ',start+1);assert(start>=0&&end>start);const code=runtime.slice(start,end);assert.match(code,/personalMonthRemaining\(/);assert.match(code,/personalKpiVisible\(owner,'saving'\)/);assert.match(code,/Over deze maand/);assert.match(code,/Inkomen en teruggaven − vaste lasten − gebruikt budget/);assert.doesNotMatch(code,/data-personal-saving-edit/);});
-test('F2 account table and month saving action; dashboard preview remains separate',()=>{assert.equal((runtime.match(/renderDesktopGoalsPreview\(state\.spaardoelen/g)||[]).length,2);const goals=runtime.slice(runtime.indexOf('function renderDesktopGoalsPreview'),runtime.indexOf('function goalMonthlyInlegText'));assert.match(goals,/renderGoalOverviewTable/);assert.match(goals,/data-personal-saving-edit/);assert.match(goals,/data-saving-edit/);assert.match(goals,/Bekijk alle doelen/);assert.match(runtime,/function renderDashboardGoalPreviewCard/);});
+test('F1 both personal tabs use the same mobile remainder, privacy and a separate savings action',()=>{
+  const start=runtime.indexOf('function renderMobileAccountOverview'),end=runtime.indexOf('\nfunction ',start+1);
+  assert(start>=0&&end>start);
+  const code=runtime.slice(start,end);
+  const remainder=code.match(/<div class="mt-remaining"[\s\S]*?<\/details><\/div>/)?.[0];
+  assert.match(code,/personalMonthRemaining\(\{income,fixed:person\.persoonlijkeVasteLasten,usedBudget:person\.variabeleUitgaven\}\)/);
+  assert.match(code,/const visible=key=>joint\|\|personalKpiVisible\(owner,key\)/);
+  assert.match(code,/visible\('saving'\)\?/);
+  assert.match(remainder,/Over deze maand/);
+  assert.match(remainder,/Inkomen en teruggaven − vaste lasten − gebruikt budget/);
+  assert.doesNotMatch(remainder,/data-personal-saving-edit|savingsAction/);
+  assert.match(code,/class="mt-pot" \$\{savingsAction\}/);
+});
+test('F2 account table and month saving action; dashboard preview remains separate',()=>{
+  assert.equal((runtime.match(/renderDesktopGoalsPreview\(doelenVoorGroep, spaarpotVoorGroep, key\)/g)||[]).length,2);
+  assert.match(runtime,/renderGoalOverviewTable\(view\.goals,pot,owner\)/);
+  const goals=runtime.slice(runtime.indexOf('function renderDesktopGoalsPreview'),runtime.indexOf('function goalMonthlyInlegText'));
+  assert.match(goals,/renderGoalOverviewTable/);
+  assert.match(goals,/data-personal-saving-edit/);
+  assert.match(goals,/data-saving-edit/);
+  assert.match(goals,/Bekijk alle doelen/);
+  assert.match(runtime,/function renderDashboardGoalPreviewCard/);
+});
 test('F3 UTF-8 shell contains actual ellipsis and chevron, no known mojibake',()=>{const visibleSource=html.replace(/<style>([\s\S]*?)<\/style>/g,(_,css)=>`<style>${css.replace(/\/\*[\s\S]*?\*\//g,'')}</style>`);assert.match(visibleSource,/Finize wordt voorbereid…/);assert.doesNotMatch(visibleSource,/â€¦|â€¹|Ã.|�/);assert.match(fs.readFileSync('scripts/build.mjs','utf8'),/charset: "utf8"/);});
 for(const [from,to] of [['uitgave','sparen'],['sparen','uitgave'],['sparen','terugbetaling'],['terugbetaling','sparen'],['uitgave','terugbetaling'],['terugbetaling','uitgave']])test(`F4 ${from} -> ${to}: immutable source and no previous-type metadata`,()=>{const r=row('transition',from,-120,{fixedExpenseId:'stale',fixedOccurrenceId:'stale',fixedOccurrenceMonth:'2026-09',savingsGoalId:'goal',refundCategory:'Kleding',refundMonth:'2026-09',sourceAccountProfileId:'joint',destinationAccountProfileId:'other',repaymentAllocations:[{advanceId:'stale',amount:1}]});const original=copy(r.bankOriginal);u.applyTransactionFamily(r,to);assert.deepEqual(r.bankOriginal,original);assert.equal(r.processing.fixedExpenseId,'');assert.equal(r.processing.fixedOccurrenceId,'');assert.equal(r.processing.fixedOccurrenceMonth,'');assert.equal(r.processing.sourceAccountProfileId,'');assert.equal(r.processing.destinationAccountProfileId,'');assert.deepEqual(r.processing.repaymentAllocations,[]);if(to!=='sparen')assert.equal(r.processing.savingsGoalId,'');if(to!=='terugbetaling'){assert.equal(r.processing.refundCategory,'');assert.equal(r.processing.refundMonth,'');}});
 test('F4 split type cleanup retains amount, split ID, description and owner',()=>{const p={id:'split',amount:40,budgetOwner:'dion',description:'Original',transactionType:'terugbetaling',refundCategory:'Kleding',refundMonth:'2026-09',savingsGoalId:'stale'};u.setProcessingType(p,'uitgave');assert.equal(p.amount,40);assert.equal(p.id,'split');assert.equal(p.budgetOwner,'dion');assert.equal(p.description,'Original');assert.equal(p.refundCategory,'');assert.equal(p.refundMonth,'');assert.equal(p.savingsGoalId,'');});

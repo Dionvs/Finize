@@ -8,6 +8,9 @@ import { createBankService, createProviderClient } from '../functions/src/enable
 import { generateKeyPairSync } from 'node:crypto';
 import { applyProviderObservations, stageProviderSnapshot } from '../src/import/enable-banking-adapter.mjs';
 import { selectAccountBalance } from '../src/core/balance-checkpoints.mjs';
+import { readClosingPlanBasis } from '../functions/src/bank-profile.mjs';
+import { cloudStateManifest, encodeCloudState } from '../src/storage/cloud-chunks.mjs';
+import { prepareHistoricalSavings, assertHistoricalSavingsRetained, recordHistoricalPlanBasis } from '../src/core/historical-savings.mjs';
 
 const slot = '2026-10-25T0001';
 const date = '2026-10-25';
@@ -460,6 +463,55 @@ test('November recap uses the original scheduled expected balance and leaves mis
   assert.deepEqual(after.actual,before.actual);
   assert.deepEqual(after.budgets,before.budgets);
   assert.deepEqual(after.goals,before.goals);
+});
+
+test('scheduled close preserves the prior-generation plan and members during an offline client interval',async()=>{
+  const {createRequire}=await import('node:module');
+  const {fixture,options}=createRequire(import.meta.url)('./helpers/month-end-savings.cjs');
+  const original=fixture({asOf:'2026-11-30',first:1960});
+  original.meta={...original.meta,schemaVersion:11,book:'household',bookOwner:'test-house',revision:7};
+  const {descriptor}=await encodeCloudState(original,'generation-seven');
+  const manifest=cloudStateManifest({...descriptor,complete:true},{
+    syncVersion:7,commitId:'seven',updatedAt:'2026-11-29T18:00:00Z',updatedBy:'fixture'
+  });
+  const at=new Date('2026-11-30T23:01:00Z'),readTime={toDate:()=>at,isEqual:value=>value===readTime};
+  const rows=new Map([
+    ['accountLinks/test@example.com',{bookUid:'member',householdId:'test-house',role:'dion'}],
+    ['accounts/member',{bankAccess:true,householdId:'test-house',role:'dion'}],
+    ['householdBooks/test-house/budgetState/current',manifest],
+    ['households/test-house',{members:['member']}],
+    ['households/test-house/members/member',{uid:'member',householdId:'test-house',role:'dion',fromMonth:'2026-01'}]
+  ]);
+  const db={doc:path=>path,runTransaction:(action,settings)=>{
+    assert.deepEqual(settings,{readOnly:true,readTime});
+    return action({get:async path=>({data:()=>rows.get(path),readTime,updateTime:readTime})});
+  }};
+  const statement=await readClosingPlanBasis(db,readTime,{
+    householdId:'test-house',accountOwner:'gezamenlijk',accountProfileId:'joint',uid:'member',email:'test@example.com',actorRole:'dion'
+  },'2026-12-01T0001');
+  assert.equal(statement.referenceMonth,'2026-11');
+  assert.equal(statement.generation,'generation-seven');
+  assert.deepEqual(statement.members,[{role:'dion',fromMonth:'2026-01'}]);
+  const later=structuredClone(original);
+  later.meta.revision=8;
+  later.monthlyBudgets={};
+  const scope={householdId:'household:test-house',accountProfiles:later.accountProfiles};
+  const snapshot={version:1,householdId:scope.householdId,accountProfileId:'joint',runId:'original-run',
+    account:{iban:original.accountProfiles[0].identifier,identificationHash:'synthetic-joint'},
+    fetchedAt:'2026-11-30T23:01:14Z',fromDate:'2026-11-21',toDate:'2026-12-01',
+    scheduledSlot:'2026-12-01T0001',complete:true,transactions:[],
+    balances:[{balance_type:'XPCD',balance_amount:{amount:'2845.00',currency:'EUR'}}]};
+  snapshot.historicalPlanBasis={...statement,accountHash:snapshot.account.identificationHash,runId:snapshot.runId,fetchedAt:snapshot.fetchedAt};
+  const draft=stageProviderSnapshot(snapshot,later,null,[],()=>{});
+  applyProviderObservations(later,draft);
+  assert.equal(recordHistoricalPlanBasis(later,draft.historicalPlanBases[0],scope),true);
+  const stored=later.monthRecords['2026-11'].historicalPlanBases.joint;
+  const parameters={month:'2026-11',accountProfileId:'joint',scope,source:stored,options:options(original)};
+  assert.equal((await prepareHistoricalSavings(later,{...parameters,planState:original})).balanceCents,284500);
+  assert.equal(await prepareHistoricalSavings(later,{...parameters,planState:later}),null);
+  assert.equal(await prepareHistoricalSavings(later,{...parameters,planState:original,
+    source:{...stored,capturedAt:'2026-12-01T12:00:00Z'}}),null);
+  assert.throws(()=>assertHistoricalSavingsRetained(later.monthRecords,{}),{code:'historical-savings-conflict'});
 });
 
 test('unusable queued transaction cannot discard the verified recent balance or acknowledge a run',async()=>{
