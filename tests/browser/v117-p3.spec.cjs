@@ -2,6 +2,7 @@ const testOrigin=require('./helpers/test-origin.cjs');
 const {test,expect}=require('@playwright/test');
 const {fixture,admin,token}=require('../helpers/v117-p3-emulator.cjs');
 const visual=structuredClone(require('../fixtures/v50-visual-state.json'));
+visual.meta.selectedMonth='2026-10';
 visual.accountProfiles=[{id:'p3-joint',name:'Gezamenlijk',accountOwner:'gezamenlijk',identifier:'NL01JOINT'},{id:'p3-savings',name:'Spaarrekening',accountOwner:'gezamenlijk',identifier:'NL02SAVINGS'}];
 test.setTimeout(120000);
 async function boot(page,f,seed=visual){

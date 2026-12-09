@@ -132,6 +132,7 @@ async function snapshot(page,cloud=false){
       const data=await adapter.cloudStore().hydrate(snap.data());
       return {rows:rows(data.state),version:data.syncVersion,commit:data.commitId,path:adapter.docRef.path,chunked:data.activeGeneration===data.commitId};
     }
+    await window.__finizeLoadFinancialBook();
     const journal=await FinizeUpdate4Runtime.ImportStore.getJournal('conflict-compact-state');
     const pending=await store.pendingCloud();
     const receipt=pending&&await store.inspectOperation(pending.operationId);

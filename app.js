@@ -6350,7 +6350,10 @@
       if (((_a = deps.book) == null ? void 0 : _a.call(deps)) === "personal" && !deps.hasHousehold()) (_b = target.querySelector(".p3-allowance")) == null ? void 0 : _b.remove();
     }
     function showDay(root2, day) {
-      if (!projection) return;
+      if (!projection) {
+        selectedDay = day;
+        return;
+      }
       const d = chartDays(projection).find((d2) => d2.date === day);
       if (!d) return;
       selectedDay = day;
@@ -6398,7 +6401,7 @@
       updatingProjection = false;
     }
     function drawChart(root2, force = false) {
-      var _a, _b, _c2;
+      var _a, _b, _c2, _d;
       const host = root2.querySelector("[data-p3-chart]");
       if (!host || !root2.isConnected || !projection) return;
       const width = host.getBoundingClientRect().width;
@@ -6407,13 +6410,16 @@
       const focusSelect = host.contains(focused) && focused.matches("[data-p3-day]");
       lastChartWidth = width;
       const html = chartHtml(projection, width);
-      if (chartMarkup === html) return;
+      if (chartMarkup === html) {
+        if (selectedDay && ((_b = host.querySelector("[data-p3-point-detail]")) == null ? void 0 : _b.hidden)) showDay(root2, selectedDay);
+        return;
+      }
       host.innerHTML = html;
       chartMarkup = html;
       const days = chartDays(projection);
       if (days.some((day) => day.date === selectedDay)) showDay(root2, selectedDay);
-      if (focusDay) (_b = [...host.querySelectorAll("[data-p3-point]")].find((point) => point.dataset.p3Point === focusDay)) == null ? void 0 : _b.focus({ preventScroll: true });
-      else if (focusSelect) (_c2 = host.querySelector("[data-p3-day]")) == null ? void 0 : _c2.focus({ preventScroll: true });
+      if (focusDay) (_c2 = [...host.querySelectorAll("[data-p3-point]")].find((point) => point.dataset.p3Point === focusDay)) == null ? void 0 : _c2.focus({ preventScroll: true });
+      else if (focusSelect) (_d = host.querySelector("[data-p3-day]")) == null ? void 0 : _d.focus({ preventScroll: true });
     }
     function observeChart(root2) {
       const schedule = () => {
@@ -6865,7 +6871,7 @@
         }
       }, { signal });
       root2.addEventListener("change", (e) => {
-        if (e.target.matches("[data-p3-custom]")) {
+        if (e.target.matches("[data-p3-custom]") && custom !== e.target.value) {
           custom = e.target.value;
           savePreference();
           load(root2);
@@ -9581,7 +9587,8 @@
       var _a, _b, _c2;
       const physical = await inventory(), parts2 = new Map((physical[PAYLOAD_STORE] || []).map((row) => [row.id, row])), all = {};
       const internal = /* @__PURE__ */ new Set([PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE]);
-      for (const [name, rows] of Object.entries(physical)) if (!internal.has(name)) all[name] = await Promise.all(rows.map((row) => decodePayloadRow(row, (id) => parts2.get(id))));
+      const decodeRow = createPayloadDecoder((id) => parts2.get(id));
+      for (const [name, rows] of Object.entries(physical)) if (!internal.has(name)) all[name] = await Promise.all(rows.map(decodeRow));
       const head2 = (_a = all.financialHead) == null ? void 0 : _a.find((row) => row.id === "current"), active2 = new Set(Object.entries((head2 == null ? void 0 : head2.layout) || {}).flatMap(([key, layout]) => (layout.kind === "list" ? layout.ids : [""]).map((id) => JSON.stringify([key, id]))));
       const size = (rows) => (rows || []).reduce((sum2, row) => sum2 + storageBytes(row), 0), cache = all.periodCache || [];
       const categories = Object.fromEntries(["activeFinancialRecords", "offlinePeriods", "openCsvImports", "historicalCsvImports", "syncOutbox", "operationReceipts", "conflictsAndRecovery", "protectedMigrationCopies", "replaceablePeriodCache", "storageMetadata"].map((name) => [name, 0]));
@@ -9625,7 +9632,8 @@
       categories.planningAssets = external.goalImages;
       const externalIndexedDbBytes = external.migrationBackups + external.emergencyBackups + external.goalImages;
       const totalBytes = indexedDbPayloadBytes + externalIndexedDbBytes + Object.values(external.localStorage).reduce((a, b) => a + b, 0);
-      return { scope, measurement: "UTF-8 JSON of stored roots and immutable parts, counted once; excludes IndexedDB index/page overhead", categories, totalBytes, indexedDbPayloadBytes: indexedDbPayloadBytes + externalIndexedDbBytes, householdDatabaseBytes: indexedDbPayloadBytes, logicalHydratedBytes, reachableBytes, retainedUnreferencedBytes, sharedPayloadOverlapBytes: Object.values(reachableBytes).reduce((sum2, bytes3) => sum2 + bytes3, 0) + retainedUnreferencedBytes - indexedDbPayloadBytes, externalStorage: external, legacyMigrationBytes, categoryBytes: Object.values(categories).reduce((a, b) => a + b, 0), overlapBytes: 0, periods: cache.map(({ id, pinned, lastUsed, cloudRevision, epoch: epoch2 }) => ({ id, pinned: Boolean(pinned), lastUsed, cloudRevision, epoch: epoch2 })), browserEstimate: ((_c2 = (_b = globalThis.navigator) == null ? void 0 : _b.storage) == null ? void 0 : _c2.estimate) ? await navigator.storage.estimate() : null };
+      const periods = cache.filter((row) => /^\d{4}-(0[1-9]|1[0-2])$/.test(row.id)).map(({ id, pinned, lastUsed, cloudRevision, epoch: epoch2 }) => ({ id, pinned: Boolean(pinned), lastUsed, cloudRevision, epoch: epoch2 }));
+      return { scope, measurement: "UTF-8 JSON of stored roots and immutable parts, counted once; excludes IndexedDB index/page overhead", categories, totalBytes, indexedDbPayloadBytes: indexedDbPayloadBytes + externalIndexedDbBytes, householdDatabaseBytes: indexedDbPayloadBytes, logicalHydratedBytes, reachableBytes, retainedUnreferencedBytes, sharedPayloadOverlapBytes: Object.values(reachableBytes).reduce((sum2, bytes3) => sum2 + bytes3, 0) + retainedUnreferencedBytes - indexedDbPayloadBytes, externalStorage: external, legacyMigrationBytes, categoryBytes: Object.values(categories).reduce((a, b) => a + b, 0), overlapBytes: 0, periods, browserEstimate: ((_c2 = (_b = globalThis.navigator) == null ? void 0 : _b.storage) == null ? void 0 : _c2.estimate) ? await navigator.storage.estimate() : null };
     }
     async function remember(state2, expectedHash) {
       const entries = await cacheEntries(state2, scope);
@@ -10764,14 +10772,14 @@
       if (indexedDB.databases && !(await indexedDB.databases()).some((entry) => entry.name === `finize-imports-v1-${scope}`)) return null;
       const db = await openHouseholdDatabase(scope);
       const tx = db.transaction(["financialOutbox", "syncQueue", "journal"], "readonly"), done = completed(tx);
+      const pending = ["pending", "uncertain", "conflict"];
       const [financial, imports, journal] = await Promise.all([
-        requestResult(tx.objectStore("financialOutbox").getAll()),
+        requestResult(tx.objectStore("financialOutbox").getAllMatching({ status: pending })),
         requestResult(tx.objectStore("syncQueue").getAll()),
-        requestResult(tx.objectStore("journal").getAll()),
+        requestResult(tx.objectStore("journal").getAllMatching({ status: [...pending, "draft"] })),
         done
       ]);
-      const pending = (row) => ["pending", "uncertain", "conflict"].includes(row.status);
-      return { financial: financial.filter(pending), imports, journal: journal.filter((row) => pending(row) || row.status === "draft") };
+      return { financial, imports, journal };
     }
     async function inspectOperation(id) {
       const db = await openHouseholdDatabase(scope), tx = db.transaction(["financialHead", "financialRecords", "operationReceipts"], "readonly"), done = completed(tx);
@@ -21635,7 +21643,10 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const entry = readBookView(sessionStorage, ((_a = session == null ? void 0 : session.user) == null ? void 0 : _a.uid) && "finize-view:" + session.user.uid);
     const tab = selectedMonth ? "dashboard" : entry.book === currentBook() && entry.tab ? entry.tab : view.tab;
     if (selectedMonth) view.month = selectedMonth;
-    if (!["dashboard", "spaardoelen", "gezamenlijk", "dion", "dara", "persoonlijk"].includes(tab) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) || /^#uitnodiging=/.test(location.hash)) return null;
+    if (!["dashboard", "spaardoelen", "gezamenlijk", "dion", "dara", "persoonlijk"].includes(tab) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) || /^#uitnodiging=/.test(location.hash)) {
+      profileCount("startup.dashboardProjection.viewUnavailable");
+      return null;
+    }
     const preference = readBookView(localStorage, "finize-dashboard-context");
     const scope = normalizeAccountSession(session);
     const owner = (scope == null ? void 0 : scope.book) === "personal" ? scope.role || "dion" : (scope == null ? void 0 : scope.book) === "household" ? "gezamenlijk" : preference.context === "persoonlijk" ? (scope == null ? void 0 : scope.role) || (["dion", "dara"].includes(preference.person) ? preference.person : "dion") : "gezamenlijk";
@@ -21661,14 +21672,23 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         });
       }
       const keys = activeStorageKeys(), migration = JSON.parse(recorded.basis.migrationBinding);
-      if (!keys || !migration || migration.sourceKey !== keys.state) return null;
+      if (!keys || !migration || migration.sourceKey !== keys.state) {
+        profileCount("startup.dashboardProjection.scopeChanged");
+        return null;
+      }
       const household = allowanceHouseholdStore();
       const [householdBasis] = await Promise.all([
         household && verifiedHouseholdBasis(household),
         DataAdapter.verifyLegacySource(migration)
       ]);
-      if (household && (!householdBasis || JSON.stringify(householdBasis) !== JSON.stringify(recorded.result.householdBasis))) return null;
-      if (activeAuthSession !== session || store !== DataAdapter.store() || audience !== projectionAudience()) return null;
+      if (household && (!householdBasis || JSON.stringify(householdBasis) !== JSON.stringify(recorded.result.householdBasis))) {
+        profileCount("startup.dashboardProjection.householdChanged");
+        return null;
+      }
+      if (activeAuthSession !== session || store !== DataAdapter.store() || audience !== projectionAudience()) {
+        profileCount("startup.dashboardProjection.sessionChanged");
+        return null;
+      }
       profileCount("startup.dashboardProjection.accepted");
       return { ...recorded, month: view.month, firstPaint: true, goalImagesReady: tab === "spaardoelen" };
     } catch (error2) {
@@ -21881,7 +21901,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     bootstrap.initialRenderCount += 1;
     renderActiveTab();
     document.body.classList.remove("finize-book-loading");
-    if (!dashboardPreview && !((_a = window.FinizeAuth) == null ? void 0 : _a.assignmentPending)) void openLegacyReview(bootstrap.authSession);
+    if (!((_a = window.FinizeAuth) == null ? void 0 : _a.assignmentPending)) void openLegacyReview(bootstrap.authSession);
     if (CloudAdapter.initialSyncComplete) void ((_b = window.FinizeBank) == null ? void 0 : _b.catchUpBook());
     if (navigator.onLine && cloudConnectionAllowed()) void CloudAdapter.connect();
     if (dashboardPreview) {

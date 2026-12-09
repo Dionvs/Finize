@@ -21,5 +21,22 @@ for(const width of [320,390,430,1440])test('fixed paid/planned stays visual and 
  expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);expect(errors).toEqual([]);
 });
 test('overpayment caps the bar but retains actual amount; zero plan is not NaN',async({page})=>{
- await boot(page,390);await page.evaluate(()=>{state.transactions[0].amount=125;state.transactions[0].accountDelta=-125;state.recurringFixedExpenses.find(r=>r.id==='gezamenlijk-Entertainment').amountHistory[0].amount=0;renderActiveTab();});await page.locator('[data-tab="gezamenlijk"]:visible').first().click();const row=page.locator('#tab-gezamenlijk [data-fixed-payment-total="gezamenlijk"]:visible');await expect(row).toContainText('150,00');await expect(row.locator('.fixed-payment-percent')).toHaveText('150%');await expect(row.getByRole('progressbar')).toHaveAttribute('aria-valuenow','100');await page.evaluate(()=>{state.recurringFixedExpenses.find(r=>r.id==='gezamenlijk-Wonen').amountHistory[0].amount=0;renderActiveTab();});await expect(row.locator('.fixed-payment-percent')).toHaveText('—');
+ await boot(page,390);
+ await page.evaluate(()=>commitChange(()=>{
+  state.transactions[0].amount=125;
+  state.transactions[0].accountDelta=-125;
+  state.recurringFixedExpenses.find(r=>r.id==='gezamenlijk-Entertainment').amountHistory[0].amount=0;
+ },{throwOnError:true}));
+ await page.locator('[data-tab="gezamenlijk"]:visible').first().click();
+ const row=page.locator('#tab-gezamenlijk [data-fixed-payment-total="gezamenlijk"]:visible');
+ await expect(row).toContainText('150,00');
+ await expect(row.locator('.fixed-payment-percent')).toHaveText('150%');
+ await expect(row.getByRole('progressbar')).toHaveAttribute('aria-valuenow','100');
+ await page.evaluate(async()=>{
+  await commitChange(()=>{
+   state.recurringFixedExpenses.find(r=>r.id==='gezamenlijk-Wonen').amountHistory[0].amount=0;
+  },{throwOnError:true});
+  renderActiveTab();
+ });
+ await expect(row.locator('.fixed-payment-percent')).toHaveText('—');
 });

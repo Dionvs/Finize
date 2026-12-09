@@ -869,13 +869,13 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
     if(indexedDB.databases && !(await indexedDB.databases()).some(entry=>entry.name===`finize-imports-v1-${scope}`))return null;
     const db=await openHouseholdDatabase(scope);
     const tx=db.transaction(['financialOutbox','syncQueue','journal'],'readonly'),done=completed(tx);
+    const pending=['pending','uncertain','conflict'];
     const [financial,imports,journal]=await Promise.all([
-      requestResult(tx.objectStore('financialOutbox').getAll()),
+      requestResult(tx.objectStore('financialOutbox').getAllMatching({status:pending})),
       requestResult(tx.objectStore('syncQueue').getAll()),
-      requestResult(tx.objectStore('journal').getAll()),done
+      requestResult(tx.objectStore('journal').getAllMatching({status:[...pending,'draft']})),done
     ]);
-    const pending=row=>['pending','uncertain','conflict'].includes(row.status);
-    return {financial:financial.filter(pending),imports,journal:journal.filter(row=>pending(row)||row.status==='draft')};
+    return {financial,imports,journal};
   }
   async function inspectOperation(id){
     const db=await openHouseholdDatabase(scope),tx=db.transaction(['financialHead','financialRecords','operationReceipts'],'readonly'),done=completed(tx);

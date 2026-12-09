@@ -8177,7 +8177,9 @@ async function readWarmDashboard(session, selectedMonth=null){
   const tab=selectedMonth?'dashboard':entry.book===currentBook()&&entry.tab?entry.tab:view.tab;
   if(selectedMonth)view.month=selectedMonth;
   if(!['dashboard','spaardoelen','gezamenlijk','dion','dara','persoonlijk'].includes(tab)||!/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month)||
-    /^#uitnodiging=/.test(location.hash))return null;
+    /^#uitnodiging=/.test(location.hash)){
+    profileCount('startup.dashboardProjection.viewUnavailable');return null;
+  }
   const preference=readBookView(localStorage,'finize-dashboard-context');
   const scope=normalizeAccountSession(session);
   const owner=scope?.book==='personal'?scope.role||'dion':scope?.book==='household'?'gezamenlijk':
@@ -8206,13 +8208,19 @@ async function readWarmDashboard(session, selectedMonth=null){
       await loadGoalViewImages(recorded.result.goalView).catch(()=>{});
     }
     const keys=activeStorageKeys(),migration=JSON.parse(recorded.basis.migrationBinding);
-    if(!keys||!migration||migration.sourceKey!==keys.state)return null;
+    if(!keys||!migration||migration.sourceKey!==keys.state){
+      profileCount('startup.dashboardProjection.scopeChanged');return null;
+    }
     const household=allowanceHouseholdStore();
     const [householdBasis]=await Promise.all([
       household&&verifiedHouseholdBasis(household),DataAdapter.verifyLegacySource(migration)
     ]);
-    if(household&&(!householdBasis||JSON.stringify(householdBasis)!==JSON.stringify(recorded.result.householdBasis)))return null;
-    if(activeAuthSession!==session||store!==DataAdapter.store()||audience!==projectionAudience())return null;
+    if(household&&(!householdBasis||JSON.stringify(householdBasis)!==JSON.stringify(recorded.result.householdBasis))){
+      profileCount('startup.dashboardProjection.householdChanged');return null;
+    }
+    if(activeAuthSession!==session||store!==DataAdapter.store()||audience!==projectionAudience()){
+      profileCount('startup.dashboardProjection.sessionChanged');return null;
+    }
     profileCount('startup.dashboardProjection.accepted');
     return {...recorded,month:view.month,firstPaint:true,goalImagesReady:tab==='spaardoelen'};
   }catch(error){profileCount('startup.dashboardProjection.error');console.warn('Dashboardprojectie lokaal openen mislukt',error);return null;}
@@ -8388,7 +8396,7 @@ window.__finizeMaybeFinishBootstrap=function(){
   bootstrap.initialRenderCount+=1;
   renderActiveTab();
   document.body.classList.remove('finize-book-loading');
-  if(!dashboardPreview&&!window.FinizeAuth?.assignmentPending)void openLegacyReview(bootstrap.authSession);
+  if(!window.FinizeAuth?.assignmentPending)void openLegacyReview(bootstrap.authSession);
   if(CloudAdapter.initialSyncComplete)void window.FinizeBank?.catchUpBook();
   if (navigator.onLine&&cloudConnectionAllowed()) void CloudAdapter.connect();
   if(dashboardPreview){

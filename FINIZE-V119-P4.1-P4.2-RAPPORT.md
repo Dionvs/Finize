@@ -78,3 +78,56 @@ De tab doet in deze proeven één berekening van de transactieprojecties per ren
 De eerstvolgende technische grens zit bij het lezen van de canonieke stand na warme heropening. Een bewezen recordwerkset moet lokale bronselectie, rekening, effectieve categorie en unieke transactie-identiteit afdekken. Daarna moet dezelfde atomische schrijver de canonieke bytevolgorde, revisiecontrole en operationele ontvangst volgen. Het huidige outboxcontract bewaart de layout en het commitbewijs, waardoor ook een kleine mutatie opslagwerk buiten de twee gewijzigde financiële records doet. Voor toekomstige maandgrenzen moet de producer op het afsluitmoment zowel de actieve financiële generatie als de relevante huishoudcontext kunnen bewijzen.
 
 De metingen rechtvaardigen voorlopig geen wijziging aan de canonieke integriteitsroot. Serialisatie en SHA-256 nemen bij 10.000 bronnen samen circa 195 ms, terwijl de bronlezing circa 6.289 ms kost. Meet de canonieke bytegang opnieuw zodra de volledige bronlezing uit de eenvoudige schrijfroutes is gehaald. Als de bytegang dan een resterende schaalgrens vormt, is P4.3 aan de orde met een afzonderlijk compatibiliteits- en migratiebesluit. De fysieke p95-validatie volgt het bestaande acceptatiemoment in de roadmap.
+
+## Aanvullende lokale validatie op 9 december 2026
+
+De gerichte schrijver gebruikt bij toevoegen, aanpassen en verwijderen dezelfde atomaire commit. Hij leest het betrokken record, de vereiste instellingen en de lokale revisie. De canonieke UTF-8-pagina’s vormen de invoer voor SHA-256. Een eerder gecontroleerde boeklezing levert meteen geverifieerde bytes en afhankelijkheden. De wijziging werkt het bewezen rekeningoverzicht gericht bij. De outbox kan een geverifieerde lokale wijziging publiceren terwijl het actieve tabblad op gerichte projecties blijft werken.
+
+De rekentoets op 10.000 fictieve bankbronnen gebruikte in twee niet-lege gevallen 834 van de 20.000 transactie- en effectrecords en 417 relevante importregels. De grafiek en financiële bedragen kwamen overeen met de volledige berekening vóór en na een wijziging. Een afzonderlijke vergelijking op 108 bankbronnen over drie maanden en drie contexten leverde op V119.0, oorspronkelijk P4.1 en de kandidaat dezelfde handmatige records, transactie-effecten en historische uitkomsten op.
+
+### Lezen en publiceren
+
+De vier-schaalreeks op `12b3406` gebruikte drie warme waarnemingen per schaal in Chromium met een geverifieerde projectie. De koude opening gebruikt per schaal één waarneming zonder beschikbare dashboardprojectie. De cloudkolom toont het bereik van negen lokale emulatorpublicaties per schaal via het bestaande cloudcontract.
+
+| Bankbronnen | Warme start | Tab | Transacties | Maand | Koude start | Cloudpublicatie |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 440–453 ms | 78–84 ms | 43–67 ms | 51–57 ms | 1,05 s | 0,19–0,30 s |
+| 1.000 | 449–457 ms | 100–105 ms | 62–78 ms | 49–54 ms | 3,26 s | 0,61–0,84 s |
+| 5.000 | 523–547 ms | 122–138 ms | 62–83 ms | 56–62 ms | 17,37 s | 2,91–3,65 s |
+| 10.000 | 491–538 ms | 124–129 ms | 64–94 ms | 61–72 ms | 26,17 s | 4,98–7,76 s |
+
+Bij 10.000 bronnen duurde de herbouw na een warme wijziging in de vervolgproef 266–299 ms. Na een wijziging vanuit een geladen boek duurde de gerichte herbouw met de aangepaste rekeningprojectie 320–371 ms, tegenover 398–758 ms in de vorige reeks. De koude bronlezing kostte in de vier-schaalreeks 14,6 seconde. Een ontbrekend of afwijkend bewijs vereist de gecontroleerde terugval. De volledige leesroute blijft ook nodig bij expliciete exports, migraties en herstel, en bij wijzigingen waarvan de afhankelijkheden buiten de bewezen werkset vallen.
+
+### Schrijven
+
+De cellen tonen de mediaan tot duurzame opslag en tot het bijgewerkte rekeningscherm in de vier-schaalreeks. De tweede tabel geeft het bereik uit de gerichte vervolgmetingen. De SHA-256-proef met een worker gaf in de daadwerkelijke gebruikershandeling geen betrouwbare winst en is verwijderd.
+
+| Bankbronnen | Warm toevoegen | Warm aanpassen | Warm verwijderen | Geladen toevoegen | Geladen aanpassen | Geladen verwijderen |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 84 / 121 ms | 62 / 99 ms | 97 / 135 ms | 52 / 85 ms | 38 / 70 ms | 49 / 82 ms |
+| 1.000 | 154 / 207 ms | 130 / 190 ms | 168 / 225 ms | 116 / 176 ms | 83 / 144 ms | 100 / 156 ms |
+| 5.000 | 400 / 467 ms | 367 / 426 ms | 404 / 458 ms | 298 / 381 ms | 290 / 388 ms | 359 / 439 ms |
+| 10.000 | 670 / 727 ms | 615 / 670 ms | 644 / 706 ms | 503 / 615 ms | 452 / 568 ms | 512 / 618 ms |
+
+| Vervolgproef 10.000 bankbronnen | Toevoegen | Aanpassen | Verwijderen |
+| --- | ---: | ---: | ---: |
+| Eerste warme actie, duurzaam | 623–646 ms | 600–818 ms | 628–659 ms |
+| Eerste warme actie, financieel scherm gereed | 687–699 ms | 654–882 ms | 678–712 ms |
+| Boek geladen, duurzaam | 298–368 ms | 268–311 ms | 304–315 ms |
+| Boek geladen, financieel scherm gereed | 427–477 ms | 378–421 ms | 407–422 ms |
+
+De volledige bronlezing van 6.289 ms per eenvoudige toevoeging uit `43234a3` verviel. In de warme vervolgproef kostte de gerichte bronselectie 77–100 ms. Beide canonieke serialisaties samen kostten circa 20–29 ms. De exacte oude en nieuwe SHA-256-controle kostten bij een eerste warme actie ongeveer 414–435 ms samen, met overlap. Met bewezen bytes in het geladen boek kostte de nieuwe controle 224–243 ms. De dubbele volledige bytegang bij heropening is een afzonderlijk beslispunt voor P4.3 als het doel van 300 ms bindend blijft. Eén uitschieter van 882 ms is ook bij ruimere tolerantie relevant.
+
+### Oorspronkelijk afsluitbewijs
+
+De geplande banksynchronisatie bewaart bij toekomstige afsluitingen de exacte bevestigde financiële generatie en ledensamenstelling van het geplande tijdstip. De bankwaarneming en het planbewijs worden afzonderlijk opgeslagen. In de lokale Firestore-emulator leverde een historische SDK-leesactie de oorspronkelijke generatie en leden terug nadat beide documenten waren bijgewerkt. Ook als een toestel rond de maandgrens gesloten of offline is, kan het de bewezen cloudgeneratie later gebruiken. Zonder betrouwbaar oorspronkelijk bewijs blijft historische spaarruimte onbekend.
+
+### Regressie en herstelpunten
+
+De gezamenlijke browserreeks op herstelpunt `3e1fec4` registreerde 629 geslaagde, 70 mislukte en 6 overgeslagen proeven. Daarna zijn 67 van de 70 afwijkingen gericht geslaagd. Daarnaast slaagden 1.421 Node-tests, 42 Firestore-regeltests, de bank-HTTP-proef en de buildcontroles. De bewaarde browserreeks blijft het resultaat van `3e1fec4`.
+
+Een deel van de oude browserfixtures zette de maand of veranderde financiële waarden rechtstreeks in het werkgeheugen. De herstelde tests gebruiken de maandkeuze, canonieke opslag of expliciete boeklezing waar ze de volledige administratie inspecteren. De bestaande inhoudelijke assertions zijn behouden. Het dashboard bewaart een gekozen grafiekdag tijdens het laden en vraagt een identieke eigen einddatum slechts eenmaal op. Na een warme heropening kan de bestaande controle van een oude wachtrij doorlopen op alleen relevante journaal- en outboxrecords. De opslaginventaris toont echte kalendermaanden als periodes en neemt de bytes van schrijfwerksets mee in zijn totale opslagcijfers. Gerichte proeven bevestigden de financiële weergave, uitgavebewijzen, offline herstart, cloudpublicatie, gelijktijdige wijzigingen en gedeeltelijke historie.
+
+De oude emulatorproef op 5.400 bronnen bereikte zijn grens van 30 minuten. Een daaropvolgende proef miste het gevraagde bewijsbestand. De aparte 500-bronnen-herstelproef slaagde met het werkelijk geproduceerde en geverifieerde bewijsbestand. De verwachting van een duplicaatmelding in de oude salarisimportproef faalt ook op de referentie `b24c085`. De geïsoleerde schaalhertest loopt. De gezamenlijke acceptatie en het prestatiedoel voor de eerste grote schrijfactie blijven open.
+
+Beschikbare herstelpunten zijn `checkpoint/v119-p41-p42-finalization-start` (`b24c085`), `12b3406` voor gerichte publicatie en `3e1fec4` voor hergebruik van bewezen bytes en gerichte herberekening. Zet voor een terugrol alleen de code terug. Bewaar IndexedDB, back-ups, bankbewijzen, ontvangstbewijzen en outbox.

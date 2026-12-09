@@ -1,5 +1,6 @@
 const {test,expect}=require('@playwright/test'),fs=require('node:fs'),path=require('node:path');
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'../fixtures/v50-visual-state.json'),'utf8'));
+fixture.meta.selectedMonth='2026-10';
 fixture.accountProfiles=[{id:'joint',accountOwner:'gezamenlijk',name:'Gezamenlijk',identifier:'NL01JOINT'}];
 test.setTimeout(60000);
 async function boot(page){

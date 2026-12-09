@@ -58,11 +58,10 @@ test('bankimport opent vanuit de gekozen uitgavenknop en staat niet op dashboard
 
 test('zonder huishouden toont persoonlijk zakgeld en fysieke persoonlijke inkomsten, geen salaris', async ({ page }) => {
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
-  await page.evaluate(() => {
+  await page.evaluate(() => commitChange(() => {
     const month=window.state.meta.selectedMonth;
     window.state.transactions.push({id:'standalone-income-test',date:month+'-12',accountContext:'dion',owner:'dion',kind:'inkomen',reviewStatus:'bevestigd',transactionType:'overige-inkomsten',amount:40,description:'Los inkomen'});
-    window.renderActiveTab();
-  });
+  },{throwOnError:true}));
   await page.locator('.v4-sidebar .tab-btn[data-tab="dion"]').click();
   const card=page.locator('#tab-dion .overview-kpi-row [data-personal-kpi="income"]');
   await expect(card).toContainText('Totaal inkomen');
@@ -78,9 +77,11 @@ test('gezamenlijk over deze maand gebruikt alle inkomsten en trekt zakgeld allee
   const incomeCard=cards.filter({hasText:'Totaal gezamenlijk inkomen'});
   const remainingCard=cards.filter({hasText:'Over deze maand'});
   const incomeBefore=parseEuro(await incomeCard.locator('.metric-value').innerText());
-  await page.evaluate(() => {
-    const month=window.state.meta.selectedMonth;
-    window.state.transactions.push({id:'joint-extra-income-test',source:'manual',processingStatus:'goedgekeurd',accountContext:'gezamenlijk',financialFor:'gezamenlijk',date:month+'-14',owner:'gezamenlijk',kind:'inkomen',reviewStatus:'bevestigd',transactionType:'overige-inkomsten',amount:125,description:'Gezamenlijk extra inkomen'});
+  await page.evaluate(async () => {
+    await commitChange(() => {
+      const month=window.state.meta.selectedMonth;
+      window.state.transactions.push({id:'joint-extra-income-test',source:'manual',processingStatus:'goedgekeurd',accountContext:'gezamenlijk',financialFor:'gezamenlijk',date:month+'-14',owner:'gezamenlijk',kind:'inkomen',reviewStatus:'bevestigd',transactionType:'overige-inkomsten',amount:125,description:'Gezamenlijk extra inkomen'});
+    },{throwOnError:true});
     window.renderActiveTab();
   });
   const incomeAfter=parseEuro(await incomeCard.locator('.metric-value').innerText());
@@ -124,7 +125,7 @@ test('gezamenlijk inkomen vervangt standaardsalaris en negeert oude dubbele teru
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await page.locator('.v4-sidebar .tab-btn[data-tab="gezamenlijk"]').click();
   await selectMonth(page,'2026-07');
-  await page.evaluate(() => {
+  await page.evaluate(() => commitChange(() => {
     const month='2026-07';
     window.__incomeTestSavedState={
       transactions:structuredClone(state.transactions),
@@ -151,7 +152,8 @@ test('gezamenlijk inkomen vervangt standaardsalaris en negeert oude dubbele teru
     state.monthlyRefundOverrides={};
     state.recurringIncomeSources=[{
       id:'duo-source',naam:'DUO',legacyKind:'fixed-refund',eigenaar:'dion',actief:true,
-      verwachtBedrag:300,amountHistory:[{effectiveFrom:'0000-01',amount:300}],recognition:{text:'duo',amountTolerance:10}
+      begindatum:'2026-01-01',frequentieAantal:1,frequentieEenheid:'maanden',
+      verwachtBedrag:300,amountHistory:[{effectiveFrom:'2026-01',amount:300}],recognition:{text:'duo',amountTolerance:10}
     }];
     state.monthlyTeruggaven={[month]:{
       dion:[{id:'duplicate-refund',omschrijving:'Terugbetaling',bedrag:20}],
@@ -162,8 +164,8 @@ test('gezamenlijk inkomen vervangt standaardsalaris en negeert oude dubbele teru
         {id:'manual-only',omschrijving:'Los handmatig bedrag',bedrag:30}
       ]
     }};
-    renderActiveTab();
-  });
+  },{throwOnError:true}));
+  await page.evaluate(()=>renderActiveTab());
   const incomeCard=page.locator('#tab-gezamenlijk .overview-kpi-row .icon-kpi').filter({hasText:'Totaal gezamenlijk inkomen'});
   expect(parseEuro(await incomeCard.locator('.metric-value').innerText())).toBe(5380.5);
   await page.evaluate(() => {
@@ -178,7 +180,7 @@ test('twee expliciet gekoppelde salarissen vervangen in juli beide persoonlijke 
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await page.locator('.v4-sidebar .tab-btn[data-tab="gezamenlijk"]').click();
   await selectMonth(page,'2026-07');
-  await page.evaluate(() => {
+  await page.evaluate(() => commitChange(() => {
     window.__julyIncomeSavedState={
       transactions:structuredClone(state.transactions),
       monthlyTeruggaven:structuredClone(state.monthlyTeruggaven),
@@ -199,8 +201,8 @@ test('twee expliciet gekoppelde salarissen vervangen in juli beide persoonlijke 
     state.monthlyRefundOverrides={};
     state.monthlyTeruggaven={'2026-07':{dion:[],dara:[],gezamenlijk:[]}};
     state.recurringIncomeSources=[];
-    renderActiveTab();
-  });
+  },{throwOnError:true}));
+  await page.evaluate(()=>renderActiveTab());
   const incomeCard=page.locator('#tab-gezamenlijk .overview-kpi-row .icon-kpi').filter({hasText:'Totaal gezamenlijk inkomen'});
   expect(parseEuro(await incomeCard.locator('.metric-value').innerText())).toBe(4904.83);
   await page.evaluate(() => {

@@ -150,6 +150,8 @@ test('jaarlegenda gebruikt de reeks-kleuren en bedragen zijn zonder hover uitlee
   // r38 removed the year panel; the active saldo chart retains income/expense meanings.
   await expect(page.locator('.p3-year-bars')).toHaveCount(0);
   for(const kind of ['income','expense']){
+    await expect(page.locator('.p3-'+kind).first()).toBeAttached();
+    await expect(page.locator('.p3-'+kind+'-key')).toBeAttached();
     const colors=await page.evaluate(kind=>({marker:getComputedStyle(document.querySelector('.p3-'+kind)).fill,key:getComputedStyle(document.querySelector('.p3-'+kind+'-key')).color}),kind);
     expect(colors.marker).toBe(colors.key);
   }

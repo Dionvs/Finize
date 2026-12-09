@@ -97,8 +97,13 @@ for(const width of [390,430,1440])test('betalingskaart toont toekomstige vaste p
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await boot(page,width);
  const before=await snapshot(page);
+ await expect(page.locator('.p3-line').first()).toBeAttached();
  const paths=await page.locator('.p3-line').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('d')));
  await page.evaluate(()=>{
+  const projections=DataAdapter.store().projections;
+  const readProjection=projections.readProjection;
+  projections.readProjection=(key,options)=>key.kind==='dashboard'
+    ? Promise.resolve({status:'missing'}) : readProjection(key,options);
   const original=FinizeLiquidity.project;
   window.FinizeLiquidity={...FinizeLiquidity,project:async options=>{
    const p=await original(options);

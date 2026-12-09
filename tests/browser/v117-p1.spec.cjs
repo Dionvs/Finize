@@ -1,6 +1,7 @@
 const testOrigin=require('./helpers/test-origin.cjs');
 const {test,expect}=require('@playwright/test'),fs=require('node:fs');
 const fixture=JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'../fixtures/v50-visual-state.json'),'utf8'));
+fixture.meta.selectedMonth='2026-10';
 fixture.accountProfiles=[{id:'v117-joint',name:'Gezamenlijk',accountOwner:'gezamenlijk',identifier:'NL01JOINT'},{id:'v117-savings',name:'Spaarrekening',accountOwner:'gezamenlijk',identifier:'NL02SAVINGS'}];
 test.setTimeout(60000);
 async function boot(page){

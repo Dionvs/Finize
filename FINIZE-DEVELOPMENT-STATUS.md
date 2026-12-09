@@ -1,6 +1,6 @@
 # Finize ontwikkelstatus
 
-Bijgewerkt op 8 december 2026.
+Bijgewerkt op 9 december 2026.
 
 | Onderdeel | Stand |
 | --- | --- |
@@ -10,7 +10,7 @@ Bijgewerkt op 8 december 2026.
 | V119-P2.1 | Geaccepteerd als technische tussenstap. Lokaal opgeleverd op `codex/finize-v119-p2-1` met runtimekandidaat `5f2cdd49bdf7dc9974b3c84889eb242ebb22e5f2`. Zie het [V119-P2.1-eindrapport](FINIZE-V119-P2.1-EINDRAPPORT.md). |
 | V119-P3 | Geaccepteerd. Lokaal opgeleverd op `codex/finize-v119-p3`. Zie het [V119-P3-eindrapport](FINIZE-V119-P3-EINDRAPPORT.md). |
 | V119.0 | Gepubliceerd op 7 december 2026 vanaf `codex/finize-v119-release`. Zie het [releaseverslag](FINIZE-V119.0-RELEASEVERSLAG.md). |
-| V119-P4.1 en P4.2 | Lokale ontwikkeling op `codex/finize-v119-p4-1`. De gerichte schrijver, herbruikbare maandoverzichten, transactiepagina’s en automatische opname van oorspronkelijk planbewijs zijn geïmplementeerd. Prestatieacceptatie en integrale validatie blijven open. Het [gecombineerde rapport](FINIZE-V119-P4.1-P4.2-RAPPORT.md) documenteert de eerdere kandidaat. |
+| V119-P4.1 en P4.2 | Lokale ontwikkeling op `codex/finize-v119-p4-1`. De gerichte schrijver, herbruikbare maandoverzichten, transactiepagina’s en automatische opname van oorspronkelijk planbewijs zijn geïmplementeerd. De gezamenlijke browserreeks is uitgevoerd. Ze toont openstaande regressie- en prestatiepunten. Het [gecombineerde rapport](FINIZE-V119-P4.1-P4.2-RAPPORT.md) bevat de vier-schaalmeting en gerichte hertesten. |
 | V119-P4.3 en P5 tot en met P7 | Zie de [V119-roadmap](FINIZE-V119-ROADMAP.md). |
 
 ## Onderzoek en voortgang
@@ -23,8 +23,10 @@ Bijgewerkt op 8 december 2026.
 - De gerichte vervolgmeting bij 10.000 fictieve bankbronnen mat 140–155 ms vanaf de klik tot de herbouwde financiële dashboardweergave. Duurzame toevoeging, aanpassing en verwijdering vanuit een vers geopende werkset kostten 331, 304 en 315 ms. De financiële rekeningweergave was na respectievelijk 366, 338 en 342 ms gereed. Deze ene meetreeks is nog geen eindacceptatie. De lokaal bewezen bytes blijven bij volgende handelingen in hetzelfde tabblad herbruikbaar.
 - De herhaalde reeks op alle vier schalen op `12b3406` mat bij 10.000 fictieve bankbronnen 491–538 ms voor warme start, 124–129 ms voor de tab, 64–94 ms voor transacties en 61–72 ms voor een maandwisseling. De warme schrijfacties kwamen tot een bijgewerkt rekeningscherm op medianen van 727, 670 en 706 ms. Eén aanpassing duurde 920 ms. Bij een koude opening zonder bewezen projectie nam de bronlezing 14,6 seconde van de 26,2 seconde in beslag. De tijd op de canonieke bytegang wordt afzonderlijk nagegaan.
 - Een gecontroleerde volledige boeklezing levert meteen de bewezen bytes en afhankelijkheden voor de gerichte schrijver. De eerste wijziging vanuit een geladen boek kan die basis hergebruiken. De warme route controleert de revisie bij de eigen bronlezing en de atomaire commit. Een andere revisie of ontbrekend bewijs volgt de bestaande gecontroleerde terugval.
+- Op basis van deze hergebruikte werkset en een gericht opgeslagen rekeningoverzicht mat de vervolgproef bij 10.000 bronnen 268–368 ms tot de duurzame lokale opslag, 378–477 ms tot het bijgewerkte rekeningscherm en 320–371 ms tot het daarna opnieuw opgebouwde dashboard. Dit waren twee metingen per handeling met het boek al geladen. De bestaande SHA-256-controle blijft van toepassing. De geteste parallelle variant gaf in de volledige handeling geen betrouwbare tijdwinst en zit buiten de kandidaat.
 - Een synthetische vergelijking van de voorbereiding van cloudrecords leverde bij vier schalen dezelfde records, hashbewijzen en Unicode-inhoud op. Voor 10.000 records kostte de voorbereiding eenmaal 1,53 seconde tegenover 11,56 seconden op de beginkandidaat. Deze tijden betreffen de voorbereiding vóór het netwerk.
 - Twee gerichte Firestore-SDK-proeven bevestigen publicatie van een lokaal geschreven uitgave zonder het financiële boek in het actieve tabblad te laden, en herstel van een gelijktijdige wijziging na netwerkverlies. De duurzame outbox blijft de bron voor herstel en publicatiecontrole.
+- De gezamenlijke browserreeks op `3e1fec4` gaf 629 geslaagde, 70 mislukte en 6 overgeslagen proeven. Daarna zijn 67 afwijkingen gericht geslaagd. De salarisimportproef met de melding voor exact herhaalde CSV faalt ook op het eerdere referentiepunt `b24c085`. De geïsoleerde 5.400-bronnenproef en haar afhankelijke periodecontrole lopen nog.
 - De maandgrensroute vraagt de cloudgeneratie en ledensamenstelling op met de exacte geplande leestijd. De native Firestore-SDK levert in de emulator de generatie en ledensamenstelling van dat eerdere tijdstip terug nadat beide documenten zijn gewijzigd. De bankwaarneming en het planbewijs worden afzonderlijk bewaard. Een ontbrekend of afwijkend bewijs laat de historische spaarruimte onbekend. De wijziging is uitsluitend lokaal.
 - Het herstelpunt vóór deze wijzigingen is `checkpoint/v119-p41-p42-finalization-start` op `b24c085`. Deze code-terugrol vereist geen verwijdering van financiële opslag, outbox, import- of ontvangstbewijzen.
 

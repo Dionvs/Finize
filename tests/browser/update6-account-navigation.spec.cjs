@@ -91,14 +91,13 @@ test('dashboard en gezamenlijk blijven voor ieder account bewerkbaar op desktop'
 
 test('persoonlijke inkomenskaart toont op mobiel en desktop dezelfde totale bronnen',async({page})=>{
   await installAccount(page);
-  await page.evaluate(()=>{
+  await page.evaluate(()=>commitChange(()=>{
     const month=window.state.meta.selectedMonth;
     window.state.transactions.push(
       {id:'income-refund-test',date:month+'-10',owner:'dion',kind:'terugbetaling',reviewStatus:'bevestigd',transactionType:'terugbetaling',amount:25,description:'Terugbetaling'},
       {id:'income-other-test',date:month+'-11',accountContext:'dion',owner:'dion',kind:'inkomen',reviewStatus:'bevestigd',transactionType:'vergoeding',amount:50,description:'Vergoeding'}
     );
-    window.renderActiveTab();
-  });
+  },{throwOnError:true}));
   await page.locator('.v4-sidebar .tab-btn[data-tab="dion"]').click();
   const desktopCard=page.locator('#tab-dion .overview-kpi-row [data-personal-kpi="income"]');
   await expect(desktopCard).toContainText('Totaal inkomen');

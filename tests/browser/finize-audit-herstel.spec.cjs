@@ -44,7 +44,10 @@ test('audit mixed month presentation pins context and limits all matches and bul
  const scoped=await page.evaluate(async id=>(await FinizeUpdate4.importStore.getJournal('editor-draft-'+id))?.draft.rows.map(row=>row.processing.category),id);
  await expect.poll(()=>page.evaluate(async id=>(await FinizeUpdate4.importStore.getJournal('editor-draft-'+id))?.draft.rows.map(row=>row.processing.category),id)).toEqual([...Array(3).fill('Kleding'),...Array(5).fill('Ongecategoriseerd')]);
  await page.locator('[data-u4-row]').first().locator('[data-u4-focus-open]').click();await page.locator('[data-u4-row]').first().locator('[data-u4-field=category]').selectOption('Kleding');
- await page.evaluate(()=>{state.meta.selectedMonth='2026-09';});
+ await page.evaluate(()=>{
+  document.getElementById('monthPickerButton').click();
+  document.querySelector('[data-month-value="2026-09"]').click();
+ });
  await page.locator('[data-u4-row]').first().locator('[data-u4-approve]').click();
  await expect(page.locator('[data-u4-match-id]')).toHaveCount(5);
  await page.locator('[data-u4-match-apply]').click();await expect(page.locator('[data-u4-group-result]')).toContainText('5 van 5');
