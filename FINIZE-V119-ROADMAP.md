@@ -10,7 +10,7 @@
 | P4.1 Maandprojecties en gerichte leesroutes | Afgerond in V119.1. | Behoud verifieerbare projecties, gerichte heropening, historische planvastlegging en financiële gelijkwaardigheid. |
 | P4.2 Getypeerde financiële operaties | Afgerond in V119.1. | Behoud de gerichte schrijver voor handmatige uitgaven, de canonieke SHA-256, atomaire opslag en herstel via de outbox. |
 | P4.3 Lokaal integriteitscontract | Uitgesteld. Alleen heroverwegen bij aantoonbare technische noodzaak. | Een nieuwe integriteitsroot, formaat of migratie vraagt afzonderlijk akkoord en een bewezen terugrol. |
-| P5 Functionele interface en navigatie | Functioneel gereed en lokaal beschikbaar voor beoordeling. Finize bewaart de actieve weergave en conceptinvoer bij achtergrondwerk en markeert bedragen tijdens actualisatie. | Zie het [P5-eindrapport](FINIZE-DEVELOPMENT-STATUS.md#p5-eindrapport) voor de kandidaat, tests en warme metingen. Het visuele herontwerp en toepassing van DESIGN.md volgen een afzonderlijk traject. |
+| P5 Functionele interface en navigatie | Afgerond in V119.2. Finize bewaart de actieve weergave en conceptinvoer bij achtergrondwerk en markeert bedragen tijdens actualisatie. | Zie het [P5-eindrapport](FINIZE-DEVELOPMENT-STATUS.md#p5-eindrapport) voor de tests en warme metingen. Het visuele herontwerp en toepassing van DESIGN.md volgen een afzonderlijk traject. |
 | P6 Codevereenvoudiging | Gepland. | Verwijder bewezen redundante routes nadat compatibiliteit en herstel zijn aangetoond. |
 | P7 Integrale eindvalidatie | Gepland. | Valideer financiële gelijkwaardigheid, herstel, twee accounts en browsers. Meet merkbare vertragingen op fysieke apparaten en optimaliseer waar de gebruiker er last van heeft. |
 

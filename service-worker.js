@@ -1,4 +1,4 @@
-const CACHE_NAME = "finize-v119.1";
+const CACHE_NAME = "finize-v119.2";
 const CACHE_PREFIX = "finize-";
 
 const CRITICAL_SHELL = [
@@ -46,7 +46,7 @@ self.addEventListener("activate", event => {
 });
 
 function isCurrentShellHtml(html) {
-  return html.includes('<meta name="finize-inline-release" content="119.1">');
+  return html.includes('<meta name="finize-inline-release" content="119.2">');
 }
 
 async function cacheNavigationShell(response) {
