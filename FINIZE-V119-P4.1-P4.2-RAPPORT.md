@@ -96,6 +96,15 @@ De vier-schaalreeks op `12b3406` gebruikte drie warme waarnemingen per schaal in
 | 5.000 | 523–547 ms | 122–138 ms | 62–83 ms | 56–62 ms | 17,37 s | 2,91–3,65 s |
 | 10.000 | 491–538 ms | 124–129 ms | 64–94 ms | 61–72 ms | 26,17 s | 4,98–7,76 s |
 
+| Bankbronnen | Koude tab | Koude transacties | Koude maandwissel | Dashboard herbouwd na warme wijziging |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 158 ms | 149 ms | 263 ms | 144–206 ms |
+| 1.000 | 171 ms | 136 ms | 267 ms | 163–214 ms |
+| 5.000 | 590 ms | 385 ms | 473 ms | 218–247 ms |
+| 10.000 | 530 ms | 315 ms | 699 ms | 266–306 ms |
+
+De tabel gebruikt de gezamenlijke tab en het bijbehorende transactieoverzicht. Gerichte browsertests bevestigen daarnaast de persoonlijke rekeningcontext, spaardoelen, de primaire rekeningdetails en de toegang tot latere transactiepagina’s. Deze routes hebben afzonderlijke functionele dekking.
+
 Bij 10.000 bronnen duurde de herbouw na een warme wijziging in de vervolgproef 266–299 ms. Na een wijziging vanuit een geladen boek duurde de gerichte herbouw met de aangepaste rekeningprojectie 320–371 ms, tegenover 398–758 ms in de vorige reeks. De koude bronlezing kostte in de vier-schaalreeks 14,6 seconde. Een ontbrekend of afwijkend bewijs vereist de gecontroleerde terugval. De volledige leesroute blijft ook nodig bij expliciete exports, migraties en herstel, en bij wijzigingen waarvan de afhankelijkheden buiten de bewezen werkset vallen.
 
 ### Schrijven
@@ -116,7 +125,7 @@ De cellen tonen de mediaan tot duurzame opslag en tot het bijgewerkte rekeningsc
 | Boek geladen, duurzaam | 298–368 ms | 268–311 ms | 304–315 ms |
 | Boek geladen, financieel scherm gereed | 427–477 ms | 378–421 ms | 407–422 ms |
 
-De volledige bronlezing van 6.289 ms per eenvoudige toevoeging uit `43234a3` verviel. In de warme vervolgproef kostte de gerichte bronselectie 77–100 ms. Beide canonieke serialisaties samen kostten circa 20–29 ms. De exacte oude en nieuwe SHA-256-controle kostten bij een eerste warme actie ongeveer 414–435 ms samen, met overlap. Met bewezen bytes in het geladen boek kostte de nieuwe controle 224–243 ms. De dubbele volledige bytegang bij heropening is een afzonderlijk beslispunt voor P4.3 als het doel van 300 ms bindend blijft. Eén uitschieter van 882 ms is ook bij ruimere tolerantie relevant.
+De volledige bronlezing van 6.289 ms per eenvoudige toevoeging uit `43234a3` verviel. In de warme vervolgproef kostte de gerichte bronselectie 77–100 ms. Beide canonieke serialisaties samen kostten circa 20–29 ms. De exacte oude en nieuwe SHA-256-controle kostten bij een eerste warme actie ongeveer 414–435 ms samen, met overlap. Met bewezen bytes in het geladen boek kostte de nieuwe controle 224–243 ms. De eerste aanpassing had in twee meetreeksen een uitschieter van 882–920 ms. De oude controle bindt de heropende werkset aan de bewezen generatie en de nieuwe controle bindt de commit aan exact dezelfde canonieke bytevolgorde. Een andere integriteitsopbouw voor deze dubbele bytegang vraagt een afzonderlijk P4.3-besluit.
 
 ### Oorspronkelijk afsluitbewijs
 
@@ -124,10 +133,10 @@ De geplande banksynchronisatie bewaart bij toekomstige afsluitingen de exacte be
 
 ### Regressie en herstelpunten
 
-De gezamenlijke browserreeks op herstelpunt `3e1fec4` registreerde 629 geslaagde, 70 mislukte en 6 overgeslagen proeven. Daarna zijn 67 van de 70 afwijkingen gericht geslaagd. Ook slaagden alle zes overgeslagen upgrade- en terugrolproeven na het lokaal terughalen van de exacte oude shells uit `e4032d1`, `50f796a`, `bd820ad`, `2950e64` en `fbf8b34`. Daarnaast slaagden 1.421 Node-tests, 42 Firestore-regeltests, de bank-HTTP-proef en de buildcontroles. De bewaarde browserreeks blijft het resultaat van `3e1fec4`.
+De gezamenlijke browserreeks op herstelpunt `3e1fec4` registreerde 629 geslaagde, 70 mislukte en 6 overgeslagen proeven. Daarna zijn 69 van de 70 afwijkingen gericht geslaagd. Ook slaagden alle zes overgeslagen upgrade- en terugrolproeven na het lokaal terughalen van de exacte oude shells uit `e4032d1`, `50f796a`, `bd820ad`, `2950e64` en `fbf8b34`. Daarnaast slaagden 1.421 Node-tests, 42 Firestore-regeltests, de bank-HTTP-proef en de buildcontroles. De bewaarde browserreeks blijft het resultaat van `3e1fec4`.
 
 Een deel van de oude browserfixtures zette de maand of veranderde financiële waarden rechtstreeks in het werkgeheugen. De herstelde tests gebruiken de maandkeuze, canonieke opslag of expliciete boeklezing waar ze de volledige administratie inspecteren. De bestaande inhoudelijke assertions zijn behouden. Het dashboard bewaart een gekozen grafiekdag tijdens het laden en vraagt een identieke eigen einddatum slechts eenmaal op. Na een warme heropening kan de bestaande controle van een oude wachtrij doorlopen op alleen relevante journaal- en outboxrecords. De opslaginventaris toont echte kalendermaanden als periodes en neemt de bytes van schrijfwerksets mee in zijn totale opslagcijfers. Gerichte proeven bevestigden de financiële weergave, uitgavebewijzen, offline herstart, cloudpublicatie, gelijktijdige wijzigingen en gedeeltelijke historie.
 
-De oude emulatorproef op 5.400 bronnen bereikte zijn grens van 30 minuten. Een daaropvolgende proef miste het gevraagde bewijsbestand. De aparte 500-bronnen-herstelproef slaagde met het werkelijk geproduceerde en geverifieerde bewijsbestand. De verwachting van een duplicaatmelding in de oude salarisimportproef faalt ook op de referentie `b24c085`. De geïsoleerde schaalhertest loopt. De gezamenlijke acceptatie en het prestatiedoel voor de eerste grote schrijfactie blijven open.
+De oude emulatorproef op 5.400 bronnen bereikte in de brede reeks zijn grens van 30 minuten. In de geïsoleerde reeks slaagden de financiële controles over drie rondes, inclusief de vergelijking tussen beide clients en 33 nieuw goedgekeurde bronnen. Ook slaagden de afhankelijke periodecontrole op 500 en 5.400 bronnen en de aparte 500-bronnen-herstelproef. In de legacyroute vielen tien bankgoedkeuringen op 5.400 bronnen buiten de afzonderlijke streeftijd van 20 seconden. De enige overblijvende browserafwijking betreft de duplicaatmelding in de oude salarisimportproef en is gereproduceerd op `b24c085`. De gezamenlijke prestatieacceptatie blijft open vanwege de eerste grote warme schrijfactie.
 
 Beschikbare herstelpunten zijn `checkpoint/v119-p41-p42-finalization-start` (`b24c085`), `12b3406` voor gerichte publicatie, `3e1fec4` voor hergebruik van bewezen bytes en gerichte herberekening en `checkpoint/v119-p41-p42-regression-followups` (`aed9b1e`) voor de regressiecorrecties. Zet voor een terugrol alleen de code terug. Bewaar IndexedDB, back-ups, bankbewijzen, ontvangstbewijzen en outbox.
