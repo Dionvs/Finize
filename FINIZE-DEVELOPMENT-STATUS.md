@@ -13,7 +13,8 @@ Bijgewerkt op 9 december 2026.
 | V119-P4.1 en P4.2 | Gezamenlijk afgerond in V119.1. Zie het [gecombineerde technische rapport](FINIZE-V119-P4.1-P4.2-RAPPORT.md). |
 | V119-P4.3 | Uitgesteld. Zie de [V119-roadmap](FINIZE-V119-ROADMAP.md). |
 | V119-P5 | Opgenomen in V119.2 vanaf ontwikkelbranch `codex/finize-v119-p5`, runtimecommit `0420fb1`. |
-| V119-P6 en P7 | Gepland. |
+| V119-P6 | Afgerond op ontwikkelbranch `codex/finize-v119-p6`. Zie het [P6-eindrapport](FINIZE-V119-P6-EINDRAPPORT.md) voor runtimecommit, testresultaten en prestaties. |
+| V119-P7 | Gepland. |
 
 ## P5-eindrapport
 
