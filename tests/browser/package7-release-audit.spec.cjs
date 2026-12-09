@@ -26,7 +26,15 @@ for(const width of [390,1440]){
   await boot(page,width);await page.evaluate(async ()=>{window.__p7LegacyXss=0;await commitChange(()=>{const id='"><img src=x onerror="window.__p7LegacyXss=1"><x a="',text='<img src=x onerror="window.__p7LegacyXss=2">';state.transactionReviewQueue=[{id,source:'csv',account:'gezamenlijk',date:getSelectedMonth()+'-03',amount:10,kind:'uitgave',description:text,reviewStatus:'te-controleren'}];state.internalTransfers=[{id,month:getSelectedMonth(),sourceAccount:'dion',targetAccount:'gezamenlijk',destination:text,status:text,calculatedAmount:10}];},{render:false});});
   // Invoke retained private compatibility renderers using their actual source. No new product export.
   const source=fs.readFileSync(path.join(__dirname,'../../src/core/runtime.js'),'utf8');
-  const code=source.slice(source.indexOf('function textSafe('),source.indexOf('function safeImageUrl('))+source.slice(source.indexOf('function u3PendingReviews('),source.indexOf('function u3AccountLabel('))+source.slice(source.indexOf('function u3ReviewOccurrenceOptions('),source.indexOf('function u3OpenTransfers('))+source.slice(source.indexOf('function u3OpenTransfers('),source.indexOf('// Update 41/42:'));
+  const section=(start,end)=>{
+   const from=source.indexOf(start),to=source.indexOf(end,from+start.length);
+   expect(from,start).toBeGreaterThanOrEqual(0);
+   expect(to,end).toBeGreaterThan(from);
+   return source.slice(from,to);
+  };
+  const code=section('function textSafe(','function safeImageUrl(')
+   +section('function u3PendingReviews(','function u3AccountLabel(')
+   +section('function u3ReviewOccurrenceOptions(','window.FinizePlanning=');
   for(const view of ['review','transfers']){
    await page.evaluate(({code,view})=>{const helpers={currentBook:window.FinizeAccountView.book,u3SuggestedRecognition:()=>null,u3AccountLabel:value=>value||'gezamenlijk',u3FixedOccurrences:()=>[],u3IncomeOccurrences:()=>[],U3_ACCOUNTS:['dion','dara','gezamenlijk'],monthLabel:value=>value,eur:value=>String(value),u3AdminModal:html=>{const modal=document.createElement('div');modal.setAttribute('role','dialog');modal.innerHTML=html;document.body.append(modal);modal.querySelector('[data-u3-close]').onclick=()=>modal.remove();return {modal};}};new Function('state','getSelectedMonth',...Object.keys(helpers),code+`;${view==='review'?'u3OpenReview':'u3OpenTransfers'}();`)(state,getSelectedMonth,...Object.values(helpers));},{code,view});
    await expect(page.getByRole('dialog').locator('img')).toHaveCount(0);expect(await page.evaluate(()=>window.__p7LegacyXss)).toBe(0);await expect(page.getByRole('dialog')).toContainText('<img src=x onerror="window.__p7LegacyXss=2">');await page.getByRole('dialog').locator('[data-u3-close]').evaluate(node=>node.click());

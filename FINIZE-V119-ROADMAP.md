@@ -12,7 +12,7 @@
 | P4.3 Lokaal integriteitscontract | Uitgesteld. Alleen heroverwegen bij aantoonbare technische noodzaak. | Een nieuwe integriteitsroot, formaat of migratie vraagt afzonderlijk akkoord en een bewezen terugrol. |
 | P5 Functionele interface en navigatie | Afgerond in V119.2. Finize bewaart de actieve weergave en conceptinvoer bij achtergrondwerk en markeert bedragen tijdens actualisatie. | Zie het [P5-eindrapport](FINIZE-DEVELOPMENT-STATUS.md#p5-eindrapport) voor de tests en warme metingen. Het visuele herontwerp en toepassing van DESIGN.md volgen een afzonderlijk traject. |
 | P6 Codevereenvoudiging | Afgerond in V119.3. De oude importinterface, overbodige renderstappen en bijbehorende CSS zijn verwijderd. | Zie het [P6-eindrapport](FINIZE-V119-P6-EINDRAPPORT.md) voor de wijzigingen, behoud van compatibiliteit en warme prestatiemetingen. |
-| P7 Integrale eindvalidatie | Gepland. | Valideer financiële gelijkwaardigheid, herstel, twee accounts en browsers. Meet merkbare vertragingen op fysieke apparaten en optimaliseer waar de gebruiker er last van heeft. |
+| P7 Integrale eindvalidatie | Opgenomen in V119.4 vanaf `codex/finize-v119-p7`. | Zie het [P7-eindrapport](FINIZE-V119-P7-EINDRAPPORT.md) voor de financiële referenties, herstelproeven en metingen. De koude start bij 10.000 bronnen en fysieke mobiele PWA-acceptatie blijven aandachtspunten. |
 
 De administratie en haar integriteitsbewijzen blijven lokaal duurzaam. Normaal gebruik leest een gevalideerd resultaat en de kleinste bewezen werkset voor de gekozen handeling. Reken meermaandse resultaten bij door de daadwerkelijk geraakte afhankelijkheden te volgen. Volledige laadgangen horen bij expliciete exports, migratie en gecontroleerd herstel, of een tijdelijke verifieerbare terugval tijdens de overgang. Het bestaande cloudcontract is het uitgangspunt.
 
@@ -34,4 +34,4 @@ Meet bij 100, 1.000, 5.000 en 10.000 bankbronnen met meerdere rekeningen, histor
 
 [Technische voorbereiding P4.1 en P4.2](docs/FINIZE-V119-P4-VOORBEREIDING.md)
 
-Meet cloudpublicatie afzonderlijk van duurzame lokale opslag en de gereedheid van het financiële scherm. Koude opening en een volledig opnieuw op te bouwen projectie blijven meetpunten voor latere optimalisatie.
+Meet cloudpublicatie afzonderlijk van duurzame lokale opslag en de gereedheid van het financiële scherm. P7 mat bij 10.000 bronnen 12,68 s koud en 256–262 ms warm. Het volledig opnieuw openen van een groot boek zonder passend projectiebewijs blijft een aandachtspunt voor een volgende optimalisatie.

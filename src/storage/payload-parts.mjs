@@ -131,7 +131,7 @@ export function encodePayloadRow(row,digests=new Map(),preparation=createPayload
 // a separate value tree per logical result: no mutable aliases within/across rows.
 export function createPayloadDecoder(readPart){
   const pending=new Map();
-  async function decode(value){
+  function decode(value){
     if(!isRef(value))return value;
     const hash=value.hash;
     if(!pending.has(hash))pending.set(hash,(async()=>{
@@ -143,7 +143,10 @@ export function createPayloadDecoder(readPart){
       if(node.type==='json')return json(await decode(node.value));
       if(node.type==='string')return (await Promise.all(node.chunks.map(decode))).join('');
       if(node.type==='array')return Promise.all(node.values.map(decode));
-      if(node.type==='concat')return [...await decode(node.left),...await decode(node.right)];
+      if(node.type==='concat'){
+        const [left,right]=await Promise.all([decode(node.left),decode(node.right)]);
+        return [...left,...right];
+      }
       if(node.type==='index-entry')return [[node.key,{value:await decode(node.value),next:node.next}]];
       if(node.type==='index-branch')return (await Promise.all(node.children.map(decode))).flat();
       if(node.type==='keyed-array'){
