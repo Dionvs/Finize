@@ -33,6 +33,7 @@ test('r40 naar r41, offline herladen en terugrollen bewaren financiële state en
     await expect.poll(()=>page.evaluate(()=>caches.keys())).toContain(`finize-v${release}`);
     for(const offline of [false,true]){
       await context.setOffline(offline);await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+      await page.evaluate(()=>window.__finizeLoadFinancialBook());
       await page.evaluate(()=>document.querySelector('#tabs [data-tab=gezamenlijk]').click());
       await expect(page.locator('#tab-gezamenlijk .mt-surface')).toBeVisible();
       expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
