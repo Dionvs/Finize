@@ -61,6 +61,13 @@ async function configure(context,profile){
           }
           export function getDoc(ref){return delayed(ref,sdk.getDoc);}
           export function getDocFromServer(ref){return delayed(ref,sdk.getDocFromServer);}
+          export async function getDocs(ref){
+            if(window.p5HoldMemberRead&&ref.path.endsWith('/members')){
+              await new Promise(resolve=>{window.p5ReleaseMemberRead=resolve;});
+              window.p5HoldMemberRead=false;
+            }
+            return sdk.getDocs(ref);
+          }
           const connected=new WeakMap(); export function getFirestore(app){
             if(app.options.projectId!==${JSON.stringify(projectId)})throw Error('Alleen lokale demo-projecten');
             if(!connected.has(app)){const db=sdk.initializeFirestore(app,{experimentalForceLongPolling:true});
@@ -659,12 +666,17 @@ test('P4.1 warm dashboard compares the confirmed cloud manifest without loading 
     const before=await snapshot(f.other,true);
     await f.page.addInitScript(()=>{
       window.cloudWarmProjectionDiagnostics=[];
+      window.p5HoldMemberRead=true;
       window.__finizePerformance=name=>{
         if(name.startsWith('startup.dashboardProjection')||name.startsWith('cloud.')||name.startsWith('storage.manualWrite'))
           window.cloudWarmProjectionDiagnostics.push(name);
       };
     });
     await f.page.reload();
+    await f.page.waitForFunction(()=>window.p5ReleaseMemberRead&&window.__finizeBootstrap?.rendered);
+    expect(await f.page.evaluate(()=>({members:FinizeAuth.householdMembers.length,loaded:!!window.state})))
+      .toEqual({members:2,loaded:false});
+    await f.page.evaluate(()=>window.p5ReleaseMemberRead());
     await f.page.waitForFunction(()=>window.__finizeBootstrap?.rendered&&CloudAdapter.initialSyncComplete);
     const diagnostics=await f.page.evaluate(()=>window.cloudWarmProjectionDiagnostics);
     expect(await f.page.evaluate(()=>({loaded:!!window.state,head:DataAdapter.store().head,version:CloudAdapter.cloudVersion})),

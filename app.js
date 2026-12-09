@@ -542,26 +542,27 @@
         }
         if (saved.exists() || !snapshot2.exists()) {
           const profile = saved.exists() ? saved.data() : await household("profile");
-          currentHouseholdMembers = [];
+          let members = [];
           if (profile.householdId) {
             try {
-              currentHouseholdMembers = await loadHouseholdMembers(profile);
+              members = await loadHouseholdMembers(profile);
             } catch (error2) {
               if (error2.code !== "unavailable" || ((_a = cached == null ? void 0 : cached.profile) == null ? void 0 : _a.householdId) !== profile.householdId) throw error2;
-              currentHouseholdMembers = cached.members || [];
+              members = cached.members || [];
             }
           }
+          currentHouseholdMembers = members;
           localStorage.setItem(key, JSON.stringify({ uid: user.uid, profile, members: currentHouseholdMembers }));
           currentMemberProfile = currentHouseholdMembers.find((member) => member.uid === user.uid) || profile;
           if (profile.householdId) {
             stopMembers = firestoreModule.onSnapshot(firestoreModule.collection(database, "households", profile.householdId, "members"), (snapshot3) => {
               var _a2;
               if (((_a2 = auth.currentUser) == null ? void 0 : _a2.uid) !== user.uid || snapshot3.metadata.fromCache && snapshot3.empty) return;
-              const members = snapshot3.docs.map((doc) => doc.data());
-              if (JSON.stringify(members) === JSON.stringify(currentHouseholdMembers)) return;
-              currentHouseholdMembers = members;
-              localStorage.setItem(key, JSON.stringify({ uid: user.uid, profile, members }));
-              currentMemberProfile = members.find((member) => member.uid === user.uid) || profile;
+              const members2 = snapshot3.docs.map((doc) => doc.data());
+              if (JSON.stringify(members2) === JSON.stringify(currentHouseholdMembers)) return;
+              currentHouseholdMembers = members2;
+              localStorage.setItem(key, JSON.stringify({ uid: user.uid, profile, members: members2 }));
+              currentMemberProfile = members2.find((member) => member.uid === user.uid) || profile;
               globalThis.dispatchEvent(new Event("finize:members-changed"));
             }, () => {
               currentHouseholdMembers = [];
