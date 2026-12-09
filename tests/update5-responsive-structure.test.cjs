@@ -63,8 +63,8 @@ assert.match(js, /getMonth:getMonthFinancialResult/);
 assert.doesNotMatch(html, /Werkelijk maandresultaat|Deze realisatie verandert het vooraf berekende zakgeld niet/);
 assert.match(dashboard, /freeAfterObligationsCents/);
 assert.match(dashboard, /data-p3-context/);
-assert.match(html, /function renderRecurringFixedManage\(owner\)/);
-assert.match(html, /resolveFixedExpensesForMonth\(state,getSelectedMonth\(\)\)/);
+assert.match(html, /function u3OpenFixedOverview\(fixed,owner\)/);
+assert.match(html, /data-u3-add-recurring="fixed"/);
 
 for (const marker of ['u5-goal-master','Tabelweergave','goalImageSource','renderGoalGroup','renderDataTab','Gevarenzone']) {
   assert.match(js, new RegExp(marker), `Update 5-marker ontbreekt: ${marker}`);

@@ -8,8 +8,7 @@ import { getFirestore, Timestamp, FieldPath } from 'firebase-admin/firestore';
 import { readBankProfile, readClosingPlanBasis } from './bank-profile.mjs';
 import { createBankService, createProviderClient, checkProviderConfiguration, failure } from './enable-banking.mjs';
 import { createBankMetadataStore } from './bank-retention.mjs';
-import { parseBankRegistry } from './bank-registry.mjs';
-import { digest } from './bank-registry.mjs';
+import { parseBankRegistry, digest } from './bank-registry.mjs';
 import { automaticBankSlot, BANK_SCHEDULER_JOB, runAutomaticBankSync } from './bank-auto-sync.mjs';
 import { createJointBootstrapService, parseBootstrap } from './bank-bootstrap.mjs';
 

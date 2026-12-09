@@ -4,7 +4,7 @@ Bijgewerkt op 9 december 2026.
 
 | Onderdeel | Stand |
 | --- | --- |
-| Release | V119.2, zie het [P5-eindrapport](#p5-eindrapport) en Git-tag `v119.2`. V119.1 is het terugrolpunt. |
+| Release | V119.3 met P6. Zie het [P6-eindrapport](FINIZE-V119-P6-EINDRAPPORT.md) en Git-tag `v119.3`. V119.2 is het terugrolpunt. |
 | V119-P1 | Beoordeeld en door de eigenaar goedgekeurd. De audit, nulmeting, architectuurbesluiten en het implementatieplan staan in de lokale P1-auditmap. |
 | V119-P2 | Afzonderlijk goedgekeurd. Uitvoering in geïsoleerde worktree op codex/finize-v119-p2. Lokaal opgeleverd voor beoordeling. Runtimekandidaat 0b0bc894382bb7b805eb435f398953e5784c430e. |
 | V119-P2.1 | Geaccepteerd als technische tussenstap. Lokaal opgeleverd op `codex/finize-v119-p2-1` met runtimekandidaat `5f2cdd49bdf7dc9974b3c84889eb242ebb22e5f2`. Zie het [V119-P2.1-eindrapport](FINIZE-V119-P2.1-EINDRAPPORT.md). |
@@ -13,7 +13,8 @@ Bijgewerkt op 9 december 2026.
 | V119-P4.1 en P4.2 | Gezamenlijk afgerond in V119.1. Zie het [gecombineerde technische rapport](FINIZE-V119-P4.1-P4.2-RAPPORT.md). |
 | V119-P4.3 | Uitgesteld. Zie de [V119-roadmap](FINIZE-V119-ROADMAP.md). |
 | V119-P5 | Opgenomen in V119.2 vanaf ontwikkelbranch `codex/finize-v119-p5`, runtimecommit `0420fb1`. |
-| V119-P6 en P7 | Gepland. |
+| V119-P6 | Opgenomen in V119.3 vanaf ontwikkelbranch `codex/finize-v119-p6`. Zie het [P6-eindrapport](FINIZE-V119-P6-EINDRAPPORT.md) voor runtimecommit, testresultaten en prestaties. |
+| V119-P7 | Gepland. |
 
 ## P5-eindrapport
 

@@ -5,7 +5,7 @@ const path=require('node:path');
 const u4=require('../src/import/update4-runtime.cjs');
 
 const html=require('./helpers/runtime-source.cjs');
-const start=html.indexOf('function normalizedTransactionType');
+const start=html.indexOf('function getTransactionExpenseImpact');
 const end=html.indexOf('function sumTransactions',start);
 const context={state:{},Number,String,Math,round2:value=>Math.round((Number(value)+Number.EPSILON)*100)/100};
 Object.assign(context,require('../src/core/transaction-model.mjs'),require('../src/core/transaction-engine.mjs'),require('../src/core/recurring-occurrences.mjs'));

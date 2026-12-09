@@ -4,7 +4,7 @@ const vm=require('node:vm');
 const path=require('node:path');
 
 const html=require('./helpers/runtime-source.cjs');
-const start=html.indexOf('function u3IncomeTransactionOwner');
+const start=html.indexOf('function resolveMonthlyIncome');
 const end=html.indexOf('function u3ActualExpenses',start);
 assert.ok(start>=0&&end>start,'Inkomensresolver ontbreekt');
 

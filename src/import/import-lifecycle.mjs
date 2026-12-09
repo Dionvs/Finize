@@ -1,7 +1,7 @@
 import { isBankSource, bankSourceForTransaction, bankSourceActive } from '../core/bank-sources.mjs';
 import { assertNoDuplicateSources } from './import-identity.mjs';
 import { isTransactionFinanciallyActive, getTransactionProcessingStatus } from '../core/transaction-model.mjs';
-import { validateTransactionProcessing, coverageAllocationStatus, selectTransactionProjections, confirmInternalTransferPair } from '../core/transaction-engine.mjs';
+import { coverageAllocationStatus, confirmInternalTransferPair } from '../core/transaction-engine.mjs';
 import { synchronizeChangedSavings, assertFinancialMutationSafe } from '../core/transaction-processing.mjs';
 const copy=value=>JSON.parse(JSON.stringify(value));
 const batchRows=(state,id)=>(state.transactions||[]).filter(tx=>!isBankSource(tx)&&(tx.importBatchId===id||bankSourceForTransaction(state,tx)?.importReferences?.some(ref=>ref.batchId===id)));

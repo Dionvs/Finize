@@ -86,11 +86,14 @@ assert.deepEqual(
   'Bestaand saldo is niet correct van boven naar beneden gemigreerd'
 );
 
-const accordionStart = html.indexOf('const u2OriginalMobileGoalRow=renderMobileGoalRow;');
-const accordionEnd = html.indexOf('renderMobileSpaardoelen=function(){', accordionStart);
+const accordionStart = html.indexOf('function renderMobileGoalRow(');
+const accordionEnd = html.indexOf('function renderMobileGoalGroup(', accordionStart);
 assert.ok(accordionStart >= 0 && accordionEnd > accordionStart, 'Subdoelaccordeon is niet gevonden');
 const accordionContext = {
-  renderMobileGoalRow: () => '<div class="mobile-goal-row"><div>Doel</div></div>',
+  safeImageUrl: value => value,
+  goalImageSource: () => '',
+  goalIcon: () => '',
+  goalMonthlyInlegText: () => '',
   u2ActiveChild: goal => goal.subdoelen.find(child => !child.voltooid),
   textSafe: value => String(value),
   eur: value => `€${Number(value).toFixed(2)}`
@@ -102,6 +105,7 @@ globalThis.accordionRow=renderMobileGoalRow({doel:{id:'parent',subdoelen:[
   {id:'one',naam:'Eerste',doelbedrag:100,gespaard:100,voltooid:true},
   {id:'two',naam:'Tweede',doelbedrag:50,gespaard:20,voltooid:false}
 ]}},'dion');`, accordionContext);
+assert.match(accordionContext.plainRow, /^<div class="mobile-goal-row">/);
 assert.equal(accordionContext.plainRow.includes('u2-goal-accordion'), false, 'Gewoon doel werd onterecht een accordeon');
 assert.equal(accordionContext.accordionRow.includes('u2-goal-accordion'), true, 'Hoofddoel met subdoelen mist de accordeon');
 assert.equal(accordionContext.accordionRow.includes('Eerste'), true);
