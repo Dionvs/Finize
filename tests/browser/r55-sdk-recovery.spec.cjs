@@ -123,6 +123,41 @@ const switchNetwork=(page,online)=>page.evaluate(online=>CloudAdapter.modules.fi
 const synced=page=>expect.poll(()=>page.evaluate(async()=>window.__finizeBootstrap?.rendered?{
   status:CloudAdapter.status,locked:CloudAdapter.writeInFlight,pending:!!await DataAdapter.store().pendingCloud()
 }:null),{timeout:30000}).toEqual({status:'Cloud opgeslagen',locked:false,pending:false});
+
+test('a remote transaction leaves the local draft intact and refreshes the same tab after closing',async({browser})=>{
+  const fixture=await household(browser);
+  const {page,other}=fixture;
+  try{
+    await page.setViewportSize({width:1280,height:800});
+    await page.locator('#monthPickerButton').click();
+    await page.locator('[data-month-value="2026-07"]').click();
+    const tab=page.locator('#tab-gezamenlijk');
+    const original=tab.locator('[data-edit-joint-transaction="r55-base"]').first();
+    const fixedCard=tab.locator('.dashboard-grid').nth(1);
+    const fixedBefore=await fixedCard.elementHandle();
+    await original.locator('td').first().click();
+    const description=page.locator('#jointTxDescription');
+    await description.fill('Lokale invoer in concept');
+
+    expect(await save(other,'r55-base',21.34)).toBe(true);
+    await synced(other);
+    await expect.poll(()=>page.evaluate(()=>state.transactions.find(row=>row.id==='r55-base')?.amount)).toBe(21.34);
+    await expect(description).toHaveValue('Lokale invoer in concept');
+    await expect(page.locator('#transactionModal #financialViewStatus')).toContainText('kunnen nog afwijken');
+
+    await page.locator('#btnSaveJointTransaction').click();
+    await expect(page.locator('#transactionModal [data-p4-error]')).toContainText('intussen gewijzigd');
+    await expect(description).toHaveValue('Lokale invoer in concept');
+    page.once('dialog',dialog=>dialog.accept());
+    await page.locator('#btnCancelJointTransaction').click();
+    await expect(description).toBeHidden();
+    await expect(original).toContainText('21,34');
+    expect(await fixedCard.evaluate((element,before)=>element===before,fixedBefore)).toBe(true);
+    await expect(tab).toHaveClass(/active/);
+    await expect(page.locator('#monthPickerButton')).toContainText('juli');
+    await expect(page.locator('#financialViewStatus')).toHaveCount(0);
+  }finally{await fixture.close();}
+});
 async function snapshot(page,cloud=false){
   return page.evaluate(async cloud=>{
     const adapter=CloudAdapter,store=DataAdapter.store();

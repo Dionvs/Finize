@@ -67,6 +67,20 @@ test('P5b explicit disabled override blocks bank requests', async ({ page }) => 
   await expect(page.locator('[data-bank-compact]')).toHaveCount(0);
 });
 
+test('a background update keeps an unfocused forecast-settings draft on the selected account',async({page})=>{
+  await boot(page,390,false);
+  const buffer=page.locator('[data-liquidity-form] [name="buffer"]');
+  await buffer.fill('321.09');
+  await page.locator('[data-liquidity-form] [type="submit"]').focus();
+  await page.evaluate(()=>window.dispatchEvent(new Event('finize:members-changed')));
+  await expect(page.locator('#tab-settings #financialViewStatus')).toBeVisible();
+  await expect(buffer).toHaveValue('321.09');
+  await expect(page.getByRole('heading',{name:'ING synthetisch',level:2})).toBeVisible();
+  await page.locator('[data-accounts-back]').click();
+  await expect(page.locator('[data-account-open="joint"]')).toBeVisible();
+  await expect(page.locator('#financialViewStatus')).toHaveCount(0);
+});
+
 for (const width of [320,390,1440]) test('P5b dashboard bankknop, peildatum en herhalen ' + width, async ({page},info) => {
   const snapshot=await boot(page,width);
   await page.evaluate(async()=>{await commitChange(s=>{s.accountProfiles[0].liquidity={version:1,primaryForOwner:true,bufferCents:0,salaryDays:{dion:25}};},{render:false});});
@@ -101,7 +115,7 @@ for (const width of [320,390,1440]) test('P5b dashboard bankknop, peildatum en h
   expect(await page.evaluate(()=>FinizeTransactions.total('realExpense',{month:'2026-10'}))).toBe(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
   await page.screenshot({path:info.outputPath('dashboard-bank-bijwerken.png'),fullPage:true});
-  await page.locator('.p3-bank-detail > summary').click();
+  await expect(page.locator('.p3-bank-detail')).toHaveAttribute('open','');
   await page.locator('[data-bank-compact] [data-bank-review]').click();
   await expect(page.locator('[data-u4-row]')).toHaveCount(1);
   await expect(page.locator('[data-u4-row] .u4-status')).toHaveText('Nakijken');

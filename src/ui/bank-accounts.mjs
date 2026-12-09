@@ -17,12 +17,13 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
     const panel=container.querySelector('[data-bank-accounts]');
     if(!panel)return;
     const household=getScope();
+    const stillOpen=()=>panel.isConnected&&container.classList.contains('active');
     const ensureScope=()=>{if(household!==getScope())throw new Error('Het huishouden is gewijzigd. Open Bankrekeningen opnieuw.');};
     const projection=getProjection(selected);
     const profile=projection?.profile||(getState().accountProfiles||[]).find(row=>row.id===selected);
     const bindConflicts=()=>{if(hasConflict?.()){panel.insertAdjacentHTML('afterbegin','<div role="status"><p>Er is een synchronisatieconflict. Beide versies zijn bewaard.</p><button type="button" class="ghost" data-accounts-conflicts>Synchronisatieconflicten bekijken</button></div>');panel.querySelector('[data-accounts-conflicts]').onclick=openConflicts;}};
     const back='<button type="button" class="ghost" data-accounts-settings>← Instellingen</button>';
-    if(editing){ renderForm(panel,profile,ensureScope);return; }
+    if(editing){ renderForm(panel,profile,ensureScope,stillOpen);return; }
     if(profile){
       const month=getSelectedMonth();
       panel.innerHTML=`${overviewButton()}<div class="bank-accounts-heading"><h2>${escape(profile.name)}</h2><span>${accountIsArchived(profile)?'Gearchiveerd':'Actief'}</span></div>
@@ -39,13 +40,13 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
       let busy=false;
       const changeStatus=async()=>{
         if(busy)return;busy=true;panel.querySelectorAll('button').forEach(button=>button.disabled=true);
-        try{ensureScope();await save(statusCommand);ensureScope();onOpen();}
+        try{ensureScope();await save(statusCommand);ensureScope();if(stillOpen())onOpen();}
         catch(error){panel.querySelector('[data-account-error]').textContent=error.message;if(error.commitOutcome!=='uncertain'){busy=false;panel.querySelectorAll('button').forEach(button=>button.disabled=false);}}
       };
       panel.querySelector('[data-account-status]').onclick=()=>accountIsArchived(profile)?changeStatus():panel.querySelector('[data-account-archive-confirm]').hidden=false;
       panel.querySelector('[data-account-archive]').onclick=changeStatus;
       panel.querySelector('[data-account-archive-cancel]').onclick=()=>panel.querySelector('[data-account-archive-confirm]').hidden=true;
-      bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,month});
+      bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen:()=>{if(stillOpen())onOpen();},month});
       bindConflicts();await balances.bind(panel,null,profile.id,projection);
       return;
     }
@@ -66,7 +67,7 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
     panel.querySelectorAll('[data-account-open]').forEach(button=>button.onclick=()=>open(button.dataset.accountOpen));
     bindConflicts();
   }
-  function renderForm(panel,profile,ensureScope) {
+  function renderForm(panel,profile,ensureScope,stillOpen) {
     const option=(value,label,current)=>`<option value="${value}" ${value===current?'selected':''}>${escape(label)}</option>`;
     panel.innerHTML=`${overviewButton()}<section class="card bank-account-details"><h2>${profile?'Rekening bewerken':'Bankrekening toevoegen'}</h2>
       <form class="bank-account-form" data-account-form><div class="bank-account-fields">
@@ -88,7 +89,13 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
       const values=Object.fromEntries(new FormData(form));
       locked=true;panel.querySelectorAll('button,input,select').forEach(element=>element.disabled=true);
       const feedback=panel.querySelector('[data-account-error]');feedback.textContent='';
-      try{ensureScope();await save({type:profile?'update':'create',id,values,operationId,createdAt,expectedProfile:profile?structuredClone(profile):null});ensureScope();selected=id;editing=false;onOpen();}
+      try{
+        ensureScope();
+        await save({type:profile?'update':'create',id,values,operationId,createdAt,expectedProfile:profile?structuredClone(profile):null});
+        ensureScope();
+        if(panel.isConnected){selected=id;editing=false;}
+        if(stillOpen())onOpen();
+      }
       catch(error){uncertain=error.commitOutcome==='uncertain';feedback.textContent=uncertain?'Opslaguitkomst onzeker. Herlaad de app voordat je opnieuw probeert.':error.message;}
       finally{if(form.isConnected&&!uncertain){locked=false;panel.querySelectorAll('button,input,select').forEach(element=>element.disabled=false);}}
     };

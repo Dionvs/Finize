@@ -3792,19 +3792,79 @@ function dashboardProjectionVariant(owner,date,filter,custom){
   const audience=projectionAudience();
   return JSON.stringify([owner,date,filter,custom,...(audience?[audience]:[])]);
 }
+const financialDialogSelector='.modal-backdrop.open > .modal, #u4ImportModalRoot.open > .u4-import-modal, dialog[open]';
+let deferredFinancialRefresh=false, deferredFinancialFrame=0;
+const financialRefreshObserver=new MutationObserver(scheduleDeferredFinancialRefresh);
+
+function financialRefreshBlocker(){
+  const dialogs=[...document.querySelectorAll(financialDialogSelector)];
+  const dialog=dialogs.findLast(element=>element.getClientRects().length);
+  if(dialog)return dialog;
+  const root=document.querySelector('.wrap.active');
+  if(document.getElementById('monthControl')?.classList.contains('open'))return root;
+  if(root?.querySelector('[data-account-form],[data-balance-form],[data-finize-draft], [data-account-archive-confirm]:not([hidden])')||
+    activeTab!=='dashboard'&&root?.contains(document.activeElement)&&
+      document.activeElement.matches('input,textarea,select,[contenteditable="true"]'))return root;
+  return null;
+}
+
+function setFinancialViewStatus(message,host=document.querySelector('.v4-main')){
+  const status=document.getElementById('financialViewStatus');
+  if(!message){status?.remove();return;}
+  if(!host)return;
+  const node=status||document.createElement('p');
+  if(!status){
+    node.id='financialViewStatus';
+    node.className='hint';
+    node.setAttribute('role','status');
+  }
+  if(node.parentNode!==host)host.prepend(node);
+  if(node.textContent!==message)node.textContent=message;
+}
+
+function scheduleDeferredFinancialRefresh(){
+  if(!deferredFinancialRefresh||deferredFinancialFrame)return;
+  deferredFinancialFrame=requestAnimationFrame(()=>{
+    deferredFinancialFrame=0;
+    if(!deferredFinancialRefresh)return;
+    const blocker=financialRefreshBlocker();
+    if(blocker){
+      setFinancialViewStatus('Gegevens gewijzigd. Bedragen in deze weergave kunnen nog afwijken.',blocker);
+      return;
+    }
+    stopDeferredFinancialRefresh();
+    refreshFinancialView();
+  });
+}
+
+function stopDeferredFinancialRefresh(){
+  deferredFinancialRefresh=false;
+  financialRefreshObserver.disconnect();
+  document.removeEventListener('focusout',scheduleDeferredFinancialRefresh);
+  setFinancialViewStatus('');
+}
+
 function refreshFinancialView(previous=null){
+  if(previous&&activeTab!=='dashboard'){
+    const ignored=activeTab==='settings'&&bankAccountsSettingsOpen
+      ? new Set(['meta','bankSyncStatus']) : new Set(['meta','bankBalanceObservations','bankSyncStatus','bankCoverage']);
+    if(Object.keys({...previous,...state}).every(key=>ignored.has(key)||JSON.stringify(previous[key])===JSON.stringify(state[key])))return;
+  }
+  const blocker=financialRefreshBlocker();
+  if(blocker){
+    deferredFinancialRefresh=true;
+    financialRefreshObserver.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','hidden','open','data-finize-draft']});
+    document.addEventListener('focusout',scheduleDeferredFinancialRefresh);
+    setFinancialViewStatus('Gegevens gewijzigd. Bedragen in deze weergave kunnen nog afwijken.',blocker);
+    return;
+  }
+  stopDeferredFinancialRefresh();
   if(activeTab==='dashboard'){
     try{
       if(p3Dashboard?.refresh(document.getElementById('tab-dashboard')))return;
     }catch(error){
       if(error.code!=='salary-person-required')throw error;
     }
-  }
-  if(previous){
-    const ignored=new Set(['meta','bankBalanceObservations','bankSyncStatus','bankCoverage']);
-    if(Object.keys({...previous,...state}).every(key=>ignored.has(key)||JSON.stringify(previous[key])===JSON.stringify(state[key])))return;
-    if(document.querySelector('.modal.open,.u3-admin-open,[role="dialog"][open]')||
-      document.activeElement?.matches('input,textarea,select,[contenteditable="true"]'))return;
   }
   renderActiveTab();
 }
@@ -4103,11 +4163,12 @@ async function saveAccountMonthView(owner,month,verified,sourceBasis=null,househ
 async function readAccountMonthView(owner,month){
   const preview=dashboardPreview,store=DataAdapter.store();
   if(!preview||!eligibleAccountMonth(owner))return null;
+  const hash=previewHeadHash();
   const {status,basis,result}=await store.projections.readProjection(accountMonthProjectionKey(store,owner,month));
-  if(status!=='verified'||basis.sha256!==previewHeadHash()||result.owner!==owner||result.month!==month||
+  if(status!=='verified'||basis.sha256!==hash||result.owner!==owner||result.month!==month||
       !await matchesDashboardHouseholdBasis(result))return null;
   await loadGoalViewImages({groups:[{goals:result.view.goals}]}).catch(()=>{});
-  return dashboardPreview===preview&&store===DataAdapter.store()?result:null;
+  return dashboardPreview===preview&&store===DataAdapter.store()&&hash===previewHeadHash()?result:null;
 }
 
 function unchangedLegacyIncome(settings,month,oldTransactions,nextTransactions){
@@ -4375,7 +4436,8 @@ function applyReadOnlyPersonalTab(root,owner){
   });
 }
 
-function renderPersonOrJoint(tabId, key, label){
+const desktopAccountParts=new WeakMap();
+function renderPersonOrJoint(tabId, key, label, sameView){
   label=textSafe(label);
   if (key !== 'gezamenlijk' && !canViewPersonalTab(key)){
     activeTab='settings';
@@ -4436,7 +4498,8 @@ function renderPersonOrJoint(tabId, key, label){
       </div>
       <p class="hint">CSV-inkomsten en maandafwijkingen houden hun bestaande voorrang.</p>
     </div>` : '';
-  document.getElementById(tabId).innerHTML = isJoint ? `
+  const root=document.getElementById(tabId),template=document.createElement('template');
+  template.innerHTML = isJoint ? `
     ${renderPageHeading(`Gezamenlijk overzicht — ${monthLabel(getSelectedMonth())}`, pageGreeting)}
     ${jointKpis}
     <div class="dashboard-grid u5-joint-activity-row">
@@ -4470,7 +4533,30 @@ function renderPersonOrJoint(tabId, key, label){
       ${renderManageSection('Inkomen en vaste teruggaven', incomeManage, false)}
     </div>
   `;
-  applyReadOnlyPersonalTab(document.getElementById(tabId),key);
+  const nodes=[...template.content.children].flatMap(node=>
+    node.matches('.u5-joint-activity-row')?[...node.children]:[node]);
+  const parts=nodes.map(node=>({node,markup:node.outerHTML}));
+  const previous=desktopAccountParts.get(root),readOnly=isReadOnlyPersonalTab(key);
+  if(sameView&&!readOnly&&parts.length===previous?.length&&previous.every(({node})=>node.isConnected)){
+    const changed=[];
+    for(let i=0;i<parts.length;i++){
+      const current=previous[i],incoming=parts[i];
+      if(current.markup===incoming.markup){parts[i]=current;continue;}
+      const scroll=current.node.querySelector('.scroll-area')?.scrollTop;
+      current.node.replaceWith(incoming.node);
+      if(scroll) {
+        const area=incoming.node.querySelector('.scroll-area');
+        if(area)area.scrollTop=scroll;
+      }
+      changed.push(incoming.node);
+    }
+    desktopAccountParts.set(root,parts);
+    return changed;
+  }
+  root.replaceChildren(template.content);
+  if(readOnly)desktopAccountParts.delete(root);
+  else desktopAccountParts.set(root,parts);
+  applyReadOnlyPersonalTab(root,key);
 }
 
 /* ---------- spaardoelen-tab ---------- */
@@ -5106,6 +5192,7 @@ async function openContextTransactionModal(owner,transactionId='',returnToList){
   modal.querySelector('#btnClose'+suffix).onclick=close;modal.querySelector('#btnCancel'+suffix).onclick=close;bindModalBackdrop(modal,close);
   modal.querySelector('[data-p4-open-coverage]')?.addEventListener('click',()=>openSavingsCoverageModal(existing.id));
   const manualId=existing?.id||uid(),createdAt=existing?.createdAt||new Date().toISOString();
+  const expectedTransaction=!workset&&existing ? JSON.stringify(existing) : undefined;
   const operationId=crypto.randomUUID();
   modal.querySelector('#btnSave'+suffix).onclick=async ()=>{
     const button=modal.querySelector('#btnSave'+suffix);if(button.disabled)return;
@@ -5124,8 +5211,9 @@ async function openContextTransactionModal(owner,transactionId='',returnToList){
       const next={...(existing||{}),...fields,salaryPersonId:type==='salaris'?financialDestination:'',id:manualId,date,transactionDate:date,owner:financialDestination,financialFor:financialDestination,budgetOwner:financialDestination,category,amount,description:document.getElementById(prefix+'Description').value.trim(),note:document.getElementById(prefix+'Note').value.trim(),kind:income?'inkomen':'uitgave',createdAt,fixedExpenseId:fixed?.itemId||'',fixedOccurrenceId:fixed?.id||'',fixedOccurrenceMonth:fixed?.month||'',incomeSourceId};
       if(existing?.processing)next.processing={...existing.processing,...fields,processingDate:date,transactionType:type,category,budgetOwner:financialDestination,processedAmount:amount,fixedExpenseId:next.fixedExpenseId,fixedOccurrenceId:next.fixedOccurrenceId,fixedOccurrenceMonth:next.fixedOccurrenceMonth,incomeSourceId:next.incomeSourceId};
       button.disabled=true;
-      if(!await saveManualFinancialTransaction(next,account,{operationId,expectedHash:workset?.sha256,throwOnError:true}))throw new Error('Opslaan is afgebroken.');
+      if(!await saveManualFinancialTransaction(next,account,{operationId,expectedHash:workset?.sha256,expectedTransaction,throwOnError:true}))throw new Error('Opslaan is afgebroken.');
       renderActiveTab();
+      if(!button.isConnected||!modal.classList.contains('open'))return;
       close();
       if(!returnToList&&!trigger?.isConnected&&existing){
         const selector=`[data-edit-${owner==='gezamenlijk'?'joint':'personal'}-transaction="${CSS.escape(existing.id)}"]`;
@@ -5134,7 +5222,7 @@ async function openContextTransactionModal(owner,transactionId='',returnToList){
       }
     }catch(error){
       if(error.commitOutcome!=='uncertain')button.disabled=false;
-      modal.querySelector('[data-p4-error]').textContent=error.message;
+      if(button.isConnected&&modal.classList.contains('open'))modal.querySelector('[data-p4-error]').textContent=error.message;
     }
   };
 }
@@ -5923,9 +6011,14 @@ async function saveAccountTransactionPages(owner,offset,verified,sourceBasis=nul
 
 async function openAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset=0}={}){
   if(owner!=='gezamenlijk'&&(!canViewPersonalTab(owner)||isReadOnlyPersonalTab(owner)))return;
+  const modal=document.getElementById('transactionModal'),screen=modal.firstElementChild,wasOpen=modal.classList.contains('open');
+  const tab=activeTab,month=getSelectedMonth(),scope=financialScope();
+  const current=()=>activeTab===tab&&getSelectedMonth()===month&&financialScope()===scope&&
+    modal.firstElementChild===screen&&modal.classList.contains('open')===wasOpen;
   if(dashboardPreview&&eligibleAccountMonth(owner)){
     const preview=dashboardPreview,store=DataAdapter.store();
     const projection=await store.projections.readProjection(transactionPageKey(store,owner,offset)).catch(()=>null);
+    if(!current())return;
     if(dashboardPreview===preview&&store===DataAdapter.store()&&projection?.status==='verified'&&
        projection.basis.sha256===previewHeadHash()&&projection.result.owner===owner&&projection.result.offset===offset&&
        (!focusId||projection.result.entries.some(row=>row.id===focusId))){
@@ -5934,9 +6027,12 @@ async function openAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset
         navigate:next=>openAccountTransactions(owner,trigger,{offset:next})});
     }
   }
-  if(dashboardPreview)return withFinancialBook(()=>openAccountTransactions(owner,trigger,{scrollTop,focusId,offset}));
+  if(dashboardPreview)return withFinancialBook(()=>{
+    if(current())return openAccountTransactions(owner,trigger,{scrollTop,focusId,offset});
+  });
   const rows=accountTransactionPages(owner,null),position=focusId?rows.indexOf(focusId):-1;
-  const page=position>=0?Math.floor(position/transactionPageSize)*transactionPageSize:offset;
+  const last=Math.max(0,Math.floor((rows.length-1)/transactionPageSize)*transactionPageSize);
+  const page=position>=0?Math.floor(position/transactionPageSize)*transactionPageSize:Math.min(offset,last);
   const verified=DataAdapter.verifiedBase;
   const show=(next,options={})=>{
     setTimeout(()=>void saveAccountTransactionPages(owner,next,verified).catch(error=>
@@ -5979,7 +6075,7 @@ function renderAccountTransactions(owner,trigger,{scrollTop=0,focusId,offset,ent
   const move=async(direction)=>{
     previous.disabled=true;next.disabled=true;
     await navigate(offset+direction*transactionPageSize);
-    const controls=modal.querySelector('[data-transaction-pages]');
+    const controls=modal.classList.contains('open')&&modal.querySelector('[data-transaction-pages]');
     const after=controls?.querySelector(direction>0?'[data-transaction-next]:enabled':'[data-transaction-previous]:enabled');
     (after||controls?.querySelector('button:enabled'))?.focus({preventScroll:true});
   };
@@ -6036,7 +6132,10 @@ function renderSettings(){
   if(!root)return;
   if(bankAccountsSettingsOpen){
     root.innerHTML=`${renderPageHeading('Bankrekeningen','Beheer rekeninggegevens en banksaldo’s.')}<div data-bank-accounts-root>${window.FinizeAccounts.render()}</div>`;
-    window.FinizeAccounts.bind(root).catch(error=>{const panel=root.querySelector('[data-bank-accounts]');if(panel)panel.textContent=error.message;});
+    const panel=root.querySelector('[data-bank-accounts]');
+    window.FinizeAccounts.bind(root).catch(error=>{
+      if(panel?.isConnected)panel.textContent='Bankrekeningen konden niet worden geladen. Open dit overzicht opnieuw. '+error.message;
+    });
     return;
   }
   const bankAccountsCard=`<section class="card u6-settings-card"><div class="card-head"><h2>Bankrekeningen</h2></div><p>Bekijk en beheer je bankrekeningen, rekeninggegevens en banksaldo’s.</p><button type="button" class="primary" data-open-bank-accounts>Bankrekeningen openen</button></section>`;
@@ -6149,8 +6248,10 @@ function renderSettings(){
 }
 
 let dashboardNavigation=0;
+let renderedFinancialView;
 function renderActiveTab(){
   const navigation=++dashboardNavigation;
+  const view=[activeTab,getSelectedMonth(),financialScope(),window.innerWidth>=768];
   const projectedAccount=!dashboardPreview?.accountChangeHash&&activeTab==='settings'&&bankAccountsSettingsOpen&&
     getSelectedMonth()===dashboardPreview?.month&&
     (!window.FinizeAccounts?.selectedId()||projectedBankAccount(window.FinizeAccounts.selectedId()));
@@ -6160,37 +6261,49 @@ function renderActiveTab(){
     projectedAccountMonth.month===getSelectedMonth()&&projectedAccountMonth.sha256===previewHeadHash();
   if(dashboardPreview&&!projectedAccount&&!projectedGoals&&!cachedAccount&&
     (activeTab!=='dashboard'||getSelectedMonth()!==dashboardPreview.month||dashboardPreview.accountChangeHash)){
-    const month=getSelectedMonth();
+    const [tab,month,scope]=view;
+    const current=()=>navigation===dashboardNavigation&&activeTab===tab&&getSelectedMonth()===month&&financialScope()===scope;
+    const loading=setTimeout(()=>{
+      if(current())setFinancialViewStatus('Gegevens worden geladen. De vorige weergave blijft intussen zichtbaar.');
+    },150);
     const update=async()=>{
-      if(eligibleAccountMonth(activeTab)){
-        const account=await readAccountMonthView(activeTab,month);
-        if(navigation!==dashboardNavigation)return;
+      if(eligibleAccountMonth(tab)){
+        const account=await readAccountMonthView(tab,month);
+        if(!current())return;
         if(account){
           projectedAccountMonth={...account,sha256:previewHeadHash()};
           return renderActiveTab();
         }
       }
-      if(activeTab==='dashboard'||activeTab==='spaardoelen'){
-        const next=activeTab==='spaardoelen'
+      if(tab==='dashboard'||tab==='spaardoelen'){
+        const next=tab==='spaardoelen'
           ? await readWarmGoals(activeAuthSession,month)??await readWarmDashboard(activeAuthSession,month)
           : await readWarmDashboard(activeAuthSession,month);
-        if(navigation!==dashboardNavigation)return;
-        if(next&&dashboardPreview&&(activeTab==='dashboard'||next.result.goalView)){
-          if(activeTab==='spaardoelen'){
+        if(!current())return;
+        if(next&&dashboardPreview&&(tab==='dashboard'||next.result.goalView)){
+          if(tab==='spaardoelen'){
             await loadGoalViewImages(next.result.goalView).catch(()=>{});
             next.goalImagesReady=true;
           }
-          if(navigation!==dashboardNavigation)return;
+          if(!current())return;
           dashboardPreview=next;
           return renderActiveTab();
         }
       }
-      await withFinancialBook(()=>{if(navigation===dashboardNavigation)renderActiveTab();});
+      await ensureFinancialBook();
+      if(current())renderActiveTab();
     };
-    void update().catch(()=>{});
+    void update().catch(()=>{
+      if(current())setFinancialViewStatus('Weergave niet geladen. Je ziet nog de vorige stand. Kies het tabblad of de maand opnieuw.');
+    }).finally(()=>clearTimeout(loading));
     return;
   }
-  const result=profileSync('ui.activeTabRender',()=>withConfirmedFinancialView(renderActiveTabMeasured));
+  const sameView=renderedFinancialView?.every((value,index)=>value===view[index]);
+  if(!sameView||!deferredFinancialRefresh||!financialRefreshBlocker())stopDeferredFinancialRefresh();
+  const scroll=sameView?document.scrollingElement?.scrollTop:null;
+  const result=profileSync('ui.activeTabRender',()=>withConfirmedFinancialView(()=>renderActiveTabMeasured(sameView)));
+  renderedFinancialView=[activeTab,getSelectedMonth(),financialScope(),window.innerWidth>=768];
+  if(scroll!==null&&document.scrollingElement?.scrollTop!==scroll)document.scrollingElement.scrollTop=scroll;
   if(!dashboardPreview&&eligibleAccountMonth(activeTab)){
     const owner=activeTab,month=getSelectedMonth(),verified=DataAdapter.verifiedBase;
     setTimeout(()=>void saveAccountMonthView(owner,month,verified).catch(error=>
@@ -6198,7 +6311,7 @@ function renderActiveTab(){
   }
   return result;
 }
-function renderActiveTabMeasured(){
+function renderActiveTabMeasured(sameView){
   if(currentBook()){
     const assignment=activeAuthSession.assignment;
     if(activeTab==='gezamenlijk' && !assignment.householdId)activeTab='dion';
@@ -6221,12 +6334,19 @@ function renderActiveTabMeasured(){
 
   parkMonthControlBeforeRender();
 
+  let changedParts;
   try {
   if(currentBook() && ['dion','dara'].includes(activeTab) && activeTab!==update6AccountContext().role)renderSharedPersonalTab(activeTab);
-  else if (activeTab==='dashboard') renderDashboard();
-  else if (activeTab==='gezamenlijk') window.innerWidth >= 768 ? renderPersonOrJoint('tab-gezamenlijk','gezamenlijk','Gezamenlijk') : renderEmptyVisualTab('tab-gezamenlijk', 'Gezamenlijk');
-  else if (activeTab==='dion') window.innerWidth >= 768 ? renderPersonOrJoint('tab-dion','dion',ownerLabel('dion')) : renderEmptyVisualTab('tab-dion', ownerLabel('dion'));
-  else if (activeTab==='dara') window.innerWidth >= 768 ? renderPersonOrJoint('tab-dara','dara',ownerLabel('dara')) : renderEmptyVisualTab('tab-dara', ownerLabel('dara'));
+  else if (activeTab==='dashboard'){
+    const root=document.getElementById('tab-dashboard');
+    if(sameView&&p3Dashboard?.refresh(root))changedParts=[];
+    else renderDashboard();
+  }
+  else if (['gezamenlijk','dion','dara'].includes(activeTab)){
+    const title=activeTab==='gezamenlijk'?'Gezamenlijk':ownerLabel(activeTab),tabId='tab-'+activeTab;
+    if(window.innerWidth>=768)changedParts=renderPersonOrJoint(tabId,activeTab,title,sameView);
+    else renderEmptyVisualTab(tabId,title);
+  }
   else if (activeTab==='spaardoelen') window.innerWidth >= 768 && window.FinizeUpdate5?.renderGoals ? window.FinizeUpdate5.renderGoals() : renderMobileSpaardoelen();
   else if (activeTab==='data') window.innerWidth >= 768 && window.FinizeUpdate5?.renderData ? window.FinizeUpdate5.renderData() : renderMobileDataTab();
   else if (activeTab==='settings') renderSettings();
@@ -6249,6 +6369,21 @@ function renderActiveTabMeasured(){
 
   const root = document.getElementById('tab-'+activeTab);
   if(window.innerWidth<768)bindMobileTabDesign(root);
+  const changed=changedParts??[root];
+  for(const part of changed)bindActiveTabControls(part);
+  renderCloudStatus();
+  placeMonthControl();
+  placeDesktopPageHeading(root);
+  for(const part of changed){
+    window.FinizeUpdate5?.markNegativeValues(part);
+    part.querySelectorAll('button[aria-label]').forEach(button=>{
+      const text=button.innerText.replace(/\s+/g,' ').trim(),name=button.getAttribute('aria-label');
+      if(text&&!name.includes(text))button.setAttribute('aria-label',text+' · '+name);
+    });
+  }
+}
+
+function bindActiveTabControls(root){
   bindInputs(root);
   handleTableClicks(root);
   root.querySelector('[data-account-month-page]')?.addEventListener('click',event=>{
@@ -6257,7 +6392,7 @@ function renderActiveTabMeasured(){
     const next=button.hasAttribute('data-transaction-next');
     accountTransactionPage.offset+=(next?1:-1)*transactionPageSize;
     renderActiveTab();
-    const controls=root.querySelector('[data-account-month-page]');
+    const controls=document.querySelector('.wrap.active [data-account-month-page]');
     (controls?.querySelector(next?'[data-transaction-next]:enabled':'[data-transaction-previous]:enabled')||
       controls?.querySelector('button:enabled'))?.focus({preventScroll:true});
   });
@@ -6360,14 +6495,6 @@ function renderActiveTabMeasured(){
         openEditor(event);
       }
     });
-  });
-  renderCloudStatus();
-  placeMonthControl();
-  placeDesktopPageHeading(root);
-  window.FinizeUpdate5?.markNegativeValues(root);
-  root.querySelectorAll('button[aria-label]').forEach(button=>{
-    const text=button.innerText.replace(/\s+/g,' ').trim(),name=button.getAttribute('aria-label');
-    if(text&&!name.includes(text))button.setAttribute('aria-label',text+' · '+name);
   });
 }
 
@@ -7699,12 +7826,12 @@ async function changeWarmManualExpense(intent,account,{removeId=null,throwOnErro
   }
 }
 
-async function saveManualFinancialTransaction(tx,account,{operationId,expectedHash,throwOnError=false}={}){
+async function saveManualFinancialTransaction(tx,account,{operationId,expectedHash,expectedTransaction,throwOnError=false}={}){
   const intent=structuredClone(tx);
   const store=DataAdapter.store();
   const command=await manualExpenseCommand(store.scope,null,intent,account,operationId);
   command.formHash=expectedHash;
-  if(expectedHash&&command.replay){
+  if((expectedHash||expectedTransaction)&&command.replay){
     if(await store.readManualReceipt(command.operationId,command.intentFingerprint))return true;
     command.receiptChecked=true;
   }
@@ -7717,6 +7844,8 @@ async function saveManualFinancialTransaction(tx,account,{operationId,expectedHa
     throw new Error('De financiële stand is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.');
   if(store!==DataAdapter.store())throw new Error('Het huishouden is intussen gewijzigd.');
   return commitManualChange(async()=>{
+    if(expectedTransaction&&JSON.stringify(committedStateSnapshot.transactions.find(row=>row.id===intent.id))!==expectedTransaction)
+      throw new Error('Deze transactie is intussen gewijzigd. Je invoer blijft behouden. Open de actuele transactie opnieuw.');
     const directed=await changeManualExpense(intent,account,{throwOnError,command});
     if(directed!==null)return Boolean(directed);
     return commitChangeNow(()=>{
@@ -8302,39 +8431,41 @@ function observeDashboardBasis(){
   const refresh=async()=>{
     const initial=dashboardPreview;
     if(!initial||document.hidden)return;
-    const store=DataAdapter.store();
+    const store=DataAdapter.store(),navigation=dashboardNavigation;
+    const currentView=()=>dashboardPreview===initial&&store===DataAdapter.store()&&navigation===dashboardNavigation;
     const confirmedAccount=activeTab===projectedAccountMonth?.owner&&getSelectedMonth()===projectedAccountMonth.month;
     const confirmedGoals=activeTab==='spaardoelen'&&initial.goalViewVerified&&getSelectedMonth()===initial.month;
     if(initial.accountChangeHash&&(confirmedAccount||confirmedGoals)){
       const [current,household]=await Promise.all([store.matchesVerifiedHead(initial.accountChangeHash),
         matchesDashboardHouseholdBasis(confirmedAccount?projectedAccountMonth:initial.result)]);
-      if(dashboardPreview!==initial||store!==DataAdapter.store()||current&&household)return;
+      if(!currentView()||current&&household)return;
     }
     const next=await readWarmDashboard(activeAuthSession,initial.month);
-    if(dashboardPreview!==initial||!['dashboard','spaardoelen','gezamenlijk','dion','dara'].includes(activeTab))return;
+    if(!currentView()||!['dashboard','spaardoelen','gezamenlijk','dion','dara'].includes(activeTab))return;
     if(next?.basis?.sha256===initial.basis.sha256&&
       JSON.stringify(next.result.householdBasis)===JSON.stringify(initial.result.householdBasis))return;
     if(next&&(activeTab!=='spaardoelen'||next.result.goalView)){
       if(activeTab==='spaardoelen'){
         await loadGoalViewImages(next.result.goalView).catch(()=>{});
-        if(dashboardPreview!==initial)return;
+        if(!currentView())return;
         next.goalImagesReady=true;
       }
       dashboardPreview=next;
       renderActiveTab();
       return;
     }
-    const indicator=document.querySelector('[data-p3-projection-error]');
-    if(indicator)indicator.textContent='Financiële gegevens worden bijgewerkt…';
+    setFinancialViewStatus('Gegevens worden bijgewerkt. De getoonde bedragen kunnen nog afwijken.');
     await ensureFinancialBook();
     controller.abort();
-    if(activeTab==='dashboard')refreshFinancialView();
-    else renderActiveTab();
+    if(navigation===dashboardNavigation)refreshFinancialView();
   };
-  const report=()=>void refresh().catch(error=>{
-    const indicator=document.querySelector('[data-p3-projection-error]');
-    if(indicator)indicator.textContent=error.message;
-  });
+  const report=()=>{
+    const navigation=dashboardNavigation;
+    void refresh().catch(()=>{
+      if(navigation===dashboardNavigation)
+        setFinancialViewStatus('Gegevens konden niet worden bijgewerkt. De getoonde bedragen kunnen afwijken. Open de weergave opnieuw.');
+    });
+  };
   document.addEventListener('visibilitychange',report,{signal});
   window.addEventListener('focus',report,{signal});
   if(globalThis.BroadcastChannel){
