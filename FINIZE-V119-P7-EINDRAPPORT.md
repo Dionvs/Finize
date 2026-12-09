@@ -6,7 +6,7 @@
 
 **Gereed voor publicatie met expliciete resterende aandachtspunten.** De financiële referenties, herstelproeven en terugrol ondersteunen de kandidaat. De resterende vertraging treft vooral een grote administratie waarvan het dashboardbewijs ontbreekt. Op een trager profiel kunnen ook warme start en tabwisseling boven de grens uitkomen. Fysieke mobiele acceptatie, in het bijzonder offline gebruik als geïnstalleerde PWA op iOS, blijft open.
 
-Terugrolreferentie is de gepubliceerde V119.3, tag `v119.3` op `844afcf3959915c4728c3be160702d7d99cbde8d`. GitHub Pages rapporteerde een succesvolle build van die commit. De openbare HTML, JS, CSS, serviceworker en het manifest kwamen byte voor byte overeen met Git. De aanmeldpagina was zichtbaar in een lege Chromium-sessie. De kandidaat is lokaal gecommit. [Publicatie](https://github.com/Dionvs/Finize/actions/runs/48364254846) · [Regressies op de productiecommit](https://github.com/Dionvs/Finize/actions/runs/48364255294).
+De P7-release gebruikt appmarker `119.4` en cache `finize-v119.4`. Terugrolreferentie is V119.3, tag `v119.3` op `844afcf3959915c4728c3be160702d7d99cbde8d`. Bij aanvang rapporteerde GitHub Pages een succesvolle build van die commit. De openbare HTML, JS, CSS, serviceworker en het manifest kwamen byte voor byte overeen met Git. De aanmeldpagina was zichtbaar in een lege Chromium-sessie. [V119.3-publicatie](https://github.com/Dionvs/Finize/actions/runs/48364254846) · [Regressies op de V119.3-releasecommit](https://github.com/Dionvs/Finize/actions/runs/48364255294).
 
 ## Acceptatiematrix
 
