@@ -36,6 +36,11 @@ export function addProcessingSplit(processing,id,nextId){
   }else{
     const template=processing.splits[0],allManual=processing.splits.every(line=>line.amountMode!=='auto');
     processing.splits.push({id,amount:0,amountMode:'auto',transactionType:processing.transactionType==='vaste-last'?'uitgave':processing.transactionType,category:processing.transactionType==='vaste-last'?'Ongecategoriseerd':template.category,budgetOwner:template.budgetOwner||processing.budgetOwner,include:true,savingsGoalId:processing.savingsGoalId||'',refundCategory:template.refundCategory||'',refundMonth:template.refundMonth||'',advanceMode:processing.advanceMode||'none'});
+    if(processingFamily(processing.transactionType)==='inkomen'){
+      const line=processing.splits.at(-1);
+      line.salaryPersonId=template.salaryPersonId??processing.salaryPersonId??'';
+      line.meetellenVoorVerdeling=template.meetellenVoorVerdeling??processing.meetellenVoorVerdeling??true;
+    }
     if(allManual){delete processing.singleLineAmount;delete processing.singleLineId;return processing;}
   }
   delete processing.singleLineAmount;delete processing.singleLineId;
@@ -47,6 +52,9 @@ export function removeProcessingSplit(processing,index){
     const remaining=processing.splits[0],total=processing.processedAmount;
     Object.assign(processing,remaining,{processedAmount:total,singleLineAmount:remaining.amount,singleLineId:remaining.id,splits:[]});
     delete processing.id;delete processing.amount;
+    if(processingFamily(remaining.transactionType)==='inkomen'&&remaining.transactionType!=='salaris'){
+      for(const field of ['salaryLinkVersion','salaryPersonId','salarySourceId','salaryMonth','incomeSourceId','incomeOccurrenceId'])delete processing[field];
+    }
   }else redistributeProcessing(processing);
   return processing;
 }
