@@ -1033,8 +1033,15 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       const result=projectTransaction(candidate,{state:checkState});
       if(result.savingsContributionError||!result.savingsContribution)return {ok:false,errors:[{code:'savings-contribution',message:result.savingsContributionError||'Deze ontvangst kan niet aan de spaarboeking worden gekoppeld.'}]};
     }
-    if(p.salaryLinkVersion===117&&lines.some(line=>(line.transactionType||p.transactionType)==='salaris')){
-      try{salaryLink({...row,processing:p},{},{requireChoice:true});}catch(error){return {ok:false,errors:[{code:error.code,field:error.field,message:error.message}]};}
+    if(p.splits?.length&&processingFamily(p.transactionType)==='inkomen'&&(Number(row.bankOriginal.amount)<=0||Math.round(Number(p.processedAmount)*100)!==Math.round(Number(row.bankOriginal.amount)*100)))
+      return {ok:false,errors:[{code:'income-split-total',field:'processedAmount',message:'Verdeel het volledige positieve bankbedrag over de inkomensregels.'}]};
+    for(const [index,line] of lines.entries()){
+      if((line.transactionType||p.transactionType)!=='salaris'||line.include===false||p.include===false)continue;
+      if((p.splits?.length&&processingFamily(p.transactionType)==='inkomen')||p.salaryLinkVersion===117){
+        const salaryPersonId=line.salaryPersonId??p.salaryPersonId;
+        try{salaryLink({...row,salaryPersonId,processing:{...p,salaryPersonId}},state,{requireChoice:true});}
+        catch(error){return {ok:false,errors:[{code:error.code,field:error.field,message:error.message,...(p.splits?.length?{splitIndex:index,splitId:line.id}: {})}]};}
+      }
     }
     const months=[...new Set(lines.map(line=>line.fixedOccurrenceMonth||p.fixedOccurrenceMonth||String(row.bankOriginal.bankDate).slice(0,7)))];
     const timelineState=Array.isArray(state.recurringFixedExpenses)?state:{...state,recurringFixedExpenses:activeFixedRows(state)};
@@ -1084,7 +1091,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       const directBudgetAllocations=lines.filter(line=>line.withdrawalBudgetCategory).map(line=>({id:line.id||p.singleLineId||row.id,amount:Number(line.amount),category:line.withdrawalBudgetCategory,budgetOwner:line.budgetOwner||p.budgetOwner}));
       return [{...common(p),id:`tx-${row.id}`,splitId:'',isFirst:true,directBudgetAllocations}];
     }
-    if(activeSplits.length)return activeSplits.map((split,index)=>({...common(split),id:`${row.id}-split-${split.id||index+1}`,splitId:split.id||String(index+1),isFirst:index===0}));
+    if(activeSplits.length)return activeSplits.map((split,index)=>({...common(split),...(processingFamily(p.transactionType)==='inkomen'?{salaryPersonId:split.salaryPersonId??p.salaryPersonId??'',meetellenVoorVerdeling:split.meetellenVoorVerdeling??p.meetellenVoorVerdeling??true}:{}),id:`${row.id}-split-${split.id||index+1}`,splitId:split.id||String(index+1),isFirst:index===0}));
     return [{...common({...p,amount:p.singleLineAmount??p.processedAmount}),id:p.singleLineId?`${row.id}-split-${p.singleLineId}`:`tx-${row.id}`,splitId:p.singleLineId||'',isFirst:true}];
   }
   function advanceForTransaction(tx){
@@ -1143,8 +1150,12 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       financialRows({...row,id:bankSource?.processingRowId||row.id}).forEach(part=>{
         const lineType=part.transactionType||type;const kind=transactionKind(lineType,part.include);
         if(lineType==='uitgave'&&!part.fixedExpenseId)part.budgetItemId=bindBudgetAssignment(state,getTransactionDate(row).slice(0,7),part.budgetOwner,part);
-        const salary=lineType==='salaris'&&p.salaryLinkVersion===117?salaryLink({...row,processing:p},state,{requireChoice:true}):null;
+        const incomeSplit=Boolean(part.splitId&&p.splits?.length&&processingFamily(p.transactionType)==='inkomen');
+        const salary=lineType==='salaris'&&part.include&&(incomeSplit||p.salaryLinkVersion===117)
+          ?salaryLink({...row,salaryPersonId:incomeSplit?part.salaryPersonId:p.salaryPersonId,processing:p},state,{requireChoice:true}):null;
         if(salary)part.budgetOwner=salary.salaryPersonId;
+        // A non-salary income split must never inherit the parent's salary linkage.
+        const incomeFields=incomeSplit?{salaryPersonId:'',salarySourceId:'',salaryMonth:'',incomeSourceId:'',incomeOccurrenceId:'',meetellenVoorVerdeling:part.meetellenVoorVerdeling,...(salary||{})}:{};
         const tx={
           id:part.id,date:getTransactionDate(row),transactionDate:getTransactionDate(row),amount:round2(part.amount),description:row.bankOriginal.description,category:part.category||'Ongecategoriseerd',
           kind,transactionType:lineType,...(salary||{}),budgetItemId:part.budgetItemId,reviewStatus:'bevestigd',accountOwner:sourceAccount,budgetOwner:part.budgetOwner,
@@ -1153,10 +1164,10 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
           processingStatus:part.include===false||type==='niet-meetellen'?'niet-meetellen':'goedgekeurd',
           approvalSource:row.approvalSource,approvedAt:row.approvedAt,certainty:row.certainty,
           bankSourceId:bankSource?.bankSourceId,importBatchId:bankSource?.importBatchId||draft.id,importTransactionId:bankSource?.importTransactionId||row.id,splitId:part.splitId,bankOriginal:clone(bankSource?.bankOriginal||row.bankOriginal),sourceIdentityProof:clone(row.sourceIdentityProof||null),batchLifecycle:batchLifecycle(draft),
-          processing:{...clone(p),...(salary||{}),directBudgetAllocations:part.directBudgetAllocations||[],processedAmount:part.amount,transactionType:lineType,fixedExpenseId:part.fixedExpenseId,fixedOccurrenceId:part.fixedOccurrenceId,fixedOccurrenceMonth:part.fixedOccurrenceMonth,budgetOwner:part.budgetOwner,category:part.category,budgetItemId:part.budgetItemId,savingsGoalId:part.savingsGoalId,refundCategory:part.refundCategory,refundMonth:part.refundMonth,include:part.include},
+          processing:{...clone(p),...incomeFields,...(salary||{}),directBudgetAllocations:part.directBudgetAllocations||[],processedAmount:part.amount,transactionType:lineType,fixedExpenseId:part.fixedExpenseId,fixedOccurrenceId:part.fixedOccurrenceId,fixedOccurrenceMonth:part.fixedOccurrenceMonth,budgetOwner:part.budgetOwner,category:part.category,budgetItemId:part.budgetItemId,savingsGoalId:part.savingsGoalId,refundCategory:part.refundCategory,refundMonth:part.refundMonth,include:part.include},
           expenseImpact:expenseImpact(lineType,part.amount,part.include),
           accountDelta:part.isFirst?round2(row.bankOriginal.amount):0,
-          fixedExpenseId:part.fixedExpenseId,fixedOccurrenceId:part.fixedOccurrenceId,fixedOccurrenceMonth:part.fixedOccurrenceMonth,incomeSourceId:salary?.incomeSourceId??p.incomeSourceId??'',incomeOccurrenceId:salary?.incomeOccurrenceId||'',
+          fixedExpenseId:part.fixedExpenseId,fixedOccurrenceId:part.fixedOccurrenceId,fixedOccurrenceMonth:part.fixedOccurrenceMonth,incomeSourceId:salary?.incomeSourceId??(incomeSplit?'':p.incomeSourceId??''),incomeOccurrenceId:salary?.incomeOccurrenceId||'',
           savingsGoalId:part.savingsGoalId,refundCategory:part.refundCategory,refundMonth:part.refundMonth,note:p.note||'',createdAt:new Date().toISOString()
         };
         transactions.push(tx);affectedMonths.add(String(tx.date).slice(0,7));
@@ -1604,6 +1615,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     };
   }
   function matchCandidates(draft,source){
+    if(source.processing?.splits?.length&&processingFamily(source.processing.transactionType)==='inkomen')return [];
     const src=source.bankOriginal||{};
     const sourceDirection=Number(src.amount)>=0?'in':'out';
     const sourceIdentity=matchIdentity(src);
@@ -1635,6 +1647,18 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     const occurrences=/^\d{4}-(0[1-9]|1[0-2])$/.test(month)?plannedOccurrences(resolveFixedExpensesForMonth(root.state,month),month).filter(item=>item.itemId===line.fixedExpenseId):[];
     return `${month!==getTransactionDate(row).slice(0,7)?'<p role="status" class="u4-muted">De betaaldatum valt buiten de gekoppelde maand. Controleer het betaalmoment; de bestaande koppeling blijft behouden.</p>':''}<label>Geplande maand<input type="month" ${attr}="fixedOccurrenceMonth" value="${esc(month)}"></label><label>Betaalmoment<select ${attr}="fixedOccurrenceId"><option value="">Kies expliciet een betaalmoment</option>${occurrences.map(item=>option(item.id,`${displayDate(item.date)} · ${item.naam} · ${euro(item.amount)}`,line.fixedOccurrenceId||'')).join('')}</select></label><span class="u4-muted">Koppel het juiste betaalmoment. Na goedkeuring telt het werkelijk betaalde bedrag voor dit moment. De toekomstige planning blijft behouden bij Planning niet aanpassen.</span>`;
   }
+  function incomeTypeOptions(current){
+    return INCOME_TYPES.map(type=>option(type,TYPE_GROUPS[1].items.find(item=>item[0]===type)?.[1]||type,current)).join('');
+  }
+  function incomeDetails(row,line,split){
+    const attr=split?'data-u4-split-field':'data-u4-field',p=row.processing;
+    if((line.transactionType||p.transactionType)==='salaris'){
+      const person=line.salaryPersonId??p.salaryPersonId??'';
+      return `<label>Salaris van<select ${attr}="salaryPersonId"><option value="">Kies de persoon</option>${(globalThis.FinizeAccountView?.financialPeople()||['dion','dara']).map(id=>option(id,ownerLabel(id),person)).join('')}</select></label><span class="u4-muted">Salarismaand ${esc(originalSalaryMonth(row))}. ${split?'Vervangt de salarisverwachting.':'Na goedkeuring vervangt deze ontvangst de salarisplanning van de gekozen persoon. Een eerdere handmatige ontvangst vervang je apart via Meer opties.'}</span>`;
+    }
+    if(globalThis.FinizeAccountView?.book()==='personal')return '';
+    return `<label class="u2-checkbox"><input type="checkbox" ${attr}="meetellenVoorVerdeling" ${(line.meetellenVoorVerdeling??p.meetellenVoorVerdeling)!==false?'checked':''}> Meetellen voor zakgeldverdeling</label><span class="u4-muted">${split?'Uitgevinkt: blijft bij gezamenlijk.':'Uitgevinkt blijft dit inkomen bij gezamenlijk, bijvoorbeeld om te sparen. Een spaarinleg telt één keer mee.'}</span>`;
+  }
   function splitHtml(root,row,split,index){
     const p=row.processing,family=transactionFamily(p),month=split.refundMonth||getTransactionDate(row).slice(0,7),owner=split.budgetOwner||p.budgetOwner;
     const fixed=split.transactionType==='vaste-last',excluded=split.transactionType==='niet-meetellen'||split.include===false;
@@ -1643,6 +1667,9 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     if(family==='uitgave'){
       destination=`<select data-u4-split-field="destination" aria-label="Bestemming split ${index+1}">${categoryOptions(root,owner,fixed?'Vaste lasten':excluded?'Niet meetellen':split.category,month)}${option('Niet meetellen','Niet meetellen',excluded?'Niet meetellen':'')}</select>`;
       if(fixed)extra=`<label>Vaste last<select data-u4-split-field="fixedExpenseId">${fixedOptions(root,owner,split.fixedExpenseId,split.fixedOccurrenceMonth||month)}</select></label>${occurrenceFields(root,row,split,true)}`;
+    }else if(family==='inkomen'){
+      destination=`<label>Soort inkomen<select data-u4-split-field="transactionType" aria-label="Soort inkomen split ${index+1}">${incomeTypeOptions(split.transactionType||p.transactionType)}</select></label>`;
+      extra=incomeDetails(row,split,true);
     }else if(family==='terugbetaling'){
       destination=`<select data-u4-split-field="refundCategory" aria-label="Budgetcategorie split ${index+1}"><option value="">Kies budgetcategorie</option>${categoryOptions(root,owner,split.refundCategory,month)}</select>`;
       extra=`<label>Correctiemaand<input type="month" data-u4-split-field="refundMonth" value="${esc(split.refundMonth||(row.suggestion?.version===118?'':month))}"></label>`;
@@ -1650,7 +1677,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       destination=`<select data-u4-split-field="withdrawalBudgetCategory" aria-label="Optionele budgetcategorie split ${index+1}"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root,owner,split.withdrawalBudgetCategory,getTransactionDate(row).slice(0,7))}</select>`;
     }else destination=`<span>${esc(family==='sparen'?'Naar hetzelfde spaardoel':split.category||'Verwerking')}</span>`;
     const errors=rowProcessingValidation(row,root.state).errors.filter(error=>error.splitIndex===index);
-    return `<div class="u4-split-line" data-u4-split="${index}"><div class="u4-split-row"><label><span class="sr-only">Bedrag split ${index+1}</span><input type="number" min="0" step="0.01" value="${Number(split.amount)||0}" data-u4-split-field="amount" aria-label="Bedrag split ${index+1}"></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index+1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded?`<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS.map(value=>option(value,ownerLabel(value),owner)).join('')}</select></label>`:''}${extra}</div>${errors.map(error=>`<p class="u4-error" role="status">${esc(error.message)}</p>`).join('')}</div>`;
+    return `<div class="u4-split-line${family==='inkomen'?' u4-income-split':''}" data-u4-split="${index}"><div class="u4-split-row"><label>${family==='inkomen'?'Bedrag (€)':`<span class="sr-only">Bedrag split ${index+1}</span>`}<input type="number" min="0" step="0.01" value="${Number(split.amount)||0}" data-u4-split-field="amount" aria-label="Bedrag split ${index+1}"></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index+1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded&&!(family==='inkomen'&&(split.transactionType||p.transactionType)==='salaris')?`<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS.map(value=>option(value,ownerLabel(value),owner)).join('')}</select></label>`:''}${extra}</div>${errors.map(error=>`<p class="u4-error" role="status">${esc(error.message)}</p>`).join('')}</div>`;
   }
   function sourceConfirmationFields(root,draft,row){
     const candidates=(root.state.transactions||[]).filter(tx=>tx.source==='manual'&&getTransactionAccountContext(tx,{accountProfiles:root.state.accountProfiles})===row.accountOwner&&!(root.state.manualTransactionReplacements||[]).some(replacement=>replacement.active!==false&&replacement.manualTransaction?.id===tx.id));
@@ -1714,12 +1741,12 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
   }
   function dependentFieldsHtml(root,row){
     const p=row.processing;const family=transactionFamily(p);
-    if(p.splits?.length&&['uitgave','terugbetaling'].includes(family))return '';
+    if(p.splits?.length&&['uitgave','terugbetaling','inkomen'].includes(family))return '';
     if(family==='uitgave'){
       const category=p.fixedExpenseId||p.transactionType==='vaste-last'?'Vaste lasten':p.category;
       return `<div class="u4-dependent-grid"><label>Categorie<select data-u4-field="category">${categoryOptions(root,p.budgetOwner,category,String(p.processingDate||row.bankOriginal?.bankDate).slice(0,7))}</select></label>${category==='Vaste lasten'?`<label>Vaste last<select data-u4-field="fixedExpenseId">${fixedOptions(root,p.budgetOwner,p.fixedExpenseId,p.fixedOccurrenceMonth||String(row.bankOriginal?.bankDate).slice(0,7))}</select></label>${occurrenceFields(root,row,p)}`:''}</div>`;
     }
-    if(family==='inkomen')return `<div class="u4-dependent-grid"><label>Soort inkomen<select data-u4-field="transactionType">${INCOME_TYPES.map(type=>option(type,TYPE_GROUPS[1].items.find(item=>item[0]===type)?.[1]||type,p.transactionType)).join('')}</select></label>${p.transactionType!=='salaris' && globalThis.FinizeAccountView?.book()!=='personal'?`<label class="u2-checkbox"><input type="checkbox" data-u4-field="meetellenVoorVerdeling" ${p.meetellenVoorVerdeling!==false?'checked':''}> Meetellen voor zakgeldverdeling</label><span class="u4-muted">Uitgevinkt blijft dit inkomen bij gezamenlijk, bijvoorbeeld om te sparen. Een spaarinleg telt één keer mee.</span>`:''}${p.transactionType==='salaris'?`<label>Salaris van<select data-u4-field="salaryPersonId"><option value="">Kies de persoon</option>${(globalThis.FinizeAccountView?.financialPeople() || ['dion','dara']).map(person=>option(person,ownerLabel(person),p.salaryPersonId||'')).join('')}</select></label><span class="u4-muted">Salarismaand ${esc(originalSalaryMonth(row))}. Na goedkeuring vervangt deze ontvangst de salarisplanning van de gekozen persoon. Een eerdere handmatige ontvangst vervang je apart via Meer opties.</span>`:''}</div>`;
+    if(family==='inkomen')return `<div class="u4-dependent-grid"><label>Soort inkomen<select data-u4-field="transactionType">${incomeTypeOptions(p.transactionType)}</select></label>${incomeDetails(row,p,false)}</div>`;
     if(family==='sparen')return `<div class="u4-dependent-grid"><label>Spaarbeweging<select data-u4-field="transactionType">${option('sparen','Naar spaardoel',p.transactionType)}${option('naar-spaarrekening','Naar spaarrekening',p.transactionType)}${option('van-spaarrekening','Van spaarrekening',p.transactionType)}</select></label><label>Spaardoel<select data-u4-field="savingsGoalId">${goalOptions(root,p.savingsGoalId)}</select></label>${['sparen','naar-spaarrekening'].includes(p.transactionType)?savingsContributionFields(root,row):''}${p.transactionType==='van-spaarrekening'&&!p.splits?.length?`<label>Budgetcorrectie (optioneel)<select data-u4-field="withdrawalBudgetCategory"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root,p.budgetOwner,p.withdrawalBudgetCategory,getTransactionDate(row).slice(0,7))}</select></label>`:''}</div>`;
     if(family==='overboeking')return `${incomingContributionFields(root,row)}<div class="u4-dependent-grid"><label>Soort overboeking<select data-u4-field="transactionType">${TYPE_GROUPS[2].items.filter(item=>TRANSFER_TYPES.includes(item[0])).map(([type,label])=>option(type,label,p.transactionType)).join('')}</select></label></div>${transferFieldsHtml(root,row)}`;
     if(family==='zakgeld')return '<p class="u4-dependent-hint">Kies de persoon bij Budgeteigenaar.</p>';
@@ -1751,6 +1778,10 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       row.processing.category=category;row.processing.budgetItemId='';reopenForReview(row);
     }
   }
+  function splitEditorHtml(root,row){
+    const p=row.processing;
+    return `<div class="u4-split-list">${(p.splits||[]).map((split,index)=>splitHtml(root,row,split,index)).join('')}</div><button type="button" class="ghost small" data-u4-add-split>${p.splits?.length?'+ Regel':'Splitsen'}</button>${(()=>{const d=splitDifference(p);return `<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents?'':'hidden'}>${d.differenceCents>0?'Nog '+euro(d.differenceCents/100)+' te verdelen':d.differenceCents<0?euro(-d.differenceCents/100)+' te veel verdeeld':''}</p>`;})()}`;
+  }
   function rowHtml(root,row){
     const p=row.processing;const original=row.bankOriginal;
     const family=transactionFamily(p);
@@ -1769,13 +1800,14 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       </div>
       ${row.possibleDuplicate&&!row.identityDecision?'<p class="u4-error">Is dit dezelfde bestaande bankbeweging of een afzonderlijke betaling?</p><button type="button" class="ghost small" data-u4-identity="same">Dezelfde bankbeweging</button><button type="button" class="ghost small" data-u4-identity="distinct">Afzonderlijke betaling</button>':''}
       ${dependentFieldsHtml(root,row)}
+      ${family==='inkomen'?splitEditorHtml(root,row):''}
       ${rowProcessingValidation(row,root.state).errors.filter(error=>error.splitIndex==null&&error.code!=='splits').map(error=>`<p class="u4-error" data-u4-validation-field="${escAttr(error.field||'')}" role="status">${esc(error.message)}</p>`).join('')}
       <details><summary>Meer opties voor deze verwerking</summary><div class="u4-more-grid">
         <div class="u4-original wide">Origineel: ${esc(displayDate(original.bankDate))} · ${euro(original.amount)}<br>${esc(original.accountIdentifier||'Geen rekeningkenmerk')} → ${esc(original.counterpartyAccount||'Geen tegenrekening')}<br>Regel ${Number(original.lineNumber)||'—'} · ${esc(original.fingerprint)}</div>
         ${['uitgave','terugbetaling'].includes(family)?`<label>Budgetpost<input data-u4-field="budgetItemId" value="${esc(p.budgetItemId)}"></label>${p.transactionType==='vaste-last'?`<label>Afwijkend vast bedrag<select data-u4-field="fixedAmountMode">${option('none','Planning niet aanpassen',p.fixedAmountMode||'none')}${option('month','Alleen deze maand',p.fixedAmountMode)}${option('from','Vanaf deze maand',p.fixedAmountMode)}</select></label>`:''}<label>Voorschot<select data-u4-field="advanceMode">${option('auto','Automatisch bij andere eigenaar',p.advanceMode)}${option('none','Geen voorschot',p.advanceMode)}${option('force','Altijd voorschot',p.advanceMode)}</select></label>`:''}
         <label>Meetellen<select data-u4-field="include">${option('true','Meetellen',String(p.include))}${option('false','Niet meetellen',String(p.include))}</select></label>
         ${sourceConfirmationFields(root,UI.draft,row)}<label class="wide">Notitie<input data-u4-field="note" value="${esc(p.note)}"></label>
-      </div>${['uitgave','terugbetaling','sparen','inkomen'].includes(family)?`<div class="u4-split-list">${(p.splits||[]).map((split,index)=>splitHtml(root,row,split,index)).join('')}</div><button type="button" class="ghost small" data-u4-add-split>${p.splits?.length?'+ Regel':'Splitsen'}</button>${(()=>{const d=splitDifference(p);return `<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents?'':'hidden'}>${d.differenceCents>0?'Nog '+euro(d.differenceCents/100)+' te verdelen':d.differenceCents<0?euro(-d.differenceCents/100)+' te veel verdeeld':''}</p>`;})()}`:''}</details>
+      </div>${['uitgave','terugbetaling','sparen'].includes(family)?splitEditorHtml(root,row):''}</details>
     </article>`;
   }
   function bulkEditor(root,draft){
@@ -2109,14 +2141,14 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       else if(event.target.dataset.u4SplitField){
         const split=row.processing.splits[Number(event.target.closest('[data-u4-split]').dataset.u4Split)];
         let value=event.target.value;if(event.target.dataset.u4SplitField==='amount')value=Math.abs(Number(value));
-        const field=event.target.dataset.u4SplitField;if(field==='destination'){setProcessingType(split,value==='Vaste lasten'?'vaste-last':value==='Niet meetellen'?'niet-meetellen':'uitgave');split.category=value;split.include=value!=='Niet meetellen';}else if(field==='transactionType')setProcessingType(split,value);else split[field]=value;
+        const field=event.target.dataset.u4SplitField;if(field==='meetellenVoorVerdeling')value=event.target.checked;if(field==='destination'){setProcessingType(split,value==='Vaste lasten'?'vaste-last':value==='Niet meetellen'?'niet-meetellen':'uitgave');split.category=value;split.include=value!=='Niet meetellen';}else if(field==='transactionType')setProcessingType(split,value);else split[field]=value;
         if(['destination','budgetOwner'].includes(field))split.budgetItemId='';
         row.processing.editorVersion=113;
         if(field==='amount'){split.amountMode='manual';redistributeProcessing(row.processing);rerender=true;}
         if(field==='fixedOccurrenceId')split.fixedOccurrenceMonth=String(value).slice(-10,-3);
         if(['fixedExpenseId','fixedOccurrenceMonth','budgetOwner','destination'].includes(field)){split.fixedOccurrenceId='';selectFixedOccurrence(root,row,split);}
         if(field==='transactionType'&&value!=='vaste-last'){split.fixedExpenseId='';split.fixedOccurrenceId='';}
-        rerender=rerender||['destination','transactionType','fixedExpenseId','fixedOccurrenceMonth','fixedOccurrenceId','budgetOwner','refundMonth','refundCategory'].includes(field);
+        rerender=rerender||['destination','transactionType','fixedExpenseId','fixedOccurrenceMonth','fixedOccurrenceId','budgetOwner','refundMonth','refundCategory','salaryPersonId'].includes(field);
       }else if(event.target.dataset.u4AllocationField){
         const allocation=row.processing.repaymentAllocations[Number(event.target.closest('[data-u4-allocation]').dataset.u4Allocation)];
         allocation[event.target.dataset.u4AllocationField]=round2(Math.abs(Number(event.target.value)||0));

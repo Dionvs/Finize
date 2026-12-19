@@ -70,7 +70,7 @@ function replacementKeys(p, state) {
   }
   return keys;
 }
-function salaryPlans(state, month) {
+function salaryPlans(state, month, manualSalaryReceipts) {
   return ['dion','dara'].map(person => {
     const amount = state.monthlyIncomeOverrides?.[month]?.[person] ?? resolvePlannedIncomeForMonth(state,month,person).salary;
     const profiles = (state.accountProfiles || []).filter(p => p.status !== 'archived' && p.liquidity?.salaryDays?.[person]);
@@ -78,7 +78,7 @@ function salaryPlans(state, month) {
     return event({id:'salary:'+salarySourceId(person)+':'+month,occurrenceId:salarySourceId(person)+':'+month,
       accountProfileId:profile?.id || null,date:profile ? salaryDate(month,profile.liquidity.salaryDays[person]) : null,
       amountCents:cents(amount),type:'salary',person,month,dateQuality:profile?'explicitly-planned':'unknown',horizonReceipt:true});
-  }).filter(row => row.amountCents > 0);
+  }).filter(row => row.amountCents > 0 && !manualSalaryReceipts.has(row.id));
 }
 function isLinkedBankProjection(p,state,sources) {
   if(p.active)return true;
@@ -171,7 +171,7 @@ function prepareLiquidityMovements(state){
   try{projections=selectDependencyProjections(state,{includeInactive:true});}
   catch{available=false;}
   const sources=new Map(),txById=new Map(),projectedBySource=new Map(),keysFor=new Map();
-  const planCandidates=new Map(),ambiguousFixed=new Set(),ambiguousIncome=new Set();
+  const planCandidates=new Map(),ambiguousFixed=new Set(),ambiguousIncome=new Set(),manualSalaryReceipts=new Set();
   for(const tx of state.transactions||[]){
     txById.set(tx.id,tx);
     if(isBankSource(tx)&&!sources.has(tx.bankSourceId))sources.set(tx.bankSourceId,tx);
@@ -184,6 +184,10 @@ function prepareLiquidityMovements(state){
     add(projectedBySource,sourceRecordKey(p.transaction),p);
     const keys=replacementKeys(p,state);
     keysFor.set(p,keys);
+    // Administrative receipt settles the monthly salary plan, not the bank balance.
+    if(p.active&&p.source==='manual'&&p.transactionType==='salaris'&&p.effects.incomeImpact>0){
+      for(const key of keys)if(key.startsWith('salary:'))manualSalaryReceipts.add(key);
+    }
     const bank=p.transaction.bankOriginal;
     if(bank?.valid&&bank.currency==='EUR'&&(bank.bankStatus??'booked')==='booked'&&validCalendarDate(bank.bankDate)){
       for(const key of keys)add(planCandidates,key,p);
@@ -193,8 +197,10 @@ function prepareLiquidityMovements(state){
     if(p.active&&p.incomeSourceId&&!p.incomeOccurrenceId&&p.effects.incomeImpact>0)
       ambiguousIncome.add(JSON.stringify([p.incomeSourceId,p.calendarMonth]));
   }
-  return {projections,available,sources,txById,projectedBySource,keysFor,planCandidates,ambiguousFixed,ambiguousIncome,
-    replaced:replacementIndex(projections,state,sources,keysFor)};
+  const replaced=replacementIndex(projections,state,sources,keysFor);
+  // A real linked bank receipt still supplies the proven receipt date.
+  for(const key of replaced.keys())manualSalaryReceipts.delete(key);
+  return {projections,available,sources,txById,projectedBySource,keysFor,planCandidates,ambiguousFixed,ambiguousIncome,manualSalaryReceipts,replaced};
 }
 
 export function buildLiquidityInput(state,options={}) {
@@ -218,7 +224,7 @@ function buildLiquidityInputForBasis(state,{accountProfileId,asOfDate,endDate,sc
   // on today's expected cash line; an explicit end-of-day observation does not.
   const includeAsOfPlans=opening.source==='external'&&opening.boundary==='timestamp'||!!opening.checkpoint&&(opening.boundary==='timestamp'||opening.checkpoint.asOfDate<asOfDate);
   opening.reasons.forEach(row => reasons.push(issue(row.code,row.sourceId,opening.status==='incomplete'||opening.status==='unknown'?'incomplete':'provisional')));
-  const {projections,available,sources,txById,projectedBySource,keysFor,planCandidates,ambiguousFixed,ambiguousIncome,replaced}=
+  const {projections,available,sources,txById,projectedBySource,keysFor,planCandidates,ambiguousFixed,ambiguousIncome,manualSalaryReceipts,replaced}=
     prepared??prepareLiquidityMovements(state);
   if(!available)reasons.push(issue('planning-dependencies-unavailable'));
   const transfers = transferPlans(state);
@@ -232,7 +238,7 @@ function buildLiquidityInputForBasis(state,{accountProfileId,asOfDate,endDate,sc
         try{allowances=allowancePlans(state,month,monthlyForecast(state,month),projections,sources);}
         catch{reasons.push(issue('financial-planning-unavailable',month));}
       }
-      const salaries=[...salaryPlans(state,month),...allowances].flatMap(row=>{
+      const salaries=[...salaryPlans(state,month,manualSalaryReceipts),...allowances].flatMap(row=>{
         const keys=new Set([...(replaced.get(row.id)||[]),...row.replacedBy]);
         if(!keys.size)return [row];
         // Historical as-of projections may already contain a later real receipt.
@@ -309,7 +315,7 @@ function buildLiquidityInputForBasis(state,{accountProfileId,asOfDate,endDate,sc
   };
   for (const month of balanceRequiredMonths(planningBasis?shiftLiquidityDay(asOfDate,1):asOfDate,last)) {
     if (state.__finizePartialHistory&&!state.verifiedPeriods?.includes(month)) continue;
-    for (const row of salaryPlans(state,month)) addPlan(row);
+    for (const row of salaryPlans(state,month,manualSalaryReceipts)) addPlan(row);
     try {
       for (const occurrence of plannedOccurrences(resolveFixedExpensesForMonth(state,month),month)) {
         const source=occurrence.source;

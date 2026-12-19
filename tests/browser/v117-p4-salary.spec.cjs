@@ -86,10 +86,10 @@ test('P4 manual salary person is editable while other income keeps its bank acco
   const f=await newHousehold(),s=state();s.meta.selectedMonth='2026-10';s.monthRecords={};
   await boot(page,f,s);await page.evaluate(()=>FinizeManual.open('gezamenlijk'));
   await page.locator('#jointTxAmount').fill('2530');await page.locator('#jointTxDate').fill('2026-10-03');await page.locator('#jointTxType').selectOption('salaris');
-  await page.locator('#jointTxSalaryPerson').selectOption('dion');await page.locator('#btnSaveJointTransaction').click();await expect(page.locator('#transactionModal')).not.toHaveClass(/open/);
+  await page.locator('#jointTxSalaryPerson').selectOption('dion');page.once('dialog',async dialog=>{expect(dialog.message()).toContain('Salarisverwachting vervangen?');await dialog.accept();});await page.locator('#btnSaveJointTransaction').click();await expect(page.locator('#transactionModal')).not.toHaveClass(/open/);
   const id=await page.evaluate(()=>state.transactions.find(t=>t.source==='manual').id);
   expect(await page.evaluate(()=>FinizeTransactions.income('2026-10','dion').amount)).toBe(2530);
-  await page.evaluate(id=>FinizeManual.open('gezamenlijk',id),id);await page.locator('#jointTxSalaryPerson').selectOption('dara');await page.locator('#btnSaveJointTransaction').click();await expect(page.locator('#transactionModal')).not.toHaveClass(/open/);
+  await page.evaluate(id=>FinizeManual.open('gezamenlijk',id),id);await page.locator('#jointTxSalaryPerson').selectOption('dara');page.once('dialog',async dialog=>{expect(dialog.message()).toContain('Salarisverwachting vervangen?');await dialog.accept();});await page.locator('#btnSaveJointTransaction').click();await expect(page.locator('#transactionModal')).not.toHaveClass(/open/);
   expect(await page.evaluate(()=>FinizeTransactions.income('2026-10','dion').amount)).toBe(0);expect(await page.evaluate(()=>FinizeTransactions.income('2026-10','dara').amount)).toBe(2530);
   await page.evaluate(id=>FinizeManual.open('gezamenlijk',id),id);await page.locator('#jointTxType').selectOption('vakantiegeld');await expect(page.locator('#jointTxSalaryPerson')).toBeHidden();await page.locator('#btnSaveJointTransaction').click();await expect(page.locator('#transactionModal')).not.toHaveClass(/open/);
   expect(await page.evaluate(()=>FinizeTransactions.income('2026-10','gezamenlijk').amount)).toBe(2530);expect(await page.evaluate(()=>FinizeTransactions.forecast('2026-10').owners.dara.salary)).toBe(2000);

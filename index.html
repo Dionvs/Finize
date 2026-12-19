@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finize</title>
-<meta name="finize-inline-release" content="119.4">
+<meta name="finize-inline-release" content="119.5">
 <link rel="manifest" href="./manifest.json">
 <meta name="theme-color" content="#6f8a55">
 <meta name="mobile-web-app-capable" content="yes">
@@ -5259,6 +5259,15 @@ button.icon-only-finize{width:34px;height:34px;padding:0!important;border-radius
 .u4-split-row>label{min-width:0}.u4-split-row input,.u4-split-row select{width:100%;min-width:0}
 .u4-split-row button{min-height:44px}.u4-split-line .u4-context-grid{margin-top:8px}
 @media(max-width:600px){.u4-split-row{grid-template-columns:85px minmax(0,1fr) 36px;gap:5px}.u4-split-row select{font-size:14px}.u4-split-line .u4-context-grid{grid-template-columns:1fr 1fr}}
+.u4-income-split .u4-split-row{grid-template-columns:minmax(0,160px) minmax(0,1fr) 44px;align-items:end}
+.u4-income-split .u4-split-row>label{display:grid;gap:var(--space-xxs)}
+.u4-income-split .u4-context-grid>.u4-muted{grid-column:1/-1}
+@media(max-width:600px){
+  .u4-income-split .u4-split-row{grid-template-columns:minmax(0,1fr) 44px}
+  .u4-income-split .u4-split-row>label:nth-child(2){grid-column:1/-1;grid-row:2}
+  .u4-income-split .u4-split-row>button{grid-column:2;grid-row:1}
+  .u4-income-split .u4-context-grid{grid-template-columns:1fr}
+}
 .u4-suggestion{display:grid;gap:6px;min-width:0;padding:10px 0;color:var(--text);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .u4-suggestion p{margin:0}
 .u4-suggestion summary{cursor:pointer;min-height:44px;align-content:center;color:var(--text-dim)}
@@ -9040,6 +9049,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     return processing;
   }
   function addProcessingSplit(processing, id, nextId) {
+    var _a, _b, _c2, _d;
     if (!(processing.splits || []).length) {
       const first = { ...processing, id, amount: processing.processedAmount, amountMode: "auto" };
       delete first.splits;
@@ -9054,6 +9064,11 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     } else {
       const template = processing.splits[0], allManual = processing.splits.every((line) => line.amountMode !== "auto");
       processing.splits.push({ id, amount: 0, amountMode: "auto", transactionType: processing.transactionType === "vaste-last" ? "uitgave" : processing.transactionType, category: processing.transactionType === "vaste-last" ? "Ongecategoriseerd" : template.category, budgetOwner: template.budgetOwner || processing.budgetOwner, include: true, savingsGoalId: processing.savingsGoalId || "", refundCategory: template.refundCategory || "", refundMonth: template.refundMonth || "", advanceMode: processing.advanceMode || "none" });
+      if (processingFamily(processing.transactionType) === "inkomen") {
+        const line = processing.splits.at(-1);
+        line.salaryPersonId = (_b = (_a = template.salaryPersonId) != null ? _a : processing.salaryPersonId) != null ? _b : "";
+        line.meetellenVoorVerdeling = (_d = (_c2 = template.meetellenVoorVerdeling) != null ? _c2 : processing.meetellenVoorVerdeling) != null ? _d : true;
+      }
       if (allManual) {
         delete processing.singleLineAmount;
         delete processing.singleLineId;
@@ -9071,6 +9086,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       Object.assign(processing, remaining, { processedAmount: total2, singleLineAmount: remaining.amount, singleLineId: remaining.id, splits: [] });
       delete processing.id;
       delete processing.amount;
+      if (processingFamily(remaining.transactionType) === "inkomen" && remaining.transactionType !== "salaris") {
+        for (const field of ["salaryLinkVersion", "salaryPersonId", "salarySourceId", "salaryMonth", "incomeSourceId", "incomeOccurrenceId"]) delete processing[field];
+      }
     } else redistributeProcessing(processing);
     return processing;
   }
@@ -11449,7 +11467,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     }
     return keys;
   }
-  function salaryPlans(state2, month) {
+  function salaryPlans(state2, month, manualSalaryReceipts) {
     return ["dion", "dara"].map((person) => {
       var _a, _b, _c2;
       const amount = (_c2 = (_b = (_a = state2.monthlyIncomeOverrides) == null ? void 0 : _a[month]) == null ? void 0 : _b[person]) != null ? _c2 : resolvePlannedIncomeForMonth(state2, month, person).salary;
@@ -11470,7 +11488,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         dateQuality: profile ? "explicitly-planned" : "unknown",
         horizonReceipt: true
       });
-    }).filter((row) => row.amountCents > 0);
+    }).filter((row) => row.amountCents > 0 && !manualSalaryReceipts.has(row.id));
   }
   function isLinkedBankProjection(p, state2, sources) {
     if (p.active) return true;
@@ -11580,7 +11598,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       available = false;
     }
     const sources = /* @__PURE__ */ new Map(), txById = /* @__PURE__ */ new Map(), projectedBySource = /* @__PURE__ */ new Map(), keysFor = /* @__PURE__ */ new Map();
-    const planCandidates = /* @__PURE__ */ new Map(), ambiguousFixed = /* @__PURE__ */ new Set(), ambiguousIncome = /* @__PURE__ */ new Set();
+    const planCandidates = /* @__PURE__ */ new Map(), ambiguousFixed = /* @__PURE__ */ new Set(), ambiguousIncome = /* @__PURE__ */ new Set(), manualSalaryReceipts = /* @__PURE__ */ new Set();
     for (const tx of state2.transactions || []) {
       txById.set(tx.id, tx);
       if (isBankSource(tx) && !sources.has(tx.bankSourceId)) sources.set(tx.bankSourceId, tx);
@@ -11593,6 +11611,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       add(projectedBySource, sourceRecordKey(p.transaction), p);
       const keys = replacementKeys(p, state2);
       keysFor.set(p, keys);
+      if (p.active && p.source === "manual" && p.transactionType === "salaris" && p.effects.incomeImpact > 0) {
+        for (const key of keys) if (key.startsWith("salary:")) manualSalaryReceipts.add(key);
+      }
       const bank = p.transaction.bankOriginal;
       if ((bank == null ? void 0 : bank.valid) && bank.currency === "EUR" && ((_a = bank.bankStatus) != null ? _a : "booked") === "booked" && validCalendarDate(bank.bankDate)) {
         for (const key of keys) add(planCandidates, key, p);
@@ -11602,18 +11623,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       if (p.active && p.incomeSourceId && !p.incomeOccurrenceId && p.effects.incomeImpact > 0)
         ambiguousIncome.add(JSON.stringify([p.incomeSourceId, p.calendarMonth]));
     }
-    return {
-      projections,
-      available,
-      sources,
-      txById,
-      projectedBySource,
-      keysFor,
-      planCandidates,
-      ambiguousFixed,
-      ambiguousIncome,
-      replaced: replacementIndex(projections, state2, sources, keysFor)
-    };
+    const replaced = replacementIndex(projections, state2, sources, keysFor);
+    for (const key of replaced.keys()) manualSalaryReceipts.delete(key);
+    return { projections, available, sources, txById, projectedBySource, keysFor, planCandidates, ambiguousFixed, ambiguousIncome, manualSalaryReceipts, replaced };
   }
   function buildLiquidityInput(state2, options = {}) {
     return withRenderTransactionProjections(() => buildLiquidityInputForBasis(state2, options));
@@ -11639,7 +11651,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     } : current || selectAccountBalance(state2, { accountProfileId, toDate: asOfDate, scope, imports, importsAvailable, coverage, bankSources }));
     const includeAsOfPlans = opening.source === "external" && opening.boundary === "timestamp" || !!opening.checkpoint && (opening.boundary === "timestamp" || opening.checkpoint.asOfDate < asOfDate);
     opening.reasons.forEach((row) => reasons2.push(issue(row.code, row.sourceId, opening.status === "incomplete" || opening.status === "unknown" ? "incomplete" : "provisional")));
-    const { projections, available, sources, txById, projectedBySource, keysFor, planCandidates, ambiguousFixed, ambiguousIncome, replaced } = prepared != null ? prepared : prepareLiquidityMovements(state2);
+    const { projections, available, sources, txById, projectedBySource, keysFor, planCandidates, ambiguousFixed, ambiguousIncome, manualSalaryReceipts, replaced } = prepared != null ? prepared : prepareLiquidityMovements(state2);
     if (!available) reasons2.push(issue("planning-dependencies-unavailable"));
     const transfers = transferPlans(state2);
     for (const transfer of transfers) transfer.replacedBy = [...new Set(transfer.actualTransactionIds.map((id) => txById.get(id)).filter((tx) => tx == null ? void 0 : tx.bankOriginal).map(sourceRecordKey))];
@@ -11655,7 +11667,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             reasons2.push(issue("financial-planning-unavailable", month));
           }
         }
-        const salaries = [...salaryPlans(state2, month), ...allowances].flatMap((row) => {
+        const salaries = [...salaryPlans(state2, month, manualSalaryReceipts), ...allowances].flatMap((row) => {
           const keys = /* @__PURE__ */ new Set([...replaced.get(row.id) || [], ...row.replacedBy]);
           if (!keys.size) return [row];
           return [...keys].flatMap((key) => projectedBySource.get(key) || []).filter((p) => p.transaction.accountProfileId === accountProfileId).filter((p) => {
@@ -11779,7 +11791,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     };
     for (const month of balanceRequiredMonths(planningBasis ? shiftLiquidityDay(asOfDate, 1) : asOfDate, last)) {
       if (state2.__finizePartialHistory && !((_e = state2.verifiedPeriods) == null ? void 0 : _e.includes(month))) continue;
-      for (const row of salaryPlans(state2, month)) addPlan(row);
+      for (const row of salaryPlans(state2, month, manualSalaryReceipts)) addPlan(row);
       try {
         for (const occurrence of u3PlannedOccurrences(resolveFixedExpensesForMonth(state2, month), month)) {
           const source = occurrence.source;
@@ -24875,7 +24887,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const expectedTransaction = !workset && existing ? JSON.stringify(existing) : void 0;
     const operationId = crypto.randomUUID();
     modal.querySelector("#btnSave" + suffix).onclick = async () => {
-      var _a2, _b2;
+      var _a2, _b2, _c2, _d, _e;
       const button = modal.querySelector("#btnSave" + suffix);
       if (button.disabled) return;
       try {
@@ -24891,6 +24903,16 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         const financialDestination = type === "salaris" && ["dion", "dara"].includes(chosenSalaryPerson) ? chosenSalaryPerson : explicitNewLink && ["salaris", "inkomen"].includes(type) && (incomeSource == null ? void 0 : incomeSource.legacyKind) === "salary" && ["dion", "dara"].includes(incomeSource.eigenaar) ? incomeSource.eigenaar : leavingSalary ? account : destination;
         const next = { ...existing || {}, ...fields2, salaryPersonId: type === "salaris" ? financialDestination : "", id: manualId, date: date3, transactionDate: date3, owner: financialDestination, financialFor: financialDestination, budgetOwner: financialDestination, category, amount, description: document.getElementById(prefix + "Description").value.trim(), note: document.getElementById(prefix + "Note").value.trim(), kind: income ? "inkomen" : "uitgave", createdAt, fixedExpenseId: (fixed == null ? void 0 : fixed.itemId) || "", fixedOccurrenceId: (fixed == null ? void 0 : fixed.id) || "", fixedOccurrenceMonth: (fixed == null ? void 0 : fixed.month) || "", incomeSourceId };
         if (existing == null ? void 0 : existing.processing) next.processing = { ...existing.processing, ...fields2, processingDate: date3, transactionType: type, category, budgetOwner: financialDestination, processedAmount: amount, fixedExpenseId: next.fixedExpenseId, fixedOccurrenceId: next.fixedOccurrenceId, fixedOccurrenceMonth: next.fixedOccurrenceMonth, incomeSourceId: next.incomeSourceId };
+        if (type === "salaris") {
+          const month2 = date3.slice(0, 7), planned = (_d = (_c2 = (_b2 = formState.monthlyIncomeOverrides) == null ? void 0 : _b2[month2]) == null ? void 0 : _c2[financialDestination]) != null ? _d : resolvePlannedIncomeForMonth(formState, month2, financialDestination).salary;
+          if (!confirm(`Salarisverwachting vervangen?
+
+${ownerLabel(financialDestination)} · ${monthLabel(month2)}
+Verwacht salaris: ${eur(planned)}
+Handmatig ontvangen: ${eur(amount)}
+
+Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitsprognose (komende betalingen en Veilig te sparen). Alleen deze maand verandert. Het banksaldo blijft gebaseerd op de bankgegevens.`)) return;
+        }
         button.disabled = true;
         if (!await saveManualFinancialTransaction(next, account, { operationId, expectedHash: workset == null ? void 0 : workset.sha256, expectedTransaction, throwOnError: true })) throw new Error("Opslaan is afgebroken.");
         renderActiveTab();
@@ -24899,7 +24921,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         if (!returnToList && !(trigger == null ? void 0 : trigger.isConnected) && existing) {
           const selector = `[data-edit-${owner === "gezamenlijk" ? "joint" : "personal"}-transaction="${CSS.escape(existing.id)}"]`;
           const row = [...document.querySelectorAll(selector)].find((element) => element.getClientRects().length);
-          (_b2 = (row == null ? void 0 : row.querySelector(".ux-card-primary")) || row) == null ? void 0 : _b2.focus({ preventScroll: true });
+          (_e = (row == null ? void 0 : row.querySelector(".ux-card-primary")) || row) == null ? void 0 : _e.focus({ preventScroll: true });
         }
       } catch (error2) {
         if (error2.commitOutcome !== "uncertain") button.disabled = false;
@@ -30431,7 +30453,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       return item ? { item } : null;
     }
     function rowProcessingValidation(row, state2) {
-      var _a, _b, _c2, _d;
+      var _a, _b, _c2, _d, _e, _f, _g, _h;
       if (row.importError) return { ok: false, errors: [row.importError] };
       if (!((_a = row.bankOriginal) == null ? void 0 : _a.valid)) return { ok: false, errors: [{ code: "original", message: "Originele bankregel is ongeldig." }] };
       if (row.possibleDuplicate && !row.identityDecision && !row.duplicate) return { ok: false, errors: [{ code: "identity-choice", field: "identityDecision", message: "Kies of deze bankregel dezelfde of een afzonderlijke betaling is." }] };
@@ -30448,11 +30470,17 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         const result2 = projectTransaction(candidate, { state: checkState });
         if (result2.savingsContributionError || !result2.savingsContribution) return { ok: false, errors: [{ code: "savings-contribution", message: result2.savingsContributionError || "Deze ontvangst kan niet aan de spaarboeking worden gekoppeld." }] };
       }
-      if (p.salaryLinkVersion === 117 && lines.some((line) => (line.transactionType || p.transactionType) === "salaris")) {
-        try {
-          salaryLink({ ...row, processing: p }, {}, { requireChoice: true });
-        } catch (error2) {
-          return { ok: false, errors: [{ code: error2.code, field: error2.field, message: error2.message }] };
+      if (((_e = p.splits) == null ? void 0 : _e.length) && processingFamily(p.transactionType) === "inkomen" && (Number(row.bankOriginal.amount) <= 0 || Math.round(Number(p.processedAmount) * 100) !== Math.round(Number(row.bankOriginal.amount) * 100)))
+        return { ok: false, errors: [{ code: "income-split-total", field: "processedAmount", message: "Verdeel het volledige positieve bankbedrag over de inkomensregels." }] };
+      for (const [index, line] of lines.entries()) {
+        if ((line.transactionType || p.transactionType) !== "salaris" || line.include === false || p.include === false) continue;
+        if (((_f = p.splits) == null ? void 0 : _f.length) && processingFamily(p.transactionType) === "inkomen" || p.salaryLinkVersion === 117) {
+          const salaryPersonId = (_g = line.salaryPersonId) != null ? _g : p.salaryPersonId;
+          try {
+            salaryLink({ ...row, salaryPersonId, processing: { ...p, salaryPersonId } }, state2, { requireChoice: true });
+          } catch (error2) {
+            return { ok: false, errors: [{ code: error2.code, field: error2.field, message: error2.message, ...((_h = p.splits) == null ? void 0 : _h.length) ? { splitIndex: index, splitId: line.id } : {} }] };
+          }
         }
       }
       const months = [...new Set(lines.map((line) => line.fixedOccurrenceMonth || p.fixedOccurrenceMonth || String(row.bankOriginal.bankDate).slice(0, 7)))];
@@ -30505,7 +30533,10 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         const directBudgetAllocations = lines.filter((line) => line.withdrawalBudgetCategory).map((line) => ({ id: line.id || p.singleLineId || row.id, amount: Number(line.amount), category: line.withdrawalBudgetCategory, budgetOwner: line.budgetOwner || p.budgetOwner }));
         return [{ ...common(p), id: `tx-${row.id}`, splitId: "", isFirst: true, directBudgetAllocations }];
       }
-      if (activeSplits.length) return activeSplits.map((split, index) => ({ ...common(split), id: `${row.id}-split-${split.id || index + 1}`, splitId: split.id || String(index + 1), isFirst: index === 0 }));
+      if (activeSplits.length) return activeSplits.map((split, index) => {
+        var _a2, _b2, _c2, _d;
+        return { ...common(split), ...processingFamily(p.transactionType) === "inkomen" ? { salaryPersonId: (_b2 = (_a2 = split.salaryPersonId) != null ? _a2 : p.salaryPersonId) != null ? _b2 : "", meetellenVoorVerdeling: (_d = (_c2 = split.meetellenVoorVerdeling) != null ? _c2 : p.meetellenVoorVerdeling) != null ? _d : true } : {}, id: `${row.id}-split-${split.id || index + 1}`, splitId: split.id || String(index + 1), isFirst: index === 0 };
+      });
       return [{ ...common({ ...p, amount: (_b = p.singleLineAmount) != null ? _b : p.processedAmount }), id: p.singleLineId ? `${row.id}-split-${p.singleLineId}` : `tx-${row.id}`, splitId: p.singleLineId || "", isFirst: true }];
     }
     function advanceForTransaction(tx) {
@@ -30591,12 +30622,14 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         const bankSource = bankSourceForImport(sourceState, draft.id, row.id);
         const sourceAccount = (bankSource == null ? void 0 : bankSource.accountContext) || profile.accountOwner, sourceProfileId = (bankSource == null ? void 0 : bankSource.accountProfileId) || profile.id;
         financialRows({ ...row, id: (bankSource == null ? void 0 : bankSource.processingRowId) || row.id }).forEach((part) => {
-          var _a2, _b;
+          var _a2, _b, _c2;
           const lineType = part.transactionType || type;
           const kind = transactionKind(lineType, part.include);
           if (lineType === "uitgave" && !part.fixedExpenseId) part.budgetItemId = bindBudgetAssignment(state2, getTransactionDate(row).slice(0, 7), part.budgetOwner, part);
-          const salary = lineType === "salaris" && p.salaryLinkVersion === 117 ? salaryLink({ ...row, processing: p }, state2, { requireChoice: true }) : null;
+          const incomeSplit = Boolean(part.splitId && ((_a2 = p.splits) == null ? void 0 : _a2.length) && processingFamily(p.transactionType) === "inkomen");
+          const salary = lineType === "salaris" && part.include && (incomeSplit || p.salaryLinkVersion === 117) ? salaryLink({ ...row, salaryPersonId: incomeSplit ? part.salaryPersonId : p.salaryPersonId, processing: p }, state2, { requireChoice: true }) : null;
           if (salary) part.budgetOwner = salary.salaryPersonId;
+          const incomeFields = incomeSplit ? { salaryPersonId: "", salarySourceId: "", salaryMonth: "", incomeSourceId: "", incomeOccurrenceId: "", meetellenVoorVerdeling: part.meetellenVoorVerdeling, ...salary || {} } : {};
           const tx = {
             id: part.id,
             date: getTransactionDate(row),
@@ -30629,13 +30662,13 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
             bankOriginal: cloneState((bankSource == null ? void 0 : bankSource.bankOriginal) || row.bankOriginal),
             sourceIdentityProof: cloneState(row.sourceIdentityProof || null),
             batchLifecycle: batchLifecycle(draft),
-            processing: { ...cloneState(p), ...salary || {}, directBudgetAllocations: part.directBudgetAllocations || [], processedAmount: part.amount, transactionType: lineType, fixedExpenseId: part.fixedExpenseId, fixedOccurrenceId: part.fixedOccurrenceId, fixedOccurrenceMonth: part.fixedOccurrenceMonth, budgetOwner: part.budgetOwner, category: part.category, budgetItemId: part.budgetItemId, savingsGoalId: part.savingsGoalId, refundCategory: part.refundCategory, refundMonth: part.refundMonth, include: part.include },
+            processing: { ...cloneState(p), ...incomeFields, ...salary || {}, directBudgetAllocations: part.directBudgetAllocations || [], processedAmount: part.amount, transactionType: lineType, fixedExpenseId: part.fixedExpenseId, fixedOccurrenceId: part.fixedOccurrenceId, fixedOccurrenceMonth: part.fixedOccurrenceMonth, budgetOwner: part.budgetOwner, category: part.category, budgetItemId: part.budgetItemId, savingsGoalId: part.savingsGoalId, refundCategory: part.refundCategory, refundMonth: part.refundMonth, include: part.include },
             expenseImpact: expenseImpact(lineType, part.amount, part.include),
             accountDelta: part.isFirst ? round24(row.bankOriginal.amount) : 0,
             fixedExpenseId: part.fixedExpenseId,
             fixedOccurrenceId: part.fixedOccurrenceId,
             fixedOccurrenceMonth: part.fixedOccurrenceMonth,
-            incomeSourceId: (_b = (_a2 = salary == null ? void 0 : salary.incomeSourceId) != null ? _a2 : p.incomeSourceId) != null ? _b : "",
+            incomeSourceId: (_c2 = salary == null ? void 0 : salary.incomeSourceId) != null ? _c2 : incomeSplit ? "" : (_b = p.incomeSourceId) != null ? _b : "",
             incomeOccurrenceId: (salary == null ? void 0 : salary.incomeOccurrenceId) || "",
             savingsGoalId: part.savingsGoalId,
             refundCategory: part.refundCategory,
@@ -31281,12 +31314,14 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       };
     }
     function matchCandidates(draft, source) {
+      var _a, _b;
+      if (((_b = (_a = source.processing) == null ? void 0 : _a.splits) == null ? void 0 : _b.length) && processingFamily(source.processing.transactionType) === "inkomen") return [];
       const src = source.bankOriginal || {};
       const sourceDirection = Number(src.amount) >= 0 ? "in" : "out";
       const sourceIdentity = matchIdentity(src);
       return importViewRows(draft).filter((row) => {
-        var _a;
-        return row !== source && !isExplicitlyApproved(row) && ((_a = row.bankOriginal) == null ? void 0 : _a.valid) && !row.duplicate;
+        var _a2;
+        return row !== source && !isExplicitlyApproved(row) && ((_a2 = row.bankOriginal) == null ? void 0 : _a2.valid) && !row.duplicate;
       }).map((row) => {
         const original2 = row.bankOriginal || {};
         if ((Number(original2.amount) >= 0 ? "in" : "out") !== sourceDirection) return null;
@@ -31307,8 +31342,8 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         }
         return score >= 3 ? { row, score, reasons: reasons2 } : null;
       }).filter(Boolean).sort((a, b) => {
-        var _a, _b;
-        return b.score - a.score || String(((_a = b.row.processing) == null ? void 0 : _a.processingDate) || "").localeCompare(String(((_b = a.row.processing) == null ? void 0 : _b.processingDate) || ""));
+        var _a2, _b2;
+        return b.score - a.score || String(((_a2 = b.row.processing) == null ? void 0 : _a2.processingDate) || "").localeCompare(String(((_b2 = a.row.processing) == null ? void 0 : _b2.processingDate) || ""));
       });
     }
     function copiedProcessing(source, target, root2) {
@@ -31326,6 +31361,22 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       const occurrences = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? u3PlannedOccurrences(resolveFixedExpensesForMonth(root2.state, month), month).filter((item) => item.itemId === line.fixedExpenseId) : [];
       return `${month !== getTransactionDate(row).slice(0, 7) ? '<p role="status" class="u4-muted">De betaaldatum valt buiten de gekoppelde maand. Controleer het betaalmoment; de bestaande koppeling blijft behouden.</p>' : ""}<label>Geplande maand<input type="month" ${attr}="fixedOccurrenceMonth" value="${esc(month)}"></label><label>Betaalmoment<select ${attr}="fixedOccurrenceId"><option value="">Kies expliciet een betaalmoment</option>${occurrences.map((item) => option(item.id, `${displayDate(item.date)} · ${item.naam} · ${euro3(item.amount)}`, line.fixedOccurrenceId || "")).join("")}</select></label><span class="u4-muted">Koppel het juiste betaalmoment. Na goedkeuring telt het werkelijk betaalde bedrag voor dit moment. De toekomstige planning blijft behouden bij Planning niet aanpassen.</span>`;
     }
+    function incomeTypeOptions(current) {
+      return INCOME_TYPES.map((type) => {
+        var _a;
+        return option(type, ((_a = TYPE_GROUPS[1].items.find((item) => item[0] === type)) == null ? void 0 : _a[1]) || type, current);
+      }).join("");
+    }
+    function incomeDetails(row, line, split) {
+      var _a, _b, _c2, _d, _e;
+      const attr = split ? "data-u4-split-field" : "data-u4-field", p = row.processing;
+      if ((line.transactionType || p.transactionType) === "salaris") {
+        const person = (_b = (_a = line.salaryPersonId) != null ? _a : p.salaryPersonId) != null ? _b : "";
+        return `<label>Salaris van<select ${attr}="salaryPersonId"><option value="">Kies de persoon</option>${(((_c2 = globalThis.FinizeAccountView) == null ? void 0 : _c2.financialPeople()) || ["dion", "dara"]).map((id) => option(id, ownerLabel2(id), person)).join("")}</select></label><span class="u4-muted">Salarismaand ${esc(originalSalaryMonth(row))}. ${split ? "Vervangt de salarisverwachting." : "Na goedkeuring vervangt deze ontvangst de salarisplanning van de gekozen persoon. Een eerdere handmatige ontvangst vervang je apart via Meer opties."}</span>`;
+      }
+      if (((_d = globalThis.FinizeAccountView) == null ? void 0 : _d.book()) === "personal") return "";
+      return `<label class="u2-checkbox"><input type="checkbox" ${attr}="meetellenVoorVerdeling" ${((_e = line.meetellenVoorVerdeling) != null ? _e : p.meetellenVoorVerdeling) !== false ? "checked" : ""}> Meetellen voor zakgeldverdeling</label><span class="u4-muted">${split ? "Uitgevinkt: blijft bij gezamenlijk." : "Uitgevinkt blijft dit inkomen bij gezamenlijk, bijvoorbeeld om te sparen. Een spaarinleg telt één keer mee."}</span>`;
+    }
     function splitHtml(root2, row, split, index) {
       var _a;
       const p = row.processing, family = transactionFamily(p), month = split.refundMonth || getTransactionDate(row).slice(0, 7), owner = split.budgetOwner || p.budgetOwner;
@@ -31335,6 +31386,9 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       if (family === "uitgave") {
         destination = `<select data-u4-split-field="destination" aria-label="Bestemming split ${index + 1}">${categoryOptions(root2, owner, fixed ? "Vaste lasten" : excluded ? "Niet meetellen" : split.category, month)}${option("Niet meetellen", "Niet meetellen", excluded ? "Niet meetellen" : "")}</select>`;
         if (fixed) extra = `<label>Vaste last<select data-u4-split-field="fixedExpenseId">${fixedOptions(root2, owner, split.fixedExpenseId, split.fixedOccurrenceMonth || month)}</select></label>${occurrenceFields(root2, row, split, true)}`;
+      } else if (family === "inkomen") {
+        destination = `<label>Soort inkomen<select data-u4-split-field="transactionType" aria-label="Soort inkomen split ${index + 1}">${incomeTypeOptions(split.transactionType || p.transactionType)}</select></label>`;
+        extra = incomeDetails(row, split, true);
       } else if (family === "terugbetaling") {
         destination = `<select data-u4-split-field="refundCategory" aria-label="Budgetcategorie split ${index + 1}"><option value="">Kies budgetcategorie</option>${categoryOptions(root2, owner, split.refundCategory, month)}</select>`;
         extra = `<label>Correctiemaand<input type="month" data-u4-split-field="refundMonth" value="${esc(split.refundMonth || (((_a = row.suggestion) == null ? void 0 : _a.version) === 118 ? "" : month))}"></label>`;
@@ -31342,7 +31396,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         destination = `<select data-u4-split-field="withdrawalBudgetCategory" aria-label="Optionele budgetcategorie split ${index + 1}"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root2, owner, split.withdrawalBudgetCategory, getTransactionDate(row).slice(0, 7))}</select>`;
       } else destination = `<span>${esc(family === "sparen" ? "Naar hetzelfde spaardoel" : split.category || "Verwerking")}</span>`;
       const errors = rowProcessingValidation(row, root2.state).errors.filter((error2) => error2.splitIndex === index);
-      return `<div class="u4-split-line" data-u4-split="${index}"><div class="u4-split-row"><label><span class="sr-only">Bedrag split ${index + 1}</span><input type="number" min="0" step="0.01" value="${Number(split.amount) || 0}" data-u4-split-field="amount" aria-label="Bedrag split ${index + 1}"></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index + 1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded ? `<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS2.map((value) => option(value, ownerLabel2(value), owner)).join("")}</select></label>` : ""}${extra}</div>${errors.map((error2) => `<p class="u4-error" role="status">${esc(error2.message)}</p>`).join("")}</div>`;
+      return `<div class="u4-split-line${family === "inkomen" ? " u4-income-split" : ""}" data-u4-split="${index}"><div class="u4-split-row"><label>${family === "inkomen" ? "Bedrag (€)" : `<span class="sr-only">Bedrag split ${index + 1}</span>`}<input type="number" min="0" step="0.01" value="${Number(split.amount) || 0}" data-u4-split-field="amount" aria-label="Bedrag split ${index + 1}"></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index + 1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded && !(family === "inkomen" && (split.transactionType || p.transactionType) === "salaris") ? `<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS2.map((value) => option(value, ownerLabel2(value), owner)).join("")}</select></label>` : ""}${extra}</div>${errors.map((error2) => `<p class="u4-error" role="status">${esc(error2.message)}</p>`).join("")}</div>`;
     }
     function sourceConfirmationFields(root2, draft, row) {
       const candidates = (root2.state.transactions || []).filter((tx) => tx.source === "manual" && getTransactionAccountContext(tx, { accountProfiles: root2.state.accountProfiles }) === row.accountOwner && !(root2.state.manualTransactionReplacements || []).some((replacement) => {
@@ -31417,19 +31471,16 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       return `<label>Gekoppelde inleg of inkomen<select data-u4-field="savingsContributionId"><option value="">Geen koppeling</option>${missing ? option(p.savingsContributionId, "Gekoppelde inleg niet beschikbaar", p.savingsContributionId) : ""}${sources.map((t) => option(t.id, `${t.transaction.description || (isSavingsIncomeSource(t) ? "Inkomen" : "Interne inleg")} · ${euro3(savingsContributionCapacity(t) / 100)}`, p.savingsContributionId || "")).join("")}</select></label>${p.savingsContributionId ? `<label>Gekoppeld bedrag<input type="number" min="0.01" step="0.01" data-u4-field="savingsContributionAmount" value="${Number(p.savingsContributionAmount) || 0}"></label><span class="u4-muted">${isSavingsIncomeSource(selected) ? "Administratieve koppeling: inkomen, maandruimte en spaarbedrag veranderen hierdoor niet." : "Dit deel komt uit bestaand eigen geld en wordt niet van Over deze maand afgetrokken."} De volledige spaarboeking blijft meetellen voor het spaardoel.</span>` : ""}${proposalHtml}`;
     }
     function dependentFieldsHtml(root2, row) {
-      var _a, _b, _c2, _d, _e, _f;
+      var _a, _b, _c2, _d;
       const p = row.processing;
       const family = transactionFamily(p);
-      if (((_a = p.splits) == null ? void 0 : _a.length) && ["uitgave", "terugbetaling"].includes(family)) return "";
+      if (((_a = p.splits) == null ? void 0 : _a.length) && ["uitgave", "terugbetaling", "inkomen"].includes(family)) return "";
       if (family === "uitgave") {
         const category = p.fixedExpenseId || p.transactionType === "vaste-last" ? "Vaste lasten" : p.category;
         return `<div class="u4-dependent-grid"><label>Categorie<select data-u4-field="category">${categoryOptions(root2, p.budgetOwner, category, String(p.processingDate || ((_b = row.bankOriginal) == null ? void 0 : _b.bankDate)).slice(0, 7))}</select></label>${category === "Vaste lasten" ? `<label>Vaste last<select data-u4-field="fixedExpenseId">${fixedOptions(root2, p.budgetOwner, p.fixedExpenseId, p.fixedOccurrenceMonth || String((_c2 = row.bankOriginal) == null ? void 0 : _c2.bankDate).slice(0, 7))}</select></label>${occurrenceFields(root2, row, p)}` : ""}</div>`;
       }
-      if (family === "inkomen") return `<div class="u4-dependent-grid"><label>Soort inkomen<select data-u4-field="transactionType">${INCOME_TYPES.map((type) => {
-        var _a2;
-        return option(type, ((_a2 = TYPE_GROUPS[1].items.find((item) => item[0] === type)) == null ? void 0 : _a2[1]) || type, p.transactionType);
-      }).join("")}</select></label>${p.transactionType !== "salaris" && ((_d = globalThis.FinizeAccountView) == null ? void 0 : _d.book()) !== "personal" ? `<label class="u2-checkbox"><input type="checkbox" data-u4-field="meetellenVoorVerdeling" ${p.meetellenVoorVerdeling !== false ? "checked" : ""}> Meetellen voor zakgeldverdeling</label><span class="u4-muted">Uitgevinkt blijft dit inkomen bij gezamenlijk, bijvoorbeeld om te sparen. Een spaarinleg telt één keer mee.</span>` : ""}${p.transactionType === "salaris" ? `<label>Salaris van<select data-u4-field="salaryPersonId"><option value="">Kies de persoon</option>${(((_e = globalThis.FinizeAccountView) == null ? void 0 : _e.financialPeople()) || ["dion", "dara"]).map((person) => option(person, ownerLabel2(person), p.salaryPersonId || "")).join("")}</select></label><span class="u4-muted">Salarismaand ${esc(originalSalaryMonth(row))}. Na goedkeuring vervangt deze ontvangst de salarisplanning van de gekozen persoon. Een eerdere handmatige ontvangst vervang je apart via Meer opties.</span>` : ""}</div>`;
-      if (family === "sparen") return `<div class="u4-dependent-grid"><label>Spaarbeweging<select data-u4-field="transactionType">${option("sparen", "Naar spaardoel", p.transactionType)}${option("naar-spaarrekening", "Naar spaarrekening", p.transactionType)}${option("van-spaarrekening", "Van spaarrekening", p.transactionType)}</select></label><label>Spaardoel<select data-u4-field="savingsGoalId">${goalOptions(root2, p.savingsGoalId)}</select></label>${["sparen", "naar-spaarrekening"].includes(p.transactionType) ? savingsContributionFields(root2, row) : ""}${p.transactionType === "van-spaarrekening" && !((_f = p.splits) == null ? void 0 : _f.length) ? `<label>Budgetcorrectie (optioneel)<select data-u4-field="withdrawalBudgetCategory"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root2, p.budgetOwner, p.withdrawalBudgetCategory, getTransactionDate(row).slice(0, 7))}</select></label>` : ""}</div>`;
+      if (family === "inkomen") return `<div class="u4-dependent-grid"><label>Soort inkomen<select data-u4-field="transactionType">${incomeTypeOptions(p.transactionType)}</select></label>${incomeDetails(row, p, false)}</div>`;
+      if (family === "sparen") return `<div class="u4-dependent-grid"><label>Spaarbeweging<select data-u4-field="transactionType">${option("sparen", "Naar spaardoel", p.transactionType)}${option("naar-spaarrekening", "Naar spaarrekening", p.transactionType)}${option("van-spaarrekening", "Van spaarrekening", p.transactionType)}</select></label><label>Spaardoel<select data-u4-field="savingsGoalId">${goalOptions(root2, p.savingsGoalId)}</select></label>${["sparen", "naar-spaarrekening"].includes(p.transactionType) ? savingsContributionFields(root2, row) : ""}${p.transactionType === "van-spaarrekening" && !((_d = p.splits) == null ? void 0 : _d.length) ? `<label>Budgetcorrectie (optioneel)<select data-u4-field="withdrawalBudgetCategory"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root2, p.budgetOwner, p.withdrawalBudgetCategory, getTransactionDate(row).slice(0, 7))}</select></label>` : ""}</div>`;
       if (family === "overboeking") return `${incomingContributionFields(root2, row)}<div class="u4-dependent-grid"><label>Soort overboeking<select data-u4-field="transactionType">${TYPE_GROUPS[2].items.filter((item) => TRANSFER_TYPES.includes(item[0])).map(([type, label]) => option(type, label, p.transactionType)).join("")}</select></label></div>${transferFieldsHtml(root2, row)}`;
       if (family === "zakgeld") return '<p class="u4-dependent-hint">Kies de persoon bij Budgeteigenaar.</p>';
       if (family === "extra-bijdrage") return incomingContributionFields(root2, row) + '<p class="u4-dependent-hint">De budgeteigenaar ontvangt deze extra bijdrage.</p>';
@@ -31470,8 +31521,16 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
         reopenForReview(row);
       }
     }
+    function splitEditorHtml(root2, row) {
+      var _a;
+      const p = row.processing;
+      return `<div class="u4-split-list">${(p.splits || []).map((split, index) => splitHtml(root2, row, split, index)).join("")}</div><button type="button" class="ghost small" data-u4-add-split>${((_a = p.splits) == null ? void 0 : _a.length) ? "+ Regel" : "Splitsen"}</button>${(() => {
+        const d = splitDifference(p);
+        return `<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents ? "" : "hidden"}>${d.differenceCents > 0 ? "Nog " + euro3(d.differenceCents / 100) + " te verdelen" : d.differenceCents < 0 ? euro3(-d.differenceCents / 100) + " te veel verdeeld" : ""}</p>`;
+      })()}`;
+    }
     function rowHtml(root2, row) {
-      var _a, _b, _c2;
+      var _a, _b;
       const p = row.processing;
       const original2 = row.bankOriginal;
       const family = transactionFamily(p);
@@ -31490,16 +31549,14 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       </div>
       ${row.possibleDuplicate && !row.identityDecision ? '<p class="u4-error">Is dit dezelfde bestaande bankbeweging of een afzonderlijke betaling?</p><button type="button" class="ghost small" data-u4-identity="same">Dezelfde bankbeweging</button><button type="button" class="ghost small" data-u4-identity="distinct">Afzonderlijke betaling</button>' : ""}
       ${dependentFieldsHtml(root2, row)}
+      ${family === "inkomen" ? splitEditorHtml(root2, row) : ""}
       ${rowProcessingValidation(row, root2.state).errors.filter((error2) => error2.splitIndex == null && error2.code !== "splits").map((error2) => `<p class="u4-error" data-u4-validation-field="${escAttr(error2.field || "")}" role="status">${esc(error2.message)}</p>`).join("")}
       <details><summary>Meer opties voor deze verwerking</summary><div class="u4-more-grid">
         <div class="u4-original wide">Origineel: ${esc(displayDate(original2.bankDate))} · ${euro3(original2.amount)}<br>${esc(original2.accountIdentifier || "Geen rekeningkenmerk")} → ${esc(original2.counterpartyAccount || "Geen tegenrekening")}<br>Regel ${Number(original2.lineNumber) || "—"} · ${esc(original2.fingerprint)}</div>
         ${["uitgave", "terugbetaling"].includes(family) ? `<label>Budgetpost<input data-u4-field="budgetItemId" value="${esc(p.budgetItemId)}"></label>${p.transactionType === "vaste-last" ? `<label>Afwijkend vast bedrag<select data-u4-field="fixedAmountMode">${option("none", "Planning niet aanpassen", p.fixedAmountMode || "none")}${option("month", "Alleen deze maand", p.fixedAmountMode)}${option("from", "Vanaf deze maand", p.fixedAmountMode)}</select></label>` : ""}<label>Voorschot<select data-u4-field="advanceMode">${option("auto", "Automatisch bij andere eigenaar", p.advanceMode)}${option("none", "Geen voorschot", p.advanceMode)}${option("force", "Altijd voorschot", p.advanceMode)}</select></label>` : ""}
         <label>Meetellen<select data-u4-field="include">${option("true", "Meetellen", String(p.include))}${option("false", "Niet meetellen", String(p.include))}</select></label>
         ${sourceConfirmationFields(root2, UI.draft, row)}<label class="wide">Notitie<input data-u4-field="note" value="${esc(p.note)}"></label>
-      </div>${["uitgave", "terugbetaling", "sparen", "inkomen"].includes(family) ? `<div class="u4-split-list">${(p.splits || []).map((split, index) => splitHtml(root2, row, split, index)).join("")}</div><button type="button" class="ghost small" data-u4-add-split>${((_c2 = p.splits) == null ? void 0 : _c2.length) ? "+ Regel" : "Splitsen"}</button>${(() => {
-        const d = splitDifference(p);
-        return `<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents ? "" : "hidden"}>${d.differenceCents > 0 ? "Nog " + euro3(d.differenceCents / 100) + " te verdelen" : d.differenceCents < 0 ? euro3(-d.differenceCents / 100) + " te veel verdeeld" : ""}</p>`;
-      })()}` : ""}</details>
+      </div>${["uitgave", "terugbetaling", "sparen"].includes(family) ? splitEditorHtml(root2, row) : ""}</details>
     </article>`;
     }
     function bulkEditor(root2, draft) {
@@ -31999,6 +32056,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
           let value = event2.target.value;
           if (event2.target.dataset.u4SplitField === "amount") value = Math.abs(Number(value));
           const field = event2.target.dataset.u4SplitField;
+          if (field === "meetellenVoorVerdeling") value = event2.target.checked;
           if (field === "destination") {
             setProcessingType(split, value === "Vaste lasten" ? "vaste-last" : value === "Niet meetellen" ? "niet-meetellen" : "uitgave");
             split.category = value;
@@ -32021,7 +32079,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
             split.fixedExpenseId = "";
             split.fixedOccurrenceId = "";
           }
-          rerender = rerender || ["destination", "transactionType", "fixedExpenseId", "fixedOccurrenceMonth", "fixedOccurrenceId", "budgetOwner", "refundMonth", "refundCategory"].includes(field);
+          rerender = rerender || ["destination", "transactionType", "fixedExpenseId", "fixedOccurrenceMonth", "fixedOccurrenceId", "budgetOwner", "refundMonth", "refundCategory", "salaryPersonId"].includes(field);
         } else if (event2.target.dataset.u4AllocationField) {
           const allocation = row.processing.repaymentAllocations[Number(event2.target.closest("[data-u4-allocation]").dataset.u4Allocation)];
           allocation[event2.target.dataset.u4AllocationField] = round24(Math.abs(Number(event2.target.value) || 0));
