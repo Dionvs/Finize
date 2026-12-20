@@ -2,13 +2,14 @@ import { selectCurrentAccountBalance } from './current-account-balance.mjs';
 import { selectAccountBalance, balanceRequiredMonths, checkpointHistory, prepareBalanceSources } from './balance-checkpoints.mjs';
 import { providerBalanceHistory } from './provider-balances.mjs';
 import { validCalendarDate } from '../import/import-identity.mjs';
-import { decimalAmountToCents } from '../import/bank-input-contract.mjs';
+import { decimalAmountToCents, normalizeBankInput } from '../import/bank-input-contract.mjs';
 import { selectDependencyProjections, createBudgetActuals, financialForecastForMonth, withRenderTransactionProjections } from './transaction-engine.mjs';
-import { resolveFixedExpensesForMonth, resolveIncomeSourcesForMonth, resolveVariableBudgetsForMonth, resolvePlannedIncomeForMonth, nextPlanningMonth } from './planning-timeline.mjs';
+import { resolveFixedExpensesForMonth, resolveIncomeSourcesForMonth, resolveVariableBudgetsForMonth, resolvePlannedIncomeForMonth, nextPlanningMonth, accountVariableBudgetCents } from './planning-timeline.mjs';
 import { plannedOccurrences } from './recurring-occurrences.mjs';
 import { salaryPerson, salarySourceId } from './salary-assignment.mjs';
 import { sourceRecordKey, isBankSource, bankSourceActive } from './bank-sources.mjs';
 import { liquidityBuffer, monthlyPaymentDate, fixedCashDate, budgetBeforeIncome } from './liquidity-settings.mjs';
+import { getTransactionDate, getTransactionProcessingStatus } from './transaction-model.mjs';
 
 const owners = ['gezamenlijk','dion','dara'];
 const cents = value => decimalAmountToCents(value);
@@ -59,6 +60,49 @@ function physicalAccount(state, explicit, owner) {
   if (explicit && !owners.includes(explicit)) return null;
   const matches = profiles.filter(p => p.accountOwner === owner && p.status !== 'archived' && p.liquidity?.primaryForOwner);
   return matches.length === 1 ? matches[0].id : null;
+}
+// Advisory only: never writes settings or changes the safe-to-save calculation.
+export function budgetProposalMonths(month,today) {
+  const reference=month<today.slice(0,7)?month:today.slice(0,7);
+  const months=[];let date=reference+'-01';
+  for(let i=0;i<3;i++){date=shiftLiquidityDay(date,-1).slice(0,7)+'-01';months.unshift(date.slice(0,7));}
+  return months;
+}
+export function budgetBeforeIncomeProposal(state,profile,month,today,scope) {
+  if(profile.accountType!=='payment'||profile.status==='archived')return null;
+  const months=budgetProposalMonths(month,today), required=[...months,nextPlanningMonth(month)];
+  if(state.__finizePartialHistory&&required.some(m=>!state.verifiedPeriods?.includes(m)||!state.__finizePeriodContext?.periods?.some(p=>p.month===m)))return null;
+  const rows=selectDependencyProjections(state,{includeInactive:true});
+  const dateOf=tx=>tx.bankOriginal?.bankDate||getTransactionDate(tx);
+  const accountOf=p=>physicalAccount(state,p.transaction.accountProfileId,p.accountContext);
+  const relevant=rows.filter(p=>accountOf(p)===profile.id);
+  const coverage=(state.bankCoverage||[]).map(row=>normalizeBankInput(row,scope)).filter(r=>r.ok&&r.record.recordType==='coverage'&&r.record.accountProfileId===profile.id&&r.record.facts.completeness==='complete').map(r=>r.record.facts).sort((a,b)=>a.fromDate.localeCompare(b.fromDate));
+  const history=[];
+  for(const period of months){
+    const from=period+'-01';
+    const receipt=relevant.filter(p=>p.active&&dateOf(p.transaction).slice(0,7)===period&&(
+      p.transactionType==='salaris'&&p.effects.incomeImpact>0 ||
+      p.transactionType==='maandelijkse-bijdrage'&&p.financialFor===profile.accountOwner&&Number(p.transaction.bankOriginal?.amount??p.effects.accountCashflow)>0
+    )).map(p=>dateOf(p.transaction)).filter(validCalendarDate).sort()[0];
+    if(!receipt)return null;
+    const early=tx=>dateOf(tx)>=from&&dateOf(tx)<receipt;
+    const pending=tx=>!['goedgekeurd','niet-meetellen'].includes(getTransactionProcessingStatus(tx));
+    if((state.transactions||[]).some(tx=>isBankSource(tx)&&bankSourceActive(state,tx)&&tx.accountProfileId===profile.id&&early(tx)&&pending(tx))||
+      relevant.some(p=>!['withdrawn','deleted'].includes(p.transaction.batchLifecycle)&&early(p.transaction)&&pending(p.transaction)))return null;
+    const expenses=resolveVariableBudgetsForMonth(state,period,profile.accountOwner);
+    const actual=createBudgetActuals(state,period,profile.accountOwner,{resolvedRows:expenses,acceptProjection:p=>
+      accountOf(p)===profile.id&&early(p.transaction)&&p.transactionType==='uitgave'&&p.effects.budgetImpact>0});
+    const total=sum(expenses.map(b=>Math.max(0,cents(actual(b.post,b.id)))));
+    // A genuinely empty early window is zero; an empty unverified bank history is not.
+    let cursor=from;
+    for(const range of coverage){if(range.fromDate>cursor)break;if(range.toDate>=cursor)cursor=shiftLiquidityDay(range.toDate,1);}
+    if(total===0&&cursor<receipt)return null;
+    history.push({month:period,receiptDate:receipt,amountCents:total});
+  }
+  const averageCents=Math.round(sum(history.map(row=>row.amountCents))/3);
+  const limitCents=accountVariableBudgetCents(state,profile,nextPlanningMonth(month));
+  const proposedCents=Math.min(averageCents,limitCents),currentCents=budgetBeforeIncome(profile,month);
+  return {history,averageCents,proposedCents,currentCents,significant:Math.abs(proposedCents-currentCents)>=2500};
 }
 function replacementKeys(p, state) {
   const keys = [];

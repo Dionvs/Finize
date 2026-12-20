@@ -1695,7 +1695,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       destination=`<select data-u4-split-field="withdrawalBudgetCategory" aria-label="Optionele budgetcategorie split ${index+1}"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root,owner,split.withdrawalBudgetCategory,getTransactionDate(row).slice(0,7))}</select>`;
     }else destination=`<span>${esc(family==='sparen'?'Naar hetzelfde spaardoel':split.category||'Verwerking')}</span>`;
     const errors=rowProcessingValidation(row,root.state).errors.filter(error=>error.splitIndex===index);
-    return `<div class="u4-split-line${family==='inkomen'?' u4-income-split':''}" data-u4-split="${index}"><div class="u4-split-row"><label>${family==='inkomen'?'Bedrag (€)':`<span class="sr-only">Bedrag split ${index+1}</span>`}<input type="number" min="0" step="0.01" value="${Number(split.amount)||0}" data-u4-split-field="amount" aria-label="Bedrag split ${index+1}"></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index+1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded&&!(family==='inkomen'&&(split.transactionType||p.transactionType)==='salaris')?`<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS.map(value=>option(value,ownerLabel(value),owner)).join('')}</select></label>`:''}${extra}</div>${errors.map(error=>`<p class="u4-error" role="status">${esc(error.message)}</p>`).join('')}</div>`;
+    return `<div class="u4-split-line${family==='inkomen'?' u4-income-split':''}" data-u4-split="${index}" data-u4-split-id="${escAttr(split.id||'')}"><div class="u4-split-row"><label>${family==='inkomen'?'Bedrag (€)':`<span class="sr-only">Bedrag split ${index+1}</span>`}<input type="number" min="0" step="0.01" value="${Number(split.amount)||0}" data-u4-split-field="amount" aria-label="Bedrag split ${index+1}"></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index+1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded&&!(family==='inkomen'&&(split.transactionType||p.transactionType)==='salaris')?`<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS.map(value=>option(value,ownerLabel(value),owner)).join('')}</select></label>`:''}${extra}</div>${errors.map(error=>`<p class="u4-error" role="status">${esc(error.message)}</p>`).join('')}</div>`;
   }
   function sourceConfirmationFields(root,draft,row){
     const candidates=(root.state.transactions||[]).filter(tx=>tx.source==='manual'&&getTransactionAccountContext(tx,{accountProfiles:root.state.accountProfiles})===row.accountOwner&&!(root.state.manualTransactionReplacements||[]).some(replacement=>replacement.active!==false&&replacement.manualTransaction?.id===tx.id));
@@ -2063,33 +2063,55 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     });
     await persistLocalImportEditor(root,draft);renderDraftModal(root,draft);
   }
+  function splitFocus(row){
+    const active=document.activeElement;
+    if(!row?.contains(active))return null;
+    if(active.matches('[data-u4-add-split]'))return {add:true};
+    const split=active.closest('[data-u4-split-id]');
+    if(!split)return null;
+    return {id:split.dataset.u4SplitId,field:active.dataset.u4SplitField,remove:active.hasAttribute('data-u4-remove-split')};
+  }
+
+  function restoreSplitFocus(row,focus){
+    if(!row||!focus)return;
+    const split=[...row.querySelectorAll('[data-u4-split-id]')].find(node=>focus.id&&node.dataset.u4SplitId===focus.id);
+    const target=focus.field?[...(split?.querySelectorAll('[data-u4-split-field]')||[])].find(node=>node.dataset.u4SplitField===focus.field)
+      :focus.remove?split?.querySelector('[data-u4-remove-split]'):null;
+    (target||row.querySelector('[data-u4-add-split]'))?.focus({preventScroll:true});
+  }
+
   function renderDraftModalPreservingView(root,draft,modal,rowId=''){
     const scroller=modal.querySelector('.u4-import-modal');
     const scrollTop=scroller?.scrollTop||0;
+    const focus=splitFocus(rowId?findDraftRowElement(modal,rowId):null);
     const openRows=[...modal.querySelectorAll('[data-u4-row] details[open]')].map(details=>details.closest('[data-u4-row]')?.dataset.u4Row).filter(Boolean);
     const sections=[...modal.querySelectorAll('.u4-section')].map(section=>({name:[...section.classList].find(name=>name.startsWith('u4-section-')),open:section.open}));
     renderDraftModal(root,draft);
     const next=document.getElementById('u4ImportModalRoot');
     for(const section of sections){const node=section.name&&next?.querySelector('.'+section.name);if(node)node.open=section.open;}
     applyImportFocus(next);
-    requestAnimationFrame(()=>{
-      const nextScroller=next?.querySelector('.u4-import-modal');
-      if(nextScroller)nextScroller.scrollTop=scrollTop;
-      openRows.forEach(id=>next?.querySelector(`[data-u4-row="${id}"] details`)?.setAttribute('open',''));
-      if(rowId&&!openRows.includes(rowId))next?.querySelector(`[data-u4-row="${rowId}"]`)?.scrollIntoView({block:'nearest'});
-    });
+    // Expand the content before restoring scroll; an initially collapsed row clamps scrollTop.
+    openRows.forEach(id=>findDraftRowElement(next,id)?.querySelector('details')?.setAttribute('open',''));
+    const nextScroller=next?.querySelector('.u4-import-modal');
+    restoreSplitFocus(rowId&&findDraftRowElement(next,rowId),focus);
+    if(nextScroller)nextScroller.scrollTop=scrollTop;
+    if(rowId&&!openRows.includes(rowId)&&!focus)findDraftRowElement(next,rowId)?.scrollIntoView({block:'nearest'});
   }
 
   function renderDraftRowCard(root,draft,modal,rowId){
     const row=draft.rows.find(item=>String(item.id)===String(rowId));
-    const current=modal.querySelector(`[data-u4-row="${rowId}"]`);
+    const current=findDraftRowElement(modal,rowId);
     if(!row||!current)return false;
     const detailsOpen=Boolean(current.querySelector('details[open]'));
+    const scroller=modal.querySelector('.u4-import-modal'),scrollTop=scroller?.scrollTop||0;
+    const focus=splitFocus(current);
     const wrapper=document.createElement('div');
     wrapper.innerHTML=rowHtml(root,row);
     const replacement=wrapper.firstElementChild;
     if(detailsOpen)replacement.querySelector('details')?.setAttribute('open','');
     current.replaceWith(replacement);
+    restoreSplitFocus(replacement,focus);
+    if(scroller)scroller.scrollTop=scrollTop;
     return true;
   }
 

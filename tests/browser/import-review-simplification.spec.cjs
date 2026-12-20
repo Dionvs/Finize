@@ -169,3 +169,33 @@ for(const width of [390,1440])test(`gezinsoverschrijving op ${width}px zonder pr
   await row.locator('[data-u4-approve]').click();
   await expect.poll(()=>page.evaluate(()=>state.transactions.some(tx=>tx.importTransactionId==='review-row'&&tx.processing?.transferCounterpartyOwner==='dara'))).toBe(true);
 });
+
+for(const width of [390,1280])test(`splitsen behoudt Meer, scrollpositie en bedragen bij ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:700});
+  const row=await openReview(page);
+  await row.locator('[data-u4-focus-open]').click();
+  const more=row.locator('details');
+  await more.locator('summary').click();
+  const add=row.locator('[data-u4-add-split]');
+  const scroller=page.locator('.u4-import-modal');
+  await add.click();
+  await expect(row.locator('[data-u4-split]')).toHaveCount(2);
+  await expect(more).toHaveAttribute('open','');
+  await add.scrollIntoViewIfNeeded();
+  const before=await scroller.evaluate(el=>el.scrollTop);
+  expect(before).toBeGreaterThan(50);
+  await add.click();
+  await expect(row.locator('[data-u4-split]')).toHaveCount(3);
+  await expect(more).toHaveAttribute('open','');
+  await expect.poll(()=>scroller.evaluate(el=>el.scrollTop)).toBeGreaterThanOrEqual(before-8);
+  const amount=row.locator('[data-u4-split-field="amount"]').first();
+  await amount.fill('20');
+  await amount.blur();
+  await expect(amount).toHaveValue('20');
+  await expect(more).toHaveAttribute('open','');
+  const remove=row.locator('[data-u4-remove-split]').last();
+  await remove.click();
+  await expect(row.locator('[data-u4-split]')).toHaveCount(2);
+  await expect(more).toHaveAttribute('open','');
+  expect(await page.evaluate(()=>window.__reviewDraft.rows[0].processing.splits.length)).toBe(2);
+});
