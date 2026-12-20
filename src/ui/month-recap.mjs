@@ -63,7 +63,14 @@ function recapScenes(data, {escape, money, iconSvg, categoryIconName, goalIconNa
     ? 'Rekeningstand opgehaald op ' + dateTime.format(new Date(data.syncedAt))
     : 'Ophaaltijd rekeningstand onbekend.';
   const observation = data.balanceObservation;
-  const savingsScene = hero('Daadwerkelijk beschikbaar om te sparen', space, {
+  const activity = data.savingActivity;
+  const savingsActual = hero('Deze maand netto gespaard', activity?.net ?? null, {
+    icon: 'target', text: 'Inleg minus opnames · verwerkte spaartransacties'
+  }) + (activity ? card(`${line('Ingelegd', money(activity.deposited))}
+    ${line('Opgenomen', money(activity.withdrawn))}
+    ${data.current && space !== null ? line('Totaal mogelijk deze maand', money(activity.net + space)) : ''}
+    ${pending}`) : '');
+  const savingsScene = savingsActual + hero('Daadwerkelijk beschikbaar om te sparen', space, {
     style: 'recap-dark', icon: 'wallet',
     text: space === null ? 'De spaarruimte is niet vast te stellen.' : shortage ? 'Tekort van ' + money(shortage) :
       data.current ? 'Op basis van de laatst beschikbare rekeningstand.' :

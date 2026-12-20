@@ -51,8 +51,15 @@ export function selectMonthRecap(state, options) {
     };
   };
   const actual = forMonth(month);
-  const transactionIds = new Set(actual ? selectTransactionProjections(state, {month}).filter(onAccount)
-    .flatMap(row => [row.id, row.transaction.id]) : []);
+  const actualRows = actual ? selectTransactionProjections(state, {month}).filter(onAccount) : [];
+  const transactionIds = new Set(actualRows.flatMap(row => [row.id, row.transaction.id]));
+  // Only actual classified savings movements; goal-ledger corrections and planned amounts
+  // are not deposits. A linked contribution receipt is not a second deposit.
+  const savingActivity = actual?.income == null ? null : {
+    deposited: cents(sumProjectionEffects(actualRows, 'savingsDeposit')),
+    withdrawn: cents(sumProjectionEffects(actualRows, 'savingsWithdrawal'))
+  };
+  if (savingActivity) savingActivity.net = savingActivity.deposited - savingActivity.withdrawn;
   const earlier = recapMonths(month).map(forMonth).filter(value => value && !value.pending);
   const average = dimension => earlier.length ? Math.round(total(earlier.map(row => row[dimension])) / earlier.length) : null;
   const budgets = resolveVariableBudgetsForMonth(state, month, owner)
@@ -137,7 +144,7 @@ export function selectMonthRecap(state, options) {
   }
   return {
     month, owner, current, actual, averageIncome: average('income'), averageExpense: average('expense'),
-    comparisonCount: earlier.length, budgets, goals, savings: view, balanceStatus, messages,
+    comparisonCount: earlier.length, budgets, goals, savingActivity, savings: view, balanceStatus, messages,
     balanceObservation: monthlyObservation, historicalSavings: frozen,
     syncedAt: current ? balance.fetchedAt || sync?.fetchedAt || null : null
   };

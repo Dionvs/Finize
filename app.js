@@ -5884,7 +5884,13 @@
       };
     };
     const actual = forMonth(month);
-    const transactionIds = new Set(actual ? selectTransactionProjections(state2, { month }).filter(onAccount).flatMap((row) => [row.id, row.transaction.id]) : []);
+    const actualRows = actual ? selectTransactionProjections(state2, { month }).filter(onAccount) : [];
+    const transactionIds = new Set(actualRows.flatMap((row) => [row.id, row.transaction.id]));
+    const savingActivity = (actual == null ? void 0 : actual.income) == null ? null : {
+      deposited: cents4(sumProjectionEffects(actualRows, "savingsDeposit")),
+      withdrawn: cents4(sumProjectionEffects(actualRows, "savingsWithdrawal"))
+    };
+    if (savingActivity) savingActivity.net = savingActivity.deposited - savingActivity.withdrawn;
     const earlier = recapMonths(month).map(forMonth).filter((value) => value && !value.pending);
     const average = (dimension) => earlier.length ? Math.round(total(earlier.map((row) => row[dimension])) / earlier.length) : null;
     const budgets = resolveVariableBudgetsForMonth(state2, month, owner).filter((row) => row.accountProfileId ? row.accountProfileId === accountProfileId : options.primary).map((row) => {
@@ -5974,6 +5980,7 @@
       comparisonCount: earlier.length,
       budgets,
       goals,
+      savingActivity,
       savings: view,
       balanceStatus,
       messages: messages2,
@@ -5992,7 +5999,7 @@
   var ratio = (amount, maximum) => maximum > 0 ? Math.max(0, Math.min(100, 100 * amount / maximum)) : 0;
   var arrow = (direction) => `<svg aria-hidden="true" viewBox="0 0 28 20" class="recap-arrow"><path d="${direction === "back" ? "M26 10H3m7-7-7 7 7 7" : "M2 10h23m-7-7 7 7-7 7"}"/></svg>`;
   function recapScenes(data, { escape: escape6, money: money4, iconSvg: iconSvg2, categoryIconName: categoryIconName2, goalIconName: goalIconName2 }, account) {
-    var _a, _b, _c2;
+    var _a, _b, _c2, _d;
     const icon = (name) => `<span class="recap-icon">${iconSvg2(name)}</span>`;
     const card = (contents, style = "") => `<article class="recap-card ${style}">${contents}</article>`;
     const note = (message) => `<p class="recap-note">${message}</p>`;
@@ -6043,7 +6050,15 @@
     const dateTime = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" });
     const synced = data.syncedAt && Number.isFinite(Date.parse(data.syncedAt)) ? "Rekeningstand opgehaald op " + dateTime.format(new Date(data.syncedAt)) : "Ophaaltijd rekeningstand onbekend.";
     const observation2 = data.balanceObservation;
-    const savingsScene = hero("Daadwerkelijk beschikbaar om te sparen", space, {
+    const activity = data.savingActivity;
+    const savingsActual = hero("Deze maand netto gespaard", (_b = activity == null ? void 0 : activity.net) != null ? _b : null, {
+      icon: "target",
+      text: "Inleg minus opnames · verwerkte spaartransacties"
+    }) + (activity ? card(`${line("Ingelegd", money4(activity.deposited))}
+    ${line("Opgenomen", money4(activity.withdrawn))}
+    ${data.current && space !== null ? line("Totaal mogelijk deze maand", money4(activity.net + space)) : ""}
+    ${pending}`) : "");
+    const savingsScene = savingsActual + hero("Daadwerkelijk beschikbaar om te sparen", space, {
       style: "recap-dark",
       icon: "wallet",
       text: space === null ? "De spaarruimte is niet vast te stellen." : shortage ? "Tekort van " + money4(shortage) : data.current ? "Op basis van de laatst beschikbare rekeningstand." : observation2 ? "Op basis van de bankstand bij de maandgrens." : "Op basis van het eindsaldo van deze maand."
@@ -6086,8 +6101,8 @@
       card(`<h2>Een terugblik op deze maand.</h2><div><span class="recap-kicker">Jouw maandrecap</span>
       <strong class="recap-amount">${month}</strong><span class="recap-intro-year">${data.month.slice(0, 4)}</span></div>
       ${note(account)}`, "recap-hero recap-dark recap-intro"),
-      hero(data.owner === "gezamenlijk" ? "Deze maand ontvingen jullie" : "Deze maand ontvangen", (_b = data.actual) == null ? void 0 : _b.income, { icon: "download" }) + compare("income", data.averageIncome),
-      hero("Deze maand uitgegeven", (_c2 = data.actual) == null ? void 0 : _c2.expense, { style: "recap-neutral", icon: "upload" }) + compare("expense", data.averageExpense),
+      hero(data.owner === "gezamenlijk" ? "Deze maand ontvingen jullie" : "Deze maand ontvangen", (_c2 = data.actual) == null ? void 0 : _c2.income, { icon: "download" }) + compare("income", data.averageIncome),
+      hero("Deze maand uitgegeven", (_d = data.actual) == null ? void 0 : _d.expense, { style: "recap-neutral", icon: "upload" }) + compare("expense", data.averageExpense),
       budgetScene,
       savingsScene,
       allocation,
@@ -20779,7 +20794,18 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     return state.accountProfiles.find((row) => row.id === command.id);
   }
   window.FinizeAccountsSave = saveBankAccount;
-  window.FinizeAccountView = { ownerLabel, financialPeople, book: currentBook, owners: () => currentBook() ? manageableGoalOwnerKeys() : U3_ACCOUNTS };
+  window.FinizeAccountView = {
+    ownerLabel,
+    financialPeople,
+    book: currentBook,
+    owners: () => currentBook() ? manageableGoalOwnerKeys() : U3_ACCOUNTS,
+    transferOwners: () => {
+      var _a;
+      if (!currentBook()) return U3_ACCOUNTS;
+      const members = ((_a = globalThis.FinizeAuth) == null ? void 0 : _a.householdMembers) || [];
+      return members.length ? ["gezamenlijk", ...new Set(members.map((member) => member.role).filter((role) => ["dion", "dara"].includes(role)))] : financialPeople();
+    }
+  };
   window.openBankAccountDetails = openBankAccountDetails;
   async function loadDashboardRecap(profile, month, now) {
     var _a, _b, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
@@ -23423,6 +23449,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       if (!((_a = row.bankOriginal) == null ? void 0 : _a.valid)) return { ok: false, errors: [{ code: "original", message: "Originele bankregel is ongeldig." }] };
       if (row.possibleDuplicate && !row.identityDecision && !row.duplicate) return { ok: false, errors: [{ code: "identity-choice", field: "identityDecision", message: "Kies of deze bankregel dezelfde of een afzonderlijke betaling is." }] };
       const p = row.processing || {}, lines = ((_b = p.splits) == null ? void 0 : _b.length) ? p.splits : [p];
+      if (p.include !== false && transferType(p.transactionType) && !validTransferChoice(row, state2))
+        return { ok: false, errors: [{ rowId: row.id, code: "transfer", field: "transferCounterpartyOwner", message: "Kies een andere gezinsrekening voor de interne overboeking." }] };
       if (((_c2 = row.suggestion) == null ? void 0 : _c2.version) === 118 && lines.some((line) => ["terugbetaling", "refund"].includes(line.transactionType || p.transactionType) && !/^\d{4}-(0[1-9]|1[0-2])$/.test(line.refundMonth || ""))) return { ok: false, errors: [{ code: "refund-month", field: "refundMonth", message: "Kies de oorspronkelijke correctiemaand expliciet; de bankmaand is geen bewijs." }] };
       if (p.contributionGoalId) {
         const n = Number(p.contributionAmount), c = Math.round(n * 100);
@@ -23470,7 +23498,6 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         if (p.transactionType === "maandelijkse-bijdrage" && !["dion", "dara"].includes(p.budgetOwner)) errors.push({ rowId: row.id, code: "owner", message: "Kies de persoon als ontvanger van het zakgeld." });
         if (p.transactionType === "vaste-last" && !((_c2 = p.splits) == null ? void 0 : _c2.length) && !p.fixedExpenseId) errors.push({ rowId: row.id, code: "fixed-choice", message: "Kies welke vaste last bij deze banktransactie hoort." });
         if (["sparen", "naar-spaarrekening", "van-spaarrekening"].includes(p.transactionType) && !p.savingsGoalId) errors.push({ rowId: row.id, code: "goal-choice", message: "Kies het spaardoel voor deze inleg." });
-        if (transferType(p.transactionType) && (!p.sourceAccountProfileId || !p.destinationAccountProfileId || p.sourceAccountProfileId === p.destinationAccountProfileId)) errors.push({ rowId: row.id, code: "transfer", message: "Kies twee verschillende rekeningen voor de interne overboeking." });
         if (p.savingsGoalId && !goalExists(state2, p.savingsGoalId)) errors.push({ rowId: row.id, code: "goal", message: "Het gekozen spaardoel bestaat niet meer." });
         if (p.fixedExpenseId && !fixedExists(state2, p.fixedExpenseId, p.fixedOccurrenceMonth || String(row.bankOriginal.bankDate).slice(0, 7))) errors.push({ rowId: row.id, code: "fixed", message: "De gekozen vaste last bestaat niet meer." });
       });
@@ -24037,7 +24064,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       else if (error2.code === "owner") target = row.querySelector('[data-u4-field="budgetOwner"]');
       else if (["goal", "goal-choice"].includes(error2.code)) target = row.querySelector('[data-u4-field="savingsGoalId"]');
       else if (["fixed", "fixed-choice"].includes(error2.code)) target = row.querySelector('[data-u4-field="fixedExpenseId"]');
-      else if (error2.code === "transfer") target = row.querySelector('[data-u4-field="sourceAccountProfileId"]');
+      else if (error2.code === "transfer") target = row.querySelector('[data-u4-field="transferCounterpartyOwner"]');
       else if (error2.code === "approval") target = row.querySelector("[data-u4-approve]");
       setTimeout(() => {
         var _a2;
@@ -24223,6 +24250,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       if (type !== "interne-overboeking") {
         line.sourceAccountProfileId = "";
         line.destinationAccountProfileId = "";
+        delete line.transferCounterpartyOwner;
         line.internalPairId = "";
         line.transferPairId = "";
       }
@@ -24263,6 +24291,26 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
     function transferType(type) {
       return type === "interne-overboeking";
+    }
+    function transferAccountOwner(row, state2) {
+      var _a, _b;
+      const profiles = state2.accountProfiles || [];
+      return ((_a = profiles.find((profile) => profile.id === row.accountProfileId)) == null ? void 0 : _a.accountOwner) || row.accountOwner || ((_b = profiles.find((profile) => {
+        var _a2;
+        return ((_a2 = row.bankOriginal) == null ? void 0 : _a2.accountIdentifier) && normalizeIban2(profile.identifier) === normalizeIban2(row.bankOriginal.accountIdentifier);
+      })) == null ? void 0 : _b.accountOwner);
+    }
+    function validTransferChoice(row, state2) {
+      const p = row.processing || {};
+      if (p.transferCounterpartyOwner) {
+        const owner = transferAccountOwner(row, state2);
+        return OWNERS2.includes(owner) && OWNERS2.includes(p.transferCounterpartyOwner) && p.transferCounterpartyOwner !== owner;
+      }
+      return Boolean(p.sourceAccountProfileId && p.destinationAccountProfileId && p.sourceAccountProfileId !== p.destinationAccountProfileId);
+    }
+    function householdTransferOwners() {
+      var _a, _b;
+      return ((_b = (_a = globalThis.FinizeAccountView) == null ? void 0 : _a.transferOwners) == null ? void 0 : _b.call(_a)) || OWNERS2;
     }
     function profileOptions(root2, current) {
       return `<option value="">Kies rekening</option>${availableAccountProfiles(root2.state.accountProfiles, current).map((profile) => option(profile.id, profileDisplayLabel(profile) + (accountIsArchived(profile) ? " · Gearchiveerd" : ""), current)).join("")}`;
@@ -24393,8 +24441,18 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       }).join("") || '<span class="u4-muted">Geen passend openstaand voorschot gevonden.</span>'}</div>`;
     }
     function transferFieldsHtml(root2, row) {
+      var _a, _b;
       if (!transferType(row.processing.transactionType)) return "";
-      return `<div class="u4-context-block wide"><strong>Interne overboeking</strong><div class="u4-context-grid"><label>Van rekening<select data-u4-field="sourceAccountProfileId">${profileOptions(root2, row.processing.sourceAccountProfileId || "")}</select></label><label>Naar rekening<select data-u4-field="destinationAccountProfileId">${profileOptions(root2, row.processing.destinationAccountProfileId || "")}</select></label></div><span class="u4-muted">Accountcashflow blijft meetellen. Onbevestigde transfers blijven apart buiten externe huishoudtotalen.</span></div>`;
+      const p = row.processing, owner = transferAccountOwner(row, root2.state), incoming = Number(row.bankOriginal.amount) > 0;
+      const choices = householdTransferOwners().filter((value) => value !== owner);
+      const selected = p.transferCounterpartyOwner || "";
+      const physical = p.sourceAccountProfileId && p.destinationAccountProfileId;
+      const legacy = !((_b = (_a = globalThis.FinizeAccountView) == null ? void 0 : _a.book) == null ? void 0 : _b.call(_a));
+      return `<div class="u4-context-block wide"><strong>Interne overboeking</strong><div class="u4-context-grid">
+      <label>${incoming ? "Naar" : "Van"} rekening<strong>${esc(ownerLabel2(owner))}</strong></label>
+      <label>${incoming ? "Van" : "Naar"} gezinsrekening<select data-u4-field="transferCounterpartyOwner"><option value="">Kies gezinsrekening</option>${choices.map((value) => option(value, ownerLabel2(value), selected)).join("")}</select></label>
+      </div>${!selected && (legacy || physical) ? `<div class="u4-context-grid"><label>Van rekening<select data-u4-field="sourceAccountProfileId">${profileOptions(root2, p.sourceAccountProfileId || "")}</select></label><label>Naar rekening<select data-u4-field="destinationAccountProfileId">${profileOptions(root2, p.destinationAccountProfileId || "")}</select></label></div>` : ""}
+      <span class="u4-muted">Verwerkt alleen deze bestaande bankbeweging. Geen nieuw inkomen, uitgave of zakgeld.</span></div>`;
     }
     function refundFieldsHtml(root2, row, line, split = false) {
       var _a;
@@ -24446,7 +24504,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       }
       if (family === "inkomen") return `<div class="u4-dependent-grid"><label>Soort inkomen<select data-u4-field="transactionType">${incomeTypeOptions(p.transactionType)}</select></label>${incomeDetails(row, p, false)}</div>`;
       if (family === "sparen") return `<div class="u4-dependent-grid"><label>Spaarbeweging<select data-u4-field="transactionType">${option("sparen", "Naar spaardoel", p.transactionType)}${option("naar-spaarrekening", "Naar spaarrekening", p.transactionType)}${option("van-spaarrekening", "Van spaarrekening", p.transactionType)}</select></label><label>Spaardoel<select data-u4-field="savingsGoalId">${goalOptions(root2, p.savingsGoalId)}</select></label>${["sparen", "naar-spaarrekening"].includes(p.transactionType) ? savingsContributionFields(root2, row) : ""}${p.transactionType === "van-spaarrekening" && !((_d = p.splits) == null ? void 0 : _d.length) ? `<label>Budgetcorrectie (optioneel)<select data-u4-field="withdrawalBudgetCategory"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root2, p.budgetOwner, p.withdrawalBudgetCategory, getTransactionDate(row).slice(0, 7))}</select></label>` : ""}</div>`;
-      if (family === "overboeking") return `${incomingContributionFields(root2, row)}<div class="u4-dependent-grid"><label>Soort overboeking<select data-u4-field="transactionType">${TYPE_GROUPS[2].items.filter((item) => TRANSFER_TYPES.includes(item[0])).map(([type, label]) => option(type, label, p.transactionType)).join("")}</select></label></div>${transferFieldsHtml(root2, row)}`;
+      if (family === "overboeking") return incomingContributionFields(root2, row) + transferFieldsHtml(root2, row);
       if (family === "zakgeld") return '<p class="u4-dependent-hint">Kies de persoon bij Budgeteigenaar.</p>';
       if (family === "extra-bijdrage") return incomingContributionFields(root2, row) + '<p class="u4-dependent-hint">De budgeteigenaar ontvangt deze extra bijdrage.</p>';
       if (family === "terugbetaling") return `<div class="u4-dependent-grid"><label>Soort terugbetaling<select data-u4-field="transactionType">${option("terugbetaling", "Terugbetaling aankoop", p.transactionType)}${option("terugbetaling-voorschot", "Terugbetaling voorschot", p.transactionType)}</select></label></div>${["terugbetaling", "refund"].includes(p.transactionType) ? refundFieldsHtml(root2, row, p) : repaymentHtml(root2, row)}`;
@@ -24966,6 +25024,11 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
           } else row.processing[field] = value;
           row.processing.editorVersion = 113;
           if (field === "budgetOwner") row.processing.budgetItemId = "";
+          if (field === "transferCounterpartyOwner") {
+            row.processing.sourceAccountProfileId = "";
+            row.processing.destinationAccountProfileId = "";
+            rerender = true;
+          }
           if (field === "processedAmount") {
             redistributeProcessing(row.processing);
             rerender = true;
@@ -24988,7 +25051,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
               setProcessingType(row.processing, "uitgave");
             }
           }
-          if (field === "include" && value === false) row.processing.transactionType = "niet-meetellen";
+          if (field === "include" && value === false) setProcessingType(row.processing, "niet-meetellen");
           if (field === "budgetOwner" && row.processing.fixedExpenseId) {
             const wasFixed = row.processing.transactionType === "vaste-last" || row.processing.category === "Vaste lasten" || Boolean(row.processing.fixedExpenseId);
             const processingMonth = String(row.bankOriginal.bankDate).slice(0, 7);
