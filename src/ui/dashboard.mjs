@@ -3,6 +3,7 @@ import {shiftLiquidityDay} from '../core/daily-liquidity.mjs';
 import {explainLiquidityReasons} from './liquidity-explanations.mjs';
 import {recapAvailable} from '../core/month-recap.mjs';
 import {openMonthRecap} from './month-recap.mjs';
+import {budgetProposalDismissed,dismissBudgetProposal} from './liquidity-settings.mjs';
 const escape = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const money = cents => Number.isSafeInteger(cents) ? new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(cents/100) : '—';
 const date = value => value ? new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z')) : 'Datum onbekend';
@@ -302,6 +303,15 @@ export function createDashboard(deps){
     icon.hidden=!message;
     icon.classList.toggle('is-syncing',status==='refreshing');
   }
+  function showBudgetNotice(root,profile,month,scope,proposal){
+    const host=root.querySelector('[data-p3-budget-proposal]');
+    if(!host)return;
+    const visible=profile&&month===deps.today().slice(0,7)&&proposal?.significant&&!budgetProposalDismissed(scope,profile,month,proposal);
+    host.hidden=!visible;
+    if(!visible){host.replaceChildren();return;}
+    host.innerHTML=`<strong>Budget vóór inkomen: nieuw voorstel</strong><p class="p3-caption">Op basis van de laatste drie volledige maanden: ${money(proposal.proposedCents)} in plaats van ${money(proposal.currentCents)}.</p><div class="bank-account-actions">${action('settings','Bekijk voorstel')}<button type="button" class="p3-link" data-p3-dismiss-budget>Niet nu</button></div>`;
+    host.querySelector('[data-p3-dismiss-budget]').onclick=()=>{dismissBudgetProposal(scope,profile,month,proposal);host.hidden=true;host.replaceChildren();};
+  }
   async function load(root,retry=0,refresh=false){
     const token=++generation;
     if(!refresh)projection=null;
@@ -313,6 +323,8 @@ export function createDashboard(deps){
     const payments=root.querySelector('[data-p3-payments]');
     const periodLabel=root.querySelector('[data-p3-period]');
     const asOfDate=deps.today(),month=deps.month(),candidate=deps.state(),scope=deps.scope(),balanceBasis=deps.balanceBasis();
+    const initialProposal=profile&&month===asOfDate.slice(0,7)&&!deps.hasPreview?.()?deps.budgetProposal?.(profile,month):null;
+    showBudgetNotice(root,profile,month,scope,initialProposal);
     const keepView=refresh&&profile&&outlookBasis?.accountProfileId===profile.id&&outlookBasis.scope===scope
       &&outlookBasis.month===month&&outlookBasis.asOfDate===asOfDate;
     if(keepView)error.textContent='Prognose wordt bijgewerkt. De getoonde bedragen kunnen nog afwijken.';
@@ -340,6 +352,7 @@ export function createDashboard(deps){
         drawChart(root,true);
         const nextPayments=paymentsHtml(chart,deps.eventLabel,deps.canOpenEvent,deps.iconSvg);
         if(payments.innerHTML!==nextPayments)payments.innerHTML=nextPayments;
+        showBudgetNotice(root,profile,month,scope,deps.hasPreview?.()?recorded.result.budgetProposal:initialProposal);
         return;
       }
     }
@@ -439,12 +452,14 @@ export function createDashboard(deps){
       drawChart(root,true);
       const nextPayments=paymentsHtml(p,deps.eventLabel,deps.canOpenEvent,deps.iconSvg);
       if(payments.innerHTML!==nextPayments)payments.innerHTML=nextPayments;
+      const budgetProposal=month===asOfDate.slice(0,7)?candidate===deps.state()?initialProposal:deps.budgetProposal?.(profile,month):null;
+      showBudgetNotice(root,profile,month,scope,budgetProposal);
       if(key&&basis.projectionInput&&basis.kpis.financialBasis===basis.projectionInput.basis.sha256){
         const summary=deps.summary(owner());
         const display=Object.fromEntries(p.events.map(event=>[event.id,{
           label:deps.eventLabel(event),canOpen:deps.canOpenEvent(event)
         }]));
-        deps.saveProjection?.(key,{kpis:basis.kpis,chart:p,summary,profile,display},basis.projectionInput);
+        deps.saveProjection?.(key,{kpis:basis.kpis,chart:p,summary,profile,display,budgetProposal:budgetProposal??null},basis.projectionInput);
       }
     }catch(e){
       if(!current())return;
@@ -473,7 +488,7 @@ export function createDashboard(deps){
     unmount();controller=new AbortController();const signal=controller.signal;
     bindBufferWarning(root,signal);
     if(deps.book?.())context=deps.book()==='personal'?'persoonlijk':'gezamenlijk';
-    const month=deps.month();if(selectedMonth!==null&&selectedMonth!==month){filter='month';custom='';selectedDay=null;savePreference();}selectedMonth=month;const bounds=dashboardPeriod({month,today:deps.today()});root.classList.add('p3-dashboard');root.insertAdjacentHTML('beforeend',`<div class="p3-surface"><div class="p3-toolbar"><div class="p3-context" role="group" aria-label="Dashboardcontext">${(deps.book?.() && !deps.hasHousehold()?[]:['gezamenlijk','persoonlijk']).map(c=>`<button type="button" data-p3-context="${c}" aria-pressed="${context===c}">${c==='gezamenlijk'?'Gezamenlijk':'Persoonlijk'}</button>`).join('')}</div>${!deps.personalRole()?`<label class="p3-person">Persoon <select data-p3-person><option value="dion" ${localPerson==='dion'?'selected':''}>Dion</option><option value="dara" ${localPerson==='dara'?'selected':''}>Dara</option></select></label>`:''}</div><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div data-p3-projection-error role="status"></div></div><section class="p3-chart-section">${head('Saldo-ontwikkeling',info('chart','Saldo-ontwikkeling','<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>'))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[['month','Deze maand'],['7','7 dagen'],['14','14 dagen'],['custom','Eigen datum'],['salary','Volgend salaris']].map(([value,title])=>`<option value="${value}" ${filter===value?'selected':''}>${title}</option>`).join('')}</select></label><label class="p3-custom" ${filter==='custom'?'':'hidden'}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head('Komende betalingen',action('payments','Bekijk alles'))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
+    const month=deps.month();if(selectedMonth!==null&&selectedMonth!==month){filter='month';custom='';selectedDay=null;savePreference();}selectedMonth=month;const bounds=dashboardPeriod({month,today:deps.today()});root.classList.add('p3-dashboard');root.insertAdjacentHTML('beforeend',`<div class="p3-surface"><div class="p3-toolbar"><div class="p3-context" role="group" aria-label="Dashboardcontext">${(deps.book?.() && !deps.hasHousehold()?[]:['gezamenlijk','persoonlijk']).map(c=>`<button type="button" data-p3-context="${c}" aria-pressed="${context===c}">${c==='gezamenlijk'?'Gezamenlijk':'Persoonlijk'}</button>`).join('')}</div>${!deps.personalRole()?`<label class="p3-person">Persoon <select data-p3-person><option value="dion" ${localPerson==='dion'?'selected':''}>Dion</option><option value="dara" ${localPerson==='dara'?'selected':''}>Dara</option></select></label>`:''}</div><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div data-p3-projection-error role="status"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head('Saldo-ontwikkeling',info('chart','Saldo-ontwikkeling','<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>'))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[['month','Deze maand'],['7','7 dagen'],['14','14 dagen'],['custom','Eigen datum'],['salary','Volgend salaris']].map(([value,title])=>`<option value="${value}" ${filter===value?'selected':''}>${title}</option>`).join('')}</select></label><label class="p3-custom" ${filter==='custom'?'':'hidden'}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head('Komende betalingen',action('payments','Bekijk alles'))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
     root.querySelector('.p3-person')?.toggleAttribute('hidden',context==='gezamenlijk');
     const isInfoOpen=panel=>typeof panel.showPopover==='function'?panel.matches(':popover-open'):panel.dataset.open==='true';
     const closeInfo=panel=>{if(!panel)return;const key=panel.dataset.p3InfoPanel;if(typeof panel.hidePopover==='function'){if(isInfoOpen(panel))panel.hidePopover();}else{delete panel.dataset.open;}root.querySelector(`[data-p3-info="${key}"]`)?.setAttribute('aria-expanded','false');};

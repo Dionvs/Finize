@@ -8,7 +8,7 @@ const euro = value => value === null ? 'Onbekend' : new Intl.NumberFormat('nl-NL
 const readableIban = value => String(value || '').replace(/\s/g,'').replace(/(.{4})/g,'$1 ').trim();
 const maskedIban = value => value ? `${String(value).replace(/\s/g,'').slice(0,4)} •••• ${String(value).replace(/\s/g,'').slice(-4)}` : 'Rekeningkenmerk ontbreekt';
 
-export function createBankAccountsUI({getState,getProjection=()=>null,getScope,getSelectedMonth,readOverview,balances,save,ownerLabel,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
+export function createBankAccountsUI({getState,getProjection=()=>null,getScope,getSelectedMonth,readOverview,readBudgetProposal,balances,save,ownerLabel,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
   let selected = '', showArchived = false, editing = false;
   const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
   function open(id='') { selected=id;editing=false;onOpen(); }
@@ -46,7 +46,7 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
       panel.querySelector('[data-account-status]').onclick=()=>accountIsArchived(profile)?changeStatus():panel.querySelector('[data-account-archive-confirm]').hidden=false;
       panel.querySelector('[data-account-archive]').onclick=changeStatus;
       panel.querySelector('[data-account-archive-cancel]').onclick=()=>panel.querySelector('[data-account-archive-confirm]').hidden=true;
-      bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen:()=>{if(stillOpen())onOpen();},month});
+      bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen:()=>{if(stillOpen())onOpen();},month,readBudgetProposal,scope:household});
       bindConflicts();await balances.bind(panel,null,profile.id,projection);
       return;
     }

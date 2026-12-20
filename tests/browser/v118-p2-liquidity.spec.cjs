@@ -1,13 +1,21 @@
 const {test,expect}=require('@playwright/test');
 const fs=require('node:fs'),path=require('node:path');
+const {markManualTransaction}=require('../../src/core/transaction-model.mjs');
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'../fixtures/v50-visual-state.json'),'utf8'));
 test.setTimeout(60000);test.use({actionTimeout:7000});
-async function boot(page,width=390,owner=null){
+async function boot(page,width=390,owner=null,proposal=false){
  await page.setViewportSize({width,height:900});await page.clock.setFixedTime(new Date('2026-10-14T12:00:00Z'));
  await page.route('https://www.gstatic.com/**',route=>route.abort());await page.route('https://firestore.googleapis.com/**',route=>route.abort());
  const seed=structuredClone(fixture);
  if(owner)seed.monthlyBudgets=Object.fromEntries(['2026-07','2026-08','2026-09'].map(month=>[month,{[owner+'Variabel']:[{id:'early-budget',post:'Variabel',bedrag:500}]}]));
- await page.addInitScript(({seed,owner})=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify({...seed,accountProfiles:[{id:'p2-joint',name:'Gezamenlijk betalen',accountOwner:owner||'gezamenlijk',accountType:'payment',identifier:'NL91ABNA0417164300',status:'active'}]}));},{seed,owner});
+ if(proposal){
+  seed.meta.selectedMonth='2026-10';seed.monthlyBudgets={};seed.budgetDefaultsHistory={gezamenlijk:[{effectiveFrom:'0000-01',rows:[{id:'early-budget',post:'Boodschappen',bedrag:500}]}],dion:[],dara:[]};
+  seed.transactions=['2026-07','2026-08','2026-09'].flatMap((month,i)=>[
+   markManualTransaction({id:'expense-'+month,date:month+'-02',transactionType:'uitgave',accountProfileId:'p2-joint',accountOwner:'gezamenlijk',budgetOwner:'gezamenlijk',category:'Boodschappen',amount:50+i*50},'gezamenlijk'),
+   markManualTransaction({id:'salary-'+month,date:month+'-05',transactionType:'salaris',accountProfileId:'p2-joint',accountOwner:'gezamenlijk',budgetOwner:'dion',salaryPersonId:'dion',category:'Salaris',amount:2000},'gezamenlijk')
+  ]);
+ }
+ await page.addInitScript(({seed,owner,proposal})=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify({...seed,accountProfiles:[{id:'p2-joint',name:'Gezamenlijk betalen',accountOwner:owner||'gezamenlijk',accountType:'payment',identifier:'NL91ABNA0417164300',status:'active',...(proposal?{liquidity:{version:1,primaryForOwner:true,bufferCents:20000,salaryDays:{dion:5}}}:{})}]}));},{seed,owner,proposal});
  await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await page.evaluate(()=>openBankAccountDetails('p2-joint'));await expect(page.locator('[data-liquidity-form]')).toBeVisible();
 }
 async function fill(page){await page.locator('[name="primaryForOwner"]').check();await expect(page.locator('[name="buffer"]')).toHaveValue('200');await page.locator('[name="buffer"]').fill('275.50');await page.locator('[data-income-person]').selectOption('dion');await page.locator('[data-income-day]').selectOption('25');await page.locator('[data-income-add]').click();await page.locator('[data-income-person]').last().selectOption('dara');await page.locator('[data-income-day]').last().selectOption('27');}
@@ -63,4 +71,23 @@ test('P2 cloudconflict bewaart instellingen en keuze overleeft herladen',async({
 test('P2 native validatie en verouderde invoer beschermen gehele instelling',async({page})=>{
  await boot(page);await fill(page);await page.locator('[name="buffer"]').fill('-1');await submit(page);expect(await page.evaluate(()=>state.accountProfiles[0].liquidity)).toBeUndefined();await page.locator('[name="buffer"]').fill('275.50');
  await page.evaluate(async()=>{const p=structuredClone(state.accountProfiles[0]);await FinizeAccountsSave({type:'update',id:p.id,expectedProfile:p,values:{...p,name:'Andere naam'},operationId:'other-change',createdAt:'2026-10-14T12:00:00Z'});});await submit(page);await expect(page.locator('[data-liquidity-error]')).toContainText('intussen gewijzigd');await expect(page.locator('[name="salary-dion"]')).toHaveValue('25');expect(await page.evaluate(()=>state.accountProfiles[0].liquidity)).toBeUndefined();
+});
+
+for(const width of [390,1440])test(`F02 slim voorstel invullen, weigeren en opslaan op ${width}px`,async({page})=>{
+ const errors=[];page.on('pageerror',error=>errors.push(error.message));await boot(page,width,null,true);
+ const proposal=page.locator('[data-budget-proposal]');await expect(proposal).toContainText('€ 100,00');
+ await page.evaluate(()=>document.querySelector('#tabs [data-tab=dashboard]').click());
+ const notice=page.locator('[data-p3-budget-proposal]');await expect(notice).toBeVisible();await expect(notice).toContainText('€ 100,00');
+ fs.mkdirSync(path.join(__dirname,'../../.cache/f02'),{recursive:true});await notice.screenshot({path:path.join(__dirname,`../../.cache/f02/notice-${width}.png`)});
+ await notice.getByRole('button',{name:'Niet nu'}).click();await expect(notice).toBeHidden();
+ await page.evaluate(()=>openBankAccountDetails('p2-joint'));await expect(proposal).toContainText('€ 100,00');
+ await proposal.screenshot({path:path.join(__dirname,`../../.cache/f02/settings-${width}.png`)});
+ const initial=await page.evaluate(()=>JSON.stringify(state.accountProfiles));
+ await proposal.getByRole('button',{name:'Gebruik voorstel'}).click();
+ const input=page.locator('[name="budgetBeforeIncome"]');await expect(input).toHaveValue('100');
+ expect(await page.evaluate(()=>JSON.stringify(state.accountProfiles))).toBe(initial);
+ await input.fill('110');await submit(page);
+ await expect.poll(()=>page.evaluate(()=>state.accountProfiles[0].liquidity.budgetBeforeIncomeHistory)).toEqual([{effectiveFrom:'2026-10',amountCents:11000}]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ expect(errors).toEqual([]);
 });

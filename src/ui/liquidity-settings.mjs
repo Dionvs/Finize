@@ -4,6 +4,15 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 const dayOptions=day=>'<option value="">Niet ingesteld</option>'+[...Array.from({length:31},(_,i)=>i+1),'last'].map(value=>`<option value="${value}" ${value===day?'selected':''}>${value==='last'?'Laatste dag van de maand':'Dag '+value}</option>`).join('');
 const personName=person=>globalThis.FinizeAccountView?.ownerLabel(person) || (person==='dion'?'Dion':'Dara');
 const allowAllowance=()=>globalThis.FinizeAccountView?.book()!=='personal' || !!globalThis.FinizeAuth?.assignment?.householdId;
+const euro=cents=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(cents/100);
+const noticeKey=(scope,profile)=>'finize-budget-before-income-dismissed:'+JSON.stringify([scope,profile.id]);
+const noticeValue=(month,proposal)=>JSON.stringify([month,proposal.proposedCents,proposal.currentCents]);
+export function budgetProposalDismissed(scope,profile,month,proposal){
+ try{return localStorage.getItem(noticeKey(scope,profile))===noticeValue(month,proposal);}catch{return false;}
+}
+export function dismissBudgetProposal(scope,profile,month,proposal){
+ try{localStorage.setItem(noticeKey(scope,profile),noticeValue(month,proposal));}catch{}
+}
 function receiptHtml({kind='salary',person='dion',day=''}={}) {
  return `<fieldset data-income-receipt class="bank-account-fields"><legend>${globalThis.FinizeAccountView?.book()==='household'?'Geplande betaling':'Geplande ontvangst'}</legend><label>Soort inkomsten<select data-income-kind><option value="salary" ${kind==='salary'?'selected':''}>Salaris</option>${allowAllowance()?`<option value="allowance" ${kind==='allowance'?'selected':''}>Zakgeld</option>`:''}</select></label><label>Van wie<select data-income-person>${(globalThis.FinizeAccountView?.financialPeople() || ['dion','dara']).map(p=>`<option value="${p}" ${p===person?'selected':''}>${escape(personName(p))}</option>`).join('')}</select></label><label>Dag van de maand<select data-income-day ${kind==='salary'?`name="salary-${person}"`:''}>${dayOptions(day)}</select></label><button type="button" class="ghost" data-income-remove>Ontvangst verwijderen</button></fieldset>`;
 }
@@ -18,11 +27,12 @@ export function renderLiquiditySettings(profile,month) {
  <label>Budget vóór inkomen (€)<input name="budgetBeforeIncome" type="number" min="0" step="0.01" required inputmode="decimal" aria-describedby="budget-before-income-hint budget-before-income-error" value="${budgetBeforeIncome(profile,month)/100}"></label>
  <p class="hint" id="budget-before-income-hint">Het deel van je maandbudget dat je tussen de 1e en je eerste salaris of zakgeld wilt kunnen gebruiken.</p>
  <p class="hint" role="alert" id="budget-before-income-error" hidden></p>
+ ${profile.accountType==='payment'&&profile.status!=='archived'?'<div data-budget-proposal><p class="hint" role="status">Slim budgetvoorstel laden…</p></div>':''}
  <div data-income-receipts>${receipts.map(receiptHtml).join('')}</div><button type="button" class="ghost" data-income-add>Ontvangst toevoegen</button>
  <p class="hint">Kies per ontvangst salaris óf zakgeld, van wie en wanneer. ${globalThis.FinizeAccountView?.book()==='household'?'Zakgeld is een uitbetaling vanaf de gezamenlijke rekening.':'Zakgeld hoort op de persoonlijke betaalrekening van die persoon.'} Het bedrag volgt automatisch de bestaande maandberekening. In een kortere maand gebruiken we de laatste kalenderdag. Niet ingesteld betekent dat geen betaaldag bekend is. ${joint?'De standaardbuffer voor de primaire gezamenlijke betaalrekening is € 200.':''}</p>
  <p role="alert" data-liquidity-error></p><div class="bank-account-actions"><button class="primary" type="submit">Prognose-instellingen opslaan</button></div></form></section>`;
 }
-export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,month}) {
+export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,month,readBudgetProposal,scope}) {
  const form=panel.querySelector('[data-liquidity-form]');if(!form)return;
  const operationId=crypto.randomUUID(),createdAt=new Date().toISOString(),expectedProfile=structuredClone(profile);let busy=false;
  const markDraft=()=>{form.dataset.finizeDraft='';};
@@ -30,6 +40,27 @@ export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,mon
  form.addEventListener('change',markDraft);
  const budgetError=form.querySelector('#budget-before-income-error');
  form.elements.budgetBeforeIncome.oninput=()=>{budgetError.textContent='';budgetError.hidden=true;form.elements.budgetBeforeIncome.removeAttribute('aria-invalid');};
+ const proposalHost=form.querySelector('[data-budget-proposal]');
+ if(proposalHost){
+  const show=async()=>{
+   let proposal=null;
+   try{proposal=await readBudgetProposal?.(profile,month);ensureScope();}catch{}
+   if(!form.isConnected)return;
+   if(!proposal){proposalHost.innerHTML='<p class="hint" role="status">Nog geen betrouwbaar voorstel: drie volledige maanden met een bekende eerste ontvangst en voldoende uitgavenhistorie zijn nodig.</p>';return;}
+   proposalHost.innerHTML=`<div class="p3-panel"><strong>Slim budgetvoorstel · ${euro(proposal.proposedCents)}</strong><p class="hint">Gemiddelde van de drie voorgaande volledige maanden vóór het eerste salaris of zakgeld, op basis van goedgekeurde reguliere budgetuitgaven.</p><details><summary>Bekijk berekening</summary><ul>${proposal.history.map(row=>`<li>${escape(row.month)}: ${euro(row.amountCents)} (vóór ${escape(row.receiptDate)})</li>`).join('')}</ul><p class="hint">Gemiddelde: ${euro(proposal.averageCents)}.${proposal.averageCents!==proposal.proposedCents?' Voorstel begrensd op het beschikbare maandbudget.':''}</p></details><div class="bank-account-actions"><button type="button" class="ghost" data-budget-use>Gebruik voorstel</button><button type="button" class="ghost" data-budget-reject>Niet nu</button></div><p class="hint" data-budget-proposal-status role="status"></p></div>`;
+   if(busy)proposalHost.querySelectorAll('button').forEach(button=>button.disabled=true);
+   proposalHost.querySelector('[data-budget-use]').onclick=()=>{
+    form.elements.budgetBeforeIncome.value=String(proposal.proposedCents/100);
+    form.elements.budgetBeforeIncome.dispatchEvent(new Event('input',{bubbles:true}));
+    proposalHost.querySelector('[data-budget-proposal-status]').textContent='Voorstel ingevuld. Pas het eventueel aan en sla de prognose-instellingen op.';
+   };
+   proposalHost.querySelector('[data-budget-reject]').onclick=()=>{
+    dismissBudgetProposal(scope,profile,month,proposal);
+    proposalHost.querySelector('[data-budget-proposal-status]').textContent='Melding voor dit voorstel verborgen. Je kunt het voorstel alsnog gebruiken.';
+   };
+  };
+  void show();
+ }
  form.elements.primaryForOwner.onchange=()=>{if(profile.accountOwner==='gezamenlijk')form.elements.buffer.value=form.elements.primaryForOwner.checked?'200':'0';};
  form.querySelector('[data-income-add]').onclick=()=>{markDraft();form.querySelector('[data-income-receipts]').insertAdjacentHTML('beforeend',receiptHtml({person:profile.accountOwner==='gezamenlijk'?'dion':profile.accountOwner}));form.querySelector('[data-income-receipt]:last-child [data-income-kind]').focus();};
  form.addEventListener('click',e=>{if(e.target.closest('[data-income-remove]')){markDraft();e.target.closest('[data-income-receipt]').remove();}});

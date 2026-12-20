@@ -4422,6 +4422,58 @@
     });
     return matches.length === 1 ? matches[0].id : null;
   }
+  function budgetProposalMonths(month, today) {
+    const reference = month < today.slice(0, 7) ? month : today.slice(0, 7);
+    const months = [];
+    let date2 = reference + "-01";
+    for (let i = 0; i < 3; i++) {
+      date2 = shiftLiquidityDay(date2, -1).slice(0, 7) + "-01";
+      months.unshift(date2.slice(0, 7));
+    }
+    return months;
+  }
+  function budgetBeforeIncomeProposal(state2, profile, month, today, scope) {
+    if (profile.accountType !== "payment" || profile.status === "archived") return null;
+    const months = budgetProposalMonths(month, today), required = [...months, nextPlanningMonth(month)];
+    if (state2.__finizePartialHistory && required.some((m) => {
+      var _a, _b, _c2;
+      return !((_a = state2.verifiedPeriods) == null ? void 0 : _a.includes(m)) || !((_c2 = (_b = state2.__finizePeriodContext) == null ? void 0 : _b.periods) == null ? void 0 : _c2.some((p) => p.month === m));
+    })) return null;
+    const rows = selectDependencyProjections(state2, { includeInactive: true });
+    const dateOf = (tx) => {
+      var _a;
+      return ((_a = tx.bankOriginal) == null ? void 0 : _a.bankDate) || getTransactionDate(tx);
+    };
+    const accountOf = (p) => physicalAccount(state2, p.transaction.accountProfileId, p.accountContext);
+    const relevant = rows.filter((p) => accountOf(p) === profile.id);
+    const coverage = (state2.bankCoverage || []).map((row) => normalizeBankInput(row, scope)).filter((r) => r.ok && r.record.recordType === "coverage" && r.record.accountProfileId === profile.id && r.record.facts.completeness === "complete").map((r) => r.record.facts).sort((a, b) => a.fromDate.localeCompare(b.fromDate));
+    const history2 = [];
+    for (const period of months) {
+      const from = period + "-01";
+      const receipt = relevant.filter((p) => {
+        var _a, _b;
+        return p.active && dateOf(p.transaction).slice(0, 7) === period && (p.transactionType === "salaris" && p.effects.incomeImpact > 0 || p.transactionType === "maandelijkse-bijdrage" && p.financialFor === profile.accountOwner && Number((_b = (_a = p.transaction.bankOriginal) == null ? void 0 : _a.amount) != null ? _b : p.effects.accountCashflow) > 0);
+      }).map((p) => dateOf(p.transaction)).filter(validCalendarDate).sort()[0];
+      if (!receipt) return null;
+      const early = (tx) => dateOf(tx) >= from && dateOf(tx) < receipt;
+      const pending = (tx) => !["goedgekeurd", "niet-meetellen"].includes(getTransactionProcessingStatus(tx));
+      if ((state2.transactions || []).some((tx) => isBankSource(tx) && bankSourceActive(state2, tx) && tx.accountProfileId === profile.id && early(tx) && pending(tx)) || relevant.some((p) => !["withdrawn", "deleted"].includes(p.transaction.batchLifecycle) && early(p.transaction) && pending(p.transaction))) return null;
+      const expenses = resolveVariableBudgetsForMonth(state2, period, profile.accountOwner);
+      const actual = createBudgetActuals(state2, period, profile.accountOwner, { resolvedRows: expenses, acceptProjection: (p) => accountOf(p) === profile.id && early(p.transaction) && p.transactionType === "uitgave" && p.effects.budgetImpact > 0 });
+      const total2 = sum(expenses.map((b) => Math.max(0, cents3(actual(b.post, b.id)))));
+      let cursor = from;
+      for (const range of coverage) {
+        if (range.fromDate > cursor) break;
+        if (range.toDate >= cursor) cursor = shiftLiquidityDay(range.toDate, 1);
+      }
+      if (total2 === 0 && cursor < receipt) return null;
+      history2.push({ month: period, receiptDate: receipt, amountCents: total2 });
+    }
+    const averageCents = Math.round(sum(history2.map((row) => row.amountCents)) / 3);
+    const limitCents = accountVariableBudgetCents(state2, profile, nextPlanningMonth(month));
+    const proposedCents = Math.min(averageCents, limitCents), currentCents = budgetBeforeIncome(profile, month);
+    return { history: history2, averageCents, proposedCents, currentCents, significant: Math.abs(proposedCents - currentCents) >= 2500 };
+  }
   function replacementKeys(p, state2) {
     const keys = [];
     if (p.fixedOccurrenceId) keys.push("fixed:" + p.fixedOccurrenceId);
@@ -6207,8 +6259,161 @@
     }
   }
 
-  // src/ui/dashboard.mjs
+  // src/ui/liquidity-settings.mjs
   var escape2 = (value) => String(value != null ? value : "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  var dayOptions = (day) => '<option value="">Niet ingesteld</option>' + [...Array.from({ length: 31 }, (_, i) => i + 1), "last"].map((value) => `<option value="${value}" ${value === day ? "selected" : ""}>${value === "last" ? "Laatste dag van de maand" : "Dag " + value}</option>`).join("");
+  var personName = (person) => {
+    var _a;
+    return ((_a = globalThis.FinizeAccountView) == null ? void 0 : _a.ownerLabel(person)) || (person === "dion" ? "Dion" : "Dara");
+  };
+  var allowAllowance = () => {
+    var _a, _b, _c2;
+    return ((_a = globalThis.FinizeAccountView) == null ? void 0 : _a.book()) !== "personal" || !!((_c2 = (_b = globalThis.FinizeAuth) == null ? void 0 : _b.assignment) == null ? void 0 : _c2.householdId);
+  };
+  var euro = (cents6) => new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(cents6 / 100);
+  var noticeKey = (scope, profile) => "finize-budget-before-income-dismissed:" + JSON.stringify([scope, profile.id]);
+  var noticeValue = (month, proposal) => JSON.stringify([month, proposal.proposedCents, proposal.currentCents]);
+  function budgetProposalDismissed(scope, profile, month, proposal) {
+    try {
+      return localStorage.getItem(noticeKey(scope, profile)) === noticeValue(month, proposal);
+    } catch (e) {
+      return false;
+    }
+  }
+  function dismissBudgetProposal(scope, profile, month, proposal) {
+    try {
+      localStorage.setItem(noticeKey(scope, profile), noticeValue(month, proposal));
+    } catch (e) {
+    }
+  }
+  function receiptHtml({ kind = "salary", person = "dion", day = "" } = {}) {
+    var _a, _b;
+    return `<fieldset data-income-receipt class="bank-account-fields"><legend>${((_a = globalThis.FinizeAccountView) == null ? void 0 : _a.book()) === "household" ? "Geplande betaling" : "Geplande ontvangst"}</legend><label>Soort inkomsten<select data-income-kind><option value="salary" ${kind === "salary" ? "selected" : ""}>Salaris</option>${allowAllowance() ? `<option value="allowance" ${kind === "allowance" ? "selected" : ""}>Zakgeld</option>` : ""}</select></label><label>Van wie<select data-income-person>${(((_b = globalThis.FinizeAccountView) == null ? void 0 : _b.financialPeople()) || ["dion", "dara"]).map((p) => `<option value="${p}" ${p === person ? "selected" : ""}>${escape2(personName(p))}</option>`).join("")}</select></label><label>Dag van de maand<select data-income-day ${kind === "salary" ? `name="salary-${person}"` : ""}>${dayOptions(day)}</select></label><button type="button" class="ghost" data-income-remove>Ontvangst verwijderen</button></fieldset>`;
+  }
+  function renderLiquiditySettings(profile, month) {
+    var _a;
+    const config = profile.liquidity || {}, joint = profile.accountOwner === "gezamenlijk";
+    const receipts = ["salary", "allowance"].flatMap((kind) => Object.entries(config[kind === "salary" ? "salaryDays" : "allowanceDays"] || {}).map(([person, day]) => ({ kind, person, day })));
+    if (!receipts.length) receipts.push({ person: joint ? "dion" : profile.accountOwner });
+    return `<section class="card liquidity-settings"><h3>Dagelijkse prognose</h3><form data-liquidity-form class="bank-account-form">
+ <label class="bank-account-archive-filter"><input type="checkbox" name="primaryForOwner" ${config.primaryForOwner ? "checked" : ""} ${profile.accountType !== "payment" ? "disabled" : ""}> Gebruik deze betaalrekening voor de maandplanning van ${joint ? "Gezamenlijk" : escape2(personName(profile.accountOwner))}</label>
+ <p class="hint">Deze keuze koppelt vaste lasten en budgetten zonder eigen rekeningkeuze aan deze fysieke rekening.</p>
+ <label>Veiligheidsbuffer (€)<input name="buffer" type="number" min="0" step="0.01" required inputmode="decimal" value="${liquidityBuffer(profile) / 100}"></label>
+ <label>Budget vóór inkomen (€)<input name="budgetBeforeIncome" type="number" min="0" step="0.01" required inputmode="decimal" aria-describedby="budget-before-income-hint budget-before-income-error" value="${budgetBeforeIncome(profile, month) / 100}"></label>
+ <p class="hint" id="budget-before-income-hint">Het deel van je maandbudget dat je tussen de 1e en je eerste salaris of zakgeld wilt kunnen gebruiken.</p>
+ <p class="hint" role="alert" id="budget-before-income-error" hidden></p>
+ ${profile.accountType === "payment" && profile.status !== "archived" ? '<div data-budget-proposal><p class="hint" role="status">Slim budgetvoorstel laden…</p></div>' : ""}
+ <div data-income-receipts>${receipts.map(receiptHtml).join("")}</div><button type="button" class="ghost" data-income-add>Ontvangst toevoegen</button>
+ <p class="hint">Kies per ontvangst salaris óf zakgeld, van wie en wanneer. ${((_a = globalThis.FinizeAccountView) == null ? void 0 : _a.book()) === "household" ? "Zakgeld is een uitbetaling vanaf de gezamenlijke rekening." : "Zakgeld hoort op de persoonlijke betaalrekening van die persoon."} Het bedrag volgt automatisch de bestaande maandberekening. In een kortere maand gebruiken we de laatste kalenderdag. Niet ingesteld betekent dat geen betaaldag bekend is. ${joint ? "De standaardbuffer voor de primaire gezamenlijke betaalrekening is € 200." : ""}</p>
+ <p role="alert" data-liquidity-error></p><div class="bank-account-actions"><button class="primary" type="submit">Prognose-instellingen opslaan</button></div></form></section>`;
+  }
+  function bindLiquiditySettings(panel, profile, { save, ensureScope, onOpen, month, readBudgetProposal: readBudgetProposal2, scope }) {
+    const form = panel.querySelector("[data-liquidity-form]");
+    if (!form) return;
+    const operationId = crypto.randomUUID(), createdAt = (/* @__PURE__ */ new Date()).toISOString(), expectedProfile = structuredClone(profile);
+    let busy2 = false;
+    const markDraft = () => {
+      form.dataset.finizeDraft = "";
+    };
+    form.addEventListener("input", markDraft);
+    form.addEventListener("change", markDraft);
+    const budgetError = form.querySelector("#budget-before-income-error");
+    form.elements.budgetBeforeIncome.oninput = () => {
+      budgetError.textContent = "";
+      budgetError.hidden = true;
+      form.elements.budgetBeforeIncome.removeAttribute("aria-invalid");
+    };
+    const proposalHost = form.querySelector("[data-budget-proposal]");
+    if (proposalHost) {
+      const show = async () => {
+        let proposal = null;
+        try {
+          proposal = await (readBudgetProposal2 == null ? void 0 : readBudgetProposal2(profile, month));
+          ensureScope();
+        } catch (e) {
+        }
+        if (!form.isConnected) return;
+        if (!proposal) {
+          proposalHost.innerHTML = '<p class="hint" role="status">Nog geen betrouwbaar voorstel: drie volledige maanden met een bekende eerste ontvangst en voldoende uitgavenhistorie zijn nodig.</p>';
+          return;
+        }
+        proposalHost.innerHTML = `<div class="p3-panel"><strong>Slim budgetvoorstel · ${euro(proposal.proposedCents)}</strong><p class="hint">Gemiddelde van de drie voorgaande volledige maanden vóór het eerste salaris of zakgeld, op basis van goedgekeurde reguliere budgetuitgaven.</p><details><summary>Bekijk berekening</summary><ul>${proposal.history.map((row) => `<li>${escape2(row.month)}: ${euro(row.amountCents)} (vóór ${escape2(row.receiptDate)})</li>`).join("")}</ul><p class="hint">Gemiddelde: ${euro(proposal.averageCents)}.${proposal.averageCents !== proposal.proposedCents ? " Voorstel begrensd op het beschikbare maandbudget." : ""}</p></details><div class="bank-account-actions"><button type="button" class="ghost" data-budget-use>Gebruik voorstel</button><button type="button" class="ghost" data-budget-reject>Niet nu</button></div><p class="hint" data-budget-proposal-status role="status"></p></div>`;
+        if (busy2) proposalHost.querySelectorAll("button").forEach((button) => button.disabled = true);
+        proposalHost.querySelector("[data-budget-use]").onclick = () => {
+          form.elements.budgetBeforeIncome.value = String(proposal.proposedCents / 100);
+          form.elements.budgetBeforeIncome.dispatchEvent(new Event("input", { bubbles: true }));
+          proposalHost.querySelector("[data-budget-proposal-status]").textContent = "Voorstel ingevuld. Pas het eventueel aan en sla de prognose-instellingen op.";
+        };
+        proposalHost.querySelector("[data-budget-reject]").onclick = () => {
+          dismissBudgetProposal(scope, profile, month, proposal);
+          proposalHost.querySelector("[data-budget-proposal-status]").textContent = "Melding voor dit voorstel verborgen. Je kunt het voorstel alsnog gebruiken.";
+        };
+      };
+      void show();
+    }
+    form.elements.primaryForOwner.onchange = () => {
+      if (profile.accountOwner === "gezamenlijk") form.elements.buffer.value = form.elements.primaryForOwner.checked ? "200" : "0";
+    };
+    form.querySelector("[data-income-add]").onclick = () => {
+      markDraft();
+      form.querySelector("[data-income-receipts]").insertAdjacentHTML("beforeend", receiptHtml({ person: profile.accountOwner === "gezamenlijk" ? "dion" : profile.accountOwner }));
+      form.querySelector("[data-income-receipt]:last-child [data-income-kind]").focus();
+    };
+    form.addEventListener("click", (e) => {
+      if (e.target.closest("[data-income-remove]")) {
+        markDraft();
+        e.target.closest("[data-income-receipt]").remove();
+      }
+    });
+    form.addEventListener("change", (e) => {
+      const row = e.target.closest("[data-income-receipt]");
+      if (!row) return;
+      const kind = row.querySelector("[data-income-kind]").value, person = row.querySelector("[data-income-person]").value;
+      const day = row.querySelector("[data-income-day]");
+      day.removeAttribute("name");
+      if (kind === "salary") day.name = "salary-" + person;
+    });
+    form.onsubmit = async (event2) => {
+      var _a;
+      event2.preventDefault();
+      if (busy2 || !form.reportValidity()) return;
+      const error2 = form.querySelector("[data-liquidity-error]");
+      error2.textContent = "";
+      try {
+        const values = { primaryForOwner: form.elements.primaryForOwner.checked, bufferCents: decimalAmountToCents(Number(form.elements.buffer.value)), budgetBeforeIncomeCents: decimalAmountToCents(Number(form.elements.budgetBeforeIncome.value)), salaryDays: {}, allowanceDays: {} };
+        for (const row of form.querySelectorAll("[data-income-receipt]")) {
+          const kind = row.querySelector("[data-income-kind]").value, person = row.querySelector("[data-income-person]").value, day = row.querySelector("[data-income-day]").value;
+          if (!day) continue;
+          if (kind === "allowance" && (profile.accountOwner !== person && !(((_a = globalThis.FinizeAccountView) == null ? void 0 : _a.book()) === "household" && profile.accountOwner === "gezamenlijk") || profile.accountType !== "payment")) throw new Error("Kies voor zakgeld de persoonlijke betaalrekening van " + personName(person) + ".");
+          const target = values[kind === "allowance" ? "allowanceDays" : "salaryDays"];
+          if (Object.hasOwn(target, person)) throw new Error("Deze ontvangst staat tweemaal op dezelfde rekening. Verwijder de dubbele instelling.");
+          target[person] = day === "last" ? "last" : Number(day);
+        }
+        busy2 = true;
+        form.querySelectorAll("input,select,button").forEach((el) => el.disabled = true);
+        ensureScope();
+        await save({ type: "liquidity-settings", id: profile.id, expectedProfile, values, month, operationId, createdAt });
+        ensureScope();
+        onOpen();
+      } catch (failure2) {
+        error2.textContent = failure2.commitOutcome === "uncertain" ? "Opslaguitkomst onzeker. Herlaad de app voordat je opnieuw probeert." : failure2.message;
+        if (failure2.code === "invalid-budget-before-income") {
+          error2.textContent = "";
+          budgetError.textContent = failure2.message;
+          budgetError.hidden = false;
+          form.elements.budgetBeforeIncome.setAttribute("aria-invalid", "true");
+        }
+        if (failure2.commitOutcome !== "uncertain") {
+          busy2 = false;
+          form.querySelectorAll("input,select,button").forEach((el) => el.disabled = false);
+          form.elements.primaryForOwner.disabled = profile.accountType !== "payment";
+        }
+      }
+    };
+  }
+
+  // src/ui/dashboard.mjs
+  var escape3 = (value) => String(value != null ? value : "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   var money2 = (cents6) => Number.isSafeInteger(cents6) ? new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(cents6 / 100) : "—";
   var date = (value) => value ? new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "short", timeZone: "UTC" }).format(/* @__PURE__ */ new Date(value + "T12:00:00Z")) : "Datum onbekend";
   var status = (value) => ({ projected: "Prognose", confirmed: "Bevestigd", provisional: "Voorlopig", incomplete: "Onvolledig", unknown: "Onbekend", actual: "Werkelijk", planned: "Gepland" })[value] || "Onbekend";
@@ -6304,12 +6509,12 @@
   }
   var head = (title, action2 = "") => `<div class="p3-head"><h2>${title}</h2>${action2}</div>`;
   var action = (name, label = "Bekijk alles") => `<button type="button" class="p3-link" data-p3-action="${name}">${label}<span aria-hidden="true"> ›</span></button>`;
-  var meter = (value, label) => `<progress max="100" value="${Math.max(0, Math.min(100, value))}" aria-label="${escape2(label)}"></progress>`;
+  var meter = (value, label) => `<progress max="100" value="${Math.max(0, Math.min(100, value))}" aria-label="${escape3(label)}"></progress>`;
   function paymentsHtml(p, label, canOpen = () => false, iconSvg2 = () => "") {
     const rows = paymentEvents(p);
     return rows.map((e) => {
       const title = label(e), icon = e.amountCents > 0 ? "download" : /energie|stroom/i.test(title) ? "bolt" : /zorg|verzekering/i.test(title) ? "heart" : /internet|simpel|mobiel/i.test(title) ? "internet" : "wallet";
-      return `<li${canOpen(e) ? "" : ' class="p3-payment"'}>${canOpen(e) ? `<button type="button" class="p3-payment p3-payment-button" data-p3-event="${escape2(e.id)}">` : ""}<time datetime="${e.date}">${date(e.date)}</time><span class="p3-event-icon ${e.amountCents < 0 ? "out" : "in"}" aria-hidden="true">${iconSvg2(icon)}</span><span class="p3-payment-copy"><strong>${escape2(title)}</strong><small>${status(e.status)}${e.dateQuality === "estimated" ? " · Geschat" : ""}</small></span><strong class="${e.amountCents < 0 ? "" : "p3-positive"}">${e.amountCents > 0 ? "+ " : ""}${money2(e.amountCents)}</strong>${canOpen(e) ? "</button>" : ""}</li>`;
+      return `<li${canOpen(e) ? "" : ' class="p3-payment"'}>${canOpen(e) ? `<button type="button" class="p3-payment p3-payment-button" data-p3-event="${escape3(e.id)}">` : ""}<time datetime="${e.date}">${date(e.date)}</time><span class="p3-event-icon ${e.amountCents < 0 ? "out" : "in"}" aria-hidden="true">${iconSvg2(icon)}</span><span class="p3-payment-copy"><strong>${escape3(title)}</strong><small>${status(e.status)}${e.dateQuality === "estimated" ? " · Geschat" : ""}</small></span><strong class="${e.amountCents < 0 ? "" : "p3-positive"}">${e.amountCents > 0 ? "+ " : ""}${money2(e.amountCents)}</strong>${canOpen(e) ? "</button>" : ""}</li>`;
     }).join("") || '<li class="p3-empty">Geen toekomstige vaste betalingen of inkomsten binnen deze periode.</li>';
   }
   function chartHtml(p, width = 720) {
@@ -6343,17 +6548,17 @@
     const gap = unknown.length ? `<p class="p3-caption" data-p3-unknown-days>${date(unknown[0].date)} – ${date(unknown.at(-1).date)}: saldo onbekend. Een bruikbaar beginsaldo ontbreekt voor deze dagen; de lijn begint bij het eerste bekende saldo.</p>` : "";
     return `<div class="p3-chart">${gap}<svg viewBox="0 0 ${width} ${chartHeight}" role="group" aria-label="Verwachte saldo-ontwikkeling; selecteer een dag voor bedragen en gebeurtenissen">${known.length ? ticks : ""}${segment(segments.past, "history")}${segment(segments.future, "future")}${known.length ? `<line x1="${plotStart}" x2="${plotEnd}" y1="${y(p.bufferCents)}" y2="${y(p.bufferCents)}" class="p3-buffer-line"/>` : ""}${today}${markers}${labels2}</svg><div class="p3-chart-legend">${segments.past.length ? '<span class="p3-history-key"><i aria-hidden="true">━</i> Verstreken dagen</span>' : ""}<span>━ Vandaag en toekomst</span><span class="p3-income-key">● Inkomsten</span><span class="p3-expense-key">● Uitgaven</span><span>◇ Minimum</span><span>┄ Buffer ${money2(p.bufferCents)}</span></div><div class="p3-chart-controls"><label class="p3-day-select">Bekijk een dag <select data-p3-day aria-label="Dag in saldo-ontwikkeling">${days.map((d) => `<option value="${d.date}">${date(d.date)}${Number.isSafeInteger(d.expectedBalanceCents) ? "" : " · onbekend"}</option>`).join("")}</select></label><div class="p3-point-detail" data-p3-point-detail aria-live="polite" hidden></div></div></div>`;
   }
-  var info = (key, title, content, buttonLabel = "ⓘ") => `<button type="button" class="p3-info-button" data-p3-info="${key}" aria-label="Uitleg over ${escape2(title)}" aria-controls="p3-info-${key}" aria-expanded="false">${buttonLabel}</button><div class="p3-info-popover" id="p3-info-${key}" popover="auto" role="dialog" aria-modal="false" aria-label="${escape2(title)}" data-p3-info-panel="${key}"><div class="p3-info-heading"><strong>${title}</strong><button type="button" class="ghost small" data-p3-close-info="${key}" aria-label="Sluiten · uitleg over ${escape2(title)}">Sluiten</button></div>${content}</div>`;
+  var info = (key, title, content, buttonLabel = "ⓘ") => `<button type="button" class="p3-info-button" data-p3-info="${key}" aria-label="Uitleg over ${escape3(title)}" aria-controls="p3-info-${key}" aria-expanded="false">${buttonLabel}</button><div class="p3-info-popover" id="p3-info-${key}" popover="auto" role="dialog" aria-modal="false" aria-label="${escape3(title)}" data-p3-info-panel="${key}"><div class="p3-info-heading"><strong>${title}</strong><button type="button" class="ghost small" data-p3-close-info="${key}" aria-label="Sluiten · uitleg over ${escape3(title)}">Sluiten</button></div>${content}</div>`;
   var savingDate = (value) => value ? new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "long", timeZone: "UTC" }).format(/* @__PURE__ */ new Date(value + "T12:00:00Z")) : "maandultimo";
   var calculationHelp = (p) => {
     var _a, _b, _c2, _d, _e;
     const s = p.monthEndSavings;
-    return s ? `${p.forecastNotice ? `<p>${escape2(p.forecastNotice)}</p>` : ""}<p>Het maximaal over te boeken bedrag op ${savingDate(s.transferDate)}. Dit is geen geld dat vandaag vrij besteedbaar is.</p>${((_a = p.externalCurrentBalance) == null ? void 0 : _a.source) === "external" ? "<p>De berekening gebruikt de laatst ontvangen ING-stand met de resterende planning en budgetten. Geïmporteerde bankboekingen worden niet opnieuw op die stand toegepast.</p>" : "<p>De berekening gebruikt het vastgelegde saldo en de aanwezige transacties. Werk zelf je bank bij op de laatste dag van de maand. Onbevestigde bankdekking is informatief en houdt het bedrag niet tegen.</p>"}<p>Gepland sparen: ${money2(s.plannedCents)}<br>Extra ruimte: ${money2(s.extraCents)}</p><p>Verwacht eindsaldo: ${money2(s.expectedEndBalanceCents)}<br>Nodig vanaf volgende maand: ${money2(s.requiredOpeningCents)}<br>Inclusief permanente buffer: ${money2((_b = s.bufferCents) != null ? _b : p.bufferCents)}.</p><p>Alleen de volledige volgende kalendermaand telt mee (tot en met ${date(s.assessmentEndDate)}). Salarissen en vaste lasten tellen op hun ingestelde betaaldatums. Budget vóór inkomen: ${money2((_c2 = s.budgetBeforeIncomeCents) != null ? _c2 : 0)}. ${s.firstIncomeDate ? `Eerste salaris of zakgeld: ${date(s.firstIncomeDate)}.` : "Geen eerste inkomensdag bekend; de budgetruimte wordt vanaf de 1e gereserveerd."} ${((_d = s.appliedBudgetBeforeIncomeCents) != null ? _d : 0) < ((_e = s.budgetBeforeIncomeCents) != null ? _e : 0) ? `Het maandbudget is lager; toegepast: ${money2(s.appliedBudgetBeforeIncomeCents)}.` : ""} Dit bedrag is onderdeel van het variabele maandbudget en telt mee bij het benodigde beginsaldo op de 1e. Bij inkomen op de 1e is er geen voorafgaande budgetperiode. Het nog benodigde deel wordt vanaf de 1e meegerekend; de rest van het variabele maandbudget wordt alleen op de laatste kalenderdag afgetrokken. Concrete budgetbetalingen verlagen de resterende pot en tellen niet dubbel mee. De simulatie begint bij € 0; het benodigde beginsaldo is € 200 min de laagste cumulatieve kasstroom (inclusief het startpunt € 0). Veilig te sparen is het verwachte eindsaldo min dit beginsaldo, met minimaal € 0. De buffer telt precies één keer mee. De dagelijkse budgetspreiding voor Laagste prognose blijft ongewijzigd. Gepland sparen en Extra ruimte zijn alleen een vergelijking; de bestaande planning wordt niet automatisch gewijzigd.</p>` : "";
+    return s ? `${p.forecastNotice ? `<p>${escape3(p.forecastNotice)}</p>` : ""}<p>Het maximaal over te boeken bedrag op ${savingDate(s.transferDate)}. Dit is geen geld dat vandaag vrij besteedbaar is.</p>${((_a = p.externalCurrentBalance) == null ? void 0 : _a.source) === "external" ? "<p>De berekening gebruikt de laatst ontvangen ING-stand met de resterende planning en budgetten. Geïmporteerde bankboekingen worden niet opnieuw op die stand toegepast.</p>" : "<p>De berekening gebruikt het vastgelegde saldo en de aanwezige transacties. Werk zelf je bank bij op de laatste dag van de maand. Onbevestigde bankdekking is informatief en houdt het bedrag niet tegen.</p>"}<p>Gepland sparen: ${money2(s.plannedCents)}<br>Extra ruimte: ${money2(s.extraCents)}</p><p>Verwacht eindsaldo: ${money2(s.expectedEndBalanceCents)}<br>Nodig vanaf volgende maand: ${money2(s.requiredOpeningCents)}<br>Inclusief permanente buffer: ${money2((_b = s.bufferCents) != null ? _b : p.bufferCents)}.</p><p>Alleen de volledige volgende kalendermaand telt mee (tot en met ${date(s.assessmentEndDate)}). Salarissen en vaste lasten tellen op hun ingestelde betaaldatums. Budget vóór inkomen: ${money2((_c2 = s.budgetBeforeIncomeCents) != null ? _c2 : 0)}. ${s.firstIncomeDate ? `Eerste salaris of zakgeld: ${date(s.firstIncomeDate)}.` : "Geen eerste inkomensdag bekend; de budgetruimte wordt vanaf de 1e gereserveerd."} ${((_d = s.appliedBudgetBeforeIncomeCents) != null ? _d : 0) < ((_e = s.budgetBeforeIncomeCents) != null ? _e : 0) ? `Het maandbudget is lager; toegepast: ${money2(s.appliedBudgetBeforeIncomeCents)}.` : ""} Dit bedrag is onderdeel van het variabele maandbudget en telt mee bij het benodigde beginsaldo op de 1e. Bij inkomen op de 1e is er geen voorafgaande budgetperiode. Het nog benodigde deel wordt vanaf de 1e meegerekend; de rest van het variabele maandbudget wordt alleen op de laatste kalenderdag afgetrokken. Concrete budgetbetalingen verlagen de resterende pot en tellen niet dubbel mee. De simulatie begint bij € 0; het benodigde beginsaldo is € 200 min de laagste cumulatieve kasstroom (inclusief het startpunt € 0). Veilig te sparen is het verwachte eindsaldo min dit beginsaldo, met minimaal € 0. De buffer telt precies één keer mee. De dagelijkse budgetspreiding voor Laagste prognose blijft ongewijzigd. Gepland sparen en Extra ruimte zijn alleen een vergelijking; de bestaande planning wordt niet automatisch gewijzigd.</p>` : "";
   };
   function qualityHelp(p) {
     var _a;
     const reasons2 = explainLiquidityReasons({ ...p, reasons: [...p.reasons, ...((_a = p.monthEndSavings) == null ? void 0 : _a.reasons) || []] });
-    return reasons2.length ? `<p>${status(p.status)}. De onderstaande punten zijn door de huidige prognose vastgesteld.</p>${reasons2.map((r) => `<section data-p3-reason="${escape2(r.code)}"><strong>${escape2(r.problem)}</strong><p>${escape2(r.why)}</p><p><b>Wat kun je doen?</b> ${escape2(r.solution)}</p>${action(r.action, r.action === "balance" ? "Saldo controleren" : r.action === "payments" ? "Betalingen bekijken" : r.action === "data" ? "Data & back-up openen" : r.action === "accounts" ? "Bankrekeningen openen" : r.action === "budgets" ? "Overzicht openen" : "Prognose instellen")}<details><summary>Technische details</summary><p>${escape2(r.detail)} (${escape2(r.code)})</p></details></section>`).join("")}` : `<p>${status(p.status)}. Er zijn voor deze prognose geen aanvullende oorzaken gemeld. Een prognose blijft een verwachting; bedragen en betaalmomenten kunnen veranderen.</p>`;
+    return reasons2.length ? `<p>${status(p.status)}. De onderstaande punten zijn door de huidige prognose vastgesteld.</p>${reasons2.map((r) => `<section data-p3-reason="${escape3(r.code)}"><strong>${escape3(r.problem)}</strong><p>${escape3(r.why)}</p><p><b>Wat kun je doen?</b> ${escape3(r.solution)}</p>${action(r.action, r.action === "balance" ? "Saldo controleren" : r.action === "payments" ? "Betalingen bekijken" : r.action === "data" ? "Data & back-up openen" : r.action === "accounts" ? "Bankrekeningen openen" : r.action === "budgets" ? "Overzicht openen" : "Prognose instellen")}<details><summary>Technische details</summary><p>${escape3(r.detail)} (${escape3(r.code)})</p></details></section>`).join("")}` : `<p>${status(p.status)}. Er zijn voor deze prognose geen aanvullende oorzaken gemeld. Een prognose blijft een verwachting; bedragen en betaalmomenten kunnen veranderen.</p>`;
   }
   function bufferWarningHtml(w, label, iconSvg2) {
     if (!w || w.kind === "none") return "";
@@ -6364,8 +6569,8 @@
     const cause = unknown ? "Controleer openstaande verplichtingen" : hard ? both ? "Vaste lasten + budgetuitgaven" : "Vaste lasten" : w.uncertain ? "Budgetuitgaven · verplichtingen onzeker" : "Verwachte budgetuitgaven";
     const line = (name, value) => `<div><dt>${name}</dt><dd>${value}</dd></div>`;
     const uncertain = w.uncertain ? "<p>Er zijn onzekere of ongedateerde verplichtingen. Of alle vaste lasten gedekt zijn, is nog niet bevestigd.</p>" : !hard && !unknown ? "<p>De vaste lasten en overige verplichtingen blijven volgens deze prognose boven de buffer.</p>" : "";
-    const obligations = (w.obligations || []).slice(0, 5).map((e) => `<li>${escape2(label(e))} · ${date(e.date)} <strong>${money2(-e.amountCents)}</strong></li>`).join("");
-    const pending = (w.uncertainties || []).map((e) => `<li>Onzeker: ${escape2(label({ ...e, type: e.planningSourceId ? "fixed" : e.type }))} <strong>${money2(e.amountCents)}</strong> · betaaldatum of afwikkeling onbekend</li>`).join("");
+    const obligations = (w.obligations || []).slice(0, 5).map((e) => `<li>${escape3(label(e))} · ${date(e.date)} <strong>${money2(-e.amountCents)}</strong></li>`).join("");
+    const pending = (w.uncertainties || []).map((e) => `<li>Onzeker: ${escape3(label({ ...e, type: e.planningSourceId ? "fixed" : e.type }))} <strong>${money2(e.amountCents)}</strong> · betaaldatum of afwikkeling onbekend</li>`).join("");
     return `<details class="p3-buffer-warning ${hard ? "is-hard" : "is-soft"}" data-p3-buffer-warning="${w.kind}"><summary aria-expanded="false"><span class="p3-buffer-icon" aria-hidden="true">${iconSvg2(hard ? "warning" : "info")}</span><span class="p3-buffer-copy"><strong>${title}</strong><small>${cause}${selected ? ` · ${date(selected.date)}` : ""}</small></span><span class="p3-buffer-chevron" aria-hidden="true">⌄</span></summary><div class="p3-buffer-detail">${unknown ? "" : `<dl>${line("Minimum zonder geschatte budgetuitgaven", `${money2(w.hard.balanceCents)} · ${date(w.hard.date)}`)}${line("Minimum inclusief budgetuitgaven", `${money2(w.inclusive.balanceCents)} · ${date(w.inclusive.date)}`)}${line(`Zonder budget op ${date(w.inclusive.date)}`, money2(w.hardBalanceAtInclusiveCents))}${line("Ingestelde buffer", money2(w.bufferCents))}${line("Tekort zonder budgetuitgaven", money2(w.hard.shortfallCents))}${line("Tekort inclusief budgetuitgaven", money2(w.inclusive.shortfallCents))}${line(`Geschatte budgetuitgaven t/m ${date(w.inclusive.date)}`, money2(w.budgetEffectCents))}${line(`Extra tekort door budget op ${date(w.inclusive.date)}`, money2(w.additionalShortfallCents))}</dl><p>Budgetuitgaven zijn geschat en geen geplande bankafschrijving. De tekorten zijn twee vergelijkingen en worden niet bij elkaar opgeteld.</p>`}${uncertain}${obligations || pending ? `<ul>${obligations}${(w.obligations || []).length > 5 ? `<li>En ${w.obligations.length - 5} andere verplichtingen in deze periode.</li>` : ""}${pending}</ul>` : ""}</div></details>`;
   }
   function bindBufferWarning(root2, signal) {
@@ -6381,7 +6586,7 @@
     const balanceTime = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" });
     const type = (balance == null ? void 0 : balance.balanceType) === "expected" ? "Verwacht banksaldo" : (balance == null ? void 0 : balance.balanceType) === "available" ? "Beschikbaar banksaldo" : "Geboekt banksaldo";
     const fetchedAt = new Date(balance == null ? void 0 : balance.fetchedAt);
-    const balanceSub = (balance == null ? void 0 : balance.source) === "external" ? `${type} · ${escape2(balance.providerType)} · ${date(balance.asOfDate)}${Number.isFinite(fetchedAt.getTime()) ? " · opgehaald " + escape2(balanceTime.format(fetchedAt)) : ""}` : `Reconstructie · ${status(balance == null ? void 0 : balance.status)}`;
+    const balanceSub = (balance == null ? void 0 : balance.source) === "external" ? `${type} · ${escape3(balance.providerType)} · ${date(balance.asOfDate)}${Number.isFinite(fetchedAt.getTime()) ? " · opgehaald " + escape3(balanceTime.format(fetchedAt)) : ""}` : `Reconstructie · ${status(balance == null ? void 0 : balance.status)}`;
     return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${(balance == null ? void 0 : balance.balanceCents) == null ? "Saldo onbekend" : money2(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small>${balance ? balanceSub : ""}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap ? recapAction(iconSvg2) : ""}${bankMarkup ? `<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>` : ""}</div>`;
   }
   function outlookHtml(p, profile, label, iconSvg2, bankMarkup = "", hasRecap = false, localBalance = null) {
@@ -6391,7 +6596,7 @@
     const saving = p.monthEndSavings, amount = (_b = (_a = saving == null ? void 0 : saving.safeCents) != null ? _a : saving == null ? void 0 : saving.indicativeCents) != null ? _b : null;
     const balance = p.externalCurrentBalance || p.currentBalance || p.opening;
     const reasons2 = explainLiquidityReasons({ reasons: ((saving == null ? void 0 : saving.reasons) || []).filter((r) => r.severity === "incomplete") });
-    return `<section class="p3-savings-card"><div class="p3-savings-main"><div class="p3-savings-copy"><h2>Veilig te sparen</h2><strong class="p3-savings-amount">${amount === null ? "—" : money2(amount)}</strong><span class="p3-savings-date">${amount === null ? "Bedrag niet vast te stellen" : `Op ${savingDate(saving.transferDate)}${saving.status === "provisional" ? " · Indicatie" : ""}`}</span>${info("free", "Veilig te sparen", calculationHelp(p) + qualityHelp(p), "Bekijk berekening →")}</div><img class="p3-savings-art" src="dashboard-house.webp" alt="" aria-hidden="true"></div>${balanceHtml(balance, iconSvg2, bankMarkup, hasRecap)}</section>${bufferWarningHtml(p.bufferWarning, label, iconSvg2)}${amount === null ? `<div class="p3-warning" role="status">Spaarbedrag nog niet te berekenen.${reasons2.length ? `<ul>${reasons2.map((r) => `<li>${escape2(r.problem)} ${escape2(r.solution)}</li>`).join("")}</ul>` : ""}</div>` : ""}<div class="p3-outlook-footer"><span class="p3-account-name">Rekening: ${escape2(profile.name)}</span>${p.reasons.length ? action("settings", p.reasons.some((r) => r.code === "missing-reliable-horizon") ? "Salarisdatum instellen" : "Prognose instellen") : ""}</div>`;
+    return `<section class="p3-savings-card"><div class="p3-savings-main"><div class="p3-savings-copy"><h2>Veilig te sparen</h2><strong class="p3-savings-amount">${amount === null ? "—" : money2(amount)}</strong><span class="p3-savings-date">${amount === null ? "Bedrag niet vast te stellen" : `Op ${savingDate(saving.transferDate)}${saving.status === "provisional" ? " · Indicatie" : ""}`}</span>${info("free", "Veilig te sparen", calculationHelp(p) + qualityHelp(p), "Bekijk berekening →")}</div><img class="p3-savings-art" src="dashboard-house.webp" alt="" aria-hidden="true"></div>${balanceHtml(balance, iconSvg2, bankMarkup, hasRecap)}</section>${bufferWarningHtml(p.bufferWarning, label, iconSvg2)}${amount === null ? `<div class="p3-warning" role="status">Spaarbedrag nog niet te berekenen.${reasons2.length ? `<ul>${reasons2.map((r) => `<li>${escape3(r.problem)} ${escape3(r.solution)}</li>`).join("")}</ul>` : ""}</div>` : ""}<div class="p3-outlook-footer"><span class="p3-account-name">Rekening: ${escape3(profile.name)}</span>${p.reasons.length ? action("settings", p.reasons.some((r) => r.code === "missing-reliable-horizon") ? "Salarisdatum instellen" : "Prognose instellen") : ""}</div>`;
   }
   function chartStatsHtml(p, iconSvg2) {
     if (!p) return "";
@@ -6437,10 +6642,10 @@
       const favorites = data.goals.filter((g) => g.doel.favoriet).slice(0, 2);
       const markup = `<section class="p3-allowance">${head("Zakgeld")}${data.retainedJointIncome ? `<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>` : ""}<div class="p3-allowance-grid">${data.allowances.map((p) => {
         const share = allowanceShare(p.amount, data.allowanceDistribution);
-        return `<div class="p3-allowance-row"><span>${escape2(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share === null ? "Verdeling niet beschikbaar" : new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(share) + "% van het zakgeld"}</small></div>`;
+        return `<div class="p3-allowance-row"><span>${escape3(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share === null ? "Verdeling niet beschikbaar" : new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(share) + "% van het zakgeld"}</small></div>`;
       }).join("")}</div>${action("allowance", "Hoe is dit verdeeld?")}</section><section class="p3-goals">${head("Favoriete spaardoelen")}<div class="p3-goal-list">${favorites.map((g) => {
         const target2 = Number(g.doel.doelbedrag) || 0, saved = Number(g.doel.algespaard) || 0, progress = target2 > 0 ? saved / target2 * 100 : 0;
-        return `<div class="p3-goal">${deps.goalIcon(g.doel)}<div><strong>${escape2(g.doel.naam)}</strong><span>${deps.eur(saved)} van ${deps.eur(target2)}</span>${meter(progress, g.doel.naam)}</div><span aria-hidden="true">›</span></div>`;
+        return `<div class="p3-goal">${deps.goalIcon(g.doel)}<div><strong>${escape3(g.doel.naam)}</strong><span>${deps.eur(saved)} van ${deps.eur(target2)}</span>${meter(progress, g.doel.naam)}</div><span aria-hidden="true">›</span></div>`;
       }).join("") || '<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${action("goals", "Bekijk alle spaardoelen")}</section>`;
       if (lowerMarkup === markup) return;
       const target = root2.querySelector("[data-p3-summary]");
@@ -6471,7 +6676,7 @@
       }
       const rows = projection.events.filter((e) => d.eventIds.includes(e.id));
       const replaced = (e) => (e.replacedPlans || []).map((plan) => ` (planning ${money2(Math.abs(plan.amountCents))} vervangen)`).join("");
-      detail.innerHTML = `<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0, 4)}</strong><button type="button" class="ghost small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div><span>Berekend beginsaldo: ${money2(d.openingBalanceCents)}</span><ul>${rows.map((e) => `<li>${escape2(e.type === "balance-basis" ? "Actuele saldobasis" : e.type === "checkpoint" ? "Handmatig saldo-ijkpunt" : deps.eventLabel(e))}: <strong>${signed(e.amountCents)}</strong>${escape2(replaced(e))} <span>(${e.type === "balance-basis" ? "Aansluiting van historisch model op actueel saldo · alleen in deze grafiek" : e.type === "checkpoint" ? "Saldo ingesteld op " + money2(e.observedBalanceCents) : e.type === "bank" ? e.status === "provisional" ? "Voorlopig verwerkt · geboekt, nog nakijken" : "Werkelijk" : e.type === "fixed" ? "Geplande vaste last" : e.type === "allowance" || e.type === "internal-transfer" ? "Geplande interne overboeking" : "Geplande inkomsten"})</span></li>`).join("") || (d.estimatedBudgetCents ? "" : "<li>Geen mutaties</li>")}${d.estimatedBudgetCents ? `<li>Geschatte resterende budgetuitgaven: <strong>${signed(-d.estimatedBudgetCents)}</strong></li>` : ""}</ul><span>Totaal mutaties: ${signed(d.mutationCents)}</span><strong>Berekend eindsaldo: ${money2(d.expectedBalanceCents)}</strong><span>${d.checkpointId ? "Saldo-ijkpunt aan het einde van deze dag · beginsaldo onbekend" : "Berekend uit planning en beschikbare bankboekingen"} · ${status(projection.status)}</span>`;
+      detail.innerHTML = `<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0, 4)}</strong><button type="button" class="ghost small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div><span>Berekend beginsaldo: ${money2(d.openingBalanceCents)}</span><ul>${rows.map((e) => `<li>${escape3(e.type === "balance-basis" ? "Actuele saldobasis" : e.type === "checkpoint" ? "Handmatig saldo-ijkpunt" : deps.eventLabel(e))}: <strong>${signed(e.amountCents)}</strong>${escape3(replaced(e))} <span>(${e.type === "balance-basis" ? "Aansluiting van historisch model op actueel saldo · alleen in deze grafiek" : e.type === "checkpoint" ? "Saldo ingesteld op " + money2(e.observedBalanceCents) : e.type === "bank" ? e.status === "provisional" ? "Voorlopig verwerkt · geboekt, nog nakijken" : "Werkelijk" : e.type === "fixed" ? "Geplande vaste last" : e.type === "allowance" || e.type === "internal-transfer" ? "Geplande interne overboeking" : "Geplande inkomsten"})</span></li>`).join("") || (d.estimatedBudgetCents ? "" : "<li>Geen mutaties</li>")}${d.estimatedBudgetCents ? `<li>Geschatte resterende budgetuitgaven: <strong>${signed(-d.estimatedBudgetCents)}</strong></li>` : ""}</ul><span>Totaal mutaties: ${signed(d.mutationCents)}</span><strong>Berekend eindsaldo: ${money2(d.expectedBalanceCents)}</strong><span>${d.checkpointId ? "Saldo-ijkpunt aan het einde van deze dag · beginsaldo onbekend" : "Berekend uit planning en beschikbare bankboekingen"} · ${status(projection.status)}</span>`;
     }
     function chartDay(root2, e) {
       var _a;
@@ -6627,8 +6832,24 @@
       icon.hidden = !message;
       icon.classList.toggle("is-syncing", status2 === "refreshing");
     }
+    function showBudgetNotice(root2, profile, month, scope, proposal) {
+      const host = root2.querySelector("[data-p3-budget-proposal]");
+      if (!host) return;
+      const visible2 = profile && month === deps.today().slice(0, 7) && (proposal == null ? void 0 : proposal.significant) && !budgetProposalDismissed(scope, profile, month, proposal);
+      host.hidden = !visible2;
+      if (!visible2) {
+        host.replaceChildren();
+        return;
+      }
+      host.innerHTML = `<strong>Budget vóór inkomen: nieuw voorstel</strong><p class="p3-caption">Op basis van de laatste drie volledige maanden: ${money2(proposal.proposedCents)} in plaats van ${money2(proposal.currentCents)}.</p><div class="bank-account-actions">${action("settings", "Bekijk voorstel")}<button type="button" class="p3-link" data-p3-dismiss-budget>Niet nu</button></div>`;
+      host.querySelector("[data-p3-dismiss-budget]").onclick = () => {
+        dismissBudgetProposal(scope, profile, month, proposal);
+        host.hidden = true;
+        host.replaceChildren();
+      };
+    }
     async function load(root2, retry = 0, refresh = false) {
-      var _a, _b, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l;
+      var _a, _b, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
       const token = ++generation;
       if (!refresh) projection = null;
       const profile = primaryAccount(deps.profiles(), owner());
@@ -6639,6 +6860,8 @@
       const payments = root2.querySelector("[data-p3-payments]");
       const periodLabel = root2.querySelector("[data-p3-period]");
       const asOfDate = deps.today(), month = deps.month(), candidate = deps.state(), scope = deps.scope(), balanceBasis = deps.balanceBasis();
+      const initialProposal = profile && month === asOfDate.slice(0, 7) && !((_a = deps.hasPreview) == null ? void 0 : _a.call(deps)) ? (_b = deps.budgetProposal) == null ? void 0 : _b.call(deps, profile, month) : null;
+      showBudgetNotice(root2, profile, month, scope, initialProposal);
       const keepView = refresh && profile && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.scope === scope && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate;
       if (keepView) error2.textContent = "Prognose wordt bijgewerkt. De getoonde bedragen kunnen nog afwijken.";
       const retain = profile && (outlookBasis == null ? void 0 : outlookBasis.state) === candidate && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.scope === scope && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate && outlookBasis.balanceBasis === balanceBasis;
@@ -6647,20 +6870,20 @@
         accountProfileId: profile.id,
         month,
         kind: "dashboard",
-        variant: ((_a = deps.projectionVariant) == null ? void 0 : _a.call(deps, owner(), asOfDate, filter, custom)) || JSON.stringify([owner(), asOfDate, filter, custom])
+        variant: ((_c2 = deps.projectionVariant) == null ? void 0 : _c2.call(deps, owner(), asOfDate, filter, custom)) || JSON.stringify([owner(), asOfDate, filter, custom])
       };
       const current = () => token === generation && root2.isConnected && deps.scope() === scope && deps.month() === month;
-      if (key && deps.readProjection && !((_c2 = (_b = deps.latestBankObservations) == null ? void 0 : _b.call(deps, profile.id)) == null ? void 0 : _c2.length)) {
+      if (key && deps.readProjection && !((_e = (_d = deps.latestBankObservations) == null ? void 0 : _d.call(deps, profile.id)) == null ? void 0 : _e.length)) {
         const recorded = await deps.readProjection(key).catch(() => null);
         if (!current()) return;
         if ((recorded == null ? void 0 : recorded.status) === "verified" && recorded.result && candidate === deps.state() && balanceBasis === deps.balanceBasis()) {
           const { kpis, chart: chart2, summary } = recorded.result;
           projection = chart2;
           outlookBasis = { state: candidate, scope, accountProfileId: profile.id, month, asOfDate, balanceBasis, kpis };
-          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_d = deps.bankMarkup) == null ? void 0 : _d.call(deps, profile)) || "", !!deps.recap));
+          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_f = deps.bankMarkup) == null ? void 0 : _f.call(deps, profile)) || "", !!deps.recap));
           updateRecapLink(root2);
           updateBankSync(root2, profile);
-          (_e = deps.bindBank) == null ? void 0 : _e.call(deps, outlook, profile);
+          (_g = deps.bindBank) == null ? void 0 : _g.call(deps, outlook, profile);
           renderLower(root2, summary);
           const nextStats = chartStatsHtml(kpis, deps.iconSvg);
           if (stats.innerHTML !== nextStats) stats.innerHTML = nextStats;
@@ -6669,10 +6892,11 @@
           drawChart(root2, true);
           const nextPayments = paymentsHtml(chart2, deps.eventLabel, deps.canOpenEvent, deps.iconSvg);
           if (payments.innerHTML !== nextPayments) payments.innerHTML = nextPayments;
+          showBudgetNotice(root2, profile, month, scope, ((_h = deps.hasPreview) == null ? void 0 : _h.call(deps)) ? recorded.result.budgetProposal : initialProposal);
           return;
         }
       }
-      if ((_f = deps.hasPreview) == null ? void 0 : _f.call(deps)) {
+      if ((_i = deps.hasPreview) == null ? void 0 : _i.call(deps)) {
         try {
           await deps.loadBook();
           if (current()) {
@@ -6684,7 +6908,7 @@
         }
         return;
       }
-      const local = profile && ((_g = deps.localBalance) == null ? void 0 : _g.call(deps, profile.id, asOfDate));
+      const local = profile && ((_j = deps.localBalance) == null ? void 0 : _j.call(deps, profile.id, asOfDate));
       if (!retain && !keepView) {
         outlookBasis = null;
         updateOutlook(outlook, outlookHtml(null, profile, deps.eventLabel, deps.iconSvg, "", !!deps.recap, local));
@@ -6692,7 +6916,7 @@
         stats.innerHTML = "";
       } else if (local && keepView) {
         const next = document.createElement("template");
-        next.innerHTML = balanceHtml(local, deps.iconSvg, ((_h = deps.bankMarkup) == null ? void 0 : _h.call(deps, profile)) || "", !!deps.recap);
+        next.innerHTML = balanceHtml(local, deps.iconSvg, ((_k = deps.bankMarkup) == null ? void 0 : _k.call(deps, profile)) || "", !!deps.recap);
         patchBalance(outlook.querySelector(".p3-savings-balance"), next.content.firstElementChild);
       }
       if (!keepView) {
@@ -6726,8 +6950,8 @@
         };
         let basis = retain && !refresh && outlookBasis.dashboardImports ? outlookBasis : null;
         if (!basis) {
-          const projectionInput = key && await ((_i = deps.captureProjectionInput) == null ? void 0 : _i.call(deps).catch(() => null));
-          const imports = (_j = projectionInput == null ? void 0 : projectionInput.imports) != null ? _j : await deps.readImports();
+          const projectionInput = key && await ((_l = deps.captureProjectionInput) == null ? void 0 : _l.call(deps).catch(() => null));
+          const imports = (_m = projectionInput == null ? void 0 : projectionInput.imports) != null ? _m : await deps.readImports();
           if (!current()) return;
           if (candidate !== deps.state() || balanceBasis !== deps.balanceBasis()) {
             if (retry < 1) return load(root2, retry + 1, refresh);
@@ -6738,7 +6962,7 @@
           if (balance) {
             const host = outlook.querySelector(".p3-savings-balance");
             const next = document.createElement("template");
-            next.innerHTML = balanceHtml(balance, deps.iconSvg, ((_k = deps.bankMarkup) == null ? void 0 : _k.call(deps, profile)) || "", !!deps.recap);
+            next.innerHTML = balanceHtml(balance, deps.iconSvg, ((_n = deps.bankMarkup) == null ? void 0 : _n.call(deps, profile)) || "", !!deps.recap);
             if (host) patchBalance(host, next.content.firstElementChild);
             updateRecapLink(root2);
             await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -6767,13 +6991,15 @@
         drawChart(root2, true);
         const nextPayments = paymentsHtml(p, deps.eventLabel, deps.canOpenEvent, deps.iconSvg);
         if (payments.innerHTML !== nextPayments) payments.innerHTML = nextPayments;
+        const budgetProposal = month === asOfDate.slice(0, 7) ? candidate === deps.state() ? initialProposal : (_o = deps.budgetProposal) == null ? void 0 : _o.call(deps, profile, month) : null;
+        showBudgetNotice(root2, profile, month, scope, budgetProposal);
         if (key && basis.projectionInput && basis.kpis.financialBasis === basis.projectionInput.basis.sha256) {
           const summary = deps.summary(owner());
           const display = Object.fromEntries(p.events.map((event2) => [event2.id, {
             label: deps.eventLabel(event2),
             canOpen: deps.canOpenEvent(event2)
           }]));
-          (_l = deps.saveProjection) == null ? void 0 : _l.call(deps, key, { kpis: basis.kpis, chart: p, summary, profile, display }, basis.projectionInput);
+          (_p = deps.saveProjection) == null ? void 0 : _p.call(deps, key, { kpis: basis.kpis, chart: p, summary, profile, display, budgetProposal: budgetProposal != null ? budgetProposal : null }, basis.projectionInput);
         }
       } catch (e) {
         if (!current()) return;
@@ -6814,7 +7040,7 @@
       selectedMonth = month;
       const bounds = dashboardPeriod({ month, today: deps.today() });
       root2.classList.add("p3-dashboard");
-      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface"><div class="p3-toolbar"><div class="p3-context" role="group" aria-label="Dashboardcontext">${(((_b = deps.book) == null ? void 0 : _b.call(deps)) && !deps.hasHousehold() ? [] : ["gezamenlijk", "persoonlijk"]).map((c) => `<button type="button" data-p3-context="${c}" aria-pressed="${context === c}">${c === "gezamenlijk" ? "Gezamenlijk" : "Persoonlijk"}</button>`).join("")}</div>${!deps.personalRole() ? `<label class="p3-person">Persoon <select data-p3-person><option value="dion" ${localPerson === "dion" ? "selected" : ""}>Dion</option><option value="dara" ${localPerson === "dara" ? "selected" : ""}>Dara</option></select></label>` : ""}</div><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div data-p3-projection-error role="status"></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", "<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>"))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head("Komende betalingen", action("payments", "Bekijk alles"))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
+      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface"><div class="p3-toolbar"><div class="p3-context" role="group" aria-label="Dashboardcontext">${(((_b = deps.book) == null ? void 0 : _b.call(deps)) && !deps.hasHousehold() ? [] : ["gezamenlijk", "persoonlijk"]).map((c) => `<button type="button" data-p3-context="${c}" aria-pressed="${context === c}">${c === "gezamenlijk" ? "Gezamenlijk" : "Persoonlijk"}</button>`).join("")}</div>${!deps.personalRole() ? `<label class="p3-person">Persoon <select data-p3-person><option value="dion" ${localPerson === "dion" ? "selected" : ""}>Dion</option><option value="dara" ${localPerson === "dara" ? "selected" : ""}>Dara</option></select></label>` : ""}</div><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div data-p3-projection-error role="status"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", "<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>"))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head("Komende betalingen", action("payments", "Bekijk alles"))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
       (_c2 = root2.querySelector(".p3-person")) == null ? void 0 : _c2.toggleAttribute("hidden", context === "gezamenlijk");
       const isInfoOpen = (panel) => typeof panel.showPopover === "function" ? panel.matches(":popover-open") : panel.dataset.open === "true";
       const closeInfo = (panel) => {
@@ -6955,7 +7181,7 @@
           switch (button.dataset.p3Action) {
             case "recap": {
               const month2 = deps.month(), now = /* @__PURE__ */ new Date();
-              if (profile && deps.recap && recapAvailable(month2, now)) void openMonthRecap({ profile, month: month2, now, trigger: button, deps, escape: escape2, money: money2 });
+              if (profile && deps.recap && recapAvailable(month2, now)) void openMonthRecap({ profile, month: month2, now, trigger: button, deps, escape: escape3, money: money2 });
               break;
             }
             case "balance":
@@ -7017,8 +7243,8 @@
   }
 
   // src/ui/account-balances.mjs
-  var escape3 = (value) => String(value != null ? value : "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
-  var euro = (value) => value === null ? "Onbekend" : new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(value / 100);
+  var escape4 = (value) => String(value != null ? value : "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+  var euro2 = (value) => value === null ? "Onbekend" : new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(value / 100);
   var dateNL = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value || "") ? value.split("-").reverse().join("-") : "Onbekend";
   var recordedAt = (value) => Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short" }).format(new Date(value)) : "Onbekend";
   var statusLabels = { confirmed: "Bevestigd", provisional: "Voorlopig", incomplete: "Onvolledig", unknown: "Onbekend" };
@@ -7053,7 +7279,7 @@
     return "Rechtstreeks van de bank · " + type + " · opgehaald " + recordedAt(balance.fetchedAt);
   }
   function reasonMarkup(rows) {
-    return [...new Set(rows.map((row) => reasons[row.code] || "De rekeningstand is nog niet volledig controleerbaar."))].map((message) => `<li>${escape3(message)}</li>`).join("");
+    return [...new Set(rows.map((row) => reasons[row.code] || "De rekeningstand is nog niet volledig controleerbaar."))].map((message) => `<li>${escape4(message)}</li>`).join("");
   }
   function createAccountBalanceUI({ getState, getScope, getImports, commit, today, actor, loadBook = async () => {
   } }) {
@@ -7079,14 +7305,14 @@
         const recorded = (currentWorkset == null ? void 0 : currentWorkset.current.source) === "external" ? currentWorkset.current : null;
         const balance = newerProviderBalance(recorded, calculated);
         if (!balance) continue;
-        account.querySelector("[data-balance-value]").textContent = euro(balance.balanceCents);
+        account.querySelector("[data-balance-value]").textContent = euro2(balance.balanceCents);
         account.querySelector("[data-balance-status]").textContent = "Banksaldo · " + balance.providerType;
         account.querySelector("[data-balance-source]").textContent = externalBalanceNote(balance);
       }
     });
     function explanation(current, projection) {
       if (!projection) return '<p role="status">Rekeningcontrole laden…</p>';
-      return `${current.source === "external" ? "<p>Onderstaande controle betreft de afzonderlijke reconstructie. Deze mutaties worden niet op het externe banksaldo toegepast.</p>" : ""}<p>Bankbronnen: ${statusLabels[projection.quality.bankSources] || "Onzeker"}. Dekking: ${{ complete: "bekend compleet", partial: "gedeeltelijk", unknown: "onbekend" }[projection.quality.coverage]}. Opslag: ${projection.quality.storage === "verified" ? "gegevens beschikbaar" : "afhankelijkheden ontbreken"}.</p><ul>${reasonMarkup(projection.reasons)}</ul><p>Bevestigde mutaties: ${euro(projection.confirmedCents)} · Voorlopige mutaties: ${euro(projection.provisionalCents)}.</p>`;
+      return `${current.source === "external" ? "<p>Onderstaande controle betreft de afzonderlijke reconstructie. Deze mutaties worden niet op het externe banksaldo toegepast.</p>" : ""}<p>Bankbronnen: ${statusLabels[projection.quality.bankSources] || "Onzeker"}. Dekking: ${{ complete: "bekend compleet", partial: "gedeeltelijk", unknown: "onbekend" }[projection.quality.coverage]}. Opslag: ${projection.quality.storage === "verified" ? "gegevens beschikbaar" : "afhankelijkheden ontbreken"}.</p><ul>${reasonMarkup(projection.reasons)}</ul><p>Bevestigde mutaties: ${euro2(projection.confirmedCents)} · Voorlopige mutaties: ${euro2(projection.provisionalCents)}.</p>`;
     }
     const render2 = () => '<section class="balance-panel" data-balance-panel aria-label="Rekeningstanden"><h3>Rekeningstanden</h3><p role="status">Rekeningstanden laden…</p></section>';
     async function bind(rootElement, owner, selectedProfileId = "", preview = null) {
@@ -7115,13 +7341,13 @@
           const current = (_a2 = preview == null ? void 0 : preview.current) != null ? _a2 : selectCurrentAccountBalance(state2, { ...options(), accountProfileId: profile.id, toDate: today() });
           const history2 = (_b = preview == null ? void 0 : preview.history) != null ? _b : checkpointHistory(state2, profile.id, getScope());
           const active2 = new Set(history2.active.map((row) => row.id));
-          return `<article class="balance-account" data-balance-account="${escape3(profile.id)}"><div class="u4-receipt-head"><div><h4>${escape3(profile.name || profile.bank || "Bankrekening")}</h4><p class="hint balance-identifier">${escape3(profile.identifier || "")}</p></div><div><strong class="balance-amount" data-balance-value>${euro(current.balanceCents)}</strong><span class="balance-status" data-balance-status>${current.source === "external" ? "Banksaldo · " + escape3(current.providerType) : "Reconstructie · " + statusLabels[projection.status]}</span></div></div>
-          <p class="hint" data-balance-source>${current.source === "external" ? escape3(externalBalanceNote(current)) : (projection == null ? void 0 : projection.checkpoint) ? `${projection.checkpoint.source === "provider-observation" ? "Vanaf providersaldo" : "Vanaf ijkpunt"} ${dateNL(projection.checkpoint.asOfDate)}${projection.observedAt ? " · " + escape3(recordedAt(projection.observedAt)) : ""} · ${euro(projection.openingCents)}` : "Nog geen saldo-ijkpunt."}</p>
+          return `<article class="balance-account" data-balance-account="${escape4(profile.id)}"><div class="u4-receipt-head"><div><h4>${escape4(profile.name || profile.bank || "Bankrekening")}</h4><p class="hint balance-identifier">${escape4(profile.identifier || "")}</p></div><div><strong class="balance-amount" data-balance-value>${euro2(current.balanceCents)}</strong><span class="balance-status" data-balance-status>${current.source === "external" ? "Banksaldo · " + escape4(current.providerType) : "Reconstructie · " + statusLabels[projection.status]}</span></div></div>
+          <p class="hint" data-balance-source>${current.source === "external" ? escape4(externalBalanceNote(current)) : (projection == null ? void 0 : projection.checkpoint) ? `${projection.checkpoint.source === "provider-observation" ? "Vanaf providersaldo" : "Vanaf ijkpunt"} ${dateNL(projection.checkpoint.asOfDate)}${projection.observedAt ? " · " + escape4(recordedAt(projection.observedAt)) : ""} · ${euro2(projection.openingCents)}` : "Nog geen saldo-ijkpunt."}</p>
           <details class="balance-explanation"><summary>Controle en herkomst</summary><div data-balance-explanation>${explanation(current, projection)}</div></details>
           <div class="balance-actions"><button type="button" class="primary small" data-balance-add ${accountIsArchived(profile) ? "disabled" : ""}>${(projection == null ? void 0 : projection.checkpoint) ? "Banksaldo bijwerken" : "Banksaldo invoeren"}</button>${accountIsArchived(profile) ? '<p class="hint">Heractiveer de rekening voor een nieuw banksaldo. Eerdere ijkpunten blijven raadpleegbaar en corrigeerbaar.</p>' : ""}</div>
           <details class="balance-history"><summary>Eerdere ijkpunten (${history2.rows.length})</summary>${history2.rows.map((row) => {
             var _a3, _b2;
-            return `<div class="balance-history-row"><div><strong>${dateNL(row.asOfDate)} · ${euro(row.amountCents)}</strong><p class="hint">Revisie ${row.revision} · ${row.id === ((_a3 = projection == null ? void 0 : projection.checkpoint) == null ? void 0 : _a3.id) ? "Huidig ijkpunt" : active2.has(row.id) ? "Eerder ijkpunt" : "Vervangen"}<br>Vastgelegd ${escape3(recordedAt(row.createdAt))}${row.actor && row.actor === actor() ? " · Door jou" : ""}${row.supersedesId ? `<br>Correctie van revisie ${((_b2 = history2.rows.find((previous) => previous.id === row.supersedesId)) == null ? void 0 : _b2.revision) || "?"}` : ""}${row.note ? `<br>${escape3(row.note)}` : ""}</p></div>${active2.has(row.id) ? `<button type="button" class="ghost small" data-balance-correct="${escape3(row.id)}">Corrigeren</button>` : ""}</div>`;
+            return `<div class="balance-history-row"><div><strong>${dateNL(row.asOfDate)} · ${euro2(row.amountCents)}</strong><p class="hint">Revisie ${row.revision} · ${row.id === ((_a3 = projection == null ? void 0 : projection.checkpoint) == null ? void 0 : _a3.id) ? "Huidig ijkpunt" : active2.has(row.id) ? "Eerder ijkpunt" : "Vervangen"}<br>Vastgelegd ${escape4(recordedAt(row.createdAt))}${row.actor && row.actor === actor() ? " · Door jou" : ""}${row.supersedesId ? `<br>Correctie van revisie ${((_b2 = history2.rows.find((previous) => previous.id === row.supersedesId)) == null ? void 0 : _b2.revision) || "?"}` : ""}${row.note ? `<br>${escape4(row.note)}` : ""}</p></div>${active2.has(row.id) ? `<button type="button" class="ghost small" data-balance-correct="${escape4(row.id)}">Corrigeren</button>` : ""}</div>`;
           }).join("") || '<p class="hint">Nog geen waarnemingen.</p>'}</details><div data-balance-editor></div></article>`;
         }).join("") : '<p class="hint">Nog geen rekeningprofiel. Gebruik de bestaande CSV-import om een rekeningprofiel te koppelen.</p>'}`;
       };
@@ -7158,7 +7384,7 @@
           let command = null, locked = false;
           editor.innerHTML = `<form class="balance-form" data-balance-form><h4>${old ? "Banksaldo corrigeren" : "Banksaldo invoeren"}</h4><p class="hint">Bedrag en peildatum gaan over het geboekte saldo aan het einde van die dag. Mutaties op die dag zitten er al in.</p>
           <div class="balance-fields"><label>Banksaldo (€)<input name="amount" data-balance-amount type="number" step="0.01" inputmode="decimal" required value="${old ? old.amountCents / 100 : ""}"></label><label>Peildatum<input name="date" data-balance-date type="date" required max="${today()}" value="${old ? old.asOfDate : today()}"></label></div>
-          <label>Toelichting (optioneel)<textarea name="note" data-balance-note rows="2" maxlength="1000">${escape3((old == null ? void 0 : old.note) || "")}</textarea></label>
+          <label>Toelichting (optioneel)<textarea name="note" data-balance-note rows="2" maxlength="1000">${escape4((old == null ? void 0 : old.note) || "")}</textarea></label>
           <p role="alert" data-balance-error></p><div data-balance-comparison aria-live="polite"></div><div class="balance-actions"><button type="submit" class="primary" data-balance-check>Controleer saldo</button><button type="button" class="primary" data-balance-confirm hidden>Bevestig banksaldo</button><button type="button" class="ghost" data-balance-cancel>Annuleren</button></div></form>`;
           const form = editor.querySelector("form"), error2 = form.querySelector("[data-balance-error]"), confirm2 = form.querySelector("[data-balance-confirm]");
           form.querySelector("[data-balance-amount]").focus();
@@ -7203,7 +7429,7 @@
               const prepared = prepareBalanceCheckpoint(getState(), command, options());
               const comparison = prepared.reconciliation;
               command.previewSignature = prepared.previewSignature;
-              form.querySelector("[data-balance-comparison]").innerHTML = `<div class="balance-comparison"><h4>Controleer de waarneming</h4><dl><div><dt>Verwachte stand</dt><dd>${euro(comparison.expectedCents)}</dd></div><div><dt>Ingevoerd banksaldo</dt><dd>${euro(comparison.observedCents)}</dd></div><div><dt>Controleverschil</dt><dd>${euro(comparison.differenceCents)}</dd></div></dl><ul>${reasonMarkup(comparison.reasons)}</ul><p>${old ? "Deze correctie vervangt het gekozen ijkpunt; de eerdere waarneming blijft bewaard." : "Dit banksaldo wordt het nieuwe uitgangspunt vanaf de peildatum."} Een controleverschil maakt geen transactie aan.</p></div>`;
+              form.querySelector("[data-balance-comparison]").innerHTML = `<div class="balance-comparison"><h4>Controleer de waarneming</h4><dl><div><dt>Verwachte stand</dt><dd>${euro2(comparison.expectedCents)}</dd></div><div><dt>Ingevoerd banksaldo</dt><dd>${euro2(comparison.observedCents)}</dd></div><div><dt>Controleverschil</dt><dd>${euro2(comparison.differenceCents)}</dd></div></dl><ul>${reasonMarkup(comparison.reasons)}</ul><p>${old ? "Deze correctie vervangt het gekozen ijkpunt; de eerdere waarneming blijft bewaard." : "Dit banksaldo wordt het nieuwe uitgangspunt vanaf de peildatum."} Een controleverschil maakt geen transactie aan.</p></div>`;
               confirm2.hidden = false;
               confirm2.focus();
             } catch (e) {
@@ -7246,129 +7472,21 @@
           };
         } catch (e) {
           (_a2 = panel.querySelector("[data-balance-panel-error]")) == null ? void 0 : _a2.remove();
-          panel.insertAdjacentHTML("beforeend", `<p role="alert" data-balance-panel-error>${escape3(e.message)}</p>`);
+          panel.insertAdjacentHTML("beforeend", `<p role="alert" data-balance-panel-error>${escape4(e.message)}</p>`);
         }
       });
     }
     return { render: render2, bind, project: (options) => selectAccountBalance(getState(), { scope: getScope(), toDate: today(), ...options }) };
   }
 
-  // src/ui/liquidity-settings.mjs
-  var escape4 = (value) => String(value != null ? value : "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  var dayOptions = (day) => '<option value="">Niet ingesteld</option>' + [...Array.from({ length: 31 }, (_, i) => i + 1), "last"].map((value) => `<option value="${value}" ${value === day ? "selected" : ""}>${value === "last" ? "Laatste dag van de maand" : "Dag " + value}</option>`).join("");
-  var personName = (person) => {
-    var _a;
-    return ((_a = globalThis.FinizeAccountView) == null ? void 0 : _a.ownerLabel(person)) || (person === "dion" ? "Dion" : "Dara");
-  };
-  var allowAllowance = () => {
-    var _a, _b, _c2;
-    return ((_a = globalThis.FinizeAccountView) == null ? void 0 : _a.book()) !== "personal" || !!((_c2 = (_b = globalThis.FinizeAuth) == null ? void 0 : _b.assignment) == null ? void 0 : _c2.householdId);
-  };
-  function receiptHtml({ kind = "salary", person = "dion", day = "" } = {}) {
-    var _a, _b;
-    return `<fieldset data-income-receipt class="bank-account-fields"><legend>${((_a = globalThis.FinizeAccountView) == null ? void 0 : _a.book()) === "household" ? "Geplande betaling" : "Geplande ontvangst"}</legend><label>Soort inkomsten<select data-income-kind><option value="salary" ${kind === "salary" ? "selected" : ""}>Salaris</option>${allowAllowance() ? `<option value="allowance" ${kind === "allowance" ? "selected" : ""}>Zakgeld</option>` : ""}</select></label><label>Van wie<select data-income-person>${(((_b = globalThis.FinizeAccountView) == null ? void 0 : _b.financialPeople()) || ["dion", "dara"]).map((p) => `<option value="${p}" ${p === person ? "selected" : ""}>${escape4(personName(p))}</option>`).join("")}</select></label><label>Dag van de maand<select data-income-day ${kind === "salary" ? `name="salary-${person}"` : ""}>${dayOptions(day)}</select></label><button type="button" class="ghost" data-income-remove>Ontvangst verwijderen</button></fieldset>`;
-  }
-  function renderLiquiditySettings(profile, month) {
-    var _a;
-    const config = profile.liquidity || {}, joint = profile.accountOwner === "gezamenlijk";
-    const receipts = ["salary", "allowance"].flatMap((kind) => Object.entries(config[kind === "salary" ? "salaryDays" : "allowanceDays"] || {}).map(([person, day]) => ({ kind, person, day })));
-    if (!receipts.length) receipts.push({ person: joint ? "dion" : profile.accountOwner });
-    return `<section class="card liquidity-settings"><h3>Dagelijkse prognose</h3><form data-liquidity-form class="bank-account-form">
- <label class="bank-account-archive-filter"><input type="checkbox" name="primaryForOwner" ${config.primaryForOwner ? "checked" : ""} ${profile.accountType !== "payment" ? "disabled" : ""}> Gebruik deze betaalrekening voor de maandplanning van ${joint ? "Gezamenlijk" : escape4(personName(profile.accountOwner))}</label>
- <p class="hint">Deze keuze koppelt vaste lasten en budgetten zonder eigen rekeningkeuze aan deze fysieke rekening.</p>
- <label>Veiligheidsbuffer (€)<input name="buffer" type="number" min="0" step="0.01" required inputmode="decimal" value="${liquidityBuffer(profile) / 100}"></label>
- <label>Budget vóór inkomen (€)<input name="budgetBeforeIncome" type="number" min="0" step="0.01" required inputmode="decimal" aria-describedby="budget-before-income-hint budget-before-income-error" value="${budgetBeforeIncome(profile, month) / 100}"></label>
- <p class="hint" id="budget-before-income-hint">Het deel van je maandbudget dat je tussen de 1e en je eerste salaris of zakgeld wilt kunnen gebruiken.</p>
- <p class="hint" role="alert" id="budget-before-income-error" hidden></p>
- <div data-income-receipts>${receipts.map(receiptHtml).join("")}</div><button type="button" class="ghost" data-income-add>Ontvangst toevoegen</button>
- <p class="hint">Kies per ontvangst salaris óf zakgeld, van wie en wanneer. ${((_a = globalThis.FinizeAccountView) == null ? void 0 : _a.book()) === "household" ? "Zakgeld is een uitbetaling vanaf de gezamenlijke rekening." : "Zakgeld hoort op de persoonlijke betaalrekening van die persoon."} Het bedrag volgt automatisch de bestaande maandberekening. In een kortere maand gebruiken we de laatste kalenderdag. Niet ingesteld betekent dat geen betaaldag bekend is. ${joint ? "De standaardbuffer voor de primaire gezamenlijke betaalrekening is € 200." : ""}</p>
- <p role="alert" data-liquidity-error></p><div class="bank-account-actions"><button class="primary" type="submit">Prognose-instellingen opslaan</button></div></form></section>`;
-  }
-  function bindLiquiditySettings(panel, profile, { save, ensureScope, onOpen, month }) {
-    const form = panel.querySelector("[data-liquidity-form]");
-    if (!form) return;
-    const operationId = crypto.randomUUID(), createdAt = (/* @__PURE__ */ new Date()).toISOString(), expectedProfile = structuredClone(profile);
-    let busy2 = false;
-    const markDraft = () => {
-      form.dataset.finizeDraft = "";
-    };
-    form.addEventListener("input", markDraft);
-    form.addEventListener("change", markDraft);
-    const budgetError = form.querySelector("#budget-before-income-error");
-    form.elements.budgetBeforeIncome.oninput = () => {
-      budgetError.textContent = "";
-      budgetError.hidden = true;
-      form.elements.budgetBeforeIncome.removeAttribute("aria-invalid");
-    };
-    form.elements.primaryForOwner.onchange = () => {
-      if (profile.accountOwner === "gezamenlijk") form.elements.buffer.value = form.elements.primaryForOwner.checked ? "200" : "0";
-    };
-    form.querySelector("[data-income-add]").onclick = () => {
-      markDraft();
-      form.querySelector("[data-income-receipts]").insertAdjacentHTML("beforeend", receiptHtml({ person: profile.accountOwner === "gezamenlijk" ? "dion" : profile.accountOwner }));
-      form.querySelector("[data-income-receipt]:last-child [data-income-kind]").focus();
-    };
-    form.addEventListener("click", (e) => {
-      if (e.target.closest("[data-income-remove]")) {
-        markDraft();
-        e.target.closest("[data-income-receipt]").remove();
-      }
-    });
-    form.addEventListener("change", (e) => {
-      const row = e.target.closest("[data-income-receipt]");
-      if (!row) return;
-      const kind = row.querySelector("[data-income-kind]").value, person = row.querySelector("[data-income-person]").value;
-      const day = row.querySelector("[data-income-day]");
-      day.removeAttribute("name");
-      if (kind === "salary") day.name = "salary-" + person;
-    });
-    form.onsubmit = async (event2) => {
-      var _a;
-      event2.preventDefault();
-      if (busy2 || !form.reportValidity()) return;
-      const error2 = form.querySelector("[data-liquidity-error]");
-      error2.textContent = "";
-      try {
-        const values = { primaryForOwner: form.elements.primaryForOwner.checked, bufferCents: decimalAmountToCents(Number(form.elements.buffer.value)), budgetBeforeIncomeCents: decimalAmountToCents(Number(form.elements.budgetBeforeIncome.value)), salaryDays: {}, allowanceDays: {} };
-        for (const row of form.querySelectorAll("[data-income-receipt]")) {
-          const kind = row.querySelector("[data-income-kind]").value, person = row.querySelector("[data-income-person]").value, day = row.querySelector("[data-income-day]").value;
-          if (!day) continue;
-          if (kind === "allowance" && (profile.accountOwner !== person && !(((_a = globalThis.FinizeAccountView) == null ? void 0 : _a.book()) === "household" && profile.accountOwner === "gezamenlijk") || profile.accountType !== "payment")) throw new Error("Kies voor zakgeld de persoonlijke betaalrekening van " + personName(person) + ".");
-          const target = values[kind === "allowance" ? "allowanceDays" : "salaryDays"];
-          if (Object.hasOwn(target, person)) throw new Error("Deze ontvangst staat tweemaal op dezelfde rekening. Verwijder de dubbele instelling.");
-          target[person] = day === "last" ? "last" : Number(day);
-        }
-        busy2 = true;
-        form.querySelectorAll("input,select,button").forEach((el) => el.disabled = true);
-        ensureScope();
-        await save({ type: "liquidity-settings", id: profile.id, expectedProfile, values, month, operationId, createdAt });
-        ensureScope();
-        onOpen();
-      } catch (failure2) {
-        error2.textContent = failure2.commitOutcome === "uncertain" ? "Opslaguitkomst onzeker. Herlaad de app voordat je opnieuw probeert." : failure2.message;
-        if (failure2.code === "invalid-budget-before-income") {
-          error2.textContent = "";
-          budgetError.textContent = failure2.message;
-          budgetError.hidden = false;
-          form.elements.budgetBeforeIncome.setAttribute("aria-invalid", "true");
-        }
-        if (failure2.commitOutcome !== "uncertain") {
-          busy2 = false;
-          form.querySelectorAll("input,select,button").forEach((el) => el.disabled = false);
-          form.elements.primaryForOwner.disabled = profile.accountType !== "payment";
-        }
-      }
-    };
-  }
-
   // src/ui/bank-accounts.mjs
   var escape5 = (value) => String(value != null ? value : "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   var labels = { payment: "Betaalrekening", savings: "Spaarrekening" };
   var statuses = { confirmed: "Bevestigd", provisional: "Voorlopig", incomplete: "Onvolledig", unknown: "Onbekend" };
-  var euro2 = (value) => value === null ? "Onbekend" : new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(value / 100);
+  var euro3 = (value) => value === null ? "Onbekend" : new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(value / 100);
   var readableIban = (value) => String(value || "").replace(/\s/g, "").replace(/(.{4})/g, "$1 ").trim();
   var maskedIban = (value) => value ? `${String(value).replace(/\s/g, "").slice(0, 4)} •••• ${String(value).replace(/\s/g, "").slice(-4)}` : "Rekeningkenmerk ontbreekt";
-  function createBankAccountsUI({ getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, readOverview, balances, save, ownerLabel: ownerLabel2, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
+  function createBankAccountsUI({ getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, readOverview, readBudgetProposal: readBudgetProposal2, balances, save, ownerLabel: ownerLabel2, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
     let selected = "", showArchived = false, editing = false;
     const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
     function open(id = "") {
@@ -7440,7 +7558,7 @@
         panel.querySelector("[data-account-archive-cancel]").onclick = () => panel.querySelector("[data-account-archive-confirm]").hidden = true;
         bindLiquiditySettings(panel, profile, { save, ensureScope, onOpen: () => {
           if (stillOpen()) onOpen();
-        }, month });
+        }, month, readBudgetProposal: readBudgetProposal2, scope: household });
         bindConflicts();
         await balances.bind(panel, null, profile.id, projection);
         return;
@@ -7456,7 +7574,7 @@
         const rows = profiles.filter((row) => row.accountOwner === owner);
         return rows.length ? `<section class="bank-account-group"><h3>${escape5(ownerLabel2(owner))}</h3><div class="bank-account-list">${rows.map((row) => {
           const projection2 = overview.balances[row.id];
-          return `<button type="button" class="card bank-account-row" data-account-open="${escape5(row.id)}"><span><strong>${escape5(row.name || "Bankrekening")}</strong><span>${escape5(row.bank || "Bank onbekend")} · ${escape5(maskedIban(row.identifier))}</span><span>${labels[row.accountType] || "Type nog niet ingesteld"} · ${accountIsArchived(row) ? "Gearchiveerd" : "Actief"}</span></span><span class="bank-account-row-balance"><strong>${euro2(projection2.balanceCents)}</strong><span>${projection2.checkpoint ? statuses[projection2.status] : "Nog geen saldo-ijkpunt"}</span></span></button>`;
+          return `<button type="button" class="card bank-account-row" data-account-open="${escape5(row.id)}"><span><strong>${escape5(row.name || "Bankrekening")}</strong><span>${escape5(row.bank || "Bank onbekend")} · ${escape5(maskedIban(row.identifier))}</span><span>${labels[row.accountType] || "Type nog niet ingesteld"} · ${accountIsArchived(row) ? "Gearchiveerd" : "Actief"}</span></span><span class="bank-account-row-balance"><strong>${euro3(projection2.balanceCents)}</strong><span>${projection2.checkpoint ? statuses[projection2.status] : "Nog geen saldo-ijkpunt"}</span></span></button>`;
         }).join("")}</div></section>` : "";
       }).join("")}`;
       panel.querySelector("[data-accounts-settings]").onclick = () => {
@@ -16512,6 +16630,7 @@
         return !!((_a = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _a.householdId);
       },
       changeBook: (context) => openBook(context === "gezamenlijk" ? "household" : "personal", "dashboard"),
+      budgetProposal: currentBudgetProposal,
       today: localTransactionToday,
       month: getSelectedMonth,
       monthLabel: () => monthLabel(getSelectedMonth()),
@@ -16565,7 +16684,7 @@
           const goalView = { groups: withConfirmedFinancialView(goalViewGroups), history: Object.fromEntries(Object.entries(goalViewHistory()).filter(([, entry]) => visibleGoalOwnerKeys().includes(entry.eigenaar))) };
           const durableResult = JSON.parse(JSON.stringify({ ...result2, ...shell, householdBasis, balanceHistory, goalView }));
           const { chart, kpis } = result2;
-          const months = [.../* @__PURE__ */ new Set([key.month, ...chart.requiredMonths, ...kpis.requiredMonths])];
+          const months = [.../* @__PURE__ */ new Set([key.month, ...chart.requiredMonths, ...kpis.requiredMonths, ...key.month === localTransactionToday().slice(0, 7) ? budgetProposalMonths(key.month, localTransactionToday()) : []])];
           const alwaysVisibleYears = [key.month.slice(0, 4), monthKey().slice(0, 4)];
           const filters = [{ collection: "*", standaloneExpense: { months, alwaysVisibleYears } }];
           const goals = { shell, householdBasis, goalView: durableResult.goalView, month: key.month };
@@ -20748,10 +20867,35 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
     return result2;
   }
+  function currentBudgetProposal(profile, month) {
+    if (dashboardPreview) return null;
+    try {
+      return withRenderTransactionProjections(() => budgetBeforeIncomeProposal(state, profile, month, localTransactionToday(), { householdId: CloudAdapter.importScope(), accountProfiles: state.accountProfiles || [] }));
+    } catch (e) {
+      return null;
+    }
+  }
+  async function readBudgetProposal(profile, month) {
+    const scope = CloudAdapter.importScope(), book = currentBook();
+    const valid = () => scope === CloudAdapter.importScope() && book === currentBook() && month === getSelectedMonth();
+    await ensureFinancialBook();
+    if (!valid()) return null;
+    const months = [...budgetProposalMonths(month, localTransactionToday()), nextPlanningMonth(month)];
+    if (state.__finizePartialHistory && CloudAdapter.recordSession && months.some((m) => {
+      var _a;
+      return !((_a = state.verifiedPeriods) == null ? void 0 : _a.includes(m));
+    })) {
+      const result2 = await CloudAdapter.recordSession.openMonth(month, { additionalMonths: months });
+      if (result2.outcome !== "committed" || !valid()) return null;
+    }
+    const current = state.accountProfiles.find((p) => p.id === profile.id);
+    return current && valid() ? currentBudgetProposal(current, month) : null;
+  }
   window.FinizeAccounts = createBankAccountsUI({
     getState: () => state,
     getProjection: projectedBankAccount,
     readOverview: readBankAccountOverview,
+    readBudgetProposal,
     getScope: () => CloudAdapter.importScope(),
     getSelectedMonth,
     balances: window.FinizeBalances,
@@ -21169,6 +21313,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       return null;
     }
     const { workset, display } = recorded.result;
+    if (key.month === localTransactionToday().slice(0, 7) && recorded.changes.some((change) => change.touched.some((month) => budgetProposalMonths(key.month, localTransactionToday()).includes(month)))) return null;
     if (allowanceHouseholdStore() && !await verifyWarmScreen(activeAuthSession, store, { basis: recorded.basis, result: display })) return null;
     if (currentBook() === "personal" && !workset.householdAllowances) return null;
     const stableYears = /* @__PURE__ */ new Set([key.month.slice(0, 4), monthKey().slice(0, 4)]);
@@ -21242,6 +21387,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         profileCount("startup.dashboardProjection." + recorded.status);
         return null;
       }
+      if (tab === "dashboard" && view.month === localTransactionToday().slice(0, 7) && !Object.hasOwn(recorded.result, "budgetProposal")) return null;
       if (tab === "spaardoelen") {
         if (!recorded.result.goalView) return null;
         await loadGoalViewImages(recorded.result.goalView).catch(() => {
@@ -22948,7 +23094,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     function escAttr(value) {
       return esc(value).replace(/`/g, "&#96;").replace(/[\u0000-\u001f\u007f]/g, "");
     }
-    function euro3(value) {
+    function euro4(value) {
       return new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(Number(value) || 0);
     }
     function ownerLabel2(value) {
@@ -24022,7 +24168,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       if (!row) return "Transactie";
       const description = String(((_a = row.bankOriginal) == null ? void 0 : _a.description) || "Onbekende transactie").trim();
       const date2 = String(((_b = row.processing) == null ? void 0 : _b.processingDate) || ((_c2 = row.bankOriginal) == null ? void 0 : _c2.bankDate) || "").trim();
-      const amount = euro3((_g = (_f = (_d = row.processing) == null ? void 0 : _d.processedAmount) != null ? _f : (_e = row.bankOriginal) == null ? void 0 : _e.amount) != null ? _g : 0);
+      const amount = euro4((_g = (_f = (_d = row.processing) == null ? void 0 : _d.processedAmount) != null ? _f : (_e = row.bankOriginal) == null ? void 0 : _e.amount) != null ? _g : 0);
       return `${date2 ? `${date2} · ` : ""}${description} · ${amount}`;
     }
     function findDraftRowElement(modal, rowId) {
@@ -24109,7 +24255,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     function renderReceipt(root2, summary, month = "") {
       const profile = (root2.state.accountProfiles || []).find((item) => item.id === summary.accountProfileId);
       const accountTitle = profileDisplayLabel(profile || { name: summary.bank || "Rekening" });
-      return `<article class="u4-receipt" data-u4-open-receipt="${esc(summary.id)}" data-u4-view-month="${escAttr(month)}"><div class="u4-receipt-head"><div><strong>${esc(accountTitle)}</strong></div><span class="u4-status ${esc(summary.status)}">${esc(summary.status)}</span></div><div class="u4-muted" data-u4-receipt-totals>${month ? "Maandtotalen laden…" : `${Number(summary.newCount) || 0} transacties · ${Number(summary.duplicateCount) || 0} duplicaten · ${euro3(summary.totalExpenses)} uitgaven`}</div></article>`;
+      return `<article class="u4-receipt" data-u4-open-receipt="${esc(summary.id)}" data-u4-view-month="${escAttr(month)}"><div class="u4-receipt-head"><div><strong>${esc(accountTitle)}</strong></div><span class="u4-status ${esc(summary.status)}">${esc(summary.status)}</span></div><div class="u4-muted" data-u4-receipt-totals>${month ? "Maandtotalen laden…" : `${Number(summary.newCount) || 0} transacties · ${Number(summary.duplicateCount) || 0} duplicaten · ${euro4(summary.totalExpenses)} uitgaven`}</div></article>`;
     }
     function summaryMonth(summary) {
       return String(summary.periodFrom || summary.importDate || summary.updatedAt || "").slice(0, 7);
@@ -24372,7 +24518,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       const month = line.fixedOccurrenceMonth || getTransactionDate(row).slice(0, 7);
       const attr = split ? "data-u4-split-field" : "data-u4-field";
       const occurrences = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? u3PlannedOccurrences(resolveFixedExpensesForMonth(root2.state, month), month).filter((item) => item.itemId === line.fixedExpenseId) : [];
-      return `${month !== getTransactionDate(row).slice(0, 7) ? '<p role="status" class="u4-muted">De betaaldatum valt buiten de gekoppelde maand. Controleer het betaalmoment; de bestaande koppeling blijft behouden.</p>' : ""}<label>Geplande maand<input type="month" ${attr}="fixedOccurrenceMonth" value="${esc(month)}"></label><label>Betaalmoment<select ${attr}="fixedOccurrenceId"><option value="">Kies expliciet een betaalmoment</option>${occurrences.map((item) => option(item.id, `${displayDate(item.date)} · ${item.naam} · ${euro3(item.amount)}`, line.fixedOccurrenceId || "")).join("")}</select></label><span class="u4-muted">Koppel het juiste betaalmoment. Na goedkeuring telt het werkelijk betaalde bedrag voor dit moment. De toekomstige planning blijft behouden bij Planning niet aanpassen.</span>`;
+      return `${month !== getTransactionDate(row).slice(0, 7) ? '<p role="status" class="u4-muted">De betaaldatum valt buiten de gekoppelde maand. Controleer het betaalmoment; de bestaande koppeling blijft behouden.</p>' : ""}<label>Geplande maand<input type="month" ${attr}="fixedOccurrenceMonth" value="${esc(month)}"></label><label>Betaalmoment<select ${attr}="fixedOccurrenceId"><option value="">Kies expliciet een betaalmoment</option>${occurrences.map((item) => option(item.id, `${displayDate(item.date)} · ${item.naam} · ${euro4(item.amount)}`, line.fixedOccurrenceId || "")).join("")}</select></label><span class="u4-muted">Koppel het juiste betaalmoment. Na goedkeuring telt het werkelijk betaalde bedrag voor dit moment. De toekomstige planning blijft behouden bij Planning niet aanpassen.</span>`;
     }
     function incomeTypeOptions(current) {
       return INCOME_TYPES.map((type) => {
@@ -24409,20 +24555,20 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         destination = `<select data-u4-split-field="withdrawalBudgetCategory" aria-label="Optionele budgetcategorie split ${index + 1}"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root2, owner, split.withdrawalBudgetCategory, getTransactionDate(row).slice(0, 7))}</select>`;
       } else destination = `<span>${esc(family === "sparen" ? "Naar hetzelfde spaardoel" : split.category || "Verwerking")}</span>`;
       const errors = rowProcessingValidation(row, root2.state).errors.filter((error2) => error2.splitIndex === index);
-      return `<div class="u4-split-line${family === "inkomen" ? " u4-income-split" : ""}" data-u4-split="${index}"><div class="u4-split-row"><label>${family === "inkomen" ? "Bedrag (€)" : `<span class="sr-only">Bedrag split ${index + 1}</span>`}<input type="number" min="0" step="0.01" value="${Number(split.amount) || 0}" data-u4-split-field="amount" aria-label="Bedrag split ${index + 1}"></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index + 1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded && !(family === "inkomen" && (split.transactionType || p.transactionType) === "salaris") ? `<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS2.map((value) => option(value, ownerLabel2(value), owner)).join("")}</select></label>` : ""}${extra}</div>${errors.map((error2) => `<p class="u4-error" role="status">${esc(error2.message)}</p>`).join("")}</div>`;
+      return `<div class="u4-split-line${family === "inkomen" ? " u4-income-split" : ""}" data-u4-split="${index}" data-u4-split-id="${escAttr(split.id || "")}"><div class="u4-split-row"><label>${family === "inkomen" ? "Bedrag (€)" : `<span class="sr-only">Bedrag split ${index + 1}</span>`}<input type="number" min="0" step="0.01" value="${Number(split.amount) || 0}" data-u4-split-field="amount" aria-label="Bedrag split ${index + 1}"></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index + 1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded && !(family === "inkomen" && (split.transactionType || p.transactionType) === "salaris") ? `<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS2.map((value) => option(value, ownerLabel2(value), owner)).join("")}</select></label>` : ""}${extra}</div>${errors.map((error2) => `<p class="u4-error" role="status">${esc(error2.message)}</p>`).join("")}</div>`;
     }
     function sourceConfirmationFields(root2, draft, row) {
       const candidates = (root2.state.transactions || []).filter((tx) => tx.source === "manual" && getTransactionAccountContext(tx, { accountProfiles: root2.state.accountProfiles }) === row.accountOwner && !(root2.state.manualTransactionReplacements || []).some((replacement) => {
         var _a;
         return replacement.active !== false && ((_a = replacement.manualTransaction) == null ? void 0 : _a.id) === tx.id;
       }));
-      return candidates.length ? `<label class="wide">Handmatige registratie vervangen<select data-u4-replacement-choice><option value="">Geen vervanging</option>${candidates.map((tx) => option(tx.id, `${Math.abs(Math.abs(Number(tx.amount)) - Math.abs(Number(row.bankOriginal.amount))) < 5e-3 && daysBetween(tx.date, row.bankOriginal.bankDate) <= 3 ? "Mogelijke match · " : ""}${displayDate(tx.date)} · ${tx.description || tx.category} · ${euro3(tx.amount)}`, "")).join("")}</select></label><button type="button" class="ghost small" data-u4-confirm-replacement>Bevestig vervanging → Nakijken</button><span class="u4-muted">Bevestig alleen als dit dezelfde betaling is. Een gelijk bedrag en een nabije datum zijn op zichzelf geen bewijs. De oorspronkelijke handmatige registratie blijft bewaard.</span>` : "";
+      return candidates.length ? `<label class="wide">Handmatige registratie vervangen<select data-u4-replacement-choice><option value="">Geen vervanging</option>${candidates.map((tx) => option(tx.id, `${Math.abs(Math.abs(Number(tx.amount)) - Math.abs(Number(row.bankOriginal.amount))) < 5e-3 && daysBetween(tx.date, row.bankOriginal.bankDate) <= 3 ? "Mogelijke match · " : ""}${displayDate(tx.date)} · ${tx.description || tx.category} · ${euro4(tx.amount)}`, "")).join("")}</select></label><button type="button" class="ghost small" data-u4-confirm-replacement>Bevestig vervanging → Nakijken</button><span class="u4-muted">Bevestig alleen als dit dezelfde betaling is. Een gelijk bedrag en een nabije datum zijn op zichzelf geen bewijs. De oorspronkelijke handmatige registratie blijft bewaard.</span>` : "";
     }
     function pairConfirmationFields(root2, draft) {
       const rowIds = new Set((draft.rows || []).map((row) => row.id));
       const ids = new Set((root2.state.transactions || []).filter((tx) => tx.importBatchId === draft.id && rowIds.has(tx.importTransactionId)).map((tx) => tx.id));
       const pairs = (root2.state.internalTransferPairs || []).filter((pair) => (pair.transactionIds || []).some((id) => ids.has(id)));
-      return pairs.length ? `<details class="u4-section"><summary><span>Interne transferparen</span><span>${pairs.length}</span></summary><div class="u4-section-list">${pairs.map((pair) => `<div class="u4-receipt"><span>${euro3(pair.amount)} · ${esc(pair.status)}${pair.status === "voorgesteld" ? " · buiten externe huishoudtotalen, nog onbevestigd" : ""}</span>${pair.status === "voorgesteld" ? `<button type="button" class="ghost small" data-u4-confirm-pair="${escAttr(pair.id)}">Bevestig transferpaar</button>` : ""}</div>`).join("")}</div></details>` : "";
+      return pairs.length ? `<details class="u4-section"><summary><span>Interne transferparen</span><span>${pairs.length}</span></summary><div class="u4-section-list">${pairs.map((pair) => `<div class="u4-receipt"><span>${euro4(pair.amount)} · ${esc(pair.status)}${pair.status === "voorgesteld" ? " · buiten externe huishoudtotalen, nog onbevestigd" : ""}</span>${pair.status === "voorgesteld" ? `<button type="button" class="ghost small" data-u4-confirm-pair="${escAttr(pair.id)}">Bevestig transferpaar</button>` : ""}</div>`).join("")}</div></details>` : "";
     }
     function repaymentRelation(root2, row) {
       const counter = (root2.state.accountProfiles || []).find((profile) => normalizeIban2(profile.identifier) === normalizeIban2(row.bankOriginal.counterpartyAccount));
@@ -24437,7 +24583,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       return `<div class="u4-repayment-list"><strong>${esc(ownerLabel2(relation.debtor))} → ${esc(ownerLabel2(relation.creditor))}</strong>${allocations.map((allocation, index) => {
         const advance = (root2.state.advanceLedger || []).find((item) => item.id === allocation.advanceId);
         const tx = (root2.state.transactions || []).find((item) => item.id === (advance == null ? void 0 : advance.transactionId));
-        return `<div class="u4-repayment-row" data-u4-allocation="${index}"><span>${esc((tx == null ? void 0 : tx.description) || (advance == null ? void 0 : advance.transactionId) || "Voorschot")} · open ${euro3(advance == null ? void 0 : advance.outstandingAmount)}</span><input type="number" step="0.01" value="${Number(allocation.amount) || 0}" data-u4-allocation-field="amount"></div>`;
+        return `<div class="u4-repayment-row" data-u4-allocation="${index}"><span>${esc((tx == null ? void 0 : tx.description) || (advance == null ? void 0 : advance.transactionId) || "Voorschot")} · open ${euro4(advance == null ? void 0 : advance.outstandingAmount)}</span><input type="number" step="0.01" value="${Number(allocation.amount) || 0}" data-u4-allocation-field="amount"></div>`;
       }).join("") || '<span class="u4-muted">Geen passend openstaand voorschot gevonden.</span>'}</div>`;
     }
     function transferFieldsHtml(root2, row) {
@@ -24489,9 +24635,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       const proposals = dismissedSavingsProposals.has(row) ? [] : savingsProposalsFor(root2, row, projections);
       const proposalHtml = proposals.length ? `<div class="u4-dependent-grid" data-u4-savings-proposals><strong>Hoort deze spaarstorting bij een ontvangst?</strong><span class="u4-muted">Het koppelbare bedrag komt overeen. Controleer de ontvangst en bevestig de koppeling; deze wordt pas bij goedkeuring verwerkt.</span>${proposals.map(({ source: t, remainingCents }) => {
         var _a;
-        return `<div><span>${esc(isSavingsIncomeSource(t) ? "Inkomen" : "Interne ontvangst")} · ${esc(((_a = t.transaction.bankOriginal) == null ? void 0 : _a.bankDate) || t.transaction.date)} · ${esc(t.transaction.description || "Ontvangst")} · ${euro3(t.amount)}${Math.round(t.amount * 100) !== remainingCents ? " · nog koppelbaar " + euro3(remainingCents / 100) : ""}</span><button type="button" class="ghost small" data-u4-link-saving="${esc(t.id)}">Koppelen</button></div>`;
+        return `<div><span>${esc(isSavingsIncomeSource(t) ? "Inkomen" : "Interne ontvangst")} · ${esc(((_a = t.transaction.bankOriginal) == null ? void 0 : _a.bankDate) || t.transaction.date)} · ${esc(t.transaction.description || "Ontvangst")} · ${euro4(t.amount)}${Math.round(t.amount * 100) !== remainingCents ? " · nog koppelbaar " + euro4(remainingCents / 100) : ""}</span><button type="button" class="ghost small" data-u4-link-saving="${esc(t.id)}">Koppelen</button></div>`;
       }).join("")}<button type="button" class="ghost small" data-u4-dismiss-saving>Niet koppelen</button></div>` : "";
-      return `<label>Gekoppelde inleg of inkomen<select data-u4-field="savingsContributionId"><option value="">Geen koppeling</option>${missing ? option(p.savingsContributionId, "Gekoppelde inleg niet beschikbaar", p.savingsContributionId) : ""}${sources.map((t) => option(t.id, `${t.transaction.description || (isSavingsIncomeSource(t) ? "Inkomen" : "Interne inleg")} · ${euro3(savingsContributionCapacity(t) / 100)}`, p.savingsContributionId || "")).join("")}</select></label>${p.savingsContributionId ? `<label>Gekoppeld bedrag<input type="number" min="0.01" step="0.01" data-u4-field="savingsContributionAmount" value="${Number(p.savingsContributionAmount) || 0}"></label><span class="u4-muted">${isSavingsIncomeSource(selected) ? "Administratieve koppeling: inkomen, maandruimte en spaarbedrag veranderen hierdoor niet." : "Dit deel komt uit bestaand eigen geld en wordt niet van Over deze maand afgetrokken."} De volledige spaarboeking blijft meetellen voor het spaardoel.</span>` : ""}${proposalHtml}`;
+      return `<label>Gekoppelde inleg of inkomen<select data-u4-field="savingsContributionId"><option value="">Geen koppeling</option>${missing ? option(p.savingsContributionId, "Gekoppelde inleg niet beschikbaar", p.savingsContributionId) : ""}${sources.map((t) => option(t.id, `${t.transaction.description || (isSavingsIncomeSource(t) ? "Inkomen" : "Interne inleg")} · ${euro4(savingsContributionCapacity(t) / 100)}`, p.savingsContributionId || "")).join("")}</select></label>${p.savingsContributionId ? `<label>Gekoppeld bedrag<input type="number" min="0.01" step="0.01" data-u4-field="savingsContributionAmount" value="${Number(p.savingsContributionAmount) || 0}"></label><span class="u4-muted">${isSavingsIncomeSource(selected) ? "Administratieve koppeling: inkomen, maandruimte en spaarbedrag veranderen hierdoor niet." : "Dit deel komt uit bestaand eigen geld en wordt niet van Over deze maand afgetrokken."} De volledige spaarboeking blijft meetellen voor het spaardoel.</span>` : ""}${proposalHtml}`;
     }
     function dependentFieldsHtml(root2, row) {
       var _a, _b, _c2, _d;
@@ -24549,7 +24695,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       const p = row.processing;
       return `<div class="u4-split-list">${(p.splits || []).map((split, index) => splitHtml(root2, row, split, index)).join("")}</div><button type="button" class="ghost small" data-u4-add-split>${((_a = p.splits) == null ? void 0 : _a.length) ? "+ Regel" : "Splitsen"}</button>${(() => {
         const d = splitDifference(p);
-        return `<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents ? "" : "hidden"}>${d.differenceCents > 0 ? "Nog " + euro3(d.differenceCents / 100) + " te verdelen" : d.differenceCents < 0 ? euro3(-d.differenceCents / 100) + " te veel verdeeld" : ""}</p>`;
+        return `<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents ? "" : "hidden"}>${d.differenceCents > 0 ? "Nog " + euro4(d.differenceCents / 100) + " te verdelen" : d.differenceCents < 0 ? euro4(-d.differenceCents / 100) + " te veel verdeeld" : ""}</p>`;
       })()}`;
     }
     function rowHtml(root2, row) {
@@ -24561,7 +24707,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       const statusLabel = reviewState === "niet-meetellen" ? "Niet meetellen" : reviewState === "goedgekeurd" ? "Goedgekeurd" : reviewState === "onbekend" ? "Onbekend" : "Nakijken";
       return `<article class="u4-import-row${UI.focusRow === String(row.id) ? " u4-focus-row" : ""}" data-u4-row="${escAttr(row.id)}">
       <div class="u4-focus-head"><button type="button" class="ghost" data-u4-focus-back>${UI.focusFromOverview ? "Terug naar transacties" : "Terug naar bankimport"}</button><h2>Transactie aanpassen</h2></div>
-      <div class="u4-import-row-main"><div><button type="button" class="u4-focus-open" data-u4-focus-open><span class="u4-compact-date">${esc(displayDate(original2.bankDate))}</span><span class="u4-compact-icon" aria-hidden="true">${esc((p.description || original2.description || "?").trim().charAt(0).toLocaleUpperCase())}</span><strong>${esc(p.description || original2.rawDescription || original2.description || "Onbekende transactie")}</strong><b class="u4-compact-amount">${euro3(original2.amount)}</b></button>${Math.abs(Number(p.processedAmount) - Math.abs(Number(original2.amount))) > 4e-3 ? `<span class="u4-muted u4-processing-difference">Verwerking ${euro3(p.processedAmount)} · bankcashflow ${euro3(original2.amount)}</span>` : ""}${((_a = row.reasons) == null ? void 0 : _a.length) ? `<div class="u4-row-reasons">${esc(row.reasons.join(" · "))}</div>` : ""}</div><div class="u4-row-approval">${["onbekend", "nakijken"].includes(reviewState) ? `<input type="checkbox" data-u4-select-approval="${escAttr(row.id)}" aria-label="${escAttr(p.description || original2.description || row.id)} selecteren voor groepsgoedkeuring">` : ""}<span class="u4-status ${reviewState}">${statusLabel}</span>${["goedgekeurd", "niet-meetellen"].includes(reviewState) ? '<button type="button" class="ghost small" data-u4-reopen>Bewerken</button>' : `<button type="button" class="primary small" data-u4-approve>Opslaan en verwerken</button>`}</div></div>
+      <div class="u4-import-row-main"><div><button type="button" class="u4-focus-open" data-u4-focus-open><span class="u4-compact-date">${esc(displayDate(original2.bankDate))}</span><span class="u4-compact-icon" aria-hidden="true">${esc((p.description || original2.description || "?").trim().charAt(0).toLocaleUpperCase())}</span><strong>${esc(p.description || original2.rawDescription || original2.description || "Onbekende transactie")}</strong><b class="u4-compact-amount">${euro4(original2.amount)}</b></button>${Math.abs(Number(p.processedAmount) - Math.abs(Number(original2.amount))) > 4e-3 ? `<span class="u4-muted u4-processing-difference">Verwerking ${euro4(p.processedAmount)} · bankcashflow ${euro4(original2.amount)}</span>` : ""}${((_a = row.reasons) == null ? void 0 : _a.length) ? `<div class="u4-row-reasons">${esc(row.reasons.join(" · "))}</div>` : ""}</div><div class="u4-row-approval">${["onbekend", "nakijken"].includes(reviewState) ? `<input type="checkbox" data-u4-select-approval="${escAttr(row.id)}" aria-label="${escAttr(p.description || original2.description || row.id)} selecteren voor groepsgoedkeuring">` : ""}<span class="u4-status ${reviewState}">${statusLabel}</span>${["goedgekeurd", "niet-meetellen"].includes(reviewState) ? '<button type="button" class="ghost small" data-u4-reopen>Bewerken</button>' : `<button type="button" class="primary small" data-u4-approve>Opslaan en verwerken</button>`}</div></div>
       ${suggestionHtml(row)}
       ${(root2.state.transactions || []).filter((tx) => !isBankSource(tx) && tx.importTransactionId === row.id).map((tx) => `<button type="button" class="ghost small" data-u4-coverage="${escAttr(tx.id)}">Spaardekking · ${esc(tx.category)}${tx.splitId ? " · split " + esc(tx.splitId) : ""}</button>`).join("")}
       <div class="u4-row-grid">
@@ -24575,7 +24721,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       ${family === "inkomen" ? splitEditorHtml(root2, row) : ""}
       ${rowProcessingValidation(row, root2.state).errors.filter((error2) => error2.splitIndex == null && error2.code !== "splits").map((error2) => `<p class="u4-error" data-u4-validation-field="${escAttr(error2.field || "")}" role="status">${esc(error2.message)}</p>`).join("")}
       <details><summary>Meer opties voor deze verwerking</summary><div class="u4-more-grid">
-        <div class="u4-original wide">Origineel: ${esc(displayDate(original2.bankDate))} · ${euro3(original2.amount)}<br>${esc(original2.accountIdentifier || "Geen rekeningkenmerk")} → ${esc(original2.counterpartyAccount || "Geen tegenrekening")}<br>Regel ${Number(original2.lineNumber) || "—"} · ${esc(original2.fingerprint)}</div>
+        <div class="u4-original wide">Origineel: ${esc(displayDate(original2.bankDate))} · ${euro4(original2.amount)}<br>${esc(original2.accountIdentifier || "Geen rekeningkenmerk")} → ${esc(original2.counterpartyAccount || "Geen tegenrekening")}<br>Regel ${Number(original2.lineNumber) || "—"} · ${esc(original2.fingerprint)}</div>
         ${["uitgave", "terugbetaling"].includes(family) ? `<label>Budgetpost<input data-u4-field="budgetItemId" value="${esc(p.budgetItemId)}"></label>${p.transactionType === "vaste-last" ? `<label>Afwijkend vast bedrag<select data-u4-field="fixedAmountMode">${option("none", "Planning niet aanpassen", p.fixedAmountMode || "none")}${option("month", "Alleen deze maand", p.fixedAmountMode)}${option("from", "Vanaf deze maand", p.fixedAmountMode)}</select></label>` : ""}<label>Voorschot<select data-u4-field="advanceMode">${option("auto", "Automatisch bij andere eigenaar", p.advanceMode)}${option("none", "Geen voorschot", p.advanceMode)}${option("force", "Altijd voorschot", p.advanceMode)}</select></label>` : ""}
         <label>Meetellen<select data-u4-field="include">${option("true", "Meetellen", String(p.include))}${option("false", "Niet meetellen", String(p.include))}</select></label>
         ${sourceConfirmationFields(root2, UI.draft, row)}<label class="wide">Notitie<input data-u4-field="note" value="${esc(p.note)}"></label>
@@ -24629,7 +24775,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       feedback.textContent = approvalGroupSummary(result2);
       for (const item of result2.results.filter((row) => row.status !== "geslaagd")) {
         const source = draft.rows.find((row) => row.id === item.rowId), line = document.createElement("p");
-        line.textContent = `${((_b = source == null ? void 0 : source.bankOriginal) == null ? void 0 : _b.bankDate) || ""} · ${euro3(((_c2 = source == null ? void 0 : source.bankOriginal) == null ? void 0 : _c2.amount) || 0)} · ${item.message || "Niet geprobeerd"}`;
+        line.textContent = `${((_b = source == null ? void 0 : source.bankOriginal) == null ? void 0 : _b.bankDate) || ""} · ${euro4(((_c2 = source == null ? void 0 : source.bankOriginal) == null ? void 0 : _c2.amount) || 0)} · ${item.message || "Niet geprobeerd"}`;
         feedback.appendChild(line);
       }
       body == null ? void 0 : body.prepend(feedback);
@@ -24664,7 +24810,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       const overlay = document.createElement("div");
       overlay.className = "u4-match-overlay";
       const candidates = [{ row: source, score: 99, reasons: ["Oorspronkelijke transactie"] }, ...matches];
-      overlay.innerHTML = `<div class="u4-match-dialog" role="dialog" aria-modal="true" aria-labelledby="u4-match-title"><div class="u4-match-head"><div><h3 id="u4-match-title">Vergelijkbare transacties gevonden</h3><p>Kies welke afzonderlijke bankbewegingen je definitief wilt goedkeuren.</p></div><button type="button" class="ghost small" data-u4-match-close>Sluiten</button></div><div class="u4-match-change"><strong>Gezamenlijke verwerking</strong><span>${esc(ownerLabel2(source.processing.budgetOwner))} · ${esc(source.processing.category)} · ${esc(((_c2 = TYPE_GROUPS.flatMap((g) => g.items).find((item) => item[0] === source.processing.transactionType)) == null ? void 0 : _c2[1]) || source.processing.transactionType)}</span></div><div class="u4-match-list">${candidates.map(({ row, score, reasons: reasons2 }) => `<label class="u4-match-row"><input type="checkbox" data-u4-match-id="${escAttr(row.id)}" ${score >= 4 ? "checked" : ""}><span><strong>${esc(displayDate(row.bankOriginal.bankDate))} · ${esc(row.bankOriginal.description || "Onbekend")}</strong><small>${euro3(row.bankOriginal.amount)} · ${esc(importReviewState(row))} · ${esc(reasons2.join(", "))}</small></span></label>`).join("")}</div><div class="u4-match-feedback" data-u4-match-feedback aria-live="polite"></div><div class="u4-match-actions"><button type="button" class="ghost" data-u4-match-only>Alleen deze transactie</button><button type="button" class="primary" data-u4-match-apply></button></div></div>`;
+      overlay.innerHTML = `<div class="u4-match-dialog" role="dialog" aria-modal="true" aria-labelledby="u4-match-title"><div class="u4-match-head"><div><h3 id="u4-match-title">Vergelijkbare transacties gevonden</h3><p>Kies welke afzonderlijke bankbewegingen je definitief wilt goedkeuren.</p></div><button type="button" class="ghost small" data-u4-match-close>Sluiten</button></div><div class="u4-match-change"><strong>Gezamenlijke verwerking</strong><span>${esc(ownerLabel2(source.processing.budgetOwner))} · ${esc(source.processing.category)} · ${esc(((_c2 = TYPE_GROUPS.flatMap((g) => g.items).find((item) => item[0] === source.processing.transactionType)) == null ? void 0 : _c2[1]) || source.processing.transactionType)}</span></div><div class="u4-match-list">${candidates.map(({ row, score, reasons: reasons2 }) => `<label class="u4-match-row"><input type="checkbox" data-u4-match-id="${escAttr(row.id)}" ${score >= 4 ? "checked" : ""}><span><strong>${esc(displayDate(row.bankOriginal.bankDate))} · ${esc(row.bankOriginal.description || "Onbekend")}</strong><small>${euro4(row.bankOriginal.amount)} · ${esc(importReviewState(row))} · ${esc(reasons2.join(", "))}</small></span></label>`).join("")}</div><div class="u4-match-feedback" data-u4-match-feedback aria-live="polite"></div><div class="u4-match-actions"><button type="button" class="ghost" data-u4-match-only>Alleen deze transactie</button><button type="button" class="primary" data-u4-match-apply></button></div></div>`;
       document.body.appendChild(overlay);
       let busy2 = false;
       const apply = overlay.querySelector("[data-u4-match-apply]");
@@ -24751,11 +24897,11 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         var _a;
         return String(((_a = row.bankOriginal) == null ? void 0 : _a.bankDate) || "").slice(0, 7);
       })])].filter((value) => /^\d{4}-\d{2}$/.test(value)).sort().map((value) => option(value, importMonthLabel(value), month)).join("")}</select></label><p class="u4-muted" data-u4-month-context>${month ? esc(importMonthLabel(month)) : "Alle maanden · selectie over de volledige import"}</p>${month && undated ? `<p class="u4-error" role="status" data-u4-undated>${undated} bronregel(s) zonder geldige bankdatum. Bekijk deze via Alle maanden; controleer eerst de datum.</p>` : ""}<p class="u4-muted" data-u4-local-notice>Wijzigingen blijven een lokaal concept. Alleen Opslaan en verwerken vervangt de goedgekeurde verwerking. Sluiten bewaart je concept; Annuleren verwijdert het concept.</p><button type="button" class="ghost small" data-u4-approve-selection ${batchLifecycle(draft) !== "active" ? "disabled" : ""}>Geselecteerde regels goedkeuren</button>${draft.syncConflict ? `<div class="u4-original">Synchronisatieconflict: de cloudstand blijft behouden. De lokale keuze is veilig bewaard.<button class="ghost small" data-u4-conflict-cloud>Cloudstand behouden</button><button class="primary small" data-u4-conflict-local>Lokale verwerking opnieuw nakijken</button></div>` : ""}${isConcept ? profileEditor(root2, draft) + bulkEditor(root2, draft) : ""}
-        <div class="u4-import-summary"><div><span>Nieuw</span><strong>${summary.newCount}</strong></div><div><span>Duplicaten</span><strong>${summary.duplicateCount}</strong></div><div><span>Inkomsten</span><strong>${euro3(summary.totalIncome)}</strong></div><div><span>Uitgaven</span><strong>${euro3(summary.totalExpenses)}</strong></div></div>
+        <div class="u4-import-summary"><div><span>Nieuw</span><strong>${summary.newCount}</strong></div><div><span>Duplicaten</span><strong>${summary.duplicateCount}</strong></div><div><span>Inkomsten</span><strong>${euro4(summary.totalIncome)}</strong></div><div><span>Uitgaven</span><strong>${euro4(summary.totalExpenses)}</strong></div></div>
         <details class="u4-section u4-section-unknown" ${summary.unknownCount ? "open" : ""}><summary><span>Onbekend</span><span>${summary.unknownCount}</span></summary><div class="u4-section-list">${unknown.map((row) => rowHtml(root2, row)).join("") || '<div class="u4-empty">Alle transacties zijn herkend.</div>'}</div></details>
         <details class="u4-section u4-section-review" ${summary.unknownCount ? "" : "open"}><summary><span>Nakijken</span><span>${summary.reviewCount}</span></summary><div class="u4-section-list">${review.map((row) => rowHtml(root2, row)).join("") || '<div class="u4-empty">Geen herkende transacties om na te kijken.</div>'}</div></details>
         <details class="u4-section u4-section-approved"><summary><span>Goedgekeurd</span><span>${summary.approvedCount}</span></summary><div class="u4-section-list">${approved.map((row) => rowHtml(root2, row)).join("") || '<div class="u4-empty">Nog geen transacties expliciet goedgekeurd.</div>'}</div></details>
-        ${summary.duplicateCount ? `<details class="u4-section"><summary><span>Eerder geïmporteerd — overgeslagen</span><span>${summary.duplicateCount}</span></summary><div class="u4-section-list">${viewRows.filter((row) => row.duplicate).map((row) => `<div class="u4-original">${esc(displayDate(row.bankOriginal.bankDate))} · ${esc(row.bankOriginal.description)} · ${euro3(row.bankOriginal.amount)}</div>`).join("")}</div></details>` : ""}
+        ${summary.duplicateCount ? `<details class="u4-section"><summary><span>Eerder geïmporteerd — overgeslagen</span><span>${summary.duplicateCount}</span></summary><div class="u4-section-list">${viewRows.filter((row) => row.duplicate).map((row) => `<div class="u4-original">${esc(displayDate(row.bankOriginal.bankDate))} · ${esc(row.bankOriginal.description)} · ${euro4(row.bankOriginal.amount)}</div>`).join("")}</div></details>` : ""}
       ${viewRows.some((row) => row.importError) ? `<details class="u4-section" open><summary>Importfouten</summary>${viewRows.filter((row) => row.importError).map((row) => `<div class="u4-original">${esc(row.importError.message)} · bronregel ${row.bankOriginal.lineNumber}</div>`).join("")}</details>` : ""}${viewRows.some((row) => row.possibleDuplicate) ? '<p class="u4-muted">Gelijke bankvelden gevonden: mogelijke duplicaten zijn niet automatisch overgeslagen.</p>' : ""}${UI.focusFromOverview ? "" : pairConfirmationFields(root2, { ...draft, rows: viewRows })}</main>
       <a class="u4-actions-shortcut" href="#u4-import-actions">Naar acties ↓</a><footer class="u4-modal-actions" id="u4-import-actions" tabindex="-1"><span class="u4-muted" data-u4-save-status>Goedkeuring vraagt altijd een expliciete keuze per bron of geselecteerde groep. ${batchLifecycle(draft) === "withdrawn" ? "Deze batch is teruggetrokken." : ""}</span><button type="button" class="ghost" data-u4-cancel-concept>Annuleren</button><button type="button" class="ghost" data-u4-save-concept>Concept opslaan</button>${batchLifecycle(draft) === "withdrawn" ? '<button type="button" class="primary" data-u4-restore>Herstellen</button>' : '<button type="button" class="danger-ghost" data-u4-withdraw>Terugtrekken</button>'}<button type="button" class="danger-ghost" data-u4-delete-batch>Verwijderen</button>${batchLifecycle(draft) === "active" ? '<button type="button" class="primary" data-u4-process>Goedgekeurde verwerken</button>' : ""}</footer>
     </div>`;
@@ -24910,12 +25056,29 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       await persistLocalImportEditor(root2, draft);
       renderDraftModal(root2, draft);
     }
+    function splitFocus(row) {
+      const active2 = document.activeElement;
+      if (!(row == null ? void 0 : row.contains(active2))) return null;
+      if (active2.matches("[data-u4-add-split]")) return { add: true };
+      const split = active2.closest("[data-u4-split-id]");
+      if (!split) return null;
+      return { id: split.dataset.u4SplitId, field: active2.dataset.u4SplitField, remove: active2.hasAttribute("data-u4-remove-split") };
+    }
+    function restoreSplitFocus(row, focus) {
+      var _a;
+      if (!row || !focus) return;
+      const split = [...row.querySelectorAll("[data-u4-split-id]")].find((node) => focus.id && node.dataset.u4SplitId === focus.id);
+      const target = focus.field ? [...(split == null ? void 0 : split.querySelectorAll("[data-u4-split-field]")) || []].find((node) => node.dataset.u4SplitField === focus.field) : focus.remove ? split == null ? void 0 : split.querySelector("[data-u4-remove-split]") : null;
+      (_a = target || row.querySelector("[data-u4-add-split]")) == null ? void 0 : _a.focus({ preventScroll: true });
+    }
     function renderDraftModalPreservingView(root2, draft, modal, rowId = "") {
+      var _a;
       const scroller = modal.querySelector(".u4-import-modal");
       const scrollTop = (scroller == null ? void 0 : scroller.scrollTop) || 0;
+      const focus = splitFocus(rowId ? findDraftRowElement(modal, rowId) : null);
       const openRows = [...modal.querySelectorAll("[data-u4-row] details[open]")].map((details) => {
-        var _a;
-        return (_a = details.closest("[data-u4-row]")) == null ? void 0 : _a.dataset.u4Row;
+        var _a2;
+        return (_a2 = details.closest("[data-u4-row]")) == null ? void 0 : _a2.dataset.u4Row;
       }).filter(Boolean);
       const sections = [...modal.querySelectorAll(".u4-section")].map((section) => ({ name: [...section.classList].find((name) => name.startsWith("u4-section-")), open: section.open }));
       renderDraftModal(root2, draft);
@@ -24925,28 +25088,30 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         if (node) node.open = section.open;
       }
       applyImportFocus(next);
-      requestAnimationFrame(() => {
-        var _a;
-        const nextScroller = next == null ? void 0 : next.querySelector(".u4-import-modal");
-        if (nextScroller) nextScroller.scrollTop = scrollTop;
-        openRows.forEach((id) => {
-          var _a2;
-          return (_a2 = next == null ? void 0 : next.querySelector(`[data-u4-row="${id}"] details`)) == null ? void 0 : _a2.setAttribute("open", "");
-        });
-        if (rowId && !openRows.includes(rowId)) (_a = next == null ? void 0 : next.querySelector(`[data-u4-row="${rowId}"]`)) == null ? void 0 : _a.scrollIntoView({ block: "nearest" });
+      openRows.forEach((id) => {
+        var _a2, _b;
+        return (_b = (_a2 = findDraftRowElement(next, id)) == null ? void 0 : _a2.querySelector("details")) == null ? void 0 : _b.setAttribute("open", "");
       });
+      const nextScroller = next == null ? void 0 : next.querySelector(".u4-import-modal");
+      restoreSplitFocus(rowId && findDraftRowElement(next, rowId), focus);
+      if (nextScroller) nextScroller.scrollTop = scrollTop;
+      if (rowId && !openRows.includes(rowId) && !focus) (_a = findDraftRowElement(next, rowId)) == null ? void 0 : _a.scrollIntoView({ block: "nearest" });
     }
     function renderDraftRowCard(root2, draft, modal, rowId) {
       var _a;
       const row = draft.rows.find((item) => String(item.id) === String(rowId));
-      const current = modal.querySelector(`[data-u4-row="${rowId}"]`);
+      const current = findDraftRowElement(modal, rowId);
       if (!row || !current) return false;
       const detailsOpen = Boolean(current.querySelector("details[open]"));
+      const scroller = modal.querySelector(".u4-import-modal"), scrollTop = (scroller == null ? void 0 : scroller.scrollTop) || 0;
+      const focus = splitFocus(current);
       const wrapper = document.createElement("div");
       wrapper.innerHTML = rowHtml(root2, row);
       const replacement = wrapper.firstElementChild;
       if (detailsOpen) (_a = replacement.querySelector("details")) == null ? void 0 : _a.setAttribute("open", "");
       current.replaceWith(replacement);
+      restoreSplitFocus(replacement, focus);
+      if (scroller) scroller.scrollTop = scrollTop;
       return true;
     }
     function bindDraftModal(root2, draft, modal) {
@@ -25124,7 +25289,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
           });
           const difference = splitDifference(row.processing), status2 = container.querySelector("[data-u4-split-total]");
           if (status2) {
-            status2.textContent = difference.differenceCents > 0 ? "Nog " + euro3(difference.differenceCents / 100) + " te verdelen" : difference.differenceCents < 0 ? euro3(-difference.differenceCents / 100) + " te veel verdeeld" : "";
+            status2.textContent = difference.differenceCents > 0 ? "Nog " + euro4(difference.differenceCents / 100) + " te verdelen" : difference.differenceCents < 0 ? euro4(-difference.differenceCents / 100) + " te veel verdeeld" : "";
             status2.hidden = !difference.differenceCents;
           }
           if (wasApproved) {
@@ -25442,7 +25607,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
             return;
           }
           const summary = importViewSummary(record, viewMonth);
-          totals.textContent = `${summary.newCount} transacties · ${summary.duplicateCount} duplicaten · ${euro3(summary.totalExpenses)} uitgaven · ${importMonthLabel(viewMonth)}`;
+          totals.textContent = `${summary.newCount} transacties · ${summary.duplicateCount} duplicaten · ${euro4(summary.totalExpenses)} uitgaven · ${importMonthLabel(viewMonth)}`;
         } catch (e) {
           if (element.isConnected && scope === ImportStore.scope) totals.textContent = "Maandtotalen nog niet beschikbaar. Open de importdetails.";
         }
@@ -26336,7 +26501,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
           if (!file) return;
           const text2 = await file.text(), parsed = parseBankCsv(text2), matches = sourceRepairCandidates(root2.state, tx, parsed.rows);
           if (!matches.length) throw new Error("Geen passende bankregel gevonden met dezelfde rekening, oorspronkelijke datum en hetzelfde bedrag. Controleer of dit de juiste oorspronkelijke CSV is.");
-          result2.innerHTML = `<p>Controleer en bevestig de juiste bankregel. Een gelijk bedrag en dezelfde datum vormen op zichzelf geen bewijs.</p>${matches.map((bank, index) => `<button type="button" class="ghost" data-u4-repair-match="${index}">${esc(bank.bankDate)} · ${euro3(bank.amount)} · ${esc(bank.description)} · ${esc(bank.accountIdentifier)} · regel ${bank.lineNumber}</button>`).join("")}`;
+          result2.innerHTML = `<p>Controleer en bevestig de juiste bankregel. Een gelijk bedrag en dezelfde datum vormen op zichzelf geen bewijs.</p>${matches.map((bank, index) => `<button type="button" class="ghost" data-u4-repair-match="${index}">${esc(bank.bankDate)} · ${euro4(bank.amount)} · ${esc(bank.description)} · ${esc(bank.accountIdentifier)} · regel ${bank.lineNumber}</button>`).join("")}`;
           result2.querySelectorAll("[data-u4-repair-match]").forEach((button) => button.onclick = async () => {
             try {
               if (JSON.stringify(root2.state) !== baseSignature) throw new Error("De transactie is intussen gewijzigd. Sluit herstel en open de actuele transactie.");

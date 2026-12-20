@@ -109,3 +109,59 @@ test('P2 gezamenlijke horizon kiest salaris en geen eerdere interne ontvangst',(
 test('P2 behouden handmatige salarislink voorkomt dubbel plan bij opnieuw Nakijken',()=>{const s=setup();salary(s);const {header}=source(s,{type:'salaris',amount:2530,date:'2026-10-16',extra:{salaryPersonId:'dion',budgetOwner:'dion'}});header.processingStatus='nakijken';header.approvalSource='';const a=project(s,{endDate:'2026-10-30'});assert.equal(a.days.at(-1).cashBalanceCents,303000);assert.equal(a.status,'provisional');header.processingStatus='goedgekeurd';header.approvalSource='manual';const b=project(s,{endDate:'2026-10-30'});assert.equal(a.days.at(-1).cashBalanceCents,b.days.at(-1).cashBalanceCents);});
 test('P2 historische berekendatum gebruikt bewezen latere salarisdatum als horizon',()=>{const s=setup();salary(s);source(s,{type:'salaris',amount:2530,date:'2026-10-16',extra:{salaryPersonId:'dion',budgetOwner:'dion'}});const p=project(s,{endDate:undefined});assert.equal(p.horizon.receiptDate,'2026-10-16');assert.equal(p.horizon.endDate,'2026-10-15');assert.equal(p.minimumBalanceCents,50000);});
 test('P2 bufferonderschrijding in verwachte daglijn en conservatieve reservering blijven onderscheiden',()=>{const s=setup();budget(s,400);s.accountProfiles[0].liquidity.bufferCents=20000;const p=project(s,{endDate:'2026-10-31'});assert.equal(p.firstBufferBreachDate,'2026-10-26');assert.equal(p.firstReservedBufferBreachDate,'2026-10-10');assert.equal(p.minimumBalanceCents,10000);assert.equal(p.freeAfterObligationsCents,0);});
+
+test('F02 uses exactly three completed calendar months and regular budget expenses before first income',()=>{
+ const {budgetBeforeIncomeProposal,budgetProposalMonths}=require('../src/core/daily-liquidity.mjs');
+ const s=setup();budget(s,500);fixed(s);
+ for(const [month,amount,day] of [['2026-09',50,5],['2026-10',100,10],['2026-11',150,15]]){
+  source(s,{date:month+'-02',amount:-amount});
+  source(s,{date:month+'-'+String(day).padStart(2,'0'),amount:2000,type:'salaris',extra:{salaryPersonId:'dion',budgetOwner:'dion'}});
+  source(s,{date:month+'-20',amount:-300});
+  source(s,{date:month+'-03',amount:-75,type:'vaste-last',extra:{fixedExpenseId:'fixed',fixedOccurrenceId:'fixed:'+month+'-01',fixedOccurrenceMonth:month}});
+  source(s,{date:month+'-03',amount:-30,type:'naar-spaarrekening',extra:{savingsGoalId:'goal'}});
+  source(s,{date:month+'-03',amount:-50,extra:{category:'Niet begroot'}});
+ }
+ source(s,{date:'2026-12-01',amount:-400});
+ const p=s.accountProfiles[0],before=copy(s);
+ const propose=()=>budgetBeforeIncomeProposal(s,p,'2026-12','2026-12-20',scope(s));
+ assert.deepEqual(budgetProposalMonths('2026-12','2026-12-20'),['2026-09','2026-10','2026-11']);
+ assert.deepEqual(budgetProposalMonths('2027-01','2026-12-20'),['2026-09','2026-10','2026-11']);
+ assert.deepEqual(budgetProposalMonths('2026-01','2026-12-20'),['2025-10','2025-11','2025-12']);
+ const result=propose();assert(result);assert.deepEqual(result.history.map(row=>row.amountCents),[5000,10000,15000]);assert.equal(result.averageCents,10000);assert.equal(result.proposedCents,10000);assert.equal(result.significant,true);assert.deepEqual(s,before);
+ p.liquidity.budgetBeforeIncomeHistory=[{effectiveFrom:'2026-12',amountCents:7501}];assert.equal(propose().significant,false);
+ p.liquidity.budgetBeforeIncomeHistory[0].amountCents=7500;assert.equal(propose().significant,true);
+ p.liquidity.budgetBeforeIncomeHistory[0].amountCents=12500;assert.equal(propose().significant,true);
+ s.monthlyBudgets={'2027-01':{gezamenlijkVariabel:[{id:'food',post:'Kleding',bedrag:80}]}};
+ assert.equal(propose().proposedCents,8000);assert.equal(propose().averageCents,10000);
+ s.__finizePartialHistory=true;s.verifiedPeriods=['2026-09','2026-11','2027-01'];assert.equal(propose(),null);
+});
+test('F02 does not invent a missing receipt or zero-spend history',()=>{
+ const {budgetBeforeIncomeProposal}=require('../src/core/daily-liquidity.mjs');
+ const s=setup();budget(s);
+ for(const month of ['2026-09','2026-10','2026-11']){
+  source(s,{date:month+'-05',amount:2000,type:'salaris',extra:{salaryPersonId:'dion',budgetOwner:'dion'}});
+ }
+ const propose=()=>budgetBeforeIncomeProposal(s,s.accountProfiles[0],'2026-12','2026-12-20',scope(s));
+ assert.equal(propose(),null);
+ for(const month of ['2026-09','2026-10','2026-11'])source(s,{date:month+'-02',amount:-100});
+ assert.equal(propose().proposedCents,10000);
+ const {header}=source(s,{date:'2026-11-03',amount:-20});header.processingStatus='nakijken';header.approvalSource='';
+ assert.equal(propose(),null);
+});
+test('F02 personal allowance stops before first receipt; other accounts and receipt-day expenses are excluded',()=>{
+ const {budgetBeforeIncomeProposal}=require('../src/core/daily-liquidity.mjs');
+ const {markManualTransaction}=require('../src/core/transaction-model.mjs');
+ const s=setup();const p={id:'personal',name:'Dion',accountType:'payment',accountOwner:'dion',liquidity:{version:1,primaryForOwner:true,bufferCents:0,salaryDays:{},allowanceDays:{dion:5}}};
+ s.accountProfiles.push(p);s.budgetDefaultsHistory.dion=[{effectiveFrom:'0000-01',rows:[{id:'p-food',post:'Kleding',bedrag:300}]}];
+ const add=(date,amount,type='uitgave',account=p,extra={})=>s.transactions.push(markManualTransaction({id:'manual-'+(++seq),date,amount,transactionType:type,accountProfileId:account.id,budgetOwner:'dion',category:'Kleding',...extra},account.accountOwner));
+ for(const month of ['2026-09','2026-10','2026-11']){
+  const day=month==='2026-09'?'01':'05';
+  add(month+'-'+day,400,'maandelijkse-bijdrage',p,{accountDelta:400});
+  add(month+'-'+day,200);
+  add(month+'-20',2000,'salaris',p,{salaryPersonId:'dion'});
+  if(day!=='01')add(month+'-02',90);
+  add(month+'-02',200,'uitgave',s.accountProfiles[0]);
+ }
+ const result=budgetBeforeIncomeProposal(s,p,'2026-12','2026-12-20',scope(s));assert(result);
+ assert.deepEqual(result.history.map(row=>row.amountCents),[0,9000,9000]);assert.equal(result.proposedCents,6000);
+});

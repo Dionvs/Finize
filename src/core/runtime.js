@@ -16,7 +16,7 @@ import { budgetActual, bankText, unmatchedMonthlyRefundTotal, representedFixedRe
 import { selectBankTransactions, administrativeBankTransactionPages, administrativeBankTransactionIndex, sourceRecordKey } from './bank-sources.mjs';
 import { createAccountBalanceUI } from '../ui/account-balances.mjs';
 import { createBankAccountsUI } from '../ui/bank-accounts.mjs';
-import { createLiquiditySelector, selectDailyLiquidity, liquidityRequiredMonths, monthEnd } from './daily-liquidity.mjs';
+import { createLiquiditySelector, selectDailyLiquidity, liquidityRequiredMonths, monthEnd, budgetBeforeIncomeProposal, budgetProposalMonths } from './daily-liquidity.mjs';
 import { createStateBackupStore, readLegacyStateBackup } from '../storage/state-backups.mjs';
 import { FINANCIAL_CHANGE_CHANNEL } from '../storage/financial-projections.mjs';
 import { createHouseholdStore } from '../storage/household-store.mjs';
@@ -3592,7 +3592,7 @@ function renderDashboard(){
     personalRole:()=>update6AccountContext().role,
     book:currentBook,hasHousehold:()=>!!activeAuthSession?.assignment?.householdId,
     changeBook:context=>openBook(context==='gezamenlijk'?'household':'personal','dashboard'),
-    today:localTransactionToday,month:getSelectedMonth,monthLabel:()=>monthLabel(getSelectedMonth()),ownerLabel,eur,
+    budgetProposal:currentBudgetProposal,today:localTransactionToday,month:getSelectedMonth,monthLabel:()=>monthLabel(getSelectedMonth()),ownerLabel,eur,
     project:options=>window.FinizeLiquidity.project(options),
     balance:openBankAccountDetails,
     hasPreview:()=>dashboardPreview!==null,loadBook:async()=>ensureFinancialBook(),
@@ -3645,7 +3645,7 @@ function renderDashboard(){
           .filter(([,entry])=>visibleGoalOwnerKeys().includes(entry.eigenaar)))};
         const durableResult=JSON.parse(JSON.stringify({...result,...shell,householdBasis,balanceHistory,goalView}));
         const {chart,kpis}=result;
-        const months=[...new Set([key.month,...chart.requiredMonths,...kpis.requiredMonths])];
+        const months=[...new Set([key.month,...chart.requiredMonths,...kpis.requiredMonths,...(key.month===localTransactionToday().slice(0,7)?budgetProposalMonths(key.month,localTransactionToday()):[])])];
         const alwaysVisibleYears=[key.month.slice(0,4),monthKey().slice(0,4)];
         const filters=[{collection:'*',standaloneExpense:{months,alwaysVisibleYears}}];
         const goals={shell,householdBasis,goalView:durableResult.goalView,month:key.month};
@@ -7252,7 +7252,25 @@ async function readBankAccountOverview(){
   return result;
 }
 
-window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getProjection:projectedBankAccount,readOverview:readBankAccountOverview,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,balances:window.FinizeBalances,
+function currentBudgetProposal(profile,month) {
+  if(dashboardPreview)return null;
+  try{return withRenderTransactionProjections(()=>budgetBeforeIncomeProposal(state,profile,month,localTransactionToday(),{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}));}
+  catch{return null;}
+}
+async function readBudgetProposal(profile,month) {
+  const scope=CloudAdapter.importScope(),book=currentBook();
+  const valid=()=>scope===CloudAdapter.importScope()&&book===currentBook()&&month===getSelectedMonth();
+  await ensureFinancialBook();
+  if(!valid())return null;
+  const months=[...budgetProposalMonths(month,localTransactionToday()),nextPlanningMonth(month)];
+  if(state.__finizePartialHistory&&CloudAdapter.recordSession&&months.some(m=>!state.verifiedPeriods?.includes(m))){
+    const result=await CloudAdapter.recordSession.openMonth(month,{additionalMonths:months});
+    if(result.outcome!=='committed'||!valid())return null;
+  }
+  const current=state.accountProfiles.find(p=>p.id===profile.id);
+  return current&&valid()?currentBudgetProposal(current,month):null;
+}
+window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getProjection:projectedBankAccount,readOverview:readBankAccountOverview,readBudgetProposal,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,balances:window.FinizeBalances,
   ownerLabel,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings')bankAccountsSettingsOpen=false;activeTab='settings';renderActiveTab();},
   save:saveBankAccount,hasConflict:()=>CloudAdapter.conflict,openConflicts:()=>window.FinizeUpdate4.openConflicts()});
 async function saveBankAccount(command){
@@ -7606,6 +7624,9 @@ async function rebuildWarmDashboard(store,key){
     return null;
   }
   const {workset,display}=recorded.result;
+  // A change in the proposal history requires the complete verified period basis,
+  // not the smaller dashboard/saldo workset.
+  if(key.month===localTransactionToday().slice(0,7)&&recorded.changes.some(change=>change.touched.some(month=>budgetProposalMonths(key.month,localTransactionToday()).includes(month))))return null;
   if(allowanceHouseholdStore()&&!await verifyWarmScreen(activeAuthSession,store,{basis:recorded.basis,result:display}))return null;
   if(currentBook()==='personal'&&!workset.householdAllowances)return null;
   const stableYears=new Set([key.month.slice(0,4),monthKey().slice(0,4)]);
@@ -7680,6 +7701,8 @@ async function readWarmDashboard(session, selectedMonth=null){
       profileCount('startup.dashboardProjection.'+recorded.status);
       return null;
     }
+    // Old dashboard snapshots predate F02 and must be refreshed once.
+    if(tab==='dashboard'&&view.month===localTransactionToday().slice(0,7)&&!Object.hasOwn(recorded.result,'budgetProposal'))return null;
     if(tab==='spaardoelen'){
       if(!recorded.result.goalView)return null;
       await loadGoalViewImages(recorded.result.goalView).catch(()=>{});
