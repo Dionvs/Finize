@@ -1,15 +1,21 @@
 const {expect,test}=require('@playwright/test');
 
-async function openReview(page){
+async function openReview(page,{householdOnly=false}={}){
   const seed={...require('../fixtures/v50-visual-state.json'),...require('../helpers/package5-fixture.cjs').state()};
   seed.meta.selectedMonth='2026-08';seed.monthRecords={};
   seed.accountProfiles=[{id:'joint',name:'Gezamenlijk',identifier:'NL01JOINT',accountOwner:'gezamenlijk'},{id:'dion-account',name:'Dion',identifier:'NL01DION',accountOwner:'dion'},{id:'dara-account',name:'Dara',identifier:'NL01DARA',accountOwner:'dara'}];
+  // Seed the actual book boundary before bootstrap. Removing persisted account profiles
+  // afterwards correctly triggers the account-deletion guard on approval.
+  if(householdOnly)seed.accountProfiles=seed.accountProfiles.filter(profile=>profile.accountOwner==='gezamenlijk');
   await page.clock.setFixedTime(new Date('2026-08-25T12:00:00Z'));
   await page.route('https://**',route=>route.abort());
   await page.addInitScript(value=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(value));},seed);
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
-  await page.evaluate(()=>{
-    state.accountProfiles=[
+  await page.evaluate(householdOnly=>{
+    if(householdOnly){
+      FinizeAccountView.book=()=> 'household';
+      FinizeAccountView.transferOwners=()=> ['gezamenlijk','dion','dara'];
+    }else state.accountProfiles=[
       {id:'joint',name:'Gezamenlijk',identifier:'NL01JOINT',accountOwner:'gezamenlijk'},
       {id:'dion-account',name:'Dion',identifier:'NL01DION',accountOwner:'dion'},
       {id:'dara-account',name:'Dara',identifier:'NL01DARA',accountOwner:'dara'}
@@ -27,9 +33,13 @@ async function openReview(page){
       ],
       summary:{}
     };
+    if(householdOnly){
+      const r=window.__reviewDraft.rows[0];
+      r.accountOwner='gezamenlijk';r.accountProfileId=window.__reviewDraft.accountProfileId;
+    }
     window.FinizeUpdate4Runtime.testRenderDraftModal(window,window.__reviewDraft);
     document.querySelector('.u4-section-review').open=true;
-  });
+  },householdOnly);
   return page.locator('[data-u4-row="review-row"]');
 }
 
@@ -145,15 +155,9 @@ test('de vier hoofdvelden blijven op telefoon leesbaar',async({page})=>{
 
 for(const width of [390,1440])test(`gezinsoverschrijving op ${width}px zonder privé-bankprofiel`,async({page},info)=>{
   await page.setViewportSize({width,height:844});
-  const row=await openReview(page);
-  await page.evaluate(()=>{
-    // Simulate the household-book account boundary, without authenticated production data.
-    state.accountProfiles=state.accountProfiles.filter(profile=>profile.accountOwner==='gezamenlijk');
-    FinizeAccountView.book=()=> 'household';
-    FinizeAccountView.transferOwners=()=> ['gezamenlijk','dion','dara'];
-    const r=window.__reviewDraft.rows[0];
-    r.accountOwner='gezamenlijk';r.accountProfileId=window.__reviewDraft.accountProfileId;
-  });
+  const row=await openReview(page,{householdOnly:true});
+  // Confirm the fixture genuinely started without private bank profiles.
+  expect(await page.evaluate(()=>state.accountProfiles.map(p=>p.accountOwner))).toEqual(['gezamenlijk']);
   await row.locator('[data-u4-focus-open]').click();
   await row.locator('[data-u4-family]').selectOption('overboeking');
   const target=row.locator('[data-u4-field="transferCounterpartyOwner"]');
