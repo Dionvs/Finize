@@ -181,3 +181,20 @@ test('the frozen proven month-end inputs survive actuals and later planning chan
   assert.throws(()=>assertHistoricalSavingsRetained(state.monthRecords,damaged),{code:'historical-savings-conflict'});
   assert.doesNotThrow(()=>assertHistoricalSavingsRetained(state.monthRecords,structuredClone(state.monthRecords)));
 });
+
+test('netto gespaard is werkelijke inleg minus opname, niet de beschikbare ruimte of interne overboeking',()=>{
+  const state=fixture({asOf:'2026-10-31',balance:268500});
+  state.transactions=[
+    transaction('deposit','2026-10-03','naar-spaarrekening',640.87),
+    transaction('withdraw','2026-10-05','van-spaarrekening',100.10),
+    transaction('transfer','2026-10-05','interne-overboeking',640.87),
+    transaction('other-account','2026-10-08','sparen',999,{accountProfileId:'other'}),
+    transaction('prior-month','2026-09-10','sparen',999),
+  ];
+  state.savingsGoalLedger=[{id:'manual-correction',goalId:'goal',month:'2026-10',source:'manual-correction',effectiveAmount:250}];
+  const result=select(state);
+  assert.deepEqual(result.savingActivity,{deposited:64087,withdrawn:10010,net:54077});
+  assert.equal(result.savings.space,68500);
+  assert.deepEqual(select(state,{now:new Date('2026-11-03T12:00:00Z')}).savingActivity,result.savingActivity);
+  assert.equal(select(fixture({asOf:'2026-10-31'})).savingActivity,null);
+});

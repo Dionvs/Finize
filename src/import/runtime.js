@@ -1021,6 +1021,8 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     if(!row.bankOriginal?.valid)return {ok:false,errors:[{code:'original',message:'Originele bankregel is ongeldig.'}]};
     if(row.possibleDuplicate&&!row.identityDecision&&!row.duplicate)return {ok:false,errors:[{code:'identity-choice',field:'identityDecision',message:'Kies of deze bankregel dezelfde of een afzonderlijke betaling is.'}]};
     const p=row.processing||{},lines=p.splits?.length?p.splits:[p];
+    if(p.include!==false&&transferType(p.transactionType)&&!validTransferChoice(row,state))
+      return {ok:false,errors:[{rowId:row.id,code:'transfer',field:'transferCounterpartyOwner',message:'Kies een andere gezinsrekening voor de interne overboeking.'}]};
     if(row.suggestion?.version===118&&lines.some(line=>['terugbetaling','refund'].includes(line.transactionType||p.transactionType)&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(line.refundMonth||'')))return {ok:false,errors:[{code:'refund-month',field:'refundMonth',message:'Kies de oorspronkelijke correctiemaand expliciet; de bankmaand is geen bewijs.'}]};
     if(p.contributionGoalId){
       const n=Number(p.contributionAmount),c=Math.round(n*100);
@@ -1064,7 +1066,6 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       if(p.transactionType==='maandelijkse-bijdrage'&&!['dion','dara'].includes(p.budgetOwner))errors.push({rowId:row.id,code:'owner',message:'Kies de persoon als ontvanger van het zakgeld.'});
       if(p.transactionType==='vaste-last'&&!p.splits?.length&&!p.fixedExpenseId)errors.push({rowId:row.id,code:'fixed-choice',message:'Kies welke vaste last bij deze banktransactie hoort.'});
       if(['sparen','naar-spaarrekening','van-spaarrekening'].includes(p.transactionType)&&!p.savingsGoalId)errors.push({rowId:row.id,code:'goal-choice',message:'Kies het spaardoel voor deze inleg.'});
-      if(transferType(p.transactionType)&&(!p.sourceAccountProfileId||!p.destinationAccountProfileId||p.sourceAccountProfileId===p.destinationAccountProfileId))errors.push({rowId:row.id,code:'transfer',message:'Kies twee verschillende rekeningen voor de interne overboeking.'});
       if(p.savingsGoalId&&!goalExists(state,p.savingsGoalId))errors.push({rowId:row.id,code:'goal',message:'Het gekozen spaardoel bestaat niet meer.'});
       if(p.fixedExpenseId&&!fixedExists(state,p.fixedExpenseId,p.fixedOccurrenceMonth||String(row.bankOriginal.bankDate).slice(0,7)))errors.push({rowId:row.id,code:'fixed',message:'De gekozen vaste last bestaat niet meer.'});
 
@@ -1449,7 +1450,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     else if(error.code==='owner')target=row.querySelector('[data-u4-field="budgetOwner"]');
     else if(['goal','goal-choice'].includes(error.code))target=row.querySelector('[data-u4-field="savingsGoalId"]');
     else if(['fixed','fixed-choice'].includes(error.code))target=row.querySelector('[data-u4-field="fixedExpenseId"]');
-    else if(error.code==='transfer')target=row.querySelector('[data-u4-field="sourceAccountProfileId"]');
+    else if(error.code==='transfer')target=row.querySelector('[data-u4-field="transferCounterpartyOwner"]');
     else if(error.code==='approval')target=row.querySelector('[data-u4-approve]');
     setTimeout(()=>{target?.focus?.({preventScroll:true});},350);
     setTimeout(()=>row?.classList.remove('u4-validation-target'),3500);
@@ -1575,7 +1576,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     if(!['sparen','naar-spaarrekening'].includes(type)){delete line.savingsContributionId;delete line.savingsContributionAmount;}
     if(!['interne-overboeking','extra-bijdrage'].includes(type)){delete line.contributionGoalId;delete line.contributionAmount;}
     if(!['terugbetaling','refund'].includes(type)){line.refundCategory='';line.refundMonth='';}
-    if(type!=='interne-overboeking'){line.sourceAccountProfileId='';line.destinationAccountProfileId='';line.internalPairId='';line.transferPairId='';}
+    if(type!=='interne-overboeking'){line.sourceAccountProfileId='';line.destinationAccountProfileId='';delete line.transferCounterpartyOwner;line.internalPairId='';line.transferPairId='';}
     if(type!=='terugbetaling-voorschot')line.repaymentAllocations=[];
     if(!['uitgave','terugbetaling'].includes(next)){line.budgetItemId='';line.advanceMode='none';}
     if(previous!==next){
@@ -1604,6 +1605,23 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     if(!occurrences.some(item=>item.id===line.fixedOccurrenceId))line.fixedOccurrenceId=occurrences.length===1?occurrences[0].id:'';
   }
   function transferType(type){return type==='interne-overboeking';}
+  function transferAccountOwner(row,state){
+    const profiles=state.accountProfiles||[];
+    return profiles.find(profile=>profile.id===row.accountProfileId)?.accountOwner||row.accountOwner||
+      profiles.find(profile=>row.bankOriginal?.accountIdentifier&&normalizeIban(profile.identifier)===normalizeIban(row.bankOriginal.accountIdentifier))?.accountOwner;
+  }
+  function validTransferChoice(row,state){
+    const p=row.processing||{};
+    if(p.transferCounterpartyOwner){
+      const owner=transferAccountOwner(row,state);
+      return OWNERS.includes(owner)&&OWNERS.includes(p.transferCounterpartyOwner)&&p.transferCounterpartyOwner!==owner;
+    }
+    // Existing physical-profile links remain valid; no private profile is fabricated.
+    return Boolean(p.sourceAccountProfileId&&p.destinationAccountProfileId&&p.sourceAccountProfileId!==p.destinationAccountProfileId);
+  }
+  function householdTransferOwners(){
+    return globalThis.FinizeAccountView?.transferOwners?.()||OWNERS;
+  }
   function profileOptions(root,current){return `<option value="">Kies rekening</option>${availableAccountProfiles(root.state.accountProfiles,current).map(profile=>option(profile.id,profileDisplayLabel(profile)+(accountIsArchived(profile)?' · Gearchiveerd':''),current)).join('')}`;}
   function compactText(value){return String(value||'').toLocaleLowerCase('nl-NL').replace(/\s+/g,' ').trim();}
   function matchIdentity(original){
@@ -1707,7 +1725,16 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
   }
   function transferFieldsHtml(root,row){
     if(!transferType(row.processing.transactionType))return '';
-    return `<div class="u4-context-block wide"><strong>Interne overboeking</strong><div class="u4-context-grid"><label>Van rekening<select data-u4-field="sourceAccountProfileId">${profileOptions(root,row.processing.sourceAccountProfileId||'')}</select></label><label>Naar rekening<select data-u4-field="destinationAccountProfileId">${profileOptions(root,row.processing.destinationAccountProfileId||'')}</select></label></div><span class="u4-muted">Accountcashflow blijft meetellen. Onbevestigde transfers blijven apart buiten externe huishoudtotalen.</span></div>`;
+    const p=row.processing, owner=transferAccountOwner(row,root.state), incoming=Number(row.bankOriginal.amount)>0;
+    const choices=householdTransferOwners().filter(value=>value!==owner);
+    const selected=p.transferCounterpartyOwner||'';
+    const physical=p.sourceAccountProfileId&&p.destinationAccountProfileId;
+    const legacy=!globalThis.FinizeAccountView?.book?.();
+    return `<div class="u4-context-block wide"><strong>Interne overboeking</strong><div class="u4-context-grid">
+      <label>${incoming?'Naar':'Van'} rekening<strong>${esc(ownerLabel(owner))}</strong></label>
+      <label>${incoming?'Van':'Naar'} gezinsrekening<select data-u4-field="transferCounterpartyOwner"><option value="">Kies gezinsrekening</option>${choices.map(value=>option(value,ownerLabel(value),selected)).join('')}</select></label>
+      </div>${!selected&&(legacy||physical)?`<div class="u4-context-grid"><label>Van rekening<select data-u4-field="sourceAccountProfileId">${profileOptions(root,p.sourceAccountProfileId||'')}</select></label><label>Naar rekening<select data-u4-field="destinationAccountProfileId">${profileOptions(root,p.destinationAccountProfileId||'')}</select></label></div>`:''}
+      <span class="u4-muted">Verwerkt alleen deze bestaande bankbeweging. Geen nieuw inkomen, uitgave of zakgeld.</span></div>`;
   }
   function refundFieldsHtml(root,row,line,split=false){
     const attr=split?'data-u4-split-field':'data-u4-field',month=line.refundMonth||(row.suggestion?.version===118?'':row.bankOriginal.bankDate.slice(0,7));
@@ -1748,7 +1775,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     }
     if(family==='inkomen')return `<div class="u4-dependent-grid"><label>Soort inkomen<select data-u4-field="transactionType">${incomeTypeOptions(p.transactionType)}</select></label>${incomeDetails(row,p,false)}</div>`;
     if(family==='sparen')return `<div class="u4-dependent-grid"><label>Spaarbeweging<select data-u4-field="transactionType">${option('sparen','Naar spaardoel',p.transactionType)}${option('naar-spaarrekening','Naar spaarrekening',p.transactionType)}${option('van-spaarrekening','Van spaarrekening',p.transactionType)}</select></label><label>Spaardoel<select data-u4-field="savingsGoalId">${goalOptions(root,p.savingsGoalId)}</select></label>${['sparen','naar-spaarrekening'].includes(p.transactionType)?savingsContributionFields(root,row):''}${p.transactionType==='van-spaarrekening'&&!p.splits?.length?`<label>Budgetcorrectie (optioneel)<select data-u4-field="withdrawalBudgetCategory"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root,p.budgetOwner,p.withdrawalBudgetCategory,getTransactionDate(row).slice(0,7))}</select></label>`:''}</div>`;
-    if(family==='overboeking')return `${incomingContributionFields(root,row)}<div class="u4-dependent-grid"><label>Soort overboeking<select data-u4-field="transactionType">${TYPE_GROUPS[2].items.filter(item=>TRANSFER_TYPES.includes(item[0])).map(([type,label])=>option(type,label,p.transactionType)).join('')}</select></label></div>${transferFieldsHtml(root,row)}`;
+    if(family==='overboeking')return incomingContributionFields(root,row)+transferFieldsHtml(root,row);
     if(family==='zakgeld')return '<p class="u4-dependent-hint">Kies de persoon bij Budgeteigenaar.</p>';
     if(family==='extra-bijdrage')return incomingContributionFields(root,row)+'<p class="u4-dependent-hint">De budgeteigenaar ontvangt deze extra bijdrage.</p>';
     if(family==='terugbetaling')return `<div class="u4-dependent-grid"><label>Soort terugbetaling<select data-u4-field="transactionType">${option('terugbetaling','Terugbetaling aankoop',p.transactionType)}${option('terugbetaling-voorschot','Terugbetaling voorschot',p.transactionType)}</select></label></div>${['terugbetaling','refund'].includes(p.transactionType)?refundFieldsHtml(root,row,p):repaymentHtml(root,row)}`;
@@ -2108,6 +2135,11 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
         if(field==='transactionType'){setProcessingType(row.processing,value);for(const line of row.processing.splits||[])setProcessingType(line,value);}else row.processing[field]=value;
         row.processing.editorVersion=113;
         if(field==='budgetOwner')row.processing.budgetItemId='';
+        if(field==='transferCounterpartyOwner'){
+          row.processing.sourceAccountProfileId='';
+          row.processing.destinationAccountProfileId='';
+          rerender=true;
+        }
         if(field==='processedAmount'){redistributeProcessing(row.processing);rerender=true;}
         if(field==='contributionGoalId'){row.processing.contributionAmount=value?row.processing.processedAmount:0;rerender=true;}
         if(field==='savingsContributionId'){row.processing.savingsContributionAmount=value?row.processing.processedAmount:0;rerender=true;}
@@ -2119,7 +2151,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
             setProcessingType(row.processing,'uitgave');
           }
         }
-        if(field==='include'&&value===false)row.processing.transactionType='niet-meetellen';
+        if(field==='include'&&value===false)setProcessingType(row.processing,'niet-meetellen');
         if(field==='budgetOwner'&&row.processing.fixedExpenseId){
           const wasFixed=row.processing.transactionType==='vaste-last'||row.processing.category==='Vaste lasten'||Boolean(row.processing.fixedExpenseId);
           const processingMonth=String(row.bankOriginal.bankDate).slice(0,7);

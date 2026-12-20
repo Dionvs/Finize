@@ -100,6 +100,9 @@ for(const [width,height] of [[320,568],[390,844],[768,1024],[1440,900]]) {
         await expect(scene).toContainText('€ 65,00 minder uitgegeven');
       }
       if(index===4) {
+        await expect(scene.getByRole('heading',{name:'Deze maand netto gespaard'})).toBeVisible();
+        await expect(scene).toContainText('Ingelegd');
+        await expect(scene).toContainText('Opgenomen');
         await expect(scene).toContainText('€ 685,00');
         await expect(scene).toContainText('€ 2.160,00');
       }

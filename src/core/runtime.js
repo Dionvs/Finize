@@ -7279,7 +7279,12 @@ async function saveBankAccount(command){
     return state.accountProfiles.find(row=>row.id===command.id);
   }
 window.FinizeAccountsSave=saveBankAccount;
-window.FinizeAccountView={ownerLabel,financialPeople,book:currentBook,owners:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS};
+window.FinizeAccountView={ownerLabel,financialPeople,book:currentBook,owners:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,
+  transferOwners:()=>{
+    if(!currentBook())return U3_ACCOUNTS;
+    const members=globalThis.FinizeAuth?.householdMembers||[];
+    return members.length?['gezamenlijk',...new Set(members.map(member=>member.role).filter(role=>['dion','dara'].includes(role)))]:financialPeople();
+  }};
 window.openBankAccountDetails=openBankAccountDetails;
 async function loadDashboardRecap(profile,month,now){
   const householdId=CloudAdapter.importScope();

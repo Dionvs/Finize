@@ -142,3 +142,26 @@ test('de vier hoofdvelden blijven op telefoon leesbaar',async({page})=>{
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth);
   expect(overflow).toBe(false);
 });
+
+for(const width of [390,1440])test(`gezinsoverschrijving op ${width}px zonder privé-bankprofiel`,async({page},info)=>{
+  await page.setViewportSize({width,height:844});
+  const row=await openReview(page);
+  await page.evaluate(()=>{
+    // Simulate the household-book account boundary, without authenticated production data.
+    state.accountProfiles=state.accountProfiles.filter(profile=>profile.accountOwner==='gezamenlijk');
+    FinizeAccountView.book=()=> 'household';
+    FinizeAccountView.transferOwners=()=> ['gezamenlijk','dion','dara'];
+    const r=window.__reviewDraft.rows[0];
+    r.accountOwner='gezamenlijk';r.accountProfileId=window.__reviewDraft.accountProfileId;
+  });
+  await row.locator('[data-u4-focus-open]').click();
+  await row.locator('[data-u4-family]').selectOption('overboeking');
+  const target=row.locator('[data-u4-field="transferCounterpartyOwner"]');
+  await expect(target.locator('option')).toHaveText(['Kies gezinsrekening','Dion','Dara']);
+  await expect(row.locator('[data-u4-field="destinationAccountProfileId"]')).toHaveCount(0);
+  await target.selectOption('dara');
+  await expect(target).toHaveValue('dara');
+  await row.screenshot({path:info.outputPath('gezinsoverschrijving.png')});
+  await row.locator('[data-u4-approve]').click();
+  await expect.poll(()=>page.evaluate(()=>state.transactions.some(tx=>tx.importTransactionId==='review-row'&&tx.processing?.transferCounterpartyOwner==='dara'))).toBe(true);
+});
