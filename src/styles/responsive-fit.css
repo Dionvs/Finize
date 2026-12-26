@@ -218,10 +218,6 @@
   .u4-actions-shortcut:focus-visible{outline:2px solid var(--navy-bright);outline-offset:2px}
 }
 
-/* Input readability depends on available space and input capability, not user agent. */
-@media(max-width:767px),(any-pointer:coarse){
-  html body.v4-app :is(input:not([type=checkbox]):not([type=radio]),select,textarea){font-size:16px !important}
-}
 @media(prefers-reduced-motion:reduce){
   .quick-toast,.quick-toast.show{transform:translateX(-50%);transition:opacity 100ms ease-out}
   .u4-import-row.u4-validation-target{animation:none}
@@ -288,8 +284,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
 .transaction-detail-editor{background:var(--bg)}
 .transaction-detail-head{display:flex;align-items:center;gap:12px;margin-bottom:20px}.transaction-detail-head h2{flex:1;margin:0;font-size:clamp(20px,4vw,28px)}.transaction-detail-head button{min-width:40px;min-height:40px}.transaction-detail-head svg{width:20px;height:20px}
 .transaction-detail-identity{display:flex;align-items:center;gap:14px;margin:0 0 22px}.transaction-detail-identity div{display:grid;gap:4px;min-width:0}.transaction-detail-identity strong{overflow-wrap:anywhere}.transaction-detail-identity small{color:var(--text-dim)}
-.transaction-detail-fields.modal-grid{display:grid;grid-template-columns:1fr;gap:16px}.transaction-detail-fields label,.transaction-detail-account{display:grid;gap:6px;color:var(--text);font-size:14px;font-weight:700}
-.transaction-detail-fields input:not([type=checkbox]),.transaction-detail-fields select{width:100%;max-width:none;min-height:48px;font-size:16px}
+.transaction-detail-fields.modal-grid{display:grid;grid-template-columns:1fr;gap:16px}.transaction-detail-account{display:grid;gap:6px;color:var(--text);font-size:14px;font-weight:700}
 .transaction-detail-account strong{display:block;padding:13px;border:1px solid var(--border);border-radius:10px;background:var(--card);font-size:14px}
 .transaction-processing-fields{display:grid;gap:12px}.transaction-processing-fields [hidden]{display:none!important}
 .transaction-detail-editor .modal-actions{display:flex;flex-direction:column-reverse;align-items:stretch}.transaction-detail-editor .modal-actions button{min-height:46px}

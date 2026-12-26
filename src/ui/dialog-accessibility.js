@@ -6,6 +6,77 @@ const focusable = dialog => [...dialog.querySelectorAll(focusSelector)].filter(e
 const fields = dialog => JSON.stringify([...dialog.querySelectorAll('input,select,textarea')].map(field => [field.id || field.name, field.type === 'checkbox' || field.type === 'radio' ? field.checked : field.value]));
 let active = null, lastOutside = null, pendingRestore = null, sequence = 0;
 const sessions = new WeakMap(), inerted = new Map();
+// Native forms and click-to-save editors both report invalid fields here.
+const fieldErrors = new WeakMap();
+let firstInvalid = null;
+function fieldMessage(field) {
+  const {validity, type} = field;
+  if (validity.customError) return field.validationMessage;
+  if (validity.badInput) return type === 'number' ? 'Vul een geldig getal in.' : 'Controleer de invoer.';
+  if (validity.valueMissing) {
+    if (type === 'select-one') return 'Maak een keuze.';
+    if (type === 'date') return 'Vul een datum in.';
+    if (type === 'month') return 'Kies een maand.';
+    if (type === 'file') return 'Kies een bestand.';
+    if (type === 'email') return 'Vul een e-mailadres in.';
+    if (type === 'password') return 'Vul een wachtwoord in.';
+    if (type === 'url') return 'Vul een link in.';
+    if (field.closest('.field-unit')?.dataset.unit === '€') return 'Vul een bedrag in.';
+    if (field.closest('.field-unit')?.dataset.unit === '%') return 'Vul een percentage in.';
+    return 'Vul dit veld in.';
+  }
+  if (validity.typeMismatch) return type === 'email' ? 'Vul een geldig e-mailadres in.' : 'Vul een geldige link in.';
+  if (validity.tooShort) return 'Gebruik minimaal ' + field.minLength + ' tekens.';
+  if (validity.stepMismatch && field.step === '0.01') return 'Gebruik maximaal twee decimalen.';
+  return field.validationMessage;
+}
+function clearFieldError(field) {
+  const error = fieldErrors.get(field);
+  if (!error) return;
+  const ids = (field.getAttribute('aria-describedby') || '').split(' ').filter(id => id !== error.id);
+  if (ids.length) field.setAttribute('aria-describedby', ids.join(' '));
+  else field.removeAttribute('aria-describedby');
+  field.removeAttribute('aria-invalid');
+  error.remove();
+  fieldErrors.delete(field);
+}
+document.addEventListener('invalid', event => {
+  const field = event.target;
+  if (!field.matches('input:not([type=checkbox],[type=radio]),select,textarea')) return;
+  event.preventDefault();
+  let error = fieldErrors.get(field);
+  if (!error) {
+    error = document.createElement('span');
+    error.className = 'field-error';
+    error.id = 'finize-field-error-' + (++sequence);
+    // Keep the description out of the wrapping label's accessible name.
+    error.setAttribute('aria-hidden', 'true');
+    (field.closest('.field-unit') || field).after(error);
+    field.setAttribute('aria-describedby', [field.getAttribute('aria-describedby'), error.id].filter(Boolean).join(' '));
+    fieldErrors.set(field, error);
+  }
+  field.setAttribute('aria-invalid', 'true');
+  error.textContent = fieldMessage(field);
+  if (firstInvalid) return;
+  firstInvalid = field;
+  requestAnimationFrame(() => {
+    firstInvalid = null;
+    if (!field.isConnected || !fieldErrors.has(field)) return;
+    for (let parent = field.closest('details'); parent; parent = parent.parentElement?.closest('details')) parent.open = true;
+    if (!visible(field)) return;
+    field.focus({preventScroll:true});
+    field.scrollIntoView({block:'center', inline:'nearest'});
+  });
+}, true);
+for (const type of ['input', 'change']) {
+  document.addEventListener(type, event => {
+    if (fieldErrors.has(event.target) && event.target.validity.valid) clearFieldError(event.target);
+  });
+}
+document.addEventListener('reset', event => {
+  for (const field of event.target.elements) clearFieldError(field);
+});
+
 function openerSelector(element) {
   if (!element) return null;
   if (element.id) return `#${CSS.escape(element.id)}`;

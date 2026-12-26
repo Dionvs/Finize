@@ -59,6 +59,7 @@
   --space-xl: 24px;
   --space-2xl: 32px;
   --space-3xl: 40px;
+  --field-padding-inline: var(--space-s);
   --radius-small: 4px;
   --radius-control: 8px;
   --radius-compact: 12px;
@@ -109,5 +110,6 @@
     --type-kpi: 1.375rem;
     --type-body: 1rem;
     --type-small: .875rem;
+    --field-padding-inline: var(--space-m);
   }
 }

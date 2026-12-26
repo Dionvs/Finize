@@ -3,11 +3,11 @@ export function householdControls({linked,full,editable,division}) {
   const percent=division?.method==='percent';
   const first=percent?division.firstPercent:50, second=Math.round((100-first)*100)/100;
   return `
-    ${!linked ? '<button type="button" class="primary" data-house-action="create">Huishouden aanmaken</button><label>Uitnodigingslink<input type="url" data-house-link></label><button type="button" class="ghost" data-house-action="join">Aansluiten bij huishouden</button><div data-house-inbox></div>' : ''}
-    ${linked && !full ? '<button type="button" class="ghost" data-house-action="link">Uitnodigingslink maken</button><label hidden data-house-result>Uitnodigingslink<input readonly data-house-url></label><button type="button" class="ghost" data-house-action="copy" hidden>Link kopiëren</button><label>E-mailadres van partner<input type="email" data-house-email></label><button type="button" class="primary" data-house-action="email">Partner uitnodigen</button>' : ''}
+    ${!linked ? '<button type="button" class="primary" data-house-action="create">Huishouden aanmaken</button><label>Uitnodigingslink<input type="url" data-house-link required></label><button type="button" class="ghost" data-house-action="join">Aansluiten bij huishouden</button><div data-house-inbox></div>' : ''}
+    ${linked && !full ? '<button type="button" class="ghost" data-house-action="link">Uitnodigingslink maken</button><label hidden data-house-result>Uitnodigingslink<input readonly data-house-url></label><button type="button" class="ghost" data-house-action="copy" hidden>Link kopiëren</button><label>E-mailadres van partner<input type="email" data-house-email required></label><button type="button" class="primary" data-house-action="email">Partner uitnodigen</button>' : ''}
     ${editable ? `<label>Zakgeldverdeling<select data-house-method><option value="standard">Standaardverdeling</option><option value="percent" ${percent?'selected':''}>Vrije percentages</option></select></label>
-    <div data-house-percent ${percent?'':'hidden'}><label><span data-first-name></span><input type="number" step="0.01" min="0" max="100" data-first value="${first}"></label>
-    <label><span data-second-name></span><input type="number" step="0.01" min="0" max="100" data-second value="${second}"></label>
+    <div data-house-percent ${percent?'':'hidden'}><label><span data-first-name></span><span class="field-unit" data-unit="%"><input type="number" step="0.01" min="0" max="100" data-first required value="${first}"></span></label>
+    <label><span data-second-name></span><span class="field-unit" data-unit="%"><input type="number" step="0.01" min="0" max="100" data-second required value="${second}"></span></label>
     <p>Bij deze methode heeft de individuele vaste lastenverdeling geen invloed op het uiteindelijke zakgeld.</p></div>
     <button type="button" class="primary" data-house-action="division">Verdeling opslaan</button>` : ''}
     <p role="status" data-house-status></p>`;
@@ -19,11 +19,14 @@ export function bindHouseholdControls(root,{auth,linked,month,names,saveDivision
   const method=find('[data-house-method]');
   const first=find('[data-first]'),second=find('[data-second]');
   if(method){
-    find('[data-first-name]').textContent=names[0]+' (%)';
-    find('[data-second-name]').textContent=names[1]+' (%)';
+    find('[data-first-name]').textContent=names[0];
+    find('[data-second-name]').textContent=names[1];
     method.onchange=()=>find('[data-house-percent]').hidden=method.value!=='percent';
     for(const [edited,other] of [[first,second],[second,first]]) edited.oninput=()=>{
-      if(edited.value!=='' && edited.validity.valid)other.value=Math.round((100-edited.valueAsNumber)*100)/100;
+      if(edited.value!=='' && edited.validity.valid){
+        other.value=Math.round((100-edited.valueAsNumber)*100)/100;
+        if(other.hasAttribute('aria-invalid'))other.dispatchEvent(new Event('change',{bubbles:true}));
+      }
     };
   }
   const link=find('[data-house-link]');
@@ -46,6 +49,7 @@ export function bindHouseholdControls(root,{auth,linked,month,names,saveDivision
         case 'create': await auth.household('create');onJoined();break;
         case 'accept': await auth.household('accept',{id:button.dataset.id});onJoined();break;
         case 'join': {
+          if(!link.reportValidity())return;
           let url;
           try{url=new URL(link.value);}catch{}
           if(!url || url.origin!==location.origin || url.pathname.replace(/\/index\.html$/,'/')!==location.pathname.replace(/\/index\.html$/,'/') || !/^#uitnodiging=[\w-]{43}$/.test(url.hash))throw new Error('Vul een geldige Finize-uitnodigingslink in.');
@@ -60,12 +64,13 @@ export function bindHouseholdControls(root,{auth,linked,month,names,saveDivision
         case 'copy': await navigator.clipboard.writeText(find('[data-house-url]').value);status.textContent='Link gekopieerd.';break;
         case 'email': {
           const email=find('[data-house-email]');
-          if(!email.value.trim() || !email.reportValidity())throw new Error('Vul een geldig e-mailadres in.');
+          if(!email.reportValidity())return;
           await auth.household('invite',{email:email.value.trim()});
           status.textContent='Als dit adres bij een Finize-account hoort, staat de uitnodiging klaar.';break;
         }
         case 'division':
-          if(method.value==='percent' && (![first,second].every(field=>field.value!=='' && field.reportValidity()) || Math.round((first.valueAsNumber+second.valueAsNumber)*100)!==10000))throw new Error('De percentages moeten samen 100% zijn.');
+          if(method.value==='percent' && [first,second].map(field=>field.reportValidity()).includes(false))return;
+          if(method.value==='percent' && Math.round((first.valueAsNumber+second.valueAsNumber)*100)!==10000)throw new Error('De percentages moeten samen 100% zijn.');
           await saveDivision(month,method.value,first.valueAsNumber);status.textContent='Verdeling opgeslagen vanaf '+month+'.';break;
       }
     }catch(error){status.textContent=error.message;}finally{button.disabled=false;}

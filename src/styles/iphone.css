@@ -125,11 +125,6 @@
     letter-spacing:-.015em !important;
   }
 
-  html.finize-ios-phone body.v4-app input:not([type="checkbox"]):not([type="radio"]),
-  html.finize-ios-phone body.v4-app select,
-  html.finize-ios-phone body.v4-app textarea{
-    font-size:16px !important;
-  }
 }
 
 @media (max-width:374px){

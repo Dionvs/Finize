@@ -16,7 +16,6 @@
 .u3-admin-row{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 .u3-admin-row small{color:var(--text-dim)}
 .u3-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-.u3-grid label{display:grid;gap:5px;font-size:10px;color:var(--text-dim);font-weight:750}
 .u3-grid label[hidden]{display:none}
 .u3-grid label small{font-size:9px;font-weight:500;line-height:1.35;color:var(--text-dim)}
 .u3-grid .full{grid-column:1/-1}
@@ -31,7 +30,6 @@
 .u3-budget-row{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,90px);gap:8px;font-size:10px;padding:6px 0;border-bottom:1px solid var(--border-soft)}
 .u3-budget-row:last-child{border-bottom:0}
 .u3-review-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-.u3-review-fields label{display:grid;gap:4px;font-size:9px;color:var(--text-dim)}
 .u3-empty{padding:16px;text-align:center;color:var(--text-dim);font-size:11px}
 
 /* Aanpassen van een vaste last, met bestaande formulierfuncties. */
@@ -43,8 +41,6 @@
 .fixed-editor-identity{display:flex;align-items:center;gap:14px;margin:0 0 24px}
 .fixed-editor-identity>div{display:grid;gap:4px}.fixed-editor-identity strong{font-size:18px}.fixed-editor-identity span{color:var(--text-dim)}
 .fixed-editor-fields,.fixed-editor-extra-fields{display:grid;gap:18px}
-.fixed-editor-fields label,.fixed-editor-extra-fields label{display:grid;gap:7px;color:var(--text);font-size:14px;font-weight:700}
-.fixed-editor-fields input:not([type=checkbox]),.fixed-editor-fields select{width:100%;min-height:48px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font:inherit;font-size:16px}
 .fixed-editor-fields small{font-size:12px;font-weight:400;color:var(--text-dim);line-height:1.4}
 .fixed-editor-repeat{margin:0;padding:0;border:0}.fixed-editor-repeat legend{margin-bottom:7px;font-size:14px;font-weight:700}.fixed-editor-repeat>div{display:grid;grid-template-columns:1fr 2fr;gap:10px}
 .fixed-editor-note{margin:0;padding:14px;border-radius:10px;background:var(--green-bg);color:var(--text);line-height:1.45;font-size:13px}
@@ -102,8 +98,9 @@
   .u2-goal-main{grid-template-columns:44px 1fr auto;padding:10px}
   .u2-goal-image{width:44px;height:44px}
   .u2-prognosis{grid-template-columns:1fr}
-  .u2-subgoal-row{grid-template-columns:18px 1fr 90px 62px 28px 28px 28px}
-  .u2-subgoal-row input[type=url]{grid-column:2/5}
+  .u2-subgoal-row{grid-template-columns:18px minmax(0,1fr) repeat(3,30px);row-gap:var(--space-xs)}
+  .u2-subgoal-row .u2-drag{grid-row:1/5}
+  .u2-subgoal-row label{grid-column:2/-1}
   .u2-process-row{grid-template-columns:1fr 105px}
 
 .u2-inline-actions button{min-height:30px}

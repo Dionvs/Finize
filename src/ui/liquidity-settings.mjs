@@ -23,8 +23,8 @@ export function renderLiquiditySettings(profile,month) {
  return `<section class="card liquidity-settings"><h3>Dagelijkse prognose</h3><form data-liquidity-form class="bank-account-form">
  <label class="bank-account-archive-filter"><input type="checkbox" name="primaryForOwner" ${config.primaryForOwner?'checked':''} ${profile.accountType!=='payment'?'disabled':''}> Gebruik deze betaalrekening voor de maandplanning van ${joint?'Gezamenlijk':escape(personName(profile.accountOwner))}</label>
  <p class="hint">Deze keuze koppelt vaste lasten en budgetten zonder eigen rekeningkeuze aan deze fysieke rekening.</p>
- <label>Veiligheidsbuffer (€)<input name="buffer" type="number" min="0" step="0.01" required inputmode="decimal" value="${liquidityBuffer(profile)/100}"></label>
- <label>Budget vóór inkomen (€)<input name="budgetBeforeIncome" type="number" min="0" step="0.01" required inputmode="decimal" aria-describedby="budget-before-income-hint budget-before-income-error" value="${budgetBeforeIncome(profile,month)/100}"></label>
+ <label>Veiligheidsbuffer<span class="field-unit" data-unit="€"><input name="buffer" type="number" min="0" step="0.01" required inputmode="decimal" value="${liquidityBuffer(profile)/100}"></span></label>
+ <label>Budget vóór inkomen<span class="field-unit" data-unit="€"><input name="budgetBeforeIncome" type="number" min="0" step="0.01" required inputmode="decimal" aria-describedby="budget-before-income-hint budget-before-income-error" value="${budgetBeforeIncome(profile,month)/100}"></span></label>
  <p class="hint" id="budget-before-income-hint">Het deel van je maandbudget dat je tussen de 1e en je eerste salaris of zakgeld wilt kunnen gebruiken.</p>
  <p class="hint" role="alert" id="budget-before-income-error" hidden></p>
  ${profile.accountType==='payment'&&profile.status!=='archived'?'<div data-budget-proposal><p class="hint" role="status">Slim budgetvoorstel laden…</p></div>':''}
