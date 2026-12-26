@@ -3763,7 +3763,7 @@ function renderBudgetUsageList(owner,items){
     const label=row.post || row.categorie || 'Budget';
     return `<button type="button" class="progress-item budget-usage-button" data-open-budget-transactions="${textSafe(label)}" data-budget-id="${textSafe(row.id||'')}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(label)}">
       <div class="progress-top"><strong>${textSafe(row.post || row.categorie)}</strong><span><span class="neutral-amount">${eur(used)}</span> / <span class="neutral-amount">${eur(budget)}</span> <span class="status-badge ${status.cls}">${status.label}</span></span></div>
-      <div class="progress-track"><div class="progress-fill" style="width:${Math.max(0,Math.min(100, Math.round(status.ratio*100)))}%"></div></div>
+      <div class="progress-track"><div class="progress-fill ${status.cls}" style="width:${Math.max(0,Math.min(100, Math.round(status.ratio*100)))}%"></div></div>
     </button>`;
   }).join('') || '<p class="hint">Nog geen budgetten.</p>'}</div>`;
 }
@@ -3958,7 +3958,7 @@ function renderMobileBudgetUsage(owner,{rows:items,uncategorized}){
   const display=amount=>joint?`<span class="neutral-amount">${eur(amount)}</span>`:eur(amount);
   const rows=items.map(row=>{
     const ratio=row.budget>0?Math.min(1,row.amount/row.budget):0;
-    return `<button type="button" class="budget-preview-item budget-preview-button" data-open-budget-transactions="${textSafe(row.label)}" data-budget-id="${textSafe(row.id||'')}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(row.label)}"><div class="budget-preview-thumb tone-green">${iconSvg(categoryIconName(row.label))}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>${textSafe(row.label)}</strong><span>${display(row.amount)} / ${display(row.budget)}</span></div><div class="progress-track budget-gradient"><div class="progress-fill budget-gradient" style="width:${Math.round((joint?Math.max(0,ratio):ratio)*100)}%"></div></div></div></button>`;
+    return `<button type="button" class="budget-preview-item budget-preview-button" data-open-budget-transactions="${textSafe(row.label)}" data-budget-id="${textSafe(row.id||'')}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(row.label)}"><div class="budget-preview-thumb tone-green">${iconSvg(categoryIconName(row.label))}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>${textSafe(row.label)}</strong><span>${display(row.amount)} / ${display(row.budget)}</span></div><div class="progress-track"><div class="progress-fill ${budgetStatus(row.amount,row.budget).cls}" style="width:${Math.round((joint?Math.max(0,ratio):ratio)*100)}%"></div></div></div></button>`;
   });
   if(uncategorized>0)rows.push(`<button type="button" class="budget-preview-item budget-preview-button joint-variable-unassigned" data-open-budget-transactions="Ongecategoriseerd" data-budget-owner="${owner}"><div class="budget-preview-thumb">${iconSvg('more')}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>Ongecategoriseerd</strong>${joint?display(uncategorized):'<span>'+display(uncategorized)+'</span>'}</div><div class="progress-track"><div class="progress-fill" style="width:100%"></div></div></div></button>`);
   return rows;
@@ -4622,14 +4622,14 @@ function renderMonthSelect(){
   button.setAttribute('aria-expanded', document.getElementById('monthControl')?.classList.contains('open') ? 'true' : 'false');
   panel.innerHTML = `
     <div class="year-picker">
-      ${yearOptions.map(year=>`<button type="button" data-month-year="${year}" class="${year===selectedYear?'active':''}">${year}</button>`).join('')}
+      ${yearOptions.map(year=>`<button type="button" data-month-year="${year}" aria-pressed="${year===selectedYear}" class="${year===selectedYear?'active':''}">${year}</button>`).join('')}
     </div>
     <div class="month-grid">
       ${monthNames.map((name,i)=>{
         const month = i + 1;
         const key = selectedYear + '-' + String(month).padStart(2,'0');
         const classes = [key===selected ? 'active' : '', key===currentMonthKey ? 'current' : ''].filter(Boolean).join(' ');
-        return `<button type="button" data-month-value="${key}" class="${classes}">${name}</button>`;
+        return `<button type="button" data-month-value="${key}" aria-pressed="${key===selected}" class="${classes}">${name}</button>`;
       }).join('')}
     </div>`;
   // A period load can render the picker before its click handler finishes.
@@ -5367,7 +5367,9 @@ function renderMobileAccountOverview(owner){
   const income=view.income.total;
   const remaining=joint?r.forecast.owners.gezamenlijk.available:personalMonthRemaining({income,fixed:person.persoonlijkeVasteLasten,usedBudget:person.variabeleUitgaven});
   const used=joint?r.variabelTotaal:person.variabeleUitgaven,budget=joint?r.variabelBudgetTotaal:sumBedrag(data.variabel||[]);
-  const ratio=budget>0?Math.min(100,Math.max(0,Math.round(used/budget*100))):0;
+  const budgetState=budgetStatus(used,budget);
+  const actualPercentage=budget>0?Math.round(budgetState.ratio*100):0;
+  const ratio=Math.min(100,Math.max(0,actualPercentage));
   const pot=joint?r.spaarpotDezeMaand:person.beschikbaarVoorSparen;
   const goals=calcGroep(view.goals,pot,TODAY);
   const savingsAction=joint?'data-saving-edit':`data-personal-saving-edit="${owner}"`;
@@ -5383,7 +5385,7 @@ function renderMobileAccountOverview(owner){
     </section>
     <div class="mt-kpis">
       ${visible('fixed')?`<section class="mt-kpi"><span class="mt-icon">${iconSvg('house')}</span><div><h3>Vaste lasten</h3>${fixedPaymentKpi(owner,view.fixedPaid)}</div></section>`:''}
-      ${visible('variable')?`<section class="mt-kpi"><span class="mt-icon">${iconSvg('chart')}</span><div><h3>Variabel</h3><strong>${eur(used)}</strong> <small>gebruikt</small><span class="mt-budget-total">van ${eur(budget)}</span><div class="progress-track" role="progressbar" aria-label="Variabel budget gebruikt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${ratio}"><span class="progress-fill" style="width:${ratio}%"></span><span class="fixed-payment-percent">${ratio}%</span></div></div></section>`:''}
+      ${visible('variable')?`<section class="mt-kpi"><span class="mt-icon">${iconSvg('chart')}</span><div><h3>Variabel</h3><strong>${eur(used)}</strong> <small>gebruikt</small><span class="mt-budget-total">van ${eur(budget)}</span><div class="progress-track" role="progressbar" aria-label="Variabel budget gebruikt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${ratio}" aria-valuetext="${actualPercentage}%"><span class="progress-fill ${budgetState.cls}" style="width:${ratio}%"></span><span class="fixed-payment-percent">${actualPercentage}%</span></div></div></section>`:''}
     </div>
     <section class="mt-section mt-fixed"><div class="mt-heading"><h2>Vaste lasten</h2><button type="button" class="mt-link" data-u3-open="planning" data-u3-planning-owner="${owner}">Verdeling bekijken →</button><button type="button" class="mt-add" data-mt-add-fixed="${owner}" aria-label="Vaste last toevoegen">+</button></div><div class="mt-fixed-list">${renderMobileFixedRows(owner,view.fixedRows)}</div><details class="mt-extra"><summary>Lasten per categorie</summary>${fixedDetails}</details></section>
     <section class="mt-section"><div class="mt-heading"><h2>Variabele lasten</h2><button type="button" class="mt-link" data-open-owner-variable="${owner}">Wijzig →</button></div><div class="joint-variable-overview-list">${variableList}</div></section>

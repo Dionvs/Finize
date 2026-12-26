@@ -72,7 +72,7 @@
 .u2-subgoal-row{display:grid;grid-template-columns:20px minmax(120px,1.3fr) 100px minmax(130px,1fr) 70px 30px 30px 30px;gap:5px;align-items:center;padding:5px;border:1px solid var(--border);border-radius:9px;background:var(--surface)}
 .u2-subgoal-row.dragging{opacity:.45}
 .u2-drag{cursor:grab;color:var(--text-faint);text-align:center}
-.progress-fill{transition:width .45s ease}
+.progress-fill{transition:width .5s ease-in-out}
 @media(prefers-reduced-motion:reduce){.progress-fill{transition:none}}
 .u2-inline-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-2px 0 6px}
 .u2-inline-actions span{font-size:10px;color:var(--text-dim)}
@@ -142,9 +142,6 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 .u2-accordion-child.active strong{color:var(--green)}
 .u2-accordion-child.done strong::after{content:" âœ“";color:var(--green)}
 .u2-accordion-edit{justify-self:end;margin-top:3px}
-.u2-editor-details{border:1px solid var(--border);border-radius:12px;overflow:hidden}
-.u2-editor-details>summary{padding:10px;cursor:pointer;font-size:11px;font-weight:850}
-.u2-editor-details>.manage-body{padding:0 10px 10px}
 .u2-editor-settings{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .goal-table-subgoal-toggle{width:100%;min-width:0;border:0;padding:0;background:transparent;color:inherit;font:inherit;font-weight:800;text-align:left;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer}
 .goal-table-subgoal-toggle span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

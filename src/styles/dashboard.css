@@ -3,9 +3,6 @@
 .u3-admin-head,.u3-admin-actions,.u3-row-head,.u3-step-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .u3-admin-head h2,.u3-admin-head p,.u3-step-head h3,.u3-step-head p{margin:0}
 .u3-admin-head p,.u3-step-head p{font-size:10px;color:var(--text-dim)}
-.u3-status{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 8px;font-size:9px;font-weight:850;background:var(--surface-2);color:var(--text-dim)}
-.u3-status.closed,.u3-status.ok{background:var(--soft-green);color:var(--green)}
-.u3-status.pending,.u3-status.warn{background:#fff3d9;color:#8b5f0c}
 .u3-admin-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .u3-admin-metric{display:grid;gap:2px;padding:9px;border:1px solid var(--border-soft);border-radius:11px;background:var(--surface-2)}
 .u3-admin-metric span{font-size:9px;color:var(--text-dim)}
@@ -42,7 +39,6 @@
 .fixed-editor-fields small{font-size:12px;font-weight:400;color:var(--text-dim);line-height:1.4}
 .fixed-editor-repeat{margin:0;padding:0;border:0}.fixed-editor-repeat legend{margin-bottom:7px;font-size:14px;font-weight:700}.fixed-editor-repeat>div{display:grid;grid-template-columns:1fr 2fr;gap:10px}
 .fixed-editor-note{margin:0;padding:14px;border-radius:10px;background:var(--green-bg);color:var(--text);line-height:1.45;font-size:13px}
-.fixed-editor-extra{border:1px solid var(--border);border-radius:10px;background:var(--card)}.fixed-editor-extra summary{padding:14px;font-weight:700;cursor:pointer}.fixed-editor-extra-fields{padding:0 14px 14px}
 .fixed-editor-extra-fields label[hidden]{display:none}
 .fixed-editor-actions{display:grid;gap:8px;margin-top:22px}
 @media(max-width:767px){#incomeEditModal .u3-admin-modal.fixed-editor{padding:16px 16px calc(20px + env(safe-area-inset-bottom))}}

@@ -16855,7 +16855,7 @@
       const label = row.post || row.categorie || "Budget";
       return `<button type="button" class="progress-item budget-usage-button" data-open-budget-transactions="${textSafe(label)}" data-budget-id="${textSafe(row.id || "")}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(label)}">
       <div class="progress-top"><strong>${textSafe(row.post || row.categorie)}</strong><span><span class="neutral-amount">${eur(used)}</span> / <span class="neutral-amount">${eur(budget)}</span> <span class="status-badge ${status2.cls}">${status2.label}</span></span></div>
-      <div class="progress-track"><div class="progress-fill" style="width:${Math.max(0, Math.min(100, Math.round(status2.ratio * 100)))}%"></div></div>
+      <div class="progress-track"><div class="progress-fill ${status2.cls}" style="width:${Math.max(0, Math.min(100, Math.round(status2.ratio * 100)))}%"></div></div>
     </button>`;
     }).join("") || '<p class="hint">Nog geen budgetten.</p>'}</div>`;
   }
@@ -17067,7 +17067,7 @@
     const display = (amount) => joint ? `<span class="neutral-amount">${eur(amount)}</span>` : eur(amount);
     const rows = items.map((row) => {
       const ratio2 = row.budget > 0 ? Math.min(1, row.amount / row.budget) : 0;
-      return `<button type="button" class="budget-preview-item budget-preview-button" data-open-budget-transactions="${textSafe(row.label)}" data-budget-id="${textSafe(row.id || "")}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(row.label)}"><div class="budget-preview-thumb tone-green">${iconSvg(categoryIconName(row.label))}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>${textSafe(row.label)}</strong><span>${display(row.amount)} / ${display(row.budget)}</span></div><div class="progress-track budget-gradient"><div class="progress-fill budget-gradient" style="width:${Math.round((joint ? Math.max(0, ratio2) : ratio2) * 100)}%"></div></div></div></button>`;
+      return `<button type="button" class="budget-preview-item budget-preview-button" data-open-budget-transactions="${textSafe(row.label)}" data-budget-id="${textSafe(row.id || "")}" data-budget-owner="${owner}" aria-label="Open transacties voor ${textSafe(row.label)}"><div class="budget-preview-thumb tone-green">${iconSvg(categoryIconName(row.label))}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>${textSafe(row.label)}</strong><span>${display(row.amount)} / ${display(row.budget)}</span></div><div class="progress-track"><div class="progress-fill ${budgetStatus(row.amount, row.budget).cls}" style="width:${Math.round((joint ? Math.max(0, ratio2) : ratio2) * 100)}%"></div></div></div></button>`;
     });
     if (uncategorized > 0) rows.push(`<button type="button" class="budget-preview-item budget-preview-button joint-variable-unassigned" data-open-budget-transactions="Ongecategoriseerd" data-budget-owner="${owner}"><div class="budget-preview-thumb">${iconSvg("more")}</div><div class="budget-preview-main"><div class="budget-preview-top"><strong>Ongecategoriseerd</strong>${joint ? display(uncategorized) : "<span>" + display(uncategorized) + "</span>"}</div><div class="progress-track"><div class="progress-fill" style="width:100%"></div></div></div></button>`);
     return rows;
@@ -17841,14 +17841,14 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     button.setAttribute("aria-expanded", ((_a = document.getElementById("monthControl")) == null ? void 0 : _a.classList.contains("open")) ? "true" : "false");
     panel.innerHTML = `
     <div class="year-picker">
-      ${yearOptions.map((year) => `<button type="button" data-month-year="${year}" class="${year === selectedYear ? "active" : ""}">${year}</button>`).join("")}
+      ${yearOptions.map((year) => `<button type="button" data-month-year="${year}" aria-pressed="${year === selectedYear}" class="${year === selectedYear ? "active" : ""}">${year}</button>`).join("")}
     </div>
     <div class="month-grid">
       ${monthNames.map((name, i) => {
       const month = i + 1;
       const key = selectedYear + "-" + String(month).padStart(2, "0");
       const classes = [key === selected ? "active" : "", key === currentMonthKey ? "current" : ""].filter(Boolean).join(" ");
-      return `<button type="button" data-month-value="${key}" class="${classes}">${name}</button>`;
+      return `<button type="button" data-month-value="${key}" aria-pressed="${key === selected}" class="${classes}">${name}</button>`;
     }).join("")}
     </div>`;
     panel.querySelectorAll("button").forEach((item) => item.disabled = panel.dataset.saving === "true");
@@ -18677,7 +18677,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const income = view.income.total;
     const remaining = joint ? r.forecast.owners.gezamenlijk.available : personalMonthRemaining({ income, fixed: person.persoonlijkeVasteLasten, usedBudget: person.variabeleUitgaven });
     const used = joint ? r.variabelTotaal : person.variabeleUitgaven, budget = joint ? r.variabelBudgetTotaal : sumBedrag(data.variabel || []);
-    const ratio2 = budget > 0 ? Math.min(100, Math.max(0, Math.round(used / budget * 100))) : 0;
+    const budgetState = budgetStatus(used, budget);
+    const actualPercentage = budget > 0 ? Math.round(budgetState.ratio * 100) : 0;
+    const ratio2 = Math.min(100, Math.max(0, actualPercentage));
     const pot = joint ? r.spaarpotDezeMaand : person.beschikbaarVoorSparen;
     const goals = calcGroep(view.goals, pot, TODAY);
     const savingsAction = joint ? "data-saving-edit" : `data-personal-saving-edit="${owner}"`;
@@ -18691,7 +18693,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     </section>
     <div class="mt-kpis">
       ${visible2("fixed") ? `<section class="mt-kpi"><span class="mt-icon">${iconSvg("house")}</span><div><h3>Vaste lasten</h3>${fixedPaymentKpi(owner, view.fixedPaid)}</div></section>` : ""}
-      ${visible2("variable") ? `<section class="mt-kpi"><span class="mt-icon">${iconSvg("chart")}</span><div><h3>Variabel</h3><strong>${eur(used)}</strong> <small>gebruikt</small><span class="mt-budget-total">van ${eur(budget)}</span><div class="progress-track" role="progressbar" aria-label="Variabel budget gebruikt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${ratio2}"><span class="progress-fill" style="width:${ratio2}%"></span><span class="fixed-payment-percent">${ratio2}%</span></div></div></section>` : ""}
+      ${visible2("variable") ? `<section class="mt-kpi"><span class="mt-icon">${iconSvg("chart")}</span><div><h3>Variabel</h3><strong>${eur(used)}</strong> <small>gebruikt</small><span class="mt-budget-total">van ${eur(budget)}</span><div class="progress-track" role="progressbar" aria-label="Variabel budget gebruikt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${ratio2}" aria-valuetext="${actualPercentage}%"><span class="progress-fill ${budgetState.cls}" style="width:${ratio2}%"></span><span class="fixed-payment-percent">${actualPercentage}%</span></div></div></section>` : ""}
     </div>
     <section class="mt-section mt-fixed"><div class="mt-heading"><h2>Vaste lasten</h2><button type="button" class="mt-link" data-u3-open="planning" data-u3-planning-owner="${owner}">Verdeling bekijken →</button><button type="button" class="mt-add" data-mt-add-fixed="${owner}" aria-label="Vaste last toevoegen">+</button></div><div class="mt-fixed-list">${renderMobileFixedRows(owner, view.fixedRows)}</div><details class="mt-extra"><summary>Lasten per categorie</summary>${fixedDetails}</details></section>
     <section class="mt-section"><div class="mt-heading"><h2>Variabele lasten</h2><button type="button" class="mt-link" data-open-owner-variable="${owner}">Wijzig →</button></div><div class="joint-variable-overview-list">${variableList}</div></section>
@@ -26892,6 +26894,133 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
   })();
 
   // src/ui/dialog-accessibility.js
+  var picker = null;
+  function canPick(field) {
+    return field instanceof HTMLSelectElement && !field.multiple && field.size <= 1 && !field.matches(":disabled") && field.options.length && typeof HTMLDialogElement !== "undefined";
+  }
+  function openOptions(field) {
+    var _a, _b, _c2;
+    if (picker == null ? void 0 : picker.open) return;
+    const options = [...field.options].filter((option) => !option.hidden && !option.closest("optgroup[hidden]"));
+    if (!options.length) return;
+    const long = options.length >= 12;
+    const dialog = document.createElement("dialog");
+    const caption = (_b = (_a = field.labels) == null ? void 0 : _a[0]) == null ? void 0 : _b.firstChild;
+    const label = field.getAttribute("aria-label") || caption !== field && (caption == null ? void 0 : caption.textContent.trim()) || "Kies een optie";
+    dialog.sourceField = field;
+    dialog.className = long ? "option-picker option-sheet" : "option-picker option-menu";
+    dialog.setAttribute("aria-label", label);
+    dialog.innerHTML = (long ? `
+    <header><strong></strong><button type="button" class="icon-button" aria-label="Keuzelijst sluiten">${iconSvg("close")}</button></header>
+    <div class="search-field">${iconSvg("search")}<input type="search" aria-label="Zoeken" placeholder="Zoeken…" autofocus><button class="icon-button" type="button" aria-label="Zoekopdracht wissen">${iconSvg("close")}</button></div>` : "") + '<div class="option-list"></div><p role="status" hidden>Geen resultaten</p>';
+    const list2 = dialog.querySelector(".option-list");
+    const search = dialog.querySelector("input");
+    const empty = dialog.querySelector("p");
+    let selected;
+    for (const option of options) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "option-row";
+      button.disabled = option.matches(":disabled");
+      button.textContent = option.label;
+      button.setAttribute("aria-pressed", String(option.selected));
+      if (option.selected) {
+        selected = button;
+        button.insertAdjacentHTML("beforeend", iconSvg("check"));
+      }
+      button.onclick = () => {
+        dialog.close();
+        if (!canPick(field) || option.selected || !field.contains(option)) return;
+        field.selectedIndex = option.index;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      list2.append(button);
+    }
+    const choices = () => [...list2.querySelectorAll("button:enabled:not([hidden])")];
+    if (search) {
+      dialog.querySelector("strong").textContent = label;
+      dialog.querySelector("header button").onclick = () => dialog.close();
+      search.nextElementSibling.onclick = () => {
+        search.value = "";
+        search.dispatchEvent(new Event("input"));
+        search.focus();
+      };
+      search.oninput = () => {
+        const term = search.value.toLocaleLowerCase("nl").trim();
+        for (const button of list2.children) button.hidden = !button.textContent.toLocaleLowerCase("nl").includes(term);
+        empty.hidden = !!list2.querySelector("button:not([hidden])");
+        list2.scrollTop = 0;
+      };
+    }
+    dialog.onkeydown = (event2) => {
+      const items = choices();
+      if (!items.length) return;
+      if (event2.key === "Enter" && event2.target === search) {
+        event2.preventDefault();
+        items[0].click();
+      } else if (["ArrowDown", "ArrowUp"].includes(event2.key)) {
+        event2.preventDefault();
+        const index = items.indexOf(event2.target);
+        const next = event2.key === "ArrowDown" ? index + 1 : index <= 0 ? items.length - 1 : index - 1;
+        items[next % items.length].focus();
+      }
+    };
+    dialog.onclick = (event2) => {
+      if (event2.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      if (event2.clientX < rect.left || event2.clientX > rect.right || event2.clientY < rect.top || event2.clientY > rect.bottom) dialog.close();
+    };
+    function position() {
+      if (long) return;
+      const rect = field.getBoundingClientRect();
+      const width = Math.min(innerWidth - 16, Math.max(rect.width, 200));
+      const below = innerHeight - rect.bottom - 12;
+      const above = rect.top - 12;
+      const up = below < Math.min(320, options.length * 44 + 10) && above > below;
+      dialog.style.width = width + "px";
+      dialog.style.left = Math.max(8, Math.min(rect.left, innerWidth - width - 8)) + "px";
+      dialog.style.maxHeight = Math.max(44, up ? above : below) + "px";
+      dialog.style.top = up ? "auto" : rect.bottom + 4 + "px";
+      dialog.style.bottom = up ? innerHeight - rect.top + 4 + "px" : "auto";
+    }
+    field.focus({ preventScroll: true });
+    picker = dialog;
+    document.body.append(dialog);
+    dialog.onclose = () => {
+      window.removeEventListener("resize", position);
+      dialog.remove();
+      if (picker === dialog) picker = null;
+      update();
+    };
+    position();
+    window.addEventListener("resize", position);
+    dialog.showModal();
+    (_c2 = search || ((selected == null ? void 0 : selected.disabled) ? null : selected) || choices()[0]) == null ? void 0 : _c2.focus({ preventScroll: true });
+    selected == null ? void 0 : selected.scrollIntoView({ block: "nearest" });
+  }
+  document.addEventListener("mousedown", (event2) => {
+    if (event2.button === 0 && canPick(event2.target)) event2.preventDefault();
+  }, true);
+  document.addEventListener("click", (event2) => {
+    if (!canPick(event2.target)) return;
+    event2.preventDefault();
+    openOptions(event2.target);
+  }, true);
+  document.addEventListener("keydown", (event2) => {
+    if (picker == null ? void 0 : picker.open) {
+      if (event2.key === "Escape") {
+        event2.preventDefault();
+        event2.stopImmediatePropagation();
+        picker.close();
+      }
+      return;
+    }
+    if (canPick(event2.target) && ["Enter", " ", "F4"].includes(event2.key)) {
+      event2.preventDefault();
+      openOptions(event2.target);
+    }
+  }, true);
   var modalSelector = ".modal-backdrop.open > .modal, #u4ImportModalRoot.open > .u4-import-modal, .u4-match-dialog, .u4-validation-dialog";
   var focusSelector = 'button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),a[href],summary,[tabindex]:not([tabindex="-1"])';
   var visible = (element) => element.isConnected && element.getClientRects().length && getComputedStyle(element).visibility !== "hidden";
@@ -27010,6 +27139,10 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
   }
   function update() {
     var _a, _b;
+    if (picker == null ? void 0 : picker.open) {
+      if (visible(picker.sourceField)) return;
+      picker.close();
+    }
     const dialogs = [...document.querySelectorAll(modalSelector)].filter(visible);
     const next = dialogs.at(-1) || null;
     if (next === active) {
@@ -27078,6 +27211,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
     }
   }
   document.addEventListener("focusin", (event2) => {
+    if (picker == null ? void 0 : picker.open) return;
     if (!active && !event2.target.closest(modalSelector)) lastOutside = event2.target;
     else if (active && !active.contains(event2.target)) (focusable(active)[0] || active).focus({ preventScroll: true });
   });
@@ -27098,7 +27232,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
     }
   }, true);
   document.addEventListener("keydown", (event2) => {
-    if (!active || event2.defaultPrevented) return;
+    if ((picker == null ? void 0 : picker.open) || !active || event2.defaultPrevented) return;
     if (event2.key === "Escape") {
       const button = closeButton(active);
       if (button) {

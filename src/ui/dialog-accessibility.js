@@ -1,3 +1,135 @@
+import { iconSvg } from './icons.js';
+
+// Keep the native select as the form control and the sole source of options.
+let picker = null;
+function canPick(field) {
+  return field instanceof HTMLSelectElement && !field.multiple && field.size <= 1 &&
+    !field.matches(':disabled') && field.options.length && typeof HTMLDialogElement !== 'undefined';
+}
+function openOptions(field) {
+  if (picker?.open) return;
+  const options = [...field.options].filter(option => !option.hidden && !option.closest('optgroup[hidden]'));
+  if (!options.length) return;
+  const long = options.length >= 12;
+  const dialog = document.createElement('dialog');
+  const caption = field.labels?.[0]?.firstChild;
+  const label = field.getAttribute('aria-label') || (caption !== field && caption?.textContent.trim()) || 'Kies een optie';
+  dialog.sourceField = field;
+  dialog.className = long ? 'option-picker option-sheet' : 'option-picker option-menu';
+  dialog.setAttribute('aria-label', label);
+  dialog.innerHTML = (long ? `
+    <header><strong></strong><button type="button" class="icon-button" aria-label="Keuzelijst sluiten">${iconSvg('close')}</button></header>
+    <div class="search-field">${iconSvg('search')}<input type="search" aria-label="Zoeken" placeholder="Zoeken…" autofocus><button class="icon-button" type="button" aria-label="Zoekopdracht wissen">${iconSvg('close')}</button></div>` : '') +
+    '<div class="option-list"></div><p role="status" hidden>Geen resultaten</p>';
+  const list = dialog.querySelector('.option-list');
+  const search = dialog.querySelector('input');
+  const empty = dialog.querySelector('p');
+  let selected;
+  for (const option of options) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'option-row';
+    button.disabled = option.matches(':disabled');
+    button.textContent = option.label;
+    button.setAttribute('aria-pressed', String(option.selected));
+    if (option.selected) {
+      selected = button;
+      button.insertAdjacentHTML('beforeend',iconSvg('check'));
+    }
+    button.onclick = () => {
+      dialog.close();
+      if (!canPick(field) || option.selected || !field.contains(option)) return;
+      field.selectedIndex = option.index;
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+      field.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    list.append(button);
+  }
+  const choices = () => [...list.querySelectorAll('button:enabled:not([hidden])')];
+  if (search) {
+    dialog.querySelector('strong').textContent = label;
+    dialog.querySelector('header button').onclick = () => dialog.close();
+    search.nextElementSibling.onclick = () => {
+      search.value = '';
+      search.dispatchEvent(new Event('input'));
+      search.focus();
+    };
+    search.oninput = () => {
+      const term = search.value.toLocaleLowerCase('nl').trim();
+      for (const button of list.children) button.hidden = !button.textContent.toLocaleLowerCase('nl').includes(term);
+      empty.hidden = !!list.querySelector('button:not([hidden])');
+      list.scrollTop = 0;
+    };
+  }
+  dialog.onkeydown = event => {
+    const items = choices();
+    if (!items.length) return;
+    if (event.key === 'Enter' && event.target === search) {
+      event.preventDefault();
+      items[0].click();
+    } else if (['ArrowDown','ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      const index = items.indexOf(event.target);
+      const next = event.key === 'ArrowDown' ? index + 1 : index <= 0 ? items.length - 1 : index - 1;
+      items[next % items.length].focus();
+    }
+  };
+  dialog.onclick = event => {
+    if (event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+  };
+  function position() {
+    if (long) return;
+    const rect = field.getBoundingClientRect();
+    const width = Math.min(innerWidth - 16, Math.max(rect.width, 200));
+    const below = innerHeight - rect.bottom - 12;
+    const above = rect.top - 12;
+    const up = below < Math.min(320, options.length * 44 + 10) && above > below;
+    dialog.style.width = width + 'px';
+    dialog.style.left = Math.max(8,Math.min(rect.left,innerWidth - width - 8)) + 'px';
+    dialog.style.maxHeight = Math.max(44,up ? above : below) + 'px';
+    dialog.style.top = up ? 'auto' : rect.bottom + 4 + 'px';
+    dialog.style.bottom = up ? innerHeight - rect.top + 4 + 'px' : 'auto';
+  }
+  field.focus({preventScroll:true});
+  picker = dialog;
+  document.body.append(dialog);
+  dialog.onclose = () => {
+    window.removeEventListener('resize',position);
+    dialog.remove();
+    if (picker === dialog) picker = null;
+    update();
+  };
+  position();
+  window.addEventListener('resize',position);
+  dialog.showModal();
+  (search || (selected?.disabled ? null : selected) || choices()[0])?.focus({preventScroll:true});
+  selected?.scrollIntoView({block:'nearest'});
+}
+document.addEventListener('mousedown',event => {
+  if (event.button === 0 && canPick(event.target)) event.preventDefault();
+},true);
+document.addEventListener('click',event => {
+  if (!canPick(event.target)) return;
+  event.preventDefault();
+  openOptions(event.target);
+},true);
+document.addEventListener('keydown',event => {
+  if (picker?.open) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      picker.close();
+    }
+    return;
+  }
+  if (canPick(event.target) && ['Enter',' ','F4'].includes(event.key)) {
+    event.preventDefault();
+    openOptions(event.target);
+  }
+},true);
+
 // Adds keyboard behavior to the existing dialogs; all close/save handlers remain authoritative.
 const modalSelector = '.modal-backdrop.open > .modal, #u4ImportModalRoot.open > .u4-import-modal, .u4-match-dialog, .u4-validation-dialog';
 const focusSelector = 'button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),a[href],summary,[tabindex]:not([tabindex="-1"])';
@@ -119,6 +251,10 @@ function allowClose(dialog) {
   return true;
 }
 function update() {
+  if (picker?.open) {
+    if (visible(picker.sourceField)) return;
+    picker.close();
+  }
   const dialogs = [...document.querySelectorAll(modalSelector)].filter(visible);
   const next = dialogs.at(-1) || null;
   if (next === active) {
@@ -175,6 +311,7 @@ function update() {
   }
 }
 document.addEventListener('focusin', event => {
+  if (picker?.open) return;
   // Existing open handlers may focus the dialog before the observer runs.
   // Do not mistake that first internal focus for the element that opened it.
   if (!active && !event.target.closest(modalSelector)) lastOutside = event.target;
@@ -193,7 +330,7 @@ document.addEventListener('click', event => {
   if ((isClose || isBackdrop) && !allowClose(active)) { event.preventDefault(); event.stopImmediatePropagation(); }
 }, true);
 document.addEventListener('keydown', event => {
-  if (!active || event.defaultPrevented) return;
+  if (picker?.open || !active || event.defaultPrevented) return;
   if (event.key === 'Escape') {
     // Reuse the existing button, including its draft preservation and validation behavior.
     const button = closeButton(active);

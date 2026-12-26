@@ -280,7 +280,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
   }
   .u5-joint-goals-preview .mobile-goal-main>strong{grid-column:1;grid-row:1;font-size:13px}
   .u5-joint-goals-preview .mobile-goal-main>span:not(.goal-inleg-breakdown){grid-column:2;grid-row:1;text-align:center}
-  .u5-joint-goals-preview .mobile-goal-main>.progress-track{grid-column:2;grid-row:2;height:7px}
+  .u5-joint-goals-preview .mobile-goal-main>.progress-track{grid-column:2;grid-row:2;height:4px}
   .u5-joint-goals-preview .mobile-goal-main>.mobile-goal-needed{grid-column:1;grid-row:2}
   .u5-joint-goals-preview .mobile-goal-main>.goal-inleg-breakdown{grid-column:2;grid-row:3}
   .u5-joint-goals-preview .mobile-goal-main>em:last-child{grid-column:1;grid-row:3}
@@ -299,7 +299,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
   .u5-fixed-costs-overview-list .progress-item{display:grid;grid-template-columns:38px minmax(0,1fr);gap:6px 10px;align-items:center;margin:0}
   .u5-fixed-costs-overview-list .progress-item-icon{grid-row:1 / span 2;width:38px;height:38px}
   .u5-fixed-costs-overview-list .progress-top{grid-column:2}
-  .u5-fixed-costs-overview-list .progress-track{grid-column:2;height:7px}
+  .u5-fixed-costs-overview-list .progress-track{grid-column:2;height:4px}
   .manage-stack{gap:12px}
   .manage-section>summary{background:rgba(255,250,244,.65)}
   .table-wrap,.scroll-area{scrollbar-color:rgba(88,124,76,.35) transparent}
