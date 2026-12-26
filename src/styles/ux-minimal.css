@@ -19,7 +19,6 @@ body.v4-app .goal-direct-order-arrow{position:relative;overflow:visible}
 body.v4-app .goal-direct-order-arrow::after{content:"";position:absolute;inset:0 -4px}
 
 /* Darker incumbent hues only on text and controls that failed the audit. */
-body.v4-app button.primary{background:#5d7648;border-color:#5d7648;color:#fff}
 body.v4-app :is(.value.pos,.mobile-savings-month-total,.joint-variable-edit-label,.mobile-kpi-edit-hint,.u3-status.ok,.u3-status.closed){color:#526632!important}
 body.v4-app .v4-bottom-nav .bottom-nav-btn:not(.active)>span:last-child{color:var(--text-dim)!important}
 body.v4-app .v4-sidebar .tab-btn.active{color:#526632!important}
@@ -29,11 +28,11 @@ body.v4-app[data-real-active-tab] .wrap .mobile-kpi-card .mobile-kpi-value.value
 body.v4-app :is(.savings-month-button strong,.joint-variable-editor-summary strong,.section-kicker,.u5-goal-detail-hero>div>strong,.status-badge:not(.danger)){color:#526632!important}
 body.v4-app :is(.goal-table th,.scroll-area th,.joint-transactions-empty,.empty-state p,.u5-goal-owner-label small){color:var(--text-dim)!important}
 body.v4-app .u5-joint-goals-preview td[colspan]{color:var(--text-dim)!important}
-body.v4-app .u5-segmented button.active{background:#5d7648;border-color:#5d7648;color:#fff}
+body.v4-app .u5-segmented button.active{background:var(--action-primary);border-color:var(--action-primary);color:var(--text-inverse)}
 body.v4-app #goalEditDelete{color:var(--text-dim)}
-.p3-income{fill:#36669e}
-.p3-chart-legend .p3-income-key{color:#36669e}
-#authRoot :is(.auth-kicker,.auth-text-button){color:#36669e}
+.p3-income{fill:var(--info-text)}
+.p3-chart-legend .p3-income-key{color:var(--info-text)}
+#authRoot :is(.auth-kicker,.auth-text-button){color:var(--info-text)}
 #authRoot :is(.auth-intro p:not(.auth-kicker),.auth-state-card>p:not(.auth-kicker),.auth-assurances,.auth-panel-head p,.auth-divider,.auth-stay small,.auth-feedback){color:var(--text-dim)}
 
 .p3-kpi{position:relative}
@@ -41,7 +40,7 @@ body.v4-app #goalEditDelete{color:var(--text-dim)}
 .p3-kpi-title>span{min-width:0}
 .p3-surface button.p3-info-button{position:relative;z-index:2;flex:0 0 16px;width:16px;height:16px;min-height:16px;padding:0;border:0;background:transparent;color:var(--text-dim);font-size:15px;line-height:16px;box-shadow:none;transform:none}
 .p3-info-button::after{content:"";position:absolute;inset:-8px}
-.p3-info-popover{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 24px));max-height:min(70vh,520px);overflow:auto;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--card);color:var(--text);box-shadow:var(--shadow);font-size:13px;line-height:1.5;text-align:left;z-index:1000}
+.p3-info-popover{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 24px));max-height:min(70vh,520px);overflow:auto;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--card);color:var(--text);box-shadow:var(--shadow-floating);font-size:13px;line-height:1.5;text-align:left;z-index:1000}
 .p3-info-popover::backdrop{background:transparent}
 .p3-info-popover p{margin:8px 0}
 .p3-info-popover strong{font-size:13px;line-height:1.5;font-weight:700}

@@ -121,11 +121,11 @@
 
 /* Finize icon system â€” Ã©Ã©n consistente professionele lijnstijl */
 :root{
-  --icon-line:#51483f;
-  --icon-sage:#6f8a55;
-  --icon-blue:#5f82a8;
-  --icon-terra:#bd7659;
-  --icon-amber:#c99655;
+  --icon-line:var(--text-primary);
+  --icon-sage:var(--action-primary);
+  --icon-blue:var(--info-text);
+  --icon-terra:var(--accent-terracotta);
+  --icon-amber:var(--warning-text);
 }
 .ui-svg,
 .u5-nav-icon svg,
@@ -136,7 +136,7 @@
   height:1em;
   fill:none;
   stroke:currentColor;
-  stroke-width:1.65;
+  stroke-width:1.75;
   stroke-linecap:round;
   stroke-linejoin:round;
   vector-effect:non-scaling-stroke;
