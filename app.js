@@ -247,8 +247,8 @@
           <button type="submit" class="primary auth-submit">${creating ? "Account aanmaken" : "Inloggen"}</button>
         </form>
         <div class="auth-secondary-actions">
-          ${creating ? "" : '<button type="button" class="auth-text-button" data-auth-reset>Wachtwoord vergeten?</button>'}
-          <button type="button" class="auth-text-button" data-auth-toggle>${creating ? "Ik heb al een account" : "Nieuw account aanmaken"}</button>
+          ${creating ? "" : '<button type="button" class="text-button auth-text-button" data-auth-reset>Wachtwoord vergeten?</button>'}
+          <button type="button" class="text-button auth-text-button" data-auth-toggle>${creating ? "Ik heb al een account" : "Nieuw account aanmaken"}</button>
         </div>
       </div>
     </section>`;
@@ -264,7 +264,7 @@
       <div class="auth-state-actions">
         <button type="button" class="primary" data-auth-check>Ik heb mijn e-mail bevestigd</button>
         <button type="button" class="ghost" data-auth-resend>Link opnieuw sturen</button>
-        <button type="button" class="auth-text-button" data-auth-signout>Met een ander account inloggen</button>
+        <button type="button" class="text-button auth-text-button" data-auth-signout>Met een ander account inloggen</button>
       </div>
     </section>`;
   }
@@ -277,8 +277,8 @@
       <p><strong>${escapeHtml(currentUser == null ? void 0 : currentUser.email)}</strong> is ingelogd. Controleer je verbinding en probeer het opnieuw.</p>
       <div class="auth-feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
       <div class="auth-state-actions">
-        <button type="button" class="primary" data-auth-check>Opnieuw controleren</button>
-        <button type="button" class="auth-text-button" data-auth-signout>Uitloggen</button>
+        <button type="button" class="ghost" data-auth-check>Opnieuw controleren</button>
+        <button type="button" class="text-button auth-text-button" data-auth-signout>Uitloggen</button>
       </div>
     </section>`;
   }
@@ -628,7 +628,7 @@
     } catch (error2) {
       document.body.classList.add("auth-pending");
       root.hidden = false;
-      root.innerHTML = `<section class="auth-state-card"><div class="auth-state-icon" aria-hidden="true">!</div><h1>Inloggen kon niet worden gestart</h1><p>${escapeHtml(authErrorMessage(error2))}</p><button type="button" class="primary" onclick="location.reload()">Opnieuw proberen</button></section>`;
+      root.innerHTML = `<section class="auth-state-card"><div class="auth-state-icon" aria-hidden="true">!</div><h1>Inloggen kon niet worden gestart</h1><p>${escapeHtml(authErrorMessage(error2))}</p><button type="button" class="ghost" onclick="location.reload()">Opnieuw proberen</button></section>`;
     }
   }
   globalThis.FinizeAuth = {
@@ -4014,11 +4014,11 @@
       if (((_b = (_a2 = root2.FinizeAuth) == null ? void 0 : _a2.assignment) == null ? void 0 : _b.kind) === "account" && !root2.FinizeAuth.assignment.bankAccess) return "";
       if (compact) {
         if (!enabled2 || profile.status === "archived" || !((_d = (_c2 = root2.state) == null ? void 0 : _c2.bankSyncStatus) == null ? void 0 : _d[profile.id])) return "";
-        return '<span class="p3-bank-update" data-bank-connection="' + escape(profile.id) + '" data-bank-compact><span class="p3-bank-actions"><button type="button" class="primary small" data-bank-sync disabled>Bank bijwerken</button><button type="button" class="ghost small" data-bank-review>Nakijken</button></span><small role="status" aria-live="polite" data-bank-status>Verbinding controleren…</small></span>';
+        return '<span class="p3-bank-update" data-bank-connection="' + escape(profile.id) + '" data-bank-compact><span class="p3-bank-actions"><button type="button" class="ghost small" data-bank-sync disabled>Bank bijwerken</button><button type="button" class="ghost small" data-bank-review>Nakijken</button></span><small role="status" aria-live="polite" data-bank-status>Verbinding controleren…</small></span>';
       }
       const disabled = !enabled2 || profile.status === "archived" ? "disabled" : "";
       const status2 = !enabled2 ? "Nog niet geactiveerd. De bestaande administratie blijft beschikbaar." : profile.status === "archived" ? "Deze rekening is gearchiveerd. De historie blijft beschikbaar." : "Verbinding controleren…";
-      return '<section class="balance-panel" data-bank-connection="' + escape(profile.id) + '" aria-label="ING-bankkoppeling"><h3>ING-bankkoppeling</h3><p>Geboekte bankmutaties tellen direct mee voor de rekeningstand. Financiële verwerking bevestig je bij Nakijken.</p><p role="status" aria-live="polite" data-bank-status>' + status2 + '</p><div class="balance-actions"><button type="button" class="ghost" data-bank-authorize ' + disabled + '>Banktoegang autoriseren</button><button type="button" class="primary" data-bank-sync disabled>Bank bijwerken</button><button type="button" class="ghost" data-bank-review>Nakijken</button><button type="button" class="ghost" data-bank-disconnect ' + disabled + ">Banktoegang intrekken</button></div></section>";
+      return '<section class="balance-panel" data-bank-connection="' + escape(profile.id) + '" aria-label="ING-bankkoppeling"><h3>ING-bankkoppeling</h3><p>Geboekte bankmutaties tellen direct mee voor de rekeningstand. Financiële verwerking bevestig je bij Nakijken.</p><p role="status" aria-live="polite" data-bank-status>' + status2 + '</p><div class="balance-actions"><button type="button" class="ghost" data-bank-authorize ' + disabled + '>Banktoegang autoriseren</button><button type="button" class="ghost" data-bank-sync disabled>Bank bijwerken</button><button type="button" class="ghost" data-bank-review>Nakijken</button><button type="button" class="ghost" data-bank-disconnect ' + disabled + ">Banktoegang intrekken</button></div></section>";
     }
     async function ingestSnapshots(snapshots, householdId, expectedProfileId, { confirmRestart = null, syncCloud = true } = {}) {
       var _a2;
@@ -6548,7 +6548,7 @@
     const gap = unknown.length ? `<p class="p3-caption" data-p3-unknown-days>${date(unknown[0].date)} – ${date(unknown.at(-1).date)}: saldo onbekend. Een bruikbaar beginsaldo ontbreekt voor deze dagen; de lijn begint bij het eerste bekende saldo.</p>` : "";
     return `<div class="p3-chart">${gap}<svg viewBox="0 0 ${width} ${chartHeight}" role="group" aria-label="Verwachte saldo-ontwikkeling; selecteer een dag voor bedragen en gebeurtenissen">${known.length ? ticks : ""}${segment(segments.past, "history")}${segment(segments.future, "future")}${known.length ? `<line x1="${plotStart}" x2="${plotEnd}" y1="${y(p.bufferCents)}" y2="${y(p.bufferCents)}" class="p3-buffer-line"/>` : ""}${today}${markers}${labels2}</svg><div class="p3-chart-legend">${segments.past.length ? '<span class="p3-history-key"><i aria-hidden="true">━</i> Verstreken dagen</span>' : ""}<span>━ Vandaag en toekomst</span><span class="p3-income-key">● Inkomsten</span><span class="p3-expense-key">● Uitgaven</span><span>◇ Minimum</span><span>┄ Buffer ${money2(p.bufferCents)}</span></div><div class="p3-chart-controls"><label class="p3-day-select">Bekijk een dag <select data-p3-day aria-label="Dag in saldo-ontwikkeling">${days.map((d) => `<option value="${d.date}">${date(d.date)}${Number.isSafeInteger(d.expectedBalanceCents) ? "" : " · onbekend"}</option>`).join("")}</select></label><div class="p3-point-detail" data-p3-point-detail aria-live="polite" hidden></div></div></div>`;
   }
-  var info = (key, title, content, buttonLabel = "ⓘ") => `<button type="button" class="p3-info-button" data-p3-info="${key}" aria-label="Uitleg over ${escape3(title)}" aria-controls="p3-info-${key}" aria-expanded="false">${buttonLabel}</button><div class="p3-info-popover" id="p3-info-${key}" popover="auto" role="dialog" aria-modal="false" aria-label="${escape3(title)}" data-p3-info-panel="${key}"><div class="p3-info-heading"><strong>${title}</strong><button type="button" class="ghost small" data-p3-close-info="${key}" aria-label="Sluiten · uitleg over ${escape3(title)}">Sluiten</button></div>${content}</div>`;
+  var info = (key, title, content, buttonLabel = "ⓘ") => `<button type="button" class="p3-info-button" data-p3-info="${key}" aria-label="Uitleg over ${escape3(title)}" aria-controls="p3-info-${key}" aria-expanded="false">${buttonLabel}</button><div class="p3-info-popover" id="p3-info-${key}" popover="auto" role="dialog" aria-modal="false" aria-label="${escape3(title)}" data-p3-info-panel="${key}"><div class="p3-info-heading"><strong>${title}</strong><button type="button" class="text-button small" data-p3-close-info="${key}" aria-label="Sluiten · uitleg over ${escape3(title)}">Sluiten</button></div>${content}</div>`;
   var savingDate = (value) => value ? new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "long", timeZone: "UTC" }).format(/* @__PURE__ */ new Date(value + "T12:00:00Z")) : "maandultimo";
   var calculationHelp = (p) => {
     var _a, _b, _c2, _d, _e;
@@ -6671,12 +6671,12 @@
       detail.removeAttribute("style");
       const signed = (value) => (value > 0 ? "+ " : "") + money2(value);
       if (!Number.isSafeInteger(d.expectedBalanceCents)) {
-        detail.innerHTML = `<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0, 4)}</strong><button type="button" class="ghost small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div><p>Saldo onbekend: er is voor deze dag geen bruikbaar beginsaldo. Er wordt geen saldo teruggerekend uit een later ijkpunt.</p>${action("balance", "Saldo controleren")}`;
+        detail.innerHTML = `<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0, 4)}</strong><button type="button" class="text-button small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div><p>Saldo onbekend: er is voor deze dag geen bruikbaar beginsaldo. Er wordt geen saldo teruggerekend uit een later ijkpunt.</p>${action("balance", "Saldo controleren")}`;
         return;
       }
       const rows = projection.events.filter((e) => d.eventIds.includes(e.id));
       const replaced = (e) => (e.replacedPlans || []).map((plan) => ` (planning ${money2(Math.abs(plan.amountCents))} vervangen)`).join("");
-      detail.innerHTML = `<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0, 4)}</strong><button type="button" class="ghost small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div><span>Berekend beginsaldo: ${money2(d.openingBalanceCents)}</span><ul>${rows.map((e) => `<li>${escape3(e.type === "balance-basis" ? "Actuele saldobasis" : e.type === "checkpoint" ? "Handmatig saldo-ijkpunt" : deps.eventLabel(e))}: <strong>${signed(e.amountCents)}</strong>${escape3(replaced(e))} <span>(${e.type === "balance-basis" ? "Aansluiting van historisch model op actueel saldo · alleen in deze grafiek" : e.type === "checkpoint" ? "Saldo ingesteld op " + money2(e.observedBalanceCents) : e.type === "bank" ? e.status === "provisional" ? "Voorlopig verwerkt · geboekt, nog nakijken" : "Werkelijk" : e.type === "fixed" ? "Geplande vaste last" : e.type === "allowance" || e.type === "internal-transfer" ? "Geplande interne overboeking" : "Geplande inkomsten"})</span></li>`).join("") || (d.estimatedBudgetCents ? "" : "<li>Geen mutaties</li>")}${d.estimatedBudgetCents ? `<li>Geschatte resterende budgetuitgaven: <strong>${signed(-d.estimatedBudgetCents)}</strong></li>` : ""}</ul><span>Totaal mutaties: ${signed(d.mutationCents)}</span><strong>Berekend eindsaldo: ${money2(d.expectedBalanceCents)}</strong><span>${d.checkpointId ? "Saldo-ijkpunt aan het einde van deze dag · beginsaldo onbekend" : "Berekend uit planning en beschikbare bankboekingen"} · ${status(projection.status)}</span>`;
+      detail.innerHTML = `<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0, 4)}</strong><button type="button" class="text-button small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div><span>Berekend beginsaldo: ${money2(d.openingBalanceCents)}</span><ul>${rows.map((e) => `<li>${escape3(e.type === "balance-basis" ? "Actuele saldobasis" : e.type === "checkpoint" ? "Handmatig saldo-ijkpunt" : deps.eventLabel(e))}: <strong>${signed(e.amountCents)}</strong>${escape3(replaced(e))} <span>(${e.type === "balance-basis" ? "Aansluiting van historisch model op actueel saldo · alleen in deze grafiek" : e.type === "checkpoint" ? "Saldo ingesteld op " + money2(e.observedBalanceCents) : e.type === "bank" ? e.status === "provisional" ? "Voorlopig verwerkt · geboekt, nog nakijken" : "Werkelijk" : e.type === "fixed" ? "Geplande vaste last" : e.type === "allowance" || e.type === "internal-transfer" ? "Geplande interne overboeking" : "Geplande inkomsten"})</span></li>`).join("") || (d.estimatedBudgetCents ? "" : "<li>Geen mutaties</li>")}${d.estimatedBudgetCents ? `<li>Geschatte resterende budgetuitgaven: <strong>${signed(-d.estimatedBudgetCents)}</strong></li>` : ""}</ul><span>Totaal mutaties: ${signed(d.mutationCents)}</span><strong>Berekend eindsaldo: ${money2(d.expectedBalanceCents)}</strong><span>${d.checkpointId ? "Saldo-ijkpunt aan het einde van deze dag · beginsaldo onbekend" : "Berekend uit planning en beschikbare bankboekingen"} · ${status(projection.status)}</span>`;
     }
     function chartDay(root2, e) {
       var _a;
@@ -7040,7 +7040,7 @@
       selectedMonth = month;
       const bounds = dashboardPeriod({ month, today: deps.today() });
       root2.classList.add("p3-dashboard");
-      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface"><div class="p3-toolbar"><div class="p3-context" role="group" aria-label="Dashboardcontext">${(((_b = deps.book) == null ? void 0 : _b.call(deps)) && !deps.hasHousehold() ? [] : ["gezamenlijk", "persoonlijk"]).map((c) => `<button type="button" data-p3-context="${c}" aria-pressed="${context === c}">${c === "gezamenlijk" ? "Gezamenlijk" : "Persoonlijk"}</button>`).join("")}</div>${!deps.personalRole() ? `<label class="p3-person">Persoon <select data-p3-person><option value="dion" ${localPerson === "dion" ? "selected" : ""}>Dion</option><option value="dara" ${localPerson === "dara" ? "selected" : ""}>Dara</option></select></label>` : ""}</div><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div data-p3-projection-error role="status"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", "<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>"))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head("Komende betalingen", action("payments", "Bekijk alles"))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
+      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface"><div class="p3-toolbar"><div class="p3-context segmented" role="group" aria-label="Dashboardcontext">${(((_b = deps.book) == null ? void 0 : _b.call(deps)) && !deps.hasHousehold() ? [] : ["gezamenlijk", "persoonlijk"]).map((c) => `<button type="button" data-p3-context="${c}" aria-pressed="${context === c}">${deps.iconSvg(c === "gezamenlijk" ? "users" : "person")}${c === "gezamenlijk" ? "Gezamenlijk" : "Persoonlijk"}</button>`).join("")}</div>${!deps.personalRole() ? `<label class="p3-person">Persoon <select data-p3-person><option value="dion" ${localPerson === "dion" ? "selected" : ""}>Dion</option><option value="dara" ${localPerson === "dara" ? "selected" : ""}>Dara</option></select></label>` : ""}</div><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div data-p3-projection-error role="status"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", "<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>"))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head("Komende betalingen", action("payments", "Bekijk alles"))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
       (_c2 = root2.querySelector(".p3-person")) == null ? void 0 : _c2.toggleAttribute("hidden", context === "gezamenlijk");
       const isInfoOpen = (panel) => typeof panel.showPopover === "function" ? panel.matches(":popover-open") : panel.dataset.open === "true";
       const closeInfo = (panel) => {
@@ -7344,7 +7344,7 @@
           return `<article class="balance-account" data-balance-account="${escape4(profile.id)}"><div class="u4-receipt-head"><div><h4>${escape4(profile.name || profile.bank || "Bankrekening")}</h4><p class="hint balance-identifier">${escape4(profile.identifier || "")}</p></div><div><strong class="balance-amount" data-balance-value>${euro2(current.balanceCents)}</strong><span class="balance-status" data-balance-status>${current.source === "external" ? "Banksaldo · " + escape4(current.providerType) : "Reconstructie · " + statusLabels[projection.status]}</span></div></div>
           <p class="hint" data-balance-source>${current.source === "external" ? escape4(externalBalanceNote(current)) : (projection == null ? void 0 : projection.checkpoint) ? `${projection.checkpoint.source === "provider-observation" ? "Vanaf providersaldo" : "Vanaf ijkpunt"} ${dateNL(projection.checkpoint.asOfDate)}${projection.observedAt ? " · " + escape4(recordedAt(projection.observedAt)) : ""} · ${euro2(projection.openingCents)}` : "Nog geen saldo-ijkpunt."}</p>
           <details class="balance-explanation"><summary>Controle en herkomst</summary><div data-balance-explanation>${explanation(current, projection)}</div></details>
-          <div class="balance-actions"><button type="button" class="primary small" data-balance-add ${accountIsArchived(profile) ? "disabled" : ""}>${(projection == null ? void 0 : projection.checkpoint) ? "Banksaldo bijwerken" : "Banksaldo invoeren"}</button>${accountIsArchived(profile) ? '<p class="hint">Heractiveer de rekening voor een nieuw banksaldo. Eerdere ijkpunten blijven raadpleegbaar en corrigeerbaar.</p>' : ""}</div>
+          <div class="balance-actions"><button type="button" class="ghost small" data-balance-add ${accountIsArchived(profile) ? "disabled" : ""}>${(projection == null ? void 0 : projection.checkpoint) ? "Banksaldo bijwerken" : "Banksaldo invoeren"}</button>${accountIsArchived(profile) ? '<p class="hint">Heractiveer de rekening voor een nieuw banksaldo. Eerdere ijkpunten blijven raadpleegbaar en corrigeerbaar.</p>' : ""}</div>
           <details class="balance-history"><summary>Eerdere ijkpunten (${history2.rows.length})</summary>${history2.rows.map((row) => {
             var _a3, _b2;
             return `<div class="balance-history-row"><div><strong>${dateNL(row.asOfDate)} · ${euro2(row.amountCents)}</strong><p class="hint">Revisie ${row.revision} · ${row.id === ((_a3 = projection == null ? void 0 : projection.checkpoint) == null ? void 0 : _a3.id) ? "Huidig ijkpunt" : active2.has(row.id) ? "Eerder ijkpunt" : "Vervangen"}<br>Vastgelegd ${escape4(recordedAt(row.createdAt))}${row.actor && row.actor === actor() ? " · Door jou" : ""}${row.supersedesId ? `<br>Correctie van revisie ${((_b2 = history2.rows.find((previous) => previous.id === row.supersedesId)) == null ? void 0 : _b2.revision) || "?"}` : ""}${row.note ? `<br>${escape4(row.note)}` : ""}</p></div>${active2.has(row.id) ? `<button type="button" class="ghost small" data-balance-correct="${escape4(row.id)}">Corrigeren</button>` : ""}</div>`;
@@ -7385,7 +7385,7 @@
           editor.innerHTML = `<form class="balance-form" data-balance-form><h4>${old ? "Banksaldo corrigeren" : "Banksaldo invoeren"}</h4><p class="hint">Bedrag en peildatum gaan over het geboekte saldo aan het einde van die dag. Mutaties op die dag zitten er al in.</p>
           <div class="balance-fields"><label>Banksaldo<span class="field-unit" data-unit="€"><input name="amount" data-balance-amount type="number" step="0.01" inputmode="decimal" required value="${old ? old.amountCents / 100 : ""}"></span></label><label>Peildatum<input name="date" data-balance-date type="date" required max="${today()}" value="${old ? old.asOfDate : today()}"></label></div>
           <label>Toelichting (optioneel)<textarea name="note" data-balance-note rows="2" maxlength="1000">${escape4((old == null ? void 0 : old.note) || "")}</textarea></label>
-          <p role="alert" data-balance-error></p><div data-balance-comparison aria-live="polite"></div><div class="balance-actions"><button type="submit" class="primary" data-balance-check>Controleer saldo</button><button type="button" class="primary" data-balance-confirm hidden>Bevestig banksaldo</button><button type="button" class="ghost" data-balance-cancel>Annuleren</button></div></form>`;
+          <p role="alert" data-balance-error></p><div data-balance-comparison aria-live="polite"></div><div class="balance-actions"><button type="submit" class="ghost" data-balance-check>Controleer saldo</button><button type="button" class="primary" data-balance-confirm hidden>Bevestig banksaldo</button><button type="button" class="ghost" data-balance-cancel>Annuleren</button></div></form>`;
           const form = editor.querySelector("form"), error2 = form.querySelector("[data-balance-error]"), confirm2 = form.querySelector("[data-balance-confirm]");
           form.querySelector("[data-balance-amount]").focus();
           const invalidate = () => {
@@ -7525,8 +7525,8 @@
         <section class="card bank-account-details"><div class="card-head"><h3>Rekeninggegevens</h3></div><dl class="u6-settings-list">
         <div><dt>Bank</dt><dd>${escape5(profile.bank || "Onbekend")}</dd></div><div><dt>IBAN / kenmerk</dt><dd>${escape5(readableIban(profile.identifier))}</dd></div>
         <div><dt>Eigenaar</dt><dd>${escape5(ownerLabel2(profile.accountOwner))}</dd></div><div><dt>Type</dt><dd>${labels[profile.accountType] || "Nog niet ingesteld"}</dd></div></dl>
-        <div class="bank-account-actions"><button type="button" class="primary" data-account-edit>Rekening bewerken</button><button type="button" class="ghost" data-account-status>${accountIsArchived(profile) ? "Rekening heractiveren" : "Rekening archiveren"}</button></div>
-        <p role="alert" data-account-error></p><div data-account-archive-confirm hidden><p>De rekening blijft met alle historie bewaard. Voor nieuwe imports en banksaldo’s moet je haar eerst heractiveren.</p><button type="button" class="primary" data-account-archive>Bevestig archiveren</button><button type="button" class="ghost" data-account-archive-cancel>Annuleren</button></div></section>
+        <div class="bank-account-actions"><button type="button" class="ghost" data-account-edit>Rekening bewerken</button><button type="button" class="ghost" data-account-status>${accountIsArchived(profile) ? "Rekening heractiveren" : "Rekening archiveren"}</button></div>
+        <p role="alert" data-account-error></p><div data-account-archive-confirm hidden><p>De rekening blijft met alle historie bewaard. Voor nieuwe imports en banksaldo’s moet je haar eerst heractiveren.</p><button type="button" class="ghost" data-account-archive>Bevestig archiveren</button><button type="button" class="ghost" data-account-archive-cancel>Annuleren</button></div></section>
         ${renderLiquiditySettings(profile, month)}${((_a = globalThis.FinizeBank) == null ? void 0 : _a.render(profile)) || ""}${balances.render()}`;
         (_b = globalThis.FinizeBank) == null ? void 0 : _b.bind(panel, profile);
         panel.querySelector("[data-accounts-back]").onclick = () => open();
@@ -16787,7 +16787,7 @@
         renderActiveTab();
       },
       modal: (html, onEvent) => {
-        const opened = u3AdminModal(`<div class="u3-admin-head"><div>Vooruitblik</div><button type="button" class="ghost" data-u3-close>Sluiten</button></div>` + html);
+        const opened = u3AdminModal(`<div class="u3-admin-head"><div>Vooruitblik</div><button type="button" class="text-button" data-u3-close>Sluiten</button></div>` + html);
         opened.modal.querySelectorAll("[data-p3-event]").forEach((button) => button.onclick = () => onEvent(button.dataset.p3Event));
       },
       summary: (owner) => withConfirmedFinancialView(() => {
@@ -17382,13 +17382,13 @@
     const modal = document.getElementById("incomeEditModal");
     modal.finizeGoalEdit = null;
     const name = ownerLabel(owner);
-    modal.innerHTML = `<div class="modal goal-detail-editor"><div class="joint-variable-editor-header"><div><div class="section-kicker">${name} · ${monthLabel(getSelectedMonth())}</div><h2>Spaardoel bewerken</h2></div><button type="button" class="ghost" data-close-goal-editor>Sluiten</button></div><div class="modal-grid"><label class="full">Naam<input id="goalEditName" type="text" value="${textSafe(goal.naam || "")}"></label><label>Al gespaard<span class="field-unit" data-unit="€"><input id="goalEditSaved" type="number" step="0.01" inputmode="decimal" value="${Number(goal.algespaard) || 0}"></span></label><label>Doelbedrag<span class="field-unit" data-unit="€"><input id="goalEditTarget" type="number" step="0.01" inputmode="decimal" value="${Number(goal.doelbedrag) || 0}"></span></label><label>Doeldatum<input id="goalEditDate" type="date" value="${textSafe(goal.doeldatum || "")}"></label><label>Vaste inleg p/m<span class="field-unit" data-unit="€"><input id="goalEditMonthly" type="number" step="0.01" inputmode="decimal" value="${Number(goal.vasteInleg) || 0}"></span></label><label class="goal-editor-fixed-only"><input id="goalEditFixedOnly" type="checkbox" ${goal.vastBedrag ? "checked" : ""}> Alleen vaste inleg <span>— niet meedoen met verdeling naar rato</span></label><label>Rendement<span class="field-unit" data-unit="%"><input id="goalEditReturn" type="number" step="0.01" inputmode="decimal" value="${Math.round((Number(goal.rendement) || 0) * 1e4) / 100}"></span></label><label>Periode<select id="goalEditPeriod"><option value="jaarlijks" ${goal.rendementPeriode !== "maandelijks" ? "selected" : ""}>Jaarlijks</option><option value="maandelijks" ${goal.rendementPeriode === "maandelijks" ? "selected" : ""}>Maandelijks</option></select></label><label class="full goal-editor-favorite"><input id="goalEditFavorite" type="checkbox" ${goal.favoriet ? "checked" : ""}> Favoriet doel</label><section class="goal-calculation-card" id="goalEditCalculation"></section></div><div class="modal-actions"><button type="button" class="danger-ghost" id="goalEditDelete">Verwijderen</button><button type="button" class="primary" id="goalEditSave">Opslaan</button></div></div>`;
+    modal.innerHTML = `<div class="modal goal-detail-editor"><div class="joint-variable-editor-header"><div><div class="section-kicker">${name} · ${monthLabel(getSelectedMonth())}</div><h2>Spaardoel bewerken</h2></div><button type="button" class="text-button" data-close-goal-editor>Sluiten</button></div><div class="modal-grid"><label class="full">Naam<input id="goalEditName" type="text" value="${textSafe(goal.naam || "")}"></label><label>Al gespaard<span class="field-unit" data-unit="€"><input id="goalEditSaved" type="number" step="0.01" inputmode="decimal" value="${Number(goal.algespaard) || 0}"></span></label><label>Doelbedrag<span class="field-unit" data-unit="€"><input id="goalEditTarget" type="number" step="0.01" inputmode="decimal" value="${Number(goal.doelbedrag) || 0}"></span></label><label>Doeldatum<input id="goalEditDate" type="date" value="${textSafe(goal.doeldatum || "")}"></label><label>Vaste inleg p/m<span class="field-unit" data-unit="€"><input id="goalEditMonthly" type="number" step="0.01" inputmode="decimal" value="${Number(goal.vasteInleg) || 0}"></span></label><label class="choice-card goal-editor-fixed-only"><input id="goalEditFixedOnly" type="checkbox" ${goal.vastBedrag ? "checked" : ""}><span>Alleen vaste inleg — niet meedoen met verdeling naar rato</span></label><label>Rendement<span class="field-unit" data-unit="%"><input id="goalEditReturn" type="number" step="0.01" inputmode="decimal" value="${Math.round((Number(goal.rendement) || 0) * 1e4) / 100}"></span></label><label>Periode<select id="goalEditPeriod"><option value="jaarlijks" ${goal.rendementPeriode !== "maandelijks" ? "selected" : ""}>Jaarlijks</option><option value="maandelijks" ${goal.rendementPeriode === "maandelijks" ? "selected" : ""}>Maandelijks</option></select></label><label class="full goal-editor-favorite"><input id="goalEditFavorite" type="checkbox" ${goal.favoriet ? "checked" : ""}> Favoriet doel</label><section class="goal-calculation-card" id="goalEditCalculation"></section></div><div class="modal-actions"><button type="button" class="danger-ghost" id="goalEditDelete">Verwijderen</button><button type="button" class="primary" id="goalEditSave">Opslaan</button></div></div>`;
     modal.classList.add("open", "goal-detail-editor-open");
     let goalImageData = String(goalImageSource(goal) || "");
     const imageField = document.createElement("label");
     imageField.className = "full goal-image-field";
     goalImageData = safeImageUrl(goalImageData);
-    imageField.innerHTML = `<span>Afbeelding</span><div class="goal-image-preview" ${goalImageData ? `style="background-image:url('${goalImageData}')"` : ""}>${goalImageData ? "" : "Geen afbeelding"}</div><input type="file" accept="image/*" id="goalEditImage"><small class="goal-image-status" id="goalEditImageStatus">Afbeeldingen worden automatisch verkleind voor betrouwbare opslag.</small><button type="button" class="ghost small" id="goalEditImageRemove" ${goalImageData ? "" : "disabled"}>Afbeelding verwijderen</button>`;
+    imageField.innerHTML = `<span>Afbeelding</span><div class="goal-image-preview" ${goalImageData ? `style="background-image:url('${goalImageData}')"` : ""}>${goalImageData ? "" : "Geen afbeelding"}</div><input type="file" accept="image/*" id="goalEditImage"><small class="goal-image-status" id="goalEditImageStatus">Afbeeldingen worden automatisch verkleind voor betrouwbare opslag.</small><button type="button" class="danger-ghost small" id="goalEditImageRemove" ${goalImageData ? "" : "disabled"}>Afbeelding verwijderen</button>`;
     modal.querySelector(".modal-grid").appendChild(imageField);
     const imagePreview = imageField.querySelector(".goal-image-preview");
     const imageInput = imageField.querySelector("#goalEditImage");
@@ -17449,12 +17449,12 @@
       var _a2, _b2;
       if (imageProcessing || saveButton.disabled) return;
       const previousImage = goalImageSource(goal);
-      saveButton.disabled = true;
+      setButtonBusy(saveButton, true);
       try {
         await verifyGoalEdit();
       } catch (error2) {
         alert(error2.message);
-        saveButton.disabled = false;
+        setButtonBusy(saveButton, false);
         return;
       }
       try {
@@ -17493,7 +17493,7 @@
         }
         console.error("Spaardoel opslaan mislukt", error2);
         alert("Opslaan is mislukt. De vorige gegevens zijn behouden.");
-        saveButton.disabled = false;
+        setButtonBusy(saveButton, false);
       }
     });
     modal.querySelector("#goalEditDelete").addEventListener("click", async () => {
@@ -17613,7 +17613,7 @@
       <div class="card-head"><h2>Back-up</h2></div>
       <p class="hint" style="margin-top:-4px">Exporteer, importeer of herstel je data. Aanbevolen: maak regelmatig een back-up.</p>
       <div class="toolbar">
-        <button class="primary" id="btnExport">⬇ Exporteer back-up (JSON)</button>
+        <button class="ghost" id="btnExport">⬇ Exporteer back-up (JSON)</button>
         <button class="ghost" id="btnImport">⬆ Importeer back-up</button>
         <button class="ghost" id="btnRestoreBackup">◷ Herstel laatste lokale back-up</button>
         <button class="ghost" id="btnReset" style="border-color:var(--red);color:var(--red)">🗑 Alles wissen</button>
@@ -17633,7 +17633,7 @@
       <label class="sr-only" for="firebaseConfigInput">Cloudconfiguratie (Firebase)</label><textarea id="firebaseConfigInput" spellcheck="false" placeholder="${attrSafe(firebaseConfigTemplate())}">${CloudAdapter.isConfigured() ? textSafe(JSON.stringify(CloudAdapter.config, null, 2)) : ""}</textarea>
       <div class="toolbar" style="margin-top:8px">
         <button class="ghost small" id="btnSaveFirebaseConfig">💾 Firebase-config opslaan</button>
-        <button class="primary small" id="btnConnectFirebase">☁ Verbinden met cloud</button>
+        <button class="ghost small" id="btnConnectFirebase">☁ Verbinden met cloud</button>
         <button class="ghost small" id="btnReloadCloud">↻ Cloudstand opnieuw laden</button>
         <button class="ghost small" id="btnFirebaseSignOut">⛓ Cloud loskoppelen</button>
       </div>
@@ -17947,6 +17947,10 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const transactionType = document.getElementById(prefix + "Type").value;
     return { transactionType, ...(transactionType === "inkomen" || INCOME_TRANSACTION_TYPES.includes(transactionType)) && transactionType !== "salaris" ? { meetellenVoorVerdeling: document.getElementById(prefix + "Distribution").checked } : {}, savingsGoalId: ["sparen", "naar-spaarrekening", "van-spaarrekening"].includes(transactionType) ? document.getElementById(prefix + "Goal").value : "", refundCategory: ["terugbetaling", "refund"].includes(transactionType) ? document.getElementById(prefix + "RefundCategory").value.trim() : "", refundMonth: ["terugbetaling", "refund"].includes(transactionType) ? document.getElementById(prefix + "RefundMonth").value : "" };
   }
+  function setButtonBusy(button, busy2) {
+    button.disabled = busy2;
+    button.setAttribute("aria-busy", String(busy2));
+  }
   function reportFieldError(field, message) {
     field.setCustomValidity(message);
     field.reportValidity();
@@ -17987,7 +17991,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       return;
     }
     const date2 = existing ? getTransactionDate(existing) : manualDefaultDate(month, today), categories = jointVariableCategoryOptions((existing == null ? void 0 : existing.category) || "", destination, date2.slice(0, 7), formState), name = ownerLabel(account);
-    modal.innerHTML = `<div class="modal joint-transaction-fullscreen-editor transaction-detail-editor"><div class="transaction-detail-head"><h2>Transactie ${existing ? "aanpassen" : "toevoegen"}</h2><button class="ghost" id="btnClose${suffix}" aria-label="Sluiten">${iconSvg("close")}</button></div>${existing ? `<div class="transaction-detail-identity"><span class="transaction-overview-icon" aria-hidden="true">${iconSvg(categoryIconName(existing.category || ""))}</span><div><strong>${textSafe(compactTransactionLabel(existing))}</strong><small>${textSafe(formatDateNL(date2))}</small></div></div>` : ""}<div class="modal-grid transaction-detail-fields"><label class="full">Omschrijving<input id="${prefix}Description" type="text" value="${attrSafe((existing == null ? void 0 : existing.description) || "")}"></label><label>Bedrag<span class="field-unit" data-unit="€"><input id="${prefix}Amount" type="number" required step="0.01" inputmode="decimal" value="${existing ? Number(existing.amount) || "" : ""}"></span></label><label>Betaaldatum<input id="${prefix}Date" type="date" required max="${today}" value="${attrSafe(date2)}"></label><label data-manual-category>Categorie<select id="${prefix}Category">${categories.map((category) => `<option value="${attrSafe(category)}" ${category === (existing == null ? void 0 : existing.category) ? "selected" : ""}>${textSafe(category)}</option>`).join("")}</select></label><div class="transaction-detail-account"><span>Betaald vanuit</span><strong>${textSafe(name)}</strong></div><label class="full">Notitie<input id="${prefix}Note" value="${attrSafe((existing == null ? void 0 : existing.note) || "")}"></label><div class="transaction-processing-fields full">${financialProcessingFields(prefix, destination, existing || {}, formState)}</div></div><p class="hint" data-p4-error role="alert"></p>${existing ? `<button class="ghost" data-p4-open-coverage="${attrSafe(existing.id)}">Spaardekking beheren</button>` : ""}<div class="modal-actions"><button class="ghost" id="btnCancel${suffix}">Annuleren</button><button class="primary" id="btnSave${suffix}">${existing ? "Wijzigingen opslaan" : "Transactie opslaan"}</button></div></div>`;
+    modal.innerHTML = `<div class="modal joint-transaction-fullscreen-editor transaction-detail-editor"><div class="transaction-detail-head"><h2>Transactie ${existing ? "aanpassen" : "toevoegen"}</h2><button class="icon-button" id="btnClose${suffix}" aria-label="Sluiten">${iconSvg("close")}</button></div>${existing ? `<div class="transaction-detail-identity"><span class="transaction-overview-icon" aria-hidden="true">${iconSvg(categoryIconName(existing.category || ""))}</span><div><strong>${textSafe(compactTransactionLabel(existing))}</strong><small>${textSafe(formatDateNL(date2))}</small></div></div>` : ""}<div class="modal-grid transaction-detail-fields"><label class="full">Omschrijving<input id="${prefix}Description" type="text" value="${attrSafe((existing == null ? void 0 : existing.description) || "")}"></label><label>Bedrag<span class="field-unit" data-unit="€"><input id="${prefix}Amount" type="number" required step="0.01" inputmode="decimal" value="${existing ? Number(existing.amount) || "" : ""}"></span></label><label>Betaaldatum<input id="${prefix}Date" type="date" required max="${today}" value="${attrSafe(date2)}"></label><label data-manual-category>Categorie<select id="${prefix}Category">${categories.map((category) => `<option value="${attrSafe(category)}" ${category === (existing == null ? void 0 : existing.category) ? "selected" : ""}>${textSafe(category)}</option>`).join("")}</select></label><div class="transaction-detail-account"><span>Betaald vanuit</span><strong>${textSafe(name)}</strong></div><label class="full">Notitie<input id="${prefix}Note" value="${attrSafe((existing == null ? void 0 : existing.note) || "")}"></label><div class="transaction-processing-fields full">${financialProcessingFields(prefix, destination, existing || {}, formState)}</div></div><p class="hint" data-p4-error role="alert"></p>${existing ? `<button class="ghost" data-p4-open-coverage="${attrSafe(existing.id)}">Spaardekking beheren</button>` : ""}<div class="modal-actions"><button class="ghost" id="btnCancel${suffix}">Annuleren</button><button class="primary" id="btnSave${suffix}">${existing ? "Wijzigingen opslaan" : "Transactie opslaan"}</button></div></div>`;
     modal.classList.add("open", "joint-transaction-modal-open");
     bindFinancialProcessingFields(modal, prefix, destination, existing, account, formState);
     const trigger = document.activeElement;
@@ -18033,7 +18037,7 @@ Handmatig ontvangen: ${eur(amount)}
 
 Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitsprognose (komende betalingen en Veilig te sparen). Alleen deze maand verandert. Het banksaldo blijft gebaseerd op de bankgegevens.`)) return;
         }
-        button.disabled = true;
+        setButtonBusy(button, true);
         if (!await saveManualFinancialTransaction(next, account, { operationId, expectedHash: workset == null ? void 0 : workset.sha256, expectedTransaction, throwOnError: true })) throw new Error("Opslaan is afgebroken.");
         renderActiveTab();
         if (!button.isConnected || !modal.classList.contains("open")) return;
@@ -18044,6 +18048,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           (_e = (row == null ? void 0 : row.querySelector(".ux-card-primary")) || row) == null ? void 0 : _e.focus({ preventScroll: true });
         }
       } catch (error2) {
+        button.removeAttribute("aria-busy");
         if (error2.commitOutcome !== "uncertain") button.disabled = false;
         if (button.isConnected && modal.classList.contains("open")) modal.querySelector("[data-p4-error]").textContent = error2.message;
       }
@@ -18109,10 +18114,10 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const name = ownerLabel(owner);
     const contextText = owner === "gezamenlijk" ? "de gezamenlijke rekening" : `${name}s persoonlijke overzicht`;
     modal.innerHTML = `<div class="modal transaction-entry-menu">
-    <div class="card-head"><div><h2>Uitgave toevoegen</h2><p class="hint">Kies hoe je een uitgave toevoegt aan ${textSafe(contextText)}.</p></div><button type="button" class="danger-ghost" data-close-transaction-entry aria-label="Sluiten">×</button></div>
+    <div class="card-head"><div><h2>Uitgave toevoegen</h2><p class="hint">Kies hoe je een uitgave toevoegt aan ${textSafe(contextText)}.</p></div><button type="button" class="icon-button" data-close-transaction-entry aria-label="Sluiten">${iconSvg("close")}</button></div>
     <div class="transaction-entry-options">
-      <button type="button" class="transaction-entry-option" data-entry-manual ${getSelectedMonth() > localTransactionToday().slice(0, 7) ? "disabled" : ""}><span class="icon-circle green">${iconSvg("receipt")}</span><span><strong>Handmatig invoeren</strong><small>Voeg één transactie toe met bedrag, datum en soort.</small></span><span aria-hidden="true">›</span></button>
-      <button type="button" class="transaction-entry-option" data-entry-bank><span class="icon-circle blue">${iconSvg("upload")}</span><span><strong>Bankbestand importeren</strong><small>Importeer en controleer meerdere transacties uit een CSV-bestand.</small></span><span aria-hidden="true">›</span></button>
+      <button type="button" class="choice-card transaction-entry-option" data-entry-manual ${getSelectedMonth() > localTransactionToday().slice(0, 7) ? "disabled" : ""}><span class="icon-circle green">${iconSvg("receipt")}</span><span><strong>Handmatig invoeren</strong><small>Voeg één transactie toe met bedrag, datum en soort.</small></span><span aria-hidden="true">›</span></button>
+      <button type="button" class="choice-card transaction-entry-option" data-entry-bank><span class="icon-circle blue">${iconSvg("upload")}</span><span><strong>Bankbestand importeren</strong><small>Importeer en controleer meerdere transacties uit een CSV-bestand.</small></span><span aria-hidden="true">›</span></button>
     </div>
   </div>`;
     modal.classList.add("open");
@@ -18343,7 +18348,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     modal.innerHTML = `
     <div class="modal income-sheet">
       <div class="income-sheet-handle"></div>
-      <div class="card-head"><h2>Sparen aanpassen</h2><button class="danger-ghost" id="btnCloseSavingEdit">×</button></div>
+      <div class="card-head"><h2>Sparen aanpassen</h2><button class="icon-button" id="btnCloseSavingEdit" aria-label="Sluiten">${iconSvg("close")}</button></div>
       <div class="income-sheet-meta">
         <span>${scenarioLabel}</span>
         <span>${monthLabel(month)}</span>
@@ -18403,7 +18408,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     modal.innerHTML = `
     <div class="modal income-sheet" role="dialog" aria-modal="true" aria-label="Spaargeld van ${textSafe(name)} aanpassen">
       <div class="income-sheet-handle"></div>
-      <div class="card-head"><h2>${textSafe(name)} sparen</h2><button class="danger-ghost" id="btnClosePersonalSaving" aria-label="Sluiten">&times;</button></div>
+      <div class="card-head"><h2>${textSafe(name)} sparen</h2><button class="icon-button" id="btnClosePersonalSaving" aria-label="Sluiten">${iconSvg("close")}</button></div>
       <div class="income-sheet-meta"><span>${textSafe(name)}</span><span>${monthLabel(month)}</span></div>
       <div class="income-sheet-readonly"><span>Over deze maand</span><strong>${eur(remaining)}</strong></div>
       <p class="hint">${eur(income.total)} inkomen en teruggaven − ${eur(result2.persoonlijkeVasteLasten)} vaste lasten − ${eur(result2.variabeleUitgaven)} gebruikt budget.</p>
@@ -18497,7 +18502,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     modal.innerHTML = `
     <div class="modal income-sheet">
       <div class="income-sheet-handle"></div>
-      <div class="card-head"><h2>Inkomen instellen</h2><button class="danger-ghost" id="btnCloseIncomeEdit">×</button></div>
+      <div class="card-head"><h2>Inkomen instellen</h2><button class="icon-button" id="btnCloseIncomeEdit" aria-label="Sluiten">${iconSvg("close")}</button></div>
       <div class="income-sheet-meta">
         <span>${label}</span>
         <span>${monthLabel(getSelectedMonth())}</span>
@@ -18555,7 +18560,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     modal.innerHTML = `
     <div class="modal income-sheet">
       <div class="income-sheet-handle"></div>
-      <div class="card-head"><h2>Inkomen instellen</h2><button class="danger-ghost" id="btnCloseTotalIncomeEdit" aria-label="Sluiten">&times;</button></div>
+      <div class="card-head"><h2>Inkomen instellen</h2><button class="icon-button" id="btnCloseTotalIncomeEdit" aria-label="Sluiten">${iconSvg("close")}</button></div>
       <div class="income-sheet-meta"><span>${textSafe((currentBook() ? globalThis.FinizeAuth.householdMembers.map((m) => m.displayName) : ["Dion", "Dara"]).join(" en "))}</span><span>${monthLabel(month)}</span></div>
       <p class="hint">Standaardbedragen gelden vanaf deze maand voor alle volgende maanden. CSV-inkomsten wijzigen deze standaard niet en worden alleen gekoppeld aan de rekeninghouder van het gebruikte rekeningprofiel.</p>
       ${actualIncomePresent ? '<div class="status-badge status-ok">Werkelijke CSV-inkomsten zijn voor deze maand zichtbaar</div>' : ""}
@@ -18995,9 +19000,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       });
       return;
     }
-    const bankAccountsCard = `<section class="card u6-settings-card"><div class="card-head"><h2>Bankrekeningen</h2></div><p>Bekijk en beheer je bankrekeningen, rekeninggegevens en banksaldo’s.</p><button type="button" class="primary" data-open-bank-accounts>Bankrekeningen openen</button></section>`;
+    const bankAccountsCard = `<section class="card u6-settings-card"><div class="card-head"><h2>Bankrekeningen</h2></div><p>Bekijk en beheer je bankrekeningen, rekeninggegevens en banksaldo’s.</p><button type="button" class="ghost" data-open-bank-accounts>Bankrekeningen openen</button></section>`;
     if (!context.enabled) {
-      root2.innerHTML = `${renderPageHeading("Instellingen", "Beheer je bankrekeningen, gegevens en back-ups.")}<section class="card"><div class="card-head"><h2>Data & back-up</h2></div><p class="hint">Bewaar een back-up of beheer de verbinding met je andere apparaten.</p><button type="button" class="primary" data-tab-shortcut="data">Open Data & back-up</button></section>`;
+      root2.innerHTML = `${renderPageHeading("Instellingen", "Beheer je bankrekeningen, gegevens en back-ups.")}<section class="card"><div class="card-head"><h2>Data & back-up</h2></div><p class="hint">Bewaar een back-up of beheer de verbinding met je andere apparaten.</p><button type="button" class="ghost" data-tab-shortcut="data">Open Data & back-up</button></section>`;
       root2.insertAdjacentHTML("beforeend", bankAccountsCard);
       root2.querySelector("[data-open-bank-accounts]").onclick = () => openBankAccountDetails();
       return;
@@ -19032,10 +19037,10 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       </section>
       <section class="card u6-settings-card u6-sharing-card">
         <div class="card-head"><div class="card-head-title">${iconBadge("lock", "green", "card-head-icon")}<h2>Delen</h2></div></div>
-        <label class="u6-master-switch"><span><strong>Mijn persoonlijke tab delen</strong><small>${textSafe(otherName)} kan deze dan alleen bekijken.</small></span><input type="checkbox" data-u6-share-master ${share ? "checked" : ""}></label>
-        <fieldset class="u6-kpi-sharing" ${share ? "" : "disabled"}><legend>Kaarten die zichtbaar zijn</legend>${kpis.map(([id, label]) => `<label><input type="checkbox" data-u6-share-kpi="${id}" ${hidden.has(id) ? "" : "checked"}><span>${label}</span></label>`).join("")}</fieldset>
-        <div class="auth-feedback" data-u6-sharing-feedback role="status" aria-live="polite" hidden></div>
+        <label class="u6-master-switch"><span><strong>Mijn persoonlijke tab delen</strong><small>${textSafe(otherName)} kan deze dan alleen bekijken.</small></span><input type="checkbox" role="switch" data-u6-share-master ${share ? "checked" : ""}></label>
+        <fieldset class="u6-kpi-sharing" ${share ? "" : "disabled"}><legend>Kaarten die zichtbaar zijn</legend>${kpis.map(([id, label]) => `<label class="choice-card"><input type="checkbox" data-u6-share-kpi="${id}" ${hidden.has(id) ? "" : "checked"}><span>${label}</span></label>`).join("")}</fieldset>
         <button type="button" class="primary" data-u6-save-sharing>Deelvoorkeuren opslaan</button>
+        <div class="auth-feedback" data-u6-sharing-feedback role="status" aria-live="polite" hidden></div>
       </section>
       <section class="card u6-settings-card">
         <div class="card-head"><div class="card-head-title">${iconBadge("cloud", "blue", "card-head-icon")}<h2>Cloud</h2></div></div>
@@ -19101,7 +19106,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       const button = event2.currentTarget;
       const feedback = root2.querySelector("[data-u6-sharing-feedback]");
       const hiddenKpis = [...root2.querySelectorAll("[data-u6-share-kpi]")].filter((input) => !input.checked).map((input) => input.dataset.u6ShareKpi);
-      button.disabled = true;
+      setButtonBusy(button, true);
       feedback.hidden = false;
       feedback.dataset.tone = "neutral";
       feedback.textContent = "Opslaan…";
@@ -19113,7 +19118,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         feedback.dataset.tone = "error";
         feedback.textContent = String((error2 == null ? void 0 : error2.message) || "Opslaan is niet gelukt.");
       } finally {
-        button.disabled = false;
+        setButtonBusy(button, false);
       }
     });
     (_f = root2.querySelector("[data-u6-open-shared]")) == null ? void 0 : _f.addEventListener("click", (event2) => {
@@ -19225,7 +19230,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       if (error2.code !== "salary-person-required") throw error2;
       const root3 = document.getElementById("tab-" + activeTab);
       const rows = selectTransactionProjections(state, { month: error2.salaryReviewMonth || getSelectedMonth() }).filter((p) => p.transactionType === "salaris" && p.effects.incomeImpact > 0 && !salaryPerson(p.transaction, state));
-      root3.innerHTML = `<section class="card" role="alert"><h2>Salaris koppelen</h2><p>${textSafe(error2.message)} Inkomsten, zakgeld en prognoses zijn tijdelijk niet beschikbaar. De oorspronkelijke betalingen blijven behouden.</p>${rows.map((p) => `<button type="button" class="primary" data-salary-review="${attrSafe(p.transaction.id)}">${textSafe(p.transaction.description || "Salarisbetaling")} · ${eur(p.amount)}</button>`).join("")}<button type="button" class="ghost" data-tab-shortcut="data">Open Data &amp; back-up</button></section>`;
+      root3.innerHTML = `<section class="card" role="alert"><h2>Salaris koppelen</h2><p>${textSafe(error2.message)} Inkomsten, zakgeld en prognoses zijn tijdelijk niet beschikbaar. De oorspronkelijke betalingen blijven behouden.</p>${rows.map((p) => `<button type="button" class="ghost" data-salary-review="${attrSafe(p.transaction.id)}">${textSafe(p.transaction.description || "Salarisbetaling")} · ${eur(p.amount)}</button>`).join("")}<button type="button" class="ghost" data-tab-shortcut="data">Open Data &amp; back-up</button></section>`;
       root3.querySelectorAll("[data-salary-review]").forEach((button) => button.onclick = () => {
         var _a2;
         const tx = (_a2 = rows.find((p) => p.transaction.id === button.dataset.salaryReview)) == null ? void 0 : _a2.transaction;
@@ -19838,7 +19843,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     section.className = "full u2-subgoal-editor";
     const renderChildren = () => {
       var _a;
-      section.innerHTML = `<div class="u2-subgoal-head"><div><h3>Subdoelen</h3><p>Er wordt altijd van boven naar beneden gespaard.</p></div><button type="button" class="ghost small" data-u2-add-child>+ Subdoel</button></div><div class="u2-subgoal-list">${drafts.map((child, index) => `<div class="u2-subgoal-row" draggable="true" data-u2-child="${index}"><span class="u2-drag" title="Sleep om te verplaatsen">⋮⋮</span><label>Naam<input aria-label="Naam subdoel" data-u2-child-name="${index}" value="${textSafe(child.naam || "")}"></label><label>Doelbedrag<span class="field-unit" data-unit="€"><input aria-label="Doelbedrag subdoel" type="number" min="0" step="0.01" data-u2-child-target="${index}" value="${Number(child.doelbedrag) || 0}"></span></label><label>Link (optioneel)<input aria-label="Link subdoel" type="url" data-u2-child-link="${index}" value="${textSafe(child.link || "")}" placeholder="Optionele link"></label><span>${eur(Number(child.gespaard) || 0)}</span><button type="button" class="ghost small" data-u2-child-up="${index}" ${index === 0 ? "disabled" : ""}>↑</button><button type="button" class="ghost small" data-u2-child-down="${index}" ${index === drafts.length - 1 ? "disabled" : ""}>↓</button><button type="button" class="danger-ghost" data-u2-child-remove="${index}">×</button></div>`).join("") || '<p class="hint">Nog geen subdoelen. Het hoofddoelbedrag blijft handmatig instelbaar.</p>'}</div>`;
+      section.innerHTML = `<div class="u2-subgoal-head"><div><h3>Subdoelen</h3><p>Er wordt altijd van boven naar beneden gespaard.</p></div><button type="button" class="ghost small" data-u2-add-child>+ Subdoel</button></div><div class="u2-subgoal-list">${drafts.map((child, index) => `<div class="u2-subgoal-row" draggable="true" data-u2-child="${index}"><span class="u2-drag" title="Sleep om te verplaatsen">⋮⋮</span><label>Naam<input aria-label="Naam subdoel" data-u2-child-name="${index}" value="${textSafe(child.naam || "")}"></label><label>Doelbedrag<span class="field-unit" data-unit="€"><input aria-label="Doelbedrag subdoel" type="number" min="0" step="0.01" data-u2-child-target="${index}" value="${Number(child.doelbedrag) || 0}"></span></label><label>Link (optioneel)<input aria-label="Link subdoel" type="url" data-u2-child-link="${index}" value="${textSafe(child.link || "")}" placeholder="Optionele link"></label><span>${eur(Number(child.gespaard) || 0)}</span><button type="button" class="ghost small" data-u2-child-up="${index}" ${index === 0 ? "disabled" : ""}>↑</button><button type="button" class="ghost small" data-u2-child-down="${index}" ${index === drafts.length - 1 ? "disabled" : ""}>↓</button><button type="button" class="danger-ghost small" aria-label="Subdoel verwijderen" data-u2-child-remove="${index}">×</button></div>`).join("") || '<p class="hint">Nog geen subdoelen. Het hoofddoelbedrag blijft handmatig instelbaar.</p>'}</div>`;
       targetInput.disabled = drafts.length > 0;
       if (drafts.length) targetInput.value = round23(drafts.reduce((sum2, child) => sum2 + (Number(child.doelbedrag) || 0), 0));
       const sync = () => {
@@ -20303,7 +20308,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     };
     const section = (title, rows, empty) => `<section class="joint-fixed-section"><h3>${title} <span>(${rows.length})</span></h3><div class="joint-fixed-desktop-head" aria-hidden="true"><span>Datum</span><span></span><span>Naam en omschrijving</span><span>Herhaling</span><span>Bedrag</span><span>Status</span><span></span></div><div class="joint-fixed-list">${rows.sort(sort).map(rowHtml).join("") || `<p class="u3-empty">${empty}</p>`}</div></section>`;
     const unpaid = scheduled.filter((row) => !row.paid), paid = scheduled.filter((row) => row.paid), unscheduled = entries.filter((row) => !row.planned.length);
-    const { modal } = u3AdminModal(`<div class="u3-admin-head joint-fixed-head"><div><div class="section-kicker">${monthLabel(month)} · Planning</div><h2>${textSafe(ownerName)} vaste lasten</h2><p>${owner === "gezamenlijk" ? "Gezamenlijke rekening" : "Persoonlijke rekening"}</p></div><button type="button" class="ghost" data-u3-close>Sluiten</button></div>
+    const { modal } = u3AdminModal(`<div class="u3-admin-head joint-fixed-head"><div><div class="section-kicker">${monthLabel(month)} · Planning</div><h2>${textSafe(ownerName)} vaste lasten</h2><p>${owner === "gezamenlijk" ? "Gezamenlijke rekening" : "Persoonlijke rekening"}</p></div><button type="button" class="text-button" data-u3-close>Sluiten</button></div>
     <div class="joint-fixed-summary"><div><span>Nog te betalen</span><strong>${eur(round23(plannedTotal - paidTotal))}</strong></div><div><span>Betaald</span><strong>${eur(paidTotal)}</strong></div><div class="joint-fixed-total"><span>Totaal gepland deze maand</span><strong>${eur(plannedTotal)}</strong></div></div>
     ${section("Nog te betalen", unpaid, "Geen openstaande vaste lasten in deze maand.")}
     ${section("Betaald", paid, "Nog geen gekoppelde betalingen in deze maand.")}
@@ -20320,7 +20325,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const incomes = resolveIncomeSourcesForMonth(state, getSelectedMonth(), null, { planningOnly: true }).filter((item) => !planningOwner || (planningOwner === "gezamenlijk" ? (item.financialFor || item.rekening) === planningOwner : item.eigenaar === planningOwner));
     const ownerName = planningOwner ? u3AccountLabel(planningOwner) : "";
     const rows = (items, kind) => items.map((item) => `<article class="u3-admin-row"><div class="u3-row-head"><div><strong>${textSafe(item.naam || "Zonder naam")}</strong><br><small>${textSafe(u3AccountLabel(item.rekening))} → ${textSafe(u3AccountLabel(item.financialFor || item.rekening))} · elke ${textSafe(item.frequentieAantal)} ${textSafe(item.frequentieEenheid)}${kind === "fixed" ? ` · ${textSafe(u3FixedDistributionLabel(item))}` : ""}</small></div><div><span class="u3-status ${item.actief !== false ? "ok" : ""}">${item.actief !== false ? "Actief" : "Gestopt"}</span> <button class="ghost small" data-u3-edit-recurring="${attrSafe(kind + ":" + item.id)}">Bewerken</button></div></div><div>${eur(u3AmountAt2(item, getSelectedMonth()))} <small>· gemiddeld ${eur(u3MonthlyAverage(item))} p/m${kind === "fixed" ? ` · afschrijving ${paymentDayLabel(item)}` : ""}${kind === "fixed" ? fixedRealizationLabel(item) : ""}</small></div></article>`).join("");
-    const { modal } = u3AdminModal(`<div class="u3-admin-head"><div><div class="section-kicker">${monthLabel(getSelectedMonth())} · Planning</div><h2>${planningOwner ? `${textSafe(ownerName)} vaste lasten & inkomsten` : "Planning beheren"}</h2><p>${planningOwner ? `Alleen posten die financieel voor ${textSafe(ownerName)} zijn.` : "Bedragen kunnen voor één maand of vanaf deze maand wijzigen."}</p></div><button class="ghost" data-u3-close>Sluiten</button></div>
+    const { modal } = u3AdminModal(`<div class="u3-admin-head"><div><div class="section-kicker">${monthLabel(getSelectedMonth())} · Planning</div><h2>${planningOwner ? `${textSafe(ownerName)} vaste lasten & inkomsten` : "Planning beheren"}</h2><p>${planningOwner ? `Alleen posten die financieel voor ${textSafe(ownerName)} zijn.` : "Bedragen kunnen voor één maand of vanaf deze maand wijzigen."}</p></div><button class="text-button" data-u3-close>Sluiten</button></div>
     <div class="u3-steps">
       <section class="u3-step"><div class="u3-step-head"><div><h3>Vaste lasten</h3><p>${fixed.length} terugkerende posten${planningOwner ? ` voor ${textSafe(ownerName)}` : " in deze maand"}</p></div><button class="primary small" data-u3-add-recurring="fixed">+ Vaste last</button></div><div class="u3-admin-list">${rows(fixed, "fixed") || '<div class="u3-empty">Nog geen vaste lasten.</div>'}</div></section>
       ${`<section class="u3-step"><div class="u3-step-head"><div><h3>Inkomstenbronnen</h3><p>${incomes.length} terugkerende bronnen</p></div><button class="primary small" data-u3-add-recurring="income">+ Inkomstenbron</button></div><div class="u3-admin-list">${rows(incomes, "income") || '<div class="u3-empty">Nog geen inkomstenbronnen.</div>'}</div></section>`}
@@ -20341,7 +20346,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const value = existing ? u3AmountAt2(existing, current) : 0;
     const defaultOwner = U3_ACCOUNTS.includes(defaults.owner) ? defaults.owner : "gezamenlijk";
     const planningOwner = U3_ACCOUNTS.includes(defaults.planningOwner) ? defaults.planningOwner : "";
-    const fixedEditor = `<div class="fixed-editor-head"><button type="button" class="ghost fixed-editor-back" data-u3-back-planning aria-label="Terug naar vaste lasten">${iconSvg("undo")}</button><h2>Vaste last ${existing ? "aanpassen" : "toevoegen"}</h2><button type="button" class="ghost fixed-editor-close" data-u3-close aria-label="Sluiten">${iconSvg("close")}</button></div>
+    const fixedEditor = `<div class="fixed-editor-head"><button type="button" class="icon-button fixed-editor-back" data-u3-back-planning aria-label="Terug naar vaste lasten">${iconSvg("undo")}</button><h2>Vaste last ${existing ? "aanpassen" : "toevoegen"}</h2><button type="button" class="icon-button fixed-editor-close" data-u3-close aria-label="Sluiten">${iconSvg("close")}</button></div>
     ${existing ? `<div class="fixed-editor-identity"><span class="joint-fixed-icon">${iconSvg(categoryIconName(`${existing.naam || ""} ${existing.categorie || ""}`))}</span><div><strong>${textSafe(existing.naam || "Zonder naam")}</strong><span>${textSafe(u3AccountLabel(existing.financialFor || existing.rekening || defaultOwner))}</span></div></div>` : ""}
     <div class="fixed-editor-fields">
       <label>Naam<input id="u3RecName" required value="${textSafe((existing == null ? void 0 : existing.naam) || "")}"></label>
@@ -20361,7 +20366,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         ${existing && existing.actief !== false ? '<button type="button" class="ghost" id="u3RecStop">Stoppen na deze maand</button>' : ""}
       </div></details>
     </div><div class="fixed-editor-actions"><button type="button" class="primary" id="u3RecSave">${existing ? "Wijzigingen opslaan" : "Vaste last toevoegen"}</button><button type="button" class="ghost" data-u3-back-planning>Annuleren</button>${existing ? '<button type="button" class="danger-ghost" id="u3RecDelete">Vaste last verwijderen</button>' : ""}</div>`;
-    const incomeEditor = `<div class="u3-admin-head"><div><div class="section-kicker">${income ? "Inkomstenbron" : "Vaste last"}</div><h2>${existing ? "Bewerken" : "Toevoegen"}</h2></div><button class="ghost" data-u3-close>Sluiten</button></div>
+    const incomeEditor = `<div class="u3-admin-head"><div><div class="section-kicker">${income ? "Inkomstenbron" : "Vaste last"}</div><h2>${existing ? "Bewerken" : "Toevoegen"}</h2></div><button class="text-button" data-u3-close>Sluiten</button></div>
     <div class="u3-grid">
       <label class="full">Naam<input id="u3RecName" required value="${textSafe((existing == null ? void 0 : existing.naam) || "")}"></label>
       <label>Bedrag<span class="field-unit" data-unit="€"><input id="u3RecAmount" required type="number" step="0.01" inputmode="decimal" value="${Number(value) || ""}"></span></label>
@@ -20422,7 +20427,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         alert(error2.message);
       }
     });
-    modal.querySelector("#u3RecSave").addEventListener("click", async () => {
+    modal.querySelector("#u3RecSave").addEventListener("click", async (event2) => {
+      const button = event2.currentTarget;
       try {
         const nameField = modal.querySelector("#u3RecName"), amountField = modal.querySelector("#u3RecAmount"), startField = modal.querySelector("#u3RecStart");
         const name = nameField.value.trim(), amount = round23(bankAmount(amountField.value));
@@ -20431,6 +20437,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         if (!validAmount) reportFieldError(amountField, "Vul een bedrag van 0 of hoger in.");
         if (!validDate) reportFieldError(startField, "Vul een geldige ingangsdatum in.");
         if (!name || !validAmount || !validDate) return;
+        setButtonBusy(button, true);
         if (!await commitChange(() => {
           const item = record || { id: uid(), amountHistory: [], monthOverrides: {}, recognition: { text: "", counterparty: "", amountTolerance: 5 } };
           const financialFor = modal.querySelector("#u3RecFor").value;
@@ -20457,6 +20464,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         u3OpenPlanning(planningOwner, { includeIncome: income });
       } catch (error2) {
         alert(error2.message);
+      } finally {
+        setButtonBusy(button, false);
       }
     });
   }
@@ -20483,7 +20492,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       <div class="u3-admin-actions"><button class="ghost small" data-u3-ignore-review="${attrSafe(row.id)}">Negeren</button><button class="primary small" data-u3-confirm-review="${attrSafe(row.id)}">Bevestigen</button></div>
     </article>`;
     }).join("");
-    const { modal } = u3AdminModal(`<div class="u3-admin-head"><div><div class="section-kicker">${monthLabel(getSelectedMonth())}</div><h2>Transacties controleren</h2><p>Suggesties worden nooit automatisch bevestigd.</p></div><button class="ghost" data-u3-close>Sluiten</button></div><div class="u3-admin-list">${rowHtml || '<div class="u3-empty">Alles is gecontroleerd.</div>'}</div>`);
+    const { modal } = u3AdminModal(`<div class="u3-admin-head"><div><div class="section-kicker">${monthLabel(getSelectedMonth())}</div><h2>Transacties controleren</h2><p>Suggesties worden nooit automatisch bevestigd.</p></div><button class="text-button" data-u3-close>Sluiten</button></div><div class="u3-admin-list">${rowHtml || '<div class="u3-empty">Alles is gecontroleerd.</div>'}</div>`);
     modal.querySelectorAll("[data-u3-ignore-review]").forEach((button) => button.addEventListener("click", async () => {
       if (!await commitChange(() => {
         const row = state.transactionReviewQueue.find((item) => item.id === button.dataset.u3IgnoreReview);
@@ -20552,7 +20561,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       var _a;
       return `<article class="u3-admin-row"><div class="u3-transfer-row"><div><strong>${textSafe(row.destination || row.type)}</strong><br><small>${textSafe(u3AccountLabel(row.sourceAccount))}${row.targetAccount ? ` → ${textSafe(u3AccountLabel(row.targetAccount))}` : ""} · ${textSafe(row.status)}</small></div><label>Bedrag<span class="field-unit" data-unit="€"><input required data-u3-transfer-amount="${attrSafe(row.id)}" type="number" step="0.01" value="${Number((_a = row.actualAmount) != null ? _a : row.calculatedAmount) || 0}" ${row.status === "uitgevoerd" ? "disabled" : ""}></span></label><button class="${row.status === "uitgevoerd" ? "ghost" : "primary"} small" data-u3-confirm-transfer="${attrSafe(row.id)}" ${row.status === "uitgevoerd" ? "disabled" : ""}>${row.status === "uitgevoerd" ? "Uitgevoerd" : "Bevestig"}</button></div></article>`;
     }).join("");
-    const { modal } = u3AdminModal(`<div class="u3-admin-head"><div><div class="section-kicker">${monthLabel(month)}</div><h2>Interne overboekingen</h2><p>Uitvoering is handmatig; bevestigde aflossingen tellen niet als inkomen of uitgave.</p></div><button class="ghost" data-u3-close>Sluiten</button></div><div class="u3-admin-list">${html || '<div class="u3-empty">Nog geen voorstellen. Sluit de maand eerst af.</div>'}</div>`);
+    const { modal } = u3AdminModal(`<div class="u3-admin-head"><div><div class="section-kicker">${monthLabel(month)}</div><h2>Interne overboekingen</h2><p>Uitvoering is handmatig; bevestigde aflossingen tellen niet als inkomen of uitgave.</p></div><button class="text-button" data-u3-close>Sluiten</button></div><div class="u3-admin-list">${html || '<div class="u3-empty">Nog geen voorstellen. Sluit de maand eerst af.</div>'}</div>`);
     modal.querySelectorAll("[data-u3-confirm-transfer]").forEach((button) => button.addEventListener("click", async () => {
       const id = button.dataset.u3ConfirmTransfer, input = modal.querySelector(`[data-u3-transfer-amount="${id}"]`), amount = bankAmount(input.value);
       if (!Number.isFinite(amount) || amount < 0) return reportFieldError(input, "Vul een bedrag van 0 of hoger in.");
@@ -24311,7 +24320,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       return `<div class="u4-import-panel">
       <button type="button" class="ghost small" data-u4-bank-accounts>Bankrekeningen en banksaldo’s beheren</button>
       <div class="u4-import-actions">
-        <label class="primary">Bank-CSV importeren<input type="file" accept=".csv,text/csv" data-u4-file></label>
+        <label class="ghost">Bank-CSV importeren<input type="file" accept=".csv,text/csv" data-u4-file></label>
         <button type="button" class="ghost small" data-u4-manage-rules>Herkenningsregels</button>
       </div>
       ${UI.conflicts.size ? `<div class="u4-original">${UI.conflicts.size} synchronisatieconflict(en). Cloudstand behouden; lokale keuzes veilig bewaard.<button type="button" class="ghost small" data-u4-conflicts>Keuzes bekijken</button></div>` : ""}
@@ -24912,7 +24921,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       <main class="u4-modal-body"><label>Transacties bekijken<select data-u4-view-month>${option("", "Alle maanden", month)}${[.../* @__PURE__ */ new Set([selectedImportMonth(root2), ...draft.rows.map((row) => {
         var _a;
         return String(((_a = row.bankOriginal) == null ? void 0 : _a.bankDate) || "").slice(0, 7);
-      })])].filter((value) => /^\d{4}-\d{2}$/.test(value)).sort().map((value) => option(value, importMonthLabel(value), month)).join("")}</select></label><p class="u4-muted" data-u4-month-context>${month ? esc(importMonthLabel(month)) : "Alle maanden · selectie over de volledige import"}</p>${month && undated ? `<p class="u4-error" role="status" data-u4-undated>${undated} bronregel(s) zonder geldige bankdatum. Bekijk deze via Alle maanden; controleer eerst de datum.</p>` : ""}<p class="u4-muted" data-u4-local-notice>Wijzigingen blijven een lokaal concept. Alleen Opslaan en verwerken vervangt de goedgekeurde verwerking. Sluiten bewaart je concept; Annuleren verwijdert het concept.</p><button type="button" class="ghost small" data-u4-approve-selection ${batchLifecycle(draft) !== "active" ? "disabled" : ""}>Geselecteerde regels goedkeuren</button>${draft.syncConflict ? `<div class="u4-original">Synchronisatieconflict: de cloudstand blijft behouden. De lokale keuze is veilig bewaard.<button class="ghost small" data-u4-conflict-cloud>Cloudstand behouden</button><button class="primary small" data-u4-conflict-local>Lokale verwerking opnieuw nakijken</button></div>` : ""}${isConcept ? profileEditor(root2, draft) + bulkEditor(root2, draft) : ""}
+      })])].filter((value) => /^\d{4}-\d{2}$/.test(value)).sort().map((value) => option(value, importMonthLabel(value), month)).join("")}</select></label><p class="u4-muted" data-u4-month-context>${month ? esc(importMonthLabel(month)) : "Alle maanden · selectie over de volledige import"}</p>${month && undated ? `<p class="u4-error" role="status" data-u4-undated>${undated} bronregel(s) zonder geldige bankdatum. Bekijk deze via Alle maanden; controleer eerst de datum.</p>` : ""}<p class="u4-muted" data-u4-local-notice>Wijzigingen blijven een lokaal concept. Alleen Opslaan en verwerken vervangt de goedgekeurde verwerking. Sluiten bewaart je concept; Annuleren verwijdert het concept.</p><button type="button" class="ghost small" data-u4-approve-selection ${batchLifecycle(draft) !== "active" ? "disabled" : ""}>Geselecteerde regels goedkeuren</button>${draft.syncConflict ? `<div class="u4-original">Synchronisatieconflict: de cloudstand blijft behouden. De lokale keuze is veilig bewaard.<button class="ghost small" data-u4-conflict-cloud>Cloudstand behouden</button><button class="ghost small" data-u4-conflict-local>Lokale verwerking opnieuw nakijken</button></div>` : ""}${isConcept ? profileEditor(root2, draft) + bulkEditor(root2, draft) : ""}
         <div class="u4-import-summary"><div><span>Nieuw</span><strong>${summary.newCount}</strong></div><div><span>Duplicaten</span><strong>${summary.duplicateCount}</strong></div><div><span>Inkomsten</span><strong>${euro4(summary.totalIncome)}</strong></div><div><span>Uitgaven</span><strong>${euro4(summary.totalExpenses)}</strong></div></div>
         <details class="u4-section u4-section-unknown" ${summary.unknownCount ? "open" : ""}><summary><span>Onbekend</span><span>${summary.unknownCount}</span></summary><div class="u4-section-list">${unknown.map((row) => rowHtml(root2, row)).join("") || '<div class="u4-empty">Alle transacties zijn herkend.</div>'}</div></details>
         <details class="u4-section u4-section-review" ${summary.unknownCount ? "" : "open"}><summary><span>Nakijken</span><span>${summary.reviewCount}</span></summary><div class="u4-section-list">${review.map((row) => rowHtml(root2, row)).join("") || '<div class="u4-empty">Geen herkende transacties om na te kijken.</div>'}</div></details>
@@ -24939,7 +24948,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       const canDiscard = String(root2.state.activeImportId || "") === String(id) && (summary == null ? void 0 : summary.status) === "concept";
       modal.innerHTML = `<div class="u4-import-modal u4-cloud-import-state" role="dialog" aria-modal="true" aria-label="Import uit cloud ophalen">
       <header class="u4-modal-head"><div><h2>${error2 ? "Import niet beschikbaar" : "Import uit cloud ophalen…"}</h2><p>${error2 ? "De lokale kopie ontbreekt. Finize probeert de veilig bewaarde importdetails te herstellen." : "De bankregels worden veilig op dit apparaat opgeslagen."}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header>
-      <main class="u4-modal-body"><div class="u4-cloud-message">${error2 ? `<strong>Ophalen mislukt</strong><p>${esc(cloudImportMessage(error2))}</p><div class="u4-cloud-actions"><button type="button" class="primary" data-u4-cloud-retry>Opnieuw proberen</button>${canDiscard ? '<button type="button" class="danger-ghost" data-u4-discard-concept>Concept verwijderen en nieuwe import toestaan</button>' : ""}</div>` : '<span class="u4-cloud-spinner" aria-hidden="true"></span><strong>Even geduld…</strong><p>Het oorspronkelijke CSV-bestand is niet nodig.</p>'}</div></main>
+      <main class="u4-modal-body"><div class="u4-cloud-message">${error2 ? `<strong>Ophalen mislukt</strong><p>${esc(cloudImportMessage(error2))}</p><div class="u4-cloud-actions"><button type="button" class="ghost" data-u4-cloud-retry>Opnieuw proberen</button>${canDiscard ? '<button type="button" class="danger-ghost" data-u4-discard-concept>Concept verwijderen en nieuwe import toestaan</button>' : ""}</div>` : '<span class="u4-cloud-spinner" aria-hidden="true"></span><strong>Even geduld…</strong><p>Het oorspronkelijke CSV-bestand is niet nodig.</p>'}</div></main>
     </div>`;
       modal.classList.add("open");
       (_a = modal.querySelector("[data-u4-close]")) == null ? void 0 : _a.addEventListener("click", closeDraft);
@@ -25772,7 +25781,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       const modal = ensureModalRoot();
       modal.innerHTML = `<div class="u4-import-modal"><header class="u4-modal-head"><h2>Synchronisatieconflicten</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${[...UI.conflicts.values()].map((conflict) => {
         var _a2, _b2, _c2, _d, _e;
-        return `<div class="u4-receipt"><strong>${esc(((_a2 = conflict.localChoice) == null ? void 0 : _a2.fileName) || conflict.importId)}</strong>${conflict.importId === "account-profiles" ? `<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>` : ((_b2 = conflict.cloudChoice) == null ? void 0 : _b2.recovery) ? "<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>" : "<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>"}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId === "account-profiles" ? "Cloudrekeninggegevens gebruiken" : ((_c2 = conflict.cloudChoice) == null ? void 0 : _c2.recovery) ? "Cloudstand gebruiken" : "Cloudstand behouden"}</button>${conflict.importId === "account-profiles" || !recovery && (((_d = conflict.localChoice) == null ? void 0 : _d.rows) || ((_e = conflict.localChoice) == null ? void 0 : _e.lifecycle) === "deleted") ? `<button class="primary small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>` : '<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`;
+        return `<div class="u4-receipt"><strong>${esc(((_a2 = conflict.localChoice) == null ? void 0 : _a2.fileName) || conflict.importId)}</strong>${conflict.importId === "account-profiles" ? `<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>` : ((_b2 = conflict.cloudChoice) == null ? void 0 : _b2.recovery) ? "<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>" : "<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>"}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId === "account-profiles" ? "Cloudrekeninggegevens gebruiken" : ((_c2 = conflict.cloudChoice) == null ? void 0 : _c2.recovery) ? "Cloudstand gebruiken" : "Cloudstand behouden"}</button>${conflict.importId === "account-profiles" || !recovery && (((_d = conflict.localChoice) == null ? void 0 : _d.rows) || ((_e = conflict.localChoice) == null ? void 0 : _e.lifecycle) === "deleted") ? `<button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>` : '<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`;
       }).join("") || "<p>Geen openstaande synchronisatieconflicten.</p>"}</main></div>`;
       modal.classList.add("open");
       modal.querySelector("[data-u4-close]").onclick = closeDraft;
@@ -26689,8 +26698,8 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       const saved = Number(goal.algespaard) || 0;
       const progress = target > 0 ? Math.min(100, Math.round(saved / target * 100)) : 0;
       const reference = `${item.owner}:${goal.id}`;
-      return `<div class="u5-goal-list-card${reference === selectedGoalRef ? " active" : ""}" data-u5-select-goal="${textSafe(reference)}" data-reorder-goal data-goal-owner="${item.owner}" data-goal-id="${textSafe(goal.id)}">
-      <button type="button" class="ux-card-primary" aria-label="${textSafe(goal.naam || "Spaardoel")} · ${textSafe(item.ownerLabel)} · ${eur(saved)} van ${eur(target)} · ${progress}% · Bekijk doel"></button>
+      return `<div class="choice-card u5-goal-list-card${reference === selectedGoalRef ? " active" : ""}" data-u5-select-goal="${textSafe(reference)}" data-reorder-goal data-goal-owner="${item.owner}" data-goal-id="${textSafe(goal.id)}">
+      <button type="button" class="ux-card-primary" aria-pressed="${reference === selectedGoalRef}" aria-label="${textSafe(goal.naam || "Spaardoel")} · ${textSafe(item.ownerLabel)} · ${eur(saved)} van ${eur(target)} · ${progress}% · Bekijk doel"></button>
       <span class="goal-direct-order-controls" aria-label="Volgorde aanpassen"><button type="button" class="goal-direct-order-arrow up" data-goal-move="-1" aria-label="${textSafe(goal.naam || "Spaardoel")} omhoog" title="Omhoog"></button><button type="button" class="goal-direct-order-arrow down" data-goal-move="1" aria-label="${textSafe(goal.naam || "Spaardoel")} omlaag" title="Omlaag"></button></span>
       ${goalImageMarkup(goal, "u5-goal-list-image")}
       <span class="u5-goal-list-copy">
@@ -26741,7 +26750,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         <div><span>Verdeling</span><strong>${goal.vastBedrag ? "Alleen vast bedrag" : "Naar rato"}</strong></div>
       </div>
       <div class="u5-goal-detail-actions">
-        <button type="button" class="primary" data-open-goal-editor="${item.owner}:${textSafe(goal.id)}">Alle instellingen bewerken</button>
+        <button type="button" class="ghost" data-open-goal-editor="${item.owner}:${textSafe(goal.id)}">Alle instellingen bewerken</button>
         <button type="button" class="ghost" data-add-goal="${item.owner}">+ Spaardoel</button>
       </div>
       <p class="hint">Bewerken gebruikt dezelfde opslag, berekeningen en afbeeldingsdata als de mobiele doelbewerker.</p>
@@ -26762,7 +26771,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       <div class="card-head"><div><h2>Spaarpotten verwerken</h2><span class="hint">${monthLabel(getSelectedMonth())}</span></div></div>
       <div class="u5-goal-processing-actions">${groups.map((group) => {
         const processed = u2IsProcessed(group.owner);
-        return `<div><span><strong>${textSafe(group.label)}</strong><small>${eur(group.pot)}</small></span><button type="button" class="${processed ? "ghost" : "primary"} small" data-u2-process-owner="${group.owner}" ${processed ? "disabled" : ""}>${processed ? "Maand verwerkt" : "Spaarpot verwerken"}</button></div>`;
+        return `<div><span><strong>${textSafe(group.label)}</strong><small>${eur(group.pot)}</small></span><button type="button" class="ghost small" data-u2-process-owner="${group.owner}" ${processed ? "disabled" : ""}>${processed ? "Maand verwerkt" : "Spaarpot verwerken"}</button></div>`;
       }).join("")}</div>
       <details class="u2-history"><summary><strong>Spaargeschiedenis</strong><span>${history2.length} ${history2.length === 1 ? "maand" : "maanden"}</span></summary><div>${history2.map((entry) => {
         var _a2;
@@ -26817,12 +26826,12 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         ${renderIconKpi("€", "blue", "Inleg deze maand", eur(totals.monthly), monthLabel(getSelectedMonth()))}
       </div>
       <div class="u5-goal-toolbar">
-        <div class="u5-segmented" aria-label="Filter op eigenaar">
-          ${[["alle", "Alle"], ...groups.map((group) => [group.owner, group.label])].map(([value, label]) => `<button type="button" class="${goalOwnerFilter === value ? "active" : ""}" data-u5-goal-filter="${value}">${textSafe(label)}</button>`).join("")}
+        <div class="u5-segmented segmented" role="group" aria-label="Filter op eigenaar">
+          ${[["alle", "Alle"], ...groups.map((group) => [group.owner, group.label])].map(([value, label]) => `<button type="button" aria-pressed="${goalOwnerFilter === value}" data-u5-goal-filter="${value}">${textSafe(label)}</button>`).join("")}
         </div>
-        <div class="u5-segmented" aria-label="Spaardoelenweergave">
-          <button type="button" class="${goalViewMode === "master" ? "active" : ""}" data-u5-goal-view="master">Kaarten</button>
-          <button type="button" class="${goalViewMode === "table" ? "active" : ""}" data-u5-goal-view="table">Tabelweergave</button>
+        <div class="u5-segmented segmented" role="group" aria-label="Spaardoelenweergave">
+          <button type="button" aria-pressed="${goalViewMode === "master"}" data-u5-goal-view="master">Kaarten</button>
+          <button type="button" aria-pressed="${goalViewMode === "table"}" data-u5-goal-view="table">Tabelweergave</button>
         </div>
       </div>
       ${goalProcessingPanel(groups)}

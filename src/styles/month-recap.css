@@ -60,7 +60,6 @@ body:has(.finize-recap[open]) { overflow: hidden; }
   outline: 2px solid var(--recap-dark);
   outline-offset: -2px;
 }
-.finize-recap button:disabled { opacity: .45; }
 .finize-recap [data-recap-close] .ui-svg { width: 22px; height: 22px; }
 .recap-steps { display: flex; gap: 4px; margin-top: 8px; }
 .recap-steps > i { height: 4px; flex: 1; border-radius: 4px; background: var(--recap-border); }

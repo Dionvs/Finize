@@ -30,8 +30,8 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
         <section class="card bank-account-details"><div class="card-head"><h3>Rekeninggegevens</h3></div><dl class="u6-settings-list">
         <div><dt>Bank</dt><dd>${escape(profile.bank || 'Onbekend')}</dd></div><div><dt>IBAN / kenmerk</dt><dd>${escape(readableIban(profile.identifier))}</dd></div>
         <div><dt>Eigenaar</dt><dd>${escape(ownerLabel(profile.accountOwner))}</dd></div><div><dt>Type</dt><dd>${labels[profile.accountType] || 'Nog niet ingesteld'}</dd></div></dl>
-        <div class="bank-account-actions"><button type="button" class="primary" data-account-edit>Rekening bewerken</button><button type="button" class="ghost" data-account-status>${accountIsArchived(profile)?'Rekening heractiveren':'Rekening archiveren'}</button></div>
-        <p role="alert" data-account-error></p><div data-account-archive-confirm hidden><p>De rekening blijft met alle historie bewaard. Voor nieuwe imports en banksaldo’s moet je haar eerst heractiveren.</p><button type="button" class="primary" data-account-archive>Bevestig archiveren</button><button type="button" class="ghost" data-account-archive-cancel>Annuleren</button></div></section>
+        <div class="bank-account-actions"><button type="button" class="ghost" data-account-edit>Rekening bewerken</button><button type="button" class="ghost" data-account-status>${accountIsArchived(profile)?'Rekening heractiveren':'Rekening archiveren'}</button></div>
+        <p role="alert" data-account-error></p><div data-account-archive-confirm hidden><p>De rekening blijft met alle historie bewaard. Voor nieuwe imports en banksaldo’s moet je haar eerst heractiveren.</p><button type="button" class="ghost" data-account-archive>Bevestig archiveren</button><button type="button" class="ghost" data-account-archive-cancel>Annuleren</button></div></section>
         ${renderLiquiditySettings(profile,month)}${globalThis.FinizeBank?.render(profile)||''}${balances.render()}`;
       globalThis.FinizeBank?.bind(panel,profile);
       panel.querySelector('[data-accounts-back]').onclick=()=>open();

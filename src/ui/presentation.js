@@ -75,8 +75,8 @@ import {
     const saved = Number(goal.algespaard)||0;
     const progress = target > 0 ? Math.min(100,Math.round(saved/target*100)) : 0;
     const reference = `${item.owner}:${goal.id}`;
-    return `<div class="u5-goal-list-card${reference===selectedGoalRef?' active':''}" data-u5-select-goal="${textSafe(reference)}" data-reorder-goal data-goal-owner="${item.owner}" data-goal-id="${textSafe(goal.id)}">
-      <button type="button" class="ux-card-primary" aria-label="${textSafe(goal.naam||'Spaardoel')} · ${textSafe(item.ownerLabel)} · ${eur(saved)} van ${eur(target)} · ${progress}% · Bekijk doel"></button>
+    return `<div class="choice-card u5-goal-list-card${reference===selectedGoalRef?' active':''}" data-u5-select-goal="${textSafe(reference)}" data-reorder-goal data-goal-owner="${item.owner}" data-goal-id="${textSafe(goal.id)}">
+      <button type="button" class="ux-card-primary" aria-pressed="${reference===selectedGoalRef}" aria-label="${textSafe(goal.naam||'Spaardoel')} · ${textSafe(item.ownerLabel)} · ${eur(saved)} van ${eur(target)} · ${progress}% · Bekijk doel"></button>
       <span class="goal-direct-order-controls" aria-label="Volgorde aanpassen"><button type="button" class="goal-direct-order-arrow up" data-goal-move="-1" aria-label="${textSafe(goal.naam||'Spaardoel')} omhoog" title="Omhoog"></button><button type="button" class="goal-direct-order-arrow down" data-goal-move="1" aria-label="${textSafe(goal.naam||'Spaardoel')} omlaag" title="Omlaag"></button></span>
       ${goalImageMarkup(goal,'u5-goal-list-image')}
       <span class="u5-goal-list-copy">
@@ -129,7 +129,7 @@ import {
         <div><span>Verdeling</span><strong>${goal.vastBedrag?'Alleen vast bedrag':'Naar rato'}</strong></div>
       </div>
       <div class="u5-goal-detail-actions">
-        <button type="button" class="primary" data-open-goal-editor="${item.owner}:${textSafe(goal.id)}">Alle instellingen bewerken</button>
+        <button type="button" class="ghost" data-open-goal-editor="${item.owner}:${textSafe(goal.id)}">Alle instellingen bewerken</button>
         <button type="button" class="ghost" data-add-goal="${item.owner}">+ Spaardoel</button>
       </div>
       <p class="hint">Bewerken gebruikt dezelfde opslag, berekeningen en afbeeldingsdata als de mobiele doelbewerker.</p>
@@ -154,7 +154,7 @@ import {
       <div class="card-head"><div><h2>Spaarpotten verwerken</h2><span class="hint">${monthLabel(getSelectedMonth())}</span></div></div>
       <div class="u5-goal-processing-actions">${groups.map(group=>{
         const processed=u2IsProcessed(group.owner);
-        return `<div><span><strong>${textSafe(group.label)}</strong><small>${eur(group.pot)}</small></span><button type="button" class="${processed?'ghost':'primary'} small" data-u2-process-owner="${group.owner}" ${processed?'disabled':''}>${processed?'Maand verwerkt':'Spaarpot verwerken'}</button></div>`;
+        return `<div><span><strong>${textSafe(group.label)}</strong><small>${eur(group.pot)}</small></span><button type="button" class="ghost small" data-u2-process-owner="${group.owner}" ${processed?'disabled':''}>${processed?'Maand verwerkt':'Spaarpot verwerken'}</button></div>`;
       }).join('')}</div>
       <details class="u2-history"><summary><strong>Spaargeschiedenis</strong><span>${history.length} ${history.length===1?'maand':'maanden'}</span></summary><div>${history.map(entry=>`<article><strong>${textSafe(groups.find(group=>group.owner===entry.eigenaar)?.label||entry.eigenaar)} · ${monthLabel(entry.maand)}</strong><span>Spaarpot ${eur(entry.spaarpot)} · verdeeld ${eur(entry.verdeeld)} · onverdeeld ${eur(entry.onverdeeld)}</span><small>${(entry.transacties||[]).map(tx=>`${textSafe(tx.doelNaam)} ${eur(tx.bedrag)}`).join(' · ')}</small></article>`).join('')||'<p class="hint">Nog geen maanden verwerkt.</p>'}</div></details>
     </section>`;
@@ -202,12 +202,12 @@ import {
         ${renderIconKpi('€','blue','Inleg deze maand',eur(totals.monthly),monthLabel(getSelectedMonth()))}
       </div>
       <div class="u5-goal-toolbar">
-        <div class="u5-segmented" aria-label="Filter op eigenaar">
-          ${[['alle','Alle'],...groups.map(group=>[group.owner,group.label])].map(([value,label])=>`<button type="button" class="${goalOwnerFilter===value?'active':''}" data-u5-goal-filter="${value}">${textSafe(label)}</button>`).join('')}
+        <div class="u5-segmented segmented" role="group" aria-label="Filter op eigenaar">
+          ${[['alle','Alle'],...groups.map(group=>[group.owner,group.label])].map(([value,label])=>`<button type="button" aria-pressed="${goalOwnerFilter===value}" data-u5-goal-filter="${value}">${textSafe(label)}</button>`).join('')}
         </div>
-        <div class="u5-segmented" aria-label="Spaardoelenweergave">
-          <button type="button" class="${goalViewMode==='master'?'active':''}" data-u5-goal-view="master">Kaarten</button>
-          <button type="button" class="${goalViewMode==='table'?'active':''}" data-u5-goal-view="table">Tabelweergave</button>
+        <div class="u5-segmented segmented" role="group" aria-label="Spaardoelenweergave">
+          <button type="button" aria-pressed="${goalViewMode==='master'}" data-u5-goal-view="master">Kaarten</button>
+          <button type="button" aria-pressed="${goalViewMode==='table'}" data-u5-goal-view="table">Tabelweergave</button>
         </div>
       </div>
       ${goalProcessingPanel(groups)}

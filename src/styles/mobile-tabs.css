@@ -8,7 +8,6 @@
   html body.v4-app .mt-surface button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
   html body.v4-app .mt-surface :is(button,summary):focus-visible{outline:3px solid #58872c;outline-offset:3px}
   html body.v4-app .mt-surface button:active{opacity:.72}
-  html body.v4-app .mt-surface button:disabled{opacity:.55;cursor:default}
   html body.v4-app .mt-surface .mt-hero{position:relative;isolation:isolate;background:var(--surface-card);border:1px solid var(--border-default);border-radius:var(--radius-card);padding:var(--space-m);overflow:hidden;min-height:148px;box-shadow:none}
   .mt-art{position:absolute;right:-6px;bottom:-25px;width:75%;height:170px;object-fit:contain;object-position:right bottom;z-index:-1;pointer-events:none}
   .mt-amount{display:block;color:var(--success-text);font-size:var(--type-hero);line-height:var(--leading-amount);letter-spacing:var(--tracking-amount);font-variant-numeric:tabular-nums;margin-top:3px;max-width:100%;white-space:nowrap;overflow-x:auto}

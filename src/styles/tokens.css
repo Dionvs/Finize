@@ -60,6 +60,8 @@
   --space-2xl: 32px;
   --space-3xl: 40px;
   --field-padding-inline: var(--space-s);
+  --button-padding-inline: var(--space-m);
+  --icon-button-size: 44px;
   --radius-small: 4px;
   --radius-control: 8px;
   --radius-compact: 12px;
@@ -111,5 +113,7 @@
     --type-body: 1rem;
     --type-small: .875rem;
     --field-padding-inline: var(--space-m);
+    --button-padding-inline: var(--space-l);
+    --icon-button-size: 40px;
   }
 }

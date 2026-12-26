@@ -12,12 +12,9 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
 @media (hover: hover) and (pointer: fine){
 .bank-account-row:hover{border-color:var(--green)}
 }
-.bank-account-archive-filter{display:flex;align-items:center;gap:10px;min-height:44px}
 .bank-account-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .bank-account-iban-field{grid-column:1/-1}
-.bank-account-form .bank-account-archive-filter{display:flex;align-items:center;gap:10px}
 .liquidity-settings{display:grid;gap:12px;min-width:0}
-.bank-account-form input[type=checkbox]{width:20px;height:20px;flex:0 0 auto;accent-color:var(--green)}
 .bank-accounts button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
 .bank-accounts [role=alert]{color:var(--red);overflow-wrap:anywhere}
 .bank-accounts [hidden]{display:none!important}
@@ -43,12 +40,9 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
 .u6-sharing-card{grid-row:span 2}
 .u6-master-switch{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px;border:1px solid var(--border);border-radius:14px;background:var(--surface-2);cursor:pointer}
 .u6-master-switch>span{display:grid;gap:3px}
-.u6-master-switch input{width:22px;height:22px;accent-color:var(--green);flex:0 0 auto}
 .u6-kpi-sharing{display:grid;gap:8px;margin:0;padding:0;border:0}
 .u6-kpi-sharing legend{margin-bottom:8px;color:var(--text-dim);font-size:11px;font-weight:800}
-.u6-kpi-sharing label{display:flex;align-items:center;gap:10px;min-height:42px;padding:9px 12px;border:1px solid var(--border-soft);border-radius:12px;background:rgba(255,255,255,.36);font-weight:700;cursor:pointer}
-.u6-kpi-sharing input{width:18px;height:18px;accent-color:var(--green)}
-.u6-kpi-sharing:disabled{opacity:.5}
+.u6-kpi-sharing label{padding:var(--space-xs) var(--space-s);font-weight:600}
 .u6-readonly-banner{display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:12px 14px;border:1px solid rgba(95,130,168,.22);border-radius:14px;background:rgba(233,241,251,.72);color:var(--text)}
 .u6-readonly-banner>.ui-svg{width:20px;height:20px;color:var(--icon-blue);flex:0 0 auto}
 .u6-readonly-banner>span{display:grid;gap:2px}

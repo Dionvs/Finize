@@ -122,8 +122,8 @@ function signInMarkup(){
           <button type="submit" class="primary auth-submit">${creating ? 'Account aanmaken' : 'Inloggen'}</button>
         </form>
         <div class="auth-secondary-actions">
-          ${creating ? '' : '<button type="button" class="auth-text-button" data-auth-reset>Wachtwoord vergeten?</button>'}
-          <button type="button" class="auth-text-button" data-auth-toggle>${creating ? 'Ik heb al een account' : 'Nieuw account aanmaken'}</button>
+          ${creating ? '' : '<button type="button" class="text-button auth-text-button" data-auth-reset>Wachtwoord vergeten?</button>'}
+          <button type="button" class="text-button auth-text-button" data-auth-toggle>${creating ? 'Ik heb al een account' : 'Nieuw account aanmaken'}</button>
         </div>
       </div>
     </section>`;
@@ -140,7 +140,7 @@ function verificationMarkup(){
       <div class="auth-state-actions">
         <button type="button" class="primary" data-auth-check>Ik heb mijn e-mail bevestigd</button>
         <button type="button" class="ghost" data-auth-resend>Link opnieuw sturen</button>
-        <button type="button" class="auth-text-button" data-auth-signout>Met een ander account inloggen</button>
+        <button type="button" class="text-button auth-text-button" data-auth-signout>Met een ander account inloggen</button>
       </div>
     </section>`;
 }
@@ -154,8 +154,8 @@ function unassignedMarkup(){
       <p><strong>${escapeHtml(currentUser?.email)}</strong> is ingelogd. Controleer je verbinding en probeer het opnieuw.</p>
       <div class="auth-feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
       <div class="auth-state-actions">
-        <button type="button" class="primary" data-auth-check>Opnieuw controleren</button>
-        <button type="button" class="auth-text-button" data-auth-signout>Uitloggen</button>
+        <button type="button" class="ghost" data-auth-check>Opnieuw controleren</button>
+        <button type="button" class="text-button auth-text-button" data-auth-signout>Uitloggen</button>
       </div>
     </section>`;
 }
@@ -475,7 +475,7 @@ async function initialize(){
   }catch(error){
     document.body.classList.add('auth-pending');
     root.hidden = false;
-    root.innerHTML = `<section class="auth-state-card"><div class="auth-state-icon" aria-hidden="true">!</div><h1>Inloggen kon niet worden gestart</h1><p>${escapeHtml(authErrorMessage(error))}</p><button type="button" class="primary" onclick="location.reload()">Opnieuw proberen</button></section>`;
+    root.innerHTML = `<section class="auth-state-card"><div class="auth-state-icon" aria-hidden="true">!</div><h1>Inloggen kon niet worden gestart</h1><p>${escapeHtml(authErrorMessage(error))}</p><button type="button" class="ghost" onclick="location.reload()">Opnieuw proberen</button></section>`;
   }
 }
 

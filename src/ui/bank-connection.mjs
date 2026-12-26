@@ -100,7 +100,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
     if (compact) {
       if (!enabled || profile.status === 'archived' || !root.state?.bankSyncStatus?.[profile.id]) return '';
       return '<span class="p3-bank-update" data-bank-connection="' + escape(profile.id) + '" data-bank-compact>' +
-        '<span class="p3-bank-actions"><button type="button" class="primary small" data-bank-sync disabled>Bank bijwerken</button>' +
+        '<span class="p3-bank-actions"><button type="button" class="ghost small" data-bank-sync disabled>Bank bijwerken</button>' +
         '<button type="button" class="ghost small" data-bank-review>Nakijken</button></span>' +
         '<small role="status" aria-live="polite" data-bank-status>Verbinding controleren…</small></span>';
     }
@@ -111,7 +111,7 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
       '<h3>ING-bankkoppeling</h3><p>Geboekte bankmutaties tellen direct mee voor de rekeningstand. Financiële verwerking bevestig je bij Nakijken.</p>' +
       '<p role="status" aria-live="polite" data-bank-status>' + status + '</p><div class="balance-actions">' +
       '<button type="button" class="ghost" data-bank-authorize ' + disabled + '>Banktoegang autoriseren</button>' +
-      '<button type="button" class="primary" data-bank-sync disabled>Bank bijwerken</button>' +
+      '<button type="button" class="ghost" data-bank-sync disabled>Bank bijwerken</button>' +
       '<button type="button" class="ghost" data-bank-review>Nakijken</button>' +
       '<button type="button" class="ghost" data-bank-disconnect ' + disabled + '>Banktoegang intrekken</button></div></section>';
   }

@@ -171,7 +171,7 @@
   padding-bottom:calc(14px + env(safe-area-inset-bottom));
 }
 .u4-match-actions button:disabled,
-.u4-match-head button:disabled{opacity:.55;cursor:wait;transform:none;}
+.u4-match-head button:disabled{cursor:wait;transform:none;}
 @media(max-width:700px){
   .u4-match-overlay{padding:0 !important;align-items:end !important;}
   .u4-match-dialog{
