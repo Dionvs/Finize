@@ -1,5 +1,42 @@
 import { iconSvg } from './icons.js';
 
+// Both native option dialogs and form sheets use the same two snap points.
+function addSheetHandle(dialog) {
+  const handle = document.createElement('button');
+  handle.type = 'button';
+  handle.className = 'sheet-handle';
+  let start, dragged = false;
+  function expand(value) {
+    dialog.classList.toggle('sheet-expanded', value);
+    handle.setAttribute('aria-expanded', String(value));
+    handle.setAttribute('aria-label', value ? 'Venster verkleinen' : 'Venster vergroten');
+  }
+  expand(false);
+  handle.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    start = {id:event.pointerId, y:event.clientY};
+    dragged = false;
+    handle.setPointerCapture(start.id);
+  };
+  handle.onpointermove = event => {
+    if (start?.id !== event.pointerId || Math.abs(start.y - event.clientY) < 20) return;
+    dragged = true;
+    expand(event.clientY < start.y);
+  };
+  const toggle = () => expand(!dialog.classList.contains('sheet-expanded'));
+  handle.onpointerup = event => {
+    if (start?.id !== event.pointerId || event.pointerType !== 'touch') return;
+    if (!dragged) toggle();
+    // A touch release can be followed by a synthetic click.
+    dragged = true;
+  };
+  handle.onlostpointercapture = () => { start = null; };
+  handle.onclick = event => {
+    if (!dragged || !event.detail) toggle();
+  };
+  dialog.prepend(handle);
+}
+
 // Keep the native select as the form control and the sole source of options.
 let picker = null;
 function canPick(field) {
@@ -47,6 +84,8 @@ function openOptions(field) {
   }
   const choices = () => [...list.querySelectorAll('button:enabled:not([hidden])')];
   if (search) {
+    dialog.dataset.overlay = 'standard';
+    addSheetHandle(dialog);
     dialog.querySelector('strong').textContent = label;
     dialog.querySelector('header button').onclick = () => dialog.close();
     search.nextElementSibling.onclick = () => {
@@ -99,11 +138,13 @@ function openOptions(field) {
     window.removeEventListener('resize',position);
     dialog.remove();
     if (picker === dialog) picker = null;
+    fitOverlay();
     update();
   };
   position();
   window.addEventListener('resize',position);
   dialog.showModal();
+  fitOverlay();
   (search || (selected?.disabled ? null : selected) || choices()[0])?.focus({preventScroll:true});
   selected?.scrollIntoView({block:'nearest'});
 }
@@ -250,6 +291,50 @@ function allowClose(dialog) {
   session.initial = fields(dialog); session.edited = false;
   return true;
 }
+// On phones the keyboard can shrink the visual viewport without changing dvh.
+function fitOverlay() {
+  const view = window.visualViewport;
+  const root = document.documentElement.style;
+  if ((!active && !picker?.open) || !view || view.scale !== 1 || view.height >= innerHeight - 1) {
+    root.removeProperty('--visible-height');
+    root.removeProperty('--keyboard-offset');
+    return;
+  }
+  root.setProperty('--visible-height', view.height + 'px');
+  root.setProperty('--keyboard-offset', Math.max(0,innerHeight - view.height - view.offsetTop) + 'px');
+}
+window.visualViewport?.addEventListener('resize', fitOverlay);
+window.visualViewport?.addEventListener('scroll', fitOverlay);
+
+function prepareForm(dialog) {
+  const head = dialog.firstElementChild;
+  const close = [...head.querySelectorAll('button')].find(button => /^sluiten$/i.test(button.textContent.trim()));
+  if (close) {
+    close.setAttribute('aria-label','Sluiten');
+    close.classList.remove('text-button','ghost');
+    close.classList.add('icon-button');
+    close.innerHTML = iconSvg('close');
+  }
+  if (!dialog.matches('.modal')) return;
+  dialog.dataset.overlay = dialog.matches('.transaction-entry-menu') ? 'compact' :
+    dialog.matches('.income-sheet,.budget-transactions-modal,.u2-process-modal') ? 'standard' : 'full';
+  head.classList.add('overlay-header');
+  const body = document.createElement('div');
+  body.className = 'overlay-content';
+  const actions = dialog.lastElementChild;
+  if (actions.matches('.modal-actions,.joint-variable-editor-actions,.fixed-editor-actions')) {
+    actions.classList.add('overlay-actions');
+  }
+  // Retain original controls, event listeners and the browser's form state.
+  const focused = document.activeElement;
+  while (head.nextElementSibling && !head.nextElementSibling.matches('.overlay-actions')) {
+    body.append(head.nextElementSibling);
+  }
+  head.after(body);
+  if (body.contains(focused)) focused.focus({preventScroll:true});
+  if (dialog.dataset.overlay === 'standard') addSheetHandle(dialog);
+}
+
 function update() {
   if (picker?.open) {
     if (visible(picker.sourceField)) return;
@@ -268,6 +353,7 @@ function update() {
   }
   const previous = active, oldSession = previous && sessions.get(previous);
   unlock(); active = next;
+  fitOverlay();
   if (!next) {
     const replacement = oldSession?.openerSelector && [...document.querySelectorAll(oldSession.openerSelector)].find(visible);
     const target = oldSession?.opener?.isConnected ? oldSession.opener : replacement ||
@@ -291,10 +377,15 @@ function update() {
     control?.setAttribute('aria-expanded','false');
   }
   if (!sessions.has(next)) {
+    prepareForm(next);
     const focused = document.activeElement;
     const opener = informationOpener || (!next.contains(focused) && focused !== document.body ? focused : lastOutside);
     sessions.set(next, { opener, openerSelector:openerSelector(opener), openerLabel:opener?.getAttribute('aria-label'),
       initial: fields(next), edited: false });
+    // Adding or removing a budget category redraws the entire form.
+    if (previous?.matches('.joint-variable-fullscreen-editor') && next.matches('.joint-variable-fullscreen-editor')) {
+      sessions.set(next, {...oldSession, edited:true});
+    }
   }
   next.setAttribute('role', 'dialog'); next.setAttribute('aria-modal', 'true');
   if (!next.hasAttribute('aria-label') && !next.hasAttribute('aria-labelledby')) {
@@ -305,8 +396,14 @@ function update() {
   lock(next);
   if (oldSession?.opener && next.contains(oldSession.opener) && visible(oldSession.opener)) oldSession.opener.focus({ preventScroll:true });
   if (!next.contains(document.activeElement)) {
-    const initial = focusable(next).find(element => element.matches('input:not([type="checkbox"]):not([type="file"]),select,textarea')) || focusable(next)[0];
-    if (initial) initial.focus({ preventScroll: true });
+    const initial = focusable(next).find(element => element.matches('input:not([type="checkbox"]):not([type="file"]),select,textarea')) || focusable(next).find(element => !element.matches('.sheet-handle'));
+    if (initial) {
+      initial.focus({ preventScroll: true });
+      const body = initial.closest('.overlay-content');
+      if (body && initial.getBoundingClientRect().bottom > body.getBoundingClientRect().bottom) {
+        initial.scrollIntoView({block:'nearest'});
+      }
+    }
     else { next.tabIndex = -1; next.focus({ preventScroll: true }); }
   }
 }
@@ -325,7 +422,7 @@ document.addEventListener('click', event => {
   if (!active) return;
   const button = event.target.closest('button');
   const isClose = button && active.contains(button) &&
-    (/^(sluiten|annuleren)$/i.test(button.textContent.trim()) || button.getAttribute('aria-label') === 'Sluiten');
+    (button.hasAttribute('data-u3-back-planning') || /^(sluiten|annuleren)$/i.test(button.textContent.trim()) || button.getAttribute('aria-label') === 'Sluiten');
   const isBackdrop = event.target === active.parentElement;
   if ((isClose || isBackdrop) && !allowClose(active)) { event.preventDefault(); event.stopImmediatePropagation(); }
 }, true);

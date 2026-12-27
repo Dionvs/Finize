@@ -181,22 +181,6 @@
   /* A single overlay scroll owner, instead of a page and editor scrollbar. */
   html:has(.modal-backdrop.open),html:has(#u4ImportModalRoot.open),
   body.v4-app:has(.modal-backdrop.open),body.v4-app:has(#u4ImportModalRoot.open){overflow:hidden}
-  #incomeEditModal:has(>.goal-detail-editor),
-  #incomeEditModal:has(>.joint-variable-fullscreen-editor),
-  #incomeEditModal:has(>.u3-admin-modal),
-  #transactionModal:has(>.joint-transaction-fullscreen-editor){
-    align-items:flex-start !important;
-    overflow-y:auto;
-    overscroll-behavior:contain;
-  }
-  #incomeEditModal :is(.goal-detail-editor,.joint-variable-fullscreen-editor,.u3-admin-modal),
-  #transactionModal .joint-transaction-fullscreen-editor{
-    flex:0 0 auto;
-    height:auto !important;
-    min-height:100dvh;
-    max-height:none !important;
-    overflow:visible !important;
-  }
   .u4-import-modal{scroll-padding-top:140px}
   .u4-import-modal:has(>.u4-modal-actions)>.u4-modal-body{min-height:0}
   .u4-import-modal>.u4-modal-actions{position:static;scroll-margin-top:12px}
@@ -287,7 +271,6 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
 .transaction-detail-fields.modal-grid{display:grid;grid-template-columns:1fr;gap:16px}.transaction-detail-account{display:grid;gap:6px;color:var(--text);font-size:14px;font-weight:700}
 .transaction-detail-account strong{display:block;padding:13px;border:1px solid var(--border);border-radius:10px;background:var(--card);font-size:14px}
 .transaction-processing-fields{display:grid;gap:12px}.transaction-processing-fields [hidden]{display:none!important}
-.transaction-detail-editor .modal-actions{display:flex;flex-direction:column-reverse;align-items:stretch}
 @media(max-width:767px){
   html body.v4-app[data-real-active-tab] .wrap .joint-transactions-card{
     height:372px !important;
@@ -316,7 +299,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   .joint-fixed-desktop-frequency,.joint-fixed-desktop-status,.joint-fixed-desktop-chevron{display:block;font-size:13px}
   .joint-fixed-desktop-status{color:var(--red)}.joint-fixed-desktop-status.is-paid{color:var(--green)}.joint-fixed-desktop-chevron{font-size:24px}
   .joint-fixed-main small{display:none}.joint-fixed-main strong{font-size:16px}.joint-fixed-side strong{font-size:16px}
-  #incomeEditModal .u3-admin-modal.fixed-editor,#transactionModal .transaction-detail-editor{width:min(1000px,calc(100vw - 80px));max-width:none;padding:32px;max-height:92dvh;overflow:auto}
+  #incomeEditModal .u3-admin-modal.fixed-editor,#transactionModal .transaction-detail-editor{width:min(1000px,calc(100vw - 80px));max-width:none;padding:32px;max-height:92dvh}
   .fixed-editor-fields,.transaction-detail-fields.modal-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 30px}
   .fixed-editor-fields>.fixed-editor-note,.fixed-editor-fields>.fixed-editor-extra,.fixed-editor-fields>label:has(#u3RecFor){grid-column:1/-1}
   .fixed-editor-extra-fields{grid-template-columns:repeat(2,minmax(0,1fr))}

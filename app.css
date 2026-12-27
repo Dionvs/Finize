@@ -257,11 +257,9 @@ textarea{min-height:112px;padding-block:var(--space-s);resize:vertical}
   margin-inline:auto;
   width:min(100%,520px);
   max-width:100%;
-  height:60dvh;
-  border-radius:var(--radius-card) var(--radius-card) 0 0;
-  padding:var(--space-s) var(--space-m) calc(var(--space-m) + env(safe-area-inset-bottom));
+  padding:20px;
 }
-.option-sheet::backdrop{background:rgb(47 31 24 / 32%)}
+.option-sheet::backdrop{background:rgb(47 31 24 / 40%)}
 .option-sheet header,.option-list button:not([hidden]){
   display:flex;
   align-items:center;
@@ -919,12 +917,68 @@ td.num{ text-align:right; }
 .year-col-label{ font-size:10px; font-weight:750; color:var(--text-faint); }
 .year-col.active .year-col-label{ color:var(--green); font-weight:800; }
 .year-col.active{ background:rgba(88,124,76,.08); border-radius:10px; margin:0 -3px; padding:0 3px; }
-.modal-backdrop{ position:fixed; inset:0; background:rgba(47,31,24,.22); display:none; align-items:center; justify-content:center; z-index:70; padding:18px; }
-.modal-backdrop.open{ display:flex; }
-.modal{ width:min(520px,100%); background:var(--card); border:1px solid var(--border); border-radius:var(--radius-card); box-shadow:var(--shadow-modal); padding:22px; }
+:root{--visible-height:100dvh;--keyboard-offset:0px}
+.modal-backdrop{
+  position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+  z-index:70;padding:18px;background:rgb(47 31 24 / 40%);
+}
+.modal-backdrop.open{display:flex}
+.modal{
+  display:flex;flex-direction:column;max-height:90dvh;overflow:hidden;
+  width:min(520px,100%);background:var(--card);border:1px solid var(--border);
+  border-radius:var(--radius-card);box-shadow:var(--shadow-modal);padding:24px;
+}
+.modal>.overlay-header{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;
+  gap:var(--space-xs);margin:0 0 var(--space-s);flex:none;
+}
+.overlay-header>:first-child{min-width:0;overflow-wrap:anywhere}
+.overlay-header h2{margin:0}
+.overlay-content{
+  min-height:0;overflow:auto;overscroll-behavior:contain;
+  margin-inline:-4px;padding:4px;scroll-padding-block:var(--space-s);
+}
+.overlay-actions{flex:none}
+button.sheet-handle{display:none}
+@media(max-width:767px){
+  .modal-backdrop{align-items:flex-end;padding:0;bottom:var(--keyboard-offset)}
+  .option-sheet{bottom:var(--keyboard-offset)}
+  .modal[data-overlay],.option-sheet{
+    width:100%;max-width:none;max-height:calc(var(--visible-height) * .9);border:0;
+    border-radius:var(--radius-card) var(--radius-card) 0 0;
+    padding:0 16px calc(12px + env(safe-area-inset-bottom));
+  }
+  .modal[data-overlay="compact"]{min-height:calc(var(--visible-height) * .3);padding-top:20px}
+  [data-overlay="standard"]{
+    height:calc(var(--visible-height) * .6);
+    /* Keep room for the field between the header and actions above the keyboard. */
+    min-height:min(310px,var(--keyboard-offset),calc(var(--visible-height) * .9));
+  }
+  [data-overlay="standard"].sheet-expanded{height:calc(var(--visible-height) * .9)}
+  .modal[data-overlay="full"]{
+    height:var(--visible-height);max-height:var(--visible-height);border-radius:0;
+    padding-top:calc(12px + env(safe-area-inset-top));
+  }
+  .overlay-content{flex:1 1 auto}
+  .income-sheet>.overlay-header{margin-bottom:0}
+  .income-sheet .hint{margin-block:var(--space-xs)}
+  .modal>.overlay-header{max-height:calc(var(--visible-height) * .25);overflow:auto}
+  .modal>.overlay-header>.icon-button:last-child{position:sticky;top:0}
+  .modal>.overlay-actions:not([hidden]){
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+    margin-top:12px;max-height:calc(var(--visible-height) * .30);overflow:auto;
+  }
+  .overlay-actions>button{min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .overlay-actions:not(:has(>#btnUseAutomaticSaving))>button:nth-child(odd):last-child,
+  .overlay-actions>#btnUseAutomaticSaving{grid-column:1/-1}
+  button.sheet-handle{
+    display:grid;place-items:center;flex:none;width:100%;height:44px;
+    touch-action:none;cursor:ns-resize;background:transparent;border:0;padding:0;
+  }
+  .sheet-handle::before{content:"";width:40px;height:4px;border-radius:4px;background:var(--border-functional)}
+}
 .modal-grid{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .modal-grid .full{ grid-column:1/-1; }
-.transaction-entry-menu{ width:min(560px,100%); }
 .transaction-entry-menu .card-head{ align-items:flex-start; margin-bottom:16px; }
 .transaction-entry-menu .card-head p{ margin:5px 0 0; max-width:46ch; }
 .transaction-entry-options{ display:grid; gap:10px; }
@@ -933,9 +987,8 @@ td.num{ text-align:right; }
 .transaction-entry-option strong{ font-size:14px; }
 .transaction-entry-option small{ color:var(--text-faint); font-size:12px; line-height:1.35; }
 .transaction-entry-option > span:last-child{ color:var(--text-faint); font-size:24px; }
-.modal-actions{ display:flex; justify-content:flex-end; gap:10px; margin-top:16px; flex-wrap:wrap; }
+.modal-actions,.joint-variable-editor-actions{ display:flex; justify-content:flex-end; gap:10px; margin-top:16px; flex-wrap:wrap; }
 .income-sheet{ width:min(440px,100%); }
-.income-sheet-handle{ }
 .income-sheet-meta{ display:flex; justify-content:space-between; color:var(--text-faint); font-size:12.5px; margin:2px 0 12px; }
 .income-sheet-total{ display:flex; justify-content:space-between; align-items:baseline; padding:10px 0; border-bottom:1px solid var(--border); margin-bottom:14px; }
 .income-sheet-total strong{ font-size:20px; }
@@ -1056,7 +1109,6 @@ td.num{ text-align:right; }
 .v4-mobile-only-grid,
 .v4-mobile-only-block,
 .mobile-kpi-grid{ display:none; }
-.income-sheet-handle{ display:none; }
 
 
 
@@ -1547,8 +1599,6 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fixed-edit-btn svg{
 }
 
 @media (max-width:767px){
-  #transactionModal:has(.transaction-entry-menu){ align-items:flex-end; padding:0; }
-  #transactionModal .transaction-entry-menu{ width:100%; border-radius:22px 22px 0 0; padding:18px 16px calc(18px + env(safe-area-inset-bottom)); }
   .transaction-entry-option{ padding:13px 12px; }
 /* Mobiele app-shell en navigatie */
 body.v4-app{ padding:0 0 84px; }
@@ -1709,18 +1759,6 @@ body.v4-app{ padding:0 0 84px; }
   /* goals preview: no internal scroll, content-driven height */
   .dashboard-goals-preview .scroll-area{ max-height:none; overflow:visible; }
 
-#incomeEditModal{ align-items:flex-end; padding:0; }
-  #incomeEditModal .income-sheet{
-    width:100%;
-    border-radius:24px 24px 0 0;
-    padding:20px;
-    max-height:80vh;
-    overflow-y:auto;
-    background:var(--card);
-    box-shadow:0 -20px 50px rgba(47,31,24,.25);
-  }
-  .income-sheet-handle{ display:block; width:40px; height:4px; border-radius:999px; background:var(--border); margin:0 auto 14px; }
-  .income-sheet .modal-actions button{ min-height:48px; flex:1 1 0; }
 
 html, body{ overflow-x:hidden; }
   body.v4-app[data-active-tab="dashboard"]{
@@ -4109,24 +4147,6 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-variable-overview-card{
   .joint-variable-overview-card .joint-variable-unassigned .budget-preview-thumb{ color:var(--terracotta); background:var(--red-bg); }
   .joint-variable-overview-card .joint-variable-unassigned .progress-fill{background:var(--warning-graphic)}
 
-  #incomeEditModal.joint-variable-editor-open{
-    align-items:stretch !important;
-    justify-content:stretch !important;
-    padding:0 !important;
-    background:rgba(47,31,24,.20) !important;
-  }
-  #incomeEditModal .joint-variable-fullscreen-editor{
-    width:100% !important;
-    max-width:none !important;
-    height:100dvh !important;
-    max-height:100dvh !important;
-    border:0 !important;
-    border-radius:0 !important;
-    padding:10px 10px calc(10px + env(safe-area-inset-bottom)) !important;
-    background:var(--bg-primary) !important;
-    box-shadow:none !important;
-    overflow-y:auto !important;
-  }
   .joint-variable-editor-header{
     display:flex;
     justify-content:space-between;
@@ -4199,17 +4219,6 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-variable-overview-card{
     font-size:18px;
     line-height:1;
   }
-  .joint-variable-editor-actions{
-    position:sticky;
-    bottom:0;
-    margin-top:8px;
-    padding-top:2px;
-    background:linear-gradient(180deg,rgba(251,244,234,0),#fbf4ea 35%);
-    display:grid;
-    grid-template-columns:1fr 1fr;
-    gap:6px;
-  }
-  .joint-variable-editor-actions button{ width:100%; min-height:38px; border-radius:14px; font-size:12px; }
 
   /* De twee kaarten in rij 2 delen één inhoudsgestuurde gridhoogte. */
   body.v4-app[data-real-active-tab="gezamenlijk"] .joint-two-column-row > .joint-two-column-card{
@@ -4383,30 +4392,7 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-variable-overview-card{
   }
   .joint-transactions-total strong{ color:var(--red); white-space:nowrap; }
 
-  #transactionModal.joint-transaction-modal-open{
-    align-items:stretch !important;
-    justify-content:stretch !important;
-    padding:0 !important;
-  }
-  #transactionModal .joint-transaction-fullscreen-editor{
-    width:100% !important;
-    max-width:none !important;
-    height:100dvh !important;
-    max-height:100dvh !important;
-    overflow-y:auto !important;
-    border:0 !important;
-    border-radius:0 !important;
-    padding:12px 12px calc(12px + env(safe-area-inset-bottom)) !important;
-    box-shadow:none !important;
-  }
   #transactionModal .joint-transaction-fullscreen-editor .modal-grid{ gap:10px; }
-  #transactionModal .joint-transaction-fullscreen-editor .modal-actions{
-    position:sticky;
-    bottom:-12px;
-    margin:14px -12px -12px;
-    padding:8px 12px calc(8px + env(safe-area-inset-bottom));
-    background:rgba(255,250,244,.96);
-  }
 
 
   body.v4-app[data-active-tab="dashboard"] .bank-import-panel{ display:grid; gap:9px; min-width:0; }
@@ -4514,10 +4500,9 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-variable-overview-card{
   .mobile-goal-main{ display:grid; grid-template-columns:minmax(0,1fr); gap:3px; min-width:0; }.mobile-goal-main strong,.mobile-goal-main span,.mobile-goal-main em{ overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }.mobile-goal-main strong{ font-size:10.5px; }.mobile-goal-main span,.mobile-goal-main em{ color:var(--text-dim); font-size:8.5px; font-style:normal; }.mobile-goal-main .progress-track{ height:4px; }
   .mobile-goal-side{ display:grid; justify-items:end; gap:5px; }.mobile-goal-side b{ font-size:10px; }.mobile-goal-side .ghost{ min-height:27px; padding:3px 5px; font-size:8px; white-space:nowrap; }
   .mobile-savings-summary-grid{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }.mobile-savings-summary-grid .card{ margin:0; padding:10px; min-width:0; }.mobile-savings-summary-grid h2{ margin:0 0 9px; font-size:11px; line-height:1.2; }.mobile-goal-summary-line{ display:grid; grid-template-columns:50px minmax(0,1fr); gap:4px; align-items:center; margin:6px 0; font-size:8px; }.mobile-goal-summary-line i{ display:block; height:6px; overflow:hidden; border-radius:9px; background:var(--border-soft); }.mobile-goal-summary-line i b{ display:block; height:100%; border-radius:inherit; background:var(--green); }.mobile-goal-summary-line strong{ grid-column:2; font-size:7.5px; text-align:right; color:var(--text-dim); }.mobile-savings-summary-grid p{ margin:9px 0 0; color:var(--text-dim); font-size:7px; line-height:1.2; }.mobile-savings-month-total{ display:block; margin-top:12px; font-size:11px; text-align:center; color:var(--green); }
-  #incomeEditModal.goal-detail-editor-open{ align-items:stretch; padding:0; }#incomeEditModal .goal-detail-editor{ width:100%; max-width:none; min-height:100dvh; border:0; border-radius:0; padding:12px 12px calc(12px + env(safe-area-inset-bottom)); overflow:auto; }.goal-detail-editor .modal-actions{ position:sticky; bottom:-12px; margin:14px -12px -12px; padding:8px 12px calc(8px + env(safe-area-inset-bottom)); background:rgba(255,250,244,.96); }
   .goal-image-preview{ height:100px; display:grid; place-items:center; border:1px dashed var(--border); border-radius:12px; background:var(--green-pale) center/cover no-repeat; color:var(--text-dim); font-size:10px; }.goal-image-field button{ justify-self:start; }
   .mobile-goal-manage-open{ width:100%; min-height:34px; font-size:10px; }
-  #incomeEditModal.goal-manager-editor-open{ align-items:stretch; padding:0; }.goal-manager-editor{ width:100%; max-width:none; min-height:100dvh; border:0; border-radius:0; padding:12px 10px calc(12px + env(safe-area-inset-bottom)); overflow:auto; }.goal-manager-head,.goal-manager-row{ display:grid; grid-template-columns:22px minmax(0,1fr) 58px 58px 20px 18px; gap:4px; align-items:center; min-width:0; }.goal-manager-head{ padding:8px 2px; color:var(--text-dim); font-size:7px; font-weight:850; text-transform:uppercase; }.goal-manager-row{ min-height:44px; padding:5px 0; border-top:1px solid var(--border-soft); }.goal-manager-row > span{ display:grid; place-items:center; width:20px; height:20px; border-radius:50%; background:var(--green-pale); color:var(--green); font-size:10px; }.goal-manager-row input{ min-width:0; height:30px; padding:4px 5px; font-size:9px; }.goal-manager-more{ width:20px; height:30px; padding:0; border:0; background:transparent; color:var(--green); font-size:20px; }.goal-manager-editor .joint-variable-editor-actions{ position:sticky; bottom:-12px; margin:12px -10px -12px; padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:rgba(255,250,244,.96); }
+  .goal-manager-head,.goal-manager-row{ display:grid; grid-template-columns:22px minmax(0,1fr) 58px 58px 20px 18px; gap:4px; align-items:center; min-width:0; }.goal-manager-head{ padding:8px 2px; color:var(--text-dim); font-size:7px; font-weight:850; text-transform:uppercase; }.goal-manager-row{ min-height:44px; padding:5px 0; border-top:1px solid var(--border-soft); }.goal-manager-row > span{ display:grid; place-items:center; width:20px; height:20px; border-radius:50%; background:var(--green-pale); color:var(--green); font-size:10px; }.goal-manager-row input{ min-width:0; height:30px; padding:4px 5px; font-size:9px; }.goal-manager-more{ width:20px; height:30px; padding:0; border:0; background:transparent; color:var(--green); font-size:20px; }
 
 
   .goal-inleg-breakdown{ display:grid; grid-template-columns:1fr 1fr; gap:3px; min-width:0; }.goal-inleg-breakdown b{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:6px; padding:3px 4px; font-size:7px; line-height:1.1; text-align:center; background:var(--green-pale); color:var(--green); }.goal-inleg-breakdown b:last-child{ background:var(--blue-bg); color:var(--blue); }.joint-savings-primary-goal.has-image .goal-inleg-breakdown b:first-child{ background:rgba(239,247,234,.92); }.joint-savings-primary-goal.has-image .goal-inleg-breakdown b:last-child{ background:rgba(232,242,255,.92); }.joint-savings-needed{ display:block; color:var(--text-dim); font-size:7px; line-height:1.1; }.joint-savings-primary-goal.has-image .joint-savings-needed{ color:rgba(255,255,255,.9); }
@@ -4531,7 +4516,7 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-variable-overview-card{
   .mobile-goal-row{ grid-template-columns:30px minmax(0,1fr) 48px; }.mobile-goal-main .goal-inleg-breakdown{ margin-top:1px; }.mobile-goal-main .goal-inleg-breakdown b{ font-size:7px; padding:3px; }.mobile-goal-needed{ color:var(--text-dim) !important; font-size:8px !important; }
   .goal-calculation-card{ grid-column:1/-1; display:grid; gap:7px; padding:10px; border:1px solid var(--border); border-radius:12px; background:var(--cream); }.goal-calculation-card h3{ margin:0; font-size:11px; }.goal-calculation-total{ display:flex; justify-content:space-between; gap:10px; font-size:11px; }.goal-calculation-total strong{ color:var(--green); }.goal-calculation-card .goal-inleg-breakdown b{ padding:6px; font-size:9px; }.goal-calculation-note{ margin:0; font-size:8px; line-height:1.35; color:var(--text-dim); }
   .goal-editor-fixed-only{ grid-column:1/-1; padding:var(--space-xs); }
-  .goal-manager-editor .goal-manager-list{ display:grid; gap:6px; }.goal-manager-row{ grid-template-columns:22px minmax(0,1fr) 52px 52px 20px 18px; min-height:56px; border:1px solid var(--border-soft); border-radius:10px; padding:6px; }.goal-manager-row .goal-manager-copy{ display:grid; gap:2px; min-width:0; }.goal-manager-row .goal-manager-copy strong,.goal-manager-row .goal-manager-copy small{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.goal-manager-row .goal-manager-copy strong{ font-size:9px; }.goal-manager-row .goal-manager-copy small{ color:var(--text-dim); font-size:7px; }.goal-manager-metric{ display:grid; gap:2px; text-align:right; color:var(--text-dim); font-size:7px; }.goal-manager-metric b{ color:var(--text); font-size:8px; }.goal-manager-moves{ display:grid; gap:1px; }.goal-manager-moves button{ width:20px; min-height:16px; padding:0; border:0; background:transparent; color:var(--green); font-size:9px; }.goal-manager-editor .joint-variable-editor-actions{ display:flex; justify-content:space-between; }
+  .goal-manager-editor .goal-manager-list{ display:grid; gap:6px; }.goal-manager-row{ grid-template-columns:22px minmax(0,1fr) 52px 52px 20px 18px; min-height:56px; border:1px solid var(--border-soft); border-radius:10px; padding:6px; }.goal-manager-row .goal-manager-copy{ display:grid; gap:2px; min-width:0; }.goal-manager-row .goal-manager-copy strong,.goal-manager-row .goal-manager-copy small{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.goal-manager-row .goal-manager-copy strong{ font-size:9px; }.goal-manager-row .goal-manager-copy small{ color:var(--text-dim); font-size:7px; }.goal-manager-metric{ display:grid; gap:2px; text-align:right; color:var(--text-dim); font-size:7px; }.goal-manager-metric b{ color:var(--text); font-size:8px; }.goal-manager-moves{ display:grid; gap:1px; }.goal-manager-moves button{ width:20px; min-height:16px; padding:0; border:0; background:transparent; color:var(--green); font-size:9px; }
 
 
   body.v4-app[data-real-active-tab="data"] #tab-data{ display:grid; gap:6px; padding:0 10px 96px !important; }
@@ -4896,9 +4881,7 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
 .u5-goal-processing-actions span{display:grid;gap:2px}
 .u5-goal-processing-actions small{color:var(--text-dim)}
 .u5-goal-processing>.u2-history{border:1px solid var(--border);border-radius:12px}
-.u2-process-modal{width:min(620px,100%);max-height:90vh;overflow:auto}
-.goal-detail-editor{max-height:92vh;overflow:auto}
-.goal-detail-editor>.joint-variable-editor-header{position:sticky;top:-22px;z-index:4;margin:-22px -22px 12px;padding:18px 22px 10px;background:rgba(255,250,244,.98);border-bottom:1px solid var(--border)}
+.u2-process-modal{width:min(620px,100%)}
 .u2-modal-head,.u2-subgoal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .u2-modal-head h2,.u2-subgoal-head h3{margin:0}
 .u2-warning{display:grid;gap:6px;padding:10px;border-radius:10px;background:#fff3d9;color:#76500b;margin:10px 0}
@@ -5025,7 +5008,7 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 .u3-admin-metric span{font-size:9px;color:var(--text-dim)}
 .u3-admin-metric strong{font-size:13px}
 .u3-admin-actions{justify-content:flex-start}
-.u3-admin-modal{width:min(820px,100%);max-height:92vh;overflow:auto}
+.u3-admin-modal{width:min(820px,100%)}
 .u3-admin-list{display:grid;gap:7px;margin:10px 0}
 .u3-admin-row{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 .u3-admin-row small{color:var(--text-dim)}
@@ -5047,7 +5030,7 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 .u3-empty{padding:16px;text-align:center;color:var(--text-dim);font-size:11px}
 
 /* Aanpassen van een vaste last, met bestaande formulierfuncties. */
-.u3-admin-modal.fixed-editor{width:min(680px,100%);padding:24px;background:var(--bg)}
+.u3-admin-modal.fixed-editor{width:min(680px,100%);background:var(--bg)}
 .fixed-editor-head{display:flex;align-items:center;gap:12px;margin-bottom:22px}
 .fixed-editor-head h2{flex:1;margin:0;font-size:clamp(21px,4vw,28px);line-height:1.2}
 .fixed-editor-identity{display:flex;align-items:center;gap:14px;margin:0 0 24px}
@@ -5058,10 +5041,9 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 .fixed-editor-note{margin:0;padding:14px;border-radius:10px;background:var(--green-bg);color:var(--text);line-height:1.45;font-size:13px}
 .fixed-editor-extra-fields label[hidden]{display:none}
 .fixed-editor-actions{display:grid;gap:8px;margin-top:22px}
-@media(max-width:767px){#incomeEditModal .u3-admin-modal.fixed-editor{padding:16px 16px calc(20px + env(safe-area-inset-bottom))}}
 
 /* Gezamenlijke vaste lasten: dezelfde gegevens, rustiger gegroepeerd. */
-.u3-admin-modal.joint-fixed-overview{width:min(680px,100%);background:var(--bg);padding:24px}
+.u3-admin-modal.joint-fixed-overview{width:min(680px,100%);background:var(--bg)}
 .joint-fixed-head{align-items:flex-start;margin-bottom:20px}
 .joint-fixed-head h2{font-size:clamp(22px,4vw,30px);line-height:1.15}
 .joint-fixed-head p{margin-top:5px;font-size:14px}
@@ -5093,7 +5075,6 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 .joint-fixed-other p{margin:10px 0}
 .joint-fixed-add{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;margin-top:22px}
 @media(max-width:420px){
-  #incomeEditModal .u3-admin-modal.joint-fixed-overview{padding:18px 12px calc(18px + env(safe-area-inset-bottom))}
   .joint-fixed-row.u3-admin-row{grid-template-columns:38px 34px minmax(0,1fr) auto;gap:7px;padding:12px 8px}
   .joint-fixed-icon{width:34px;height:34px}
   .joint-fixed-date,.joint-fixed-main small{font-size:10px}
@@ -5101,7 +5082,6 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 }
 
 @media (max-width:767px){
-.goal-detail-editor>.joint-variable-editor-header{top:-12px;margin:-12px -12px 10px;padding:12px;background:rgba(255,250,244,.98)}
   .u2-owner-head{align-items:flex-start;flex-direction:column}
   .u2-owner-head>div:last-child{width:100%;justify-content:stretch}
   .u2-owner-head button{flex:1}
@@ -5117,8 +5097,6 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 .u2-inline-actions button{min-height:30px}
   .u2-editor-settings{grid-template-columns:1fr}
 
-#incomeEditModal.u3-admin-open{align-items:stretch;padding:0}
-  #incomeEditModal .u3-admin-modal{width:100%;max-width:none;min-height:100dvh;max-height:none;border:0;border-radius:0;padding:12px 12px calc(12px + env(safe-area-inset-bottom))}
   .u3-admin-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
   .u3-grid,.u3-review-fields{grid-template-columns:1fr}
   .u3-grid .full{grid-column:auto}
@@ -5461,7 +5439,6 @@ button.icon-only-finize{width:34px;height:34px;padding:0!important;border-radius
   outline-offset:2px;
 }
 }
-.budget-transactions-modal{max-height:min(82vh,720px);display:flex;flex-direction:column;overflow:hidden}
 .budget-transactions-modal .modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--border)}
 .budget-transactions-modal .modal-head h2,.budget-transactions-modal .modal-head p{margin:0}
 .budget-transactions-modal .modal-head p{margin-top:4px;color:var(--text-dim);font-size:12px}
@@ -5476,7 +5453,6 @@ button.icon-only-finize{width:34px;height:34px;padding:0!important;border-radius
 .budget-transaction-row b{white-space:nowrap}
 @media(max-width:767px){
   body.v4-app[data-active-tab="dashboard"] .budget-preview-card .scroll-area{max-height:none !important;height:auto !important}
-  .budget-transactions-modal{width:100%;max-height:78dvh;border-radius:22px 22px 0 0;margin-top:auto}
 }
 .u4-import-history{ display:grid; gap:18px; }
 .u4-import-month{ display:grid; gap:9px; }
@@ -6771,22 +6747,6 @@ body.v4-app .fixed-payment-label{display:block;margin:3px 0 5px;font-size:10px;f
   /* A single overlay scroll owner, instead of a page and editor scrollbar. */
   html:has(.modal-backdrop.open),html:has(#u4ImportModalRoot.open),
   body.v4-app:has(.modal-backdrop.open),body.v4-app:has(#u4ImportModalRoot.open){overflow:hidden}
-  #incomeEditModal:has(>.goal-detail-editor),
-  #incomeEditModal:has(>.joint-variable-fullscreen-editor),
-  #incomeEditModal:has(>.u3-admin-modal),
-  #transactionModal:has(>.joint-transaction-fullscreen-editor){
-    align-items:flex-start !important;
-    overflow-y:auto;
-    overscroll-behavior:contain;
-  }
-  #incomeEditModal :is(.goal-detail-editor,.joint-variable-fullscreen-editor,.u3-admin-modal),
-  #transactionModal .joint-transaction-fullscreen-editor{
-    flex:0 0 auto;
-    height:auto !important;
-    min-height:100dvh;
-    max-height:none !important;
-    overflow:visible !important;
-  }
   .u4-import-modal{scroll-padding-top:140px}
   .u4-import-modal:has(>.u4-modal-actions)>.u4-modal-body{min-height:0}
   .u4-import-modal>.u4-modal-actions{position:static;scroll-margin-top:12px}
@@ -6877,7 +6837,6 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
 .transaction-detail-fields.modal-grid{display:grid;grid-template-columns:1fr;gap:16px}.transaction-detail-account{display:grid;gap:6px;color:var(--text);font-size:14px;font-weight:700}
 .transaction-detail-account strong{display:block;padding:13px;border:1px solid var(--border);border-radius:10px;background:var(--card);font-size:14px}
 .transaction-processing-fields{display:grid;gap:12px}.transaction-processing-fields [hidden]{display:none!important}
-.transaction-detail-editor .modal-actions{display:flex;flex-direction:column-reverse;align-items:stretch}
 @media(max-width:767px){
   html body.v4-app[data-real-active-tab] .wrap .joint-transactions-card{
     height:372px !important;
@@ -6906,7 +6865,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   .joint-fixed-desktop-frequency,.joint-fixed-desktop-status,.joint-fixed-desktop-chevron{display:block;font-size:13px}
   .joint-fixed-desktop-status{color:var(--red)}.joint-fixed-desktop-status.is-paid{color:var(--green)}.joint-fixed-desktop-chevron{font-size:24px}
   .joint-fixed-main small{display:none}.joint-fixed-main strong{font-size:16px}.joint-fixed-side strong{font-size:16px}
-  #incomeEditModal .u3-admin-modal.fixed-editor,#transactionModal .transaction-detail-editor{width:min(1000px,calc(100vw - 80px));max-width:none;padding:32px;max-height:92dvh;overflow:auto}
+  #incomeEditModal .u3-admin-modal.fixed-editor,#transactionModal .transaction-detail-editor{width:min(1000px,calc(100vw - 80px));max-width:none;padding:32px;max-height:92dvh}
   .fixed-editor-fields,.transaction-detail-fields.modal-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 30px}
   .fixed-editor-fields>.fixed-editor-note,.fixed-editor-fields>.fixed-editor-extra,.fixed-editor-fields>label:has(#u3RecFor){grid-column:1/-1}
   .fixed-editor-extra-fields{grid-template-columns:repeat(2,minmax(0,1fr))}

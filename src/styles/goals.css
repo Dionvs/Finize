@@ -53,9 +53,7 @@
 .u5-goal-processing-actions span{display:grid;gap:2px}
 .u5-goal-processing-actions small{color:var(--text-dim)}
 .u5-goal-processing>.u2-history{border:1px solid var(--border);border-radius:12px}
-.u2-process-modal{width:min(620px,100%);max-height:90vh;overflow:auto}
-.goal-detail-editor{max-height:92vh;overflow:auto}
-.goal-detail-editor>.joint-variable-editor-header{position:sticky;top:-22px;z-index:4;margin:-22px -22px 12px;padding:18px 22px 10px;background:rgba(255,250,244,.98);border-bottom:1px solid var(--border)}
+.u2-process-modal{width:min(620px,100%)}
 .u2-modal-head,.u2-subgoal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .u2-modal-head h2,.u2-subgoal-head h3{margin:0}
 .u2-warning{display:grid;gap:6px;padding:10px;border-radius:10px;background:#fff3d9;color:#76500b;margin:10px 0}

@@ -5053,7 +5053,6 @@ function openSavingEditModal(){
   const scenarioLabel = 'Planning';
   modal.innerHTML = `
     <div class="modal income-sheet">
-      <div class="income-sheet-handle"></div>
       <div class="card-head"><h2>Sparen aanpassen</h2><button class="icon-button" id="btnCloseSavingEdit" aria-label="Sluiten">${iconSvg('close')}</button></div>
       <div class="income-sheet-meta">
         <span>${scenarioLabel}</span>
@@ -5114,7 +5113,6 @@ function openPersonalSavingEditModal(owner){
   const name=ownerLabel(owner);
   modal.innerHTML=`
     <div class="modal income-sheet" role="dialog" aria-modal="true" aria-label="Spaargeld van ${textSafe(name)} aanpassen">
-      <div class="income-sheet-handle"></div>
       <div class="card-head"><h2>${textSafe(name)} sparen</h2><button class="icon-button" id="btnClosePersonalSaving" aria-label="Sluiten">${iconSvg('close')}</button></div>
       <div class="income-sheet-meta"><span>${textSafe(name)}</span><span>${monthLabel(month)}</span></div>
       <div class="income-sheet-readonly"><span>Over deze maand</span><strong>${eur(remaining)}</strong></div>
@@ -5165,7 +5163,6 @@ function openIncomeOverview(origin,trigger){
   const overview=personal?personalIncomeOverview(owner,calcScenario(state)[owner].zakgeld,month):dashboardIncomeBreakdown(month);
   const title=personal?`Totaal inkomen ${ownerLabel(owner)}`:origin==='dashboard'?'Totaal gezamenlijke rekening':'Totaal gezamenlijk inkomen';
   modal.innerHTML=`<div class="modal income-sheet" role="dialog" aria-modal="true" aria-labelledby="incomeOverviewTitle">
-    <div class="income-sheet-handle"></div>
     <div class="card-head"><h2 id="incomeOverviewTitle">${textSafe(title)}</h2><button type="button" class="ghost" data-close-income-overview>Sluiten</button></div>
     <div class="income-sheet-meta"><span>${textSafe(monthLabel(month))}</span></div>
     <div class="metric-value value ${overview.total<0?'neg':'pos'}">${eur(overview.total)}</div>
@@ -5196,7 +5193,6 @@ function openIncomeEditModal(person, label){
   const basis=planned.salary,teruggaven=planned.refund,totaal=round2(basis+teruggaven);
   modal.innerHTML = `
     <div class="modal income-sheet">
-      <div class="income-sheet-handle"></div>
       <div class="card-head"><h2>Inkomen instellen</h2><button class="icon-button" id="btnCloseIncomeEdit" aria-label="Sluiten">${iconSvg('close')}</button></div>
       <div class="income-sheet-meta">
         <span>${label}</span>
@@ -5251,7 +5247,6 @@ function openTotalIncomeEditModal(){
   const actualIncomePresent=selectTransactionProjections(state,{month}).some(p=>p.effects.incomeImpact>0);
   modal.innerHTML=`
     <div class="modal income-sheet">
-      <div class="income-sheet-handle"></div>
       <div class="card-head"><h2>Inkomen instellen</h2><button class="icon-button" id="btnCloseTotalIncomeEdit" aria-label="Sluiten">${iconSvg('close')}</button></div>
       <div class="income-sheet-meta"><span>${textSafe((currentBook()?globalThis.FinizeAuth.householdMembers.map(m=>m.displayName):['Dion','Dara']).join(' en '))}</span><span>${monthLabel(month)}</span></div>
       <p class="hint">Standaardbedragen gelden vanaf deze maand voor alle volgende maanden. CSV-inkomsten wijzigen deze standaard niet en worden alleen gekoppeld aan de rekeninghouder van het gebruikte rekeningprofiel.</p>
