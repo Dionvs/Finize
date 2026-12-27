@@ -149,3 +149,22 @@ for(const width of [390,430,1440])test('betalingskaart toont toekomstige vaste p
  }
  expect(await snapshot(page)).toEqual(before);expect(errors).toEqual([]);
 });
+
+test('mobiele betalingen openen de volledige lijst en het vaste-lastenbeheer van de gekozen rekening',async({page})=>{
+ await boot(page,320);
+ const before=await snapshot(page);
+ const list=page.locator('[data-p3-payments]');
+ await expect(list).toContainText('Hypotheek');
+ await expect(list).toContainText('Vaste last huis');
+ const dates=await list.locator('time').evaluateAll(nodes=>nodes.map(el=>el.dateTime));
+ await page.getByRole('button',{name:'Komende betalingen',exact:true}).click();
+ const modal=page.locator('#incomeEditModal');
+ await expect(modal).toContainText('Komende betalingen');
+ expect(await modal.locator('time').evaluateAll(nodes=>nodes.map(el=>el.dateTime))).toEqual(dates);
+ await expect(modal.locator('.p3-positive').first()).toBeVisible();
+ await modal.locator('[data-u3-close]').click();
+ await page.locator('[data-p3-context="persoonlijk"]').click();
+ await page.locator('[data-p3-action="fixed"]').click();
+ await expect(modal).toContainText('Dion vaste lasten');
+ expect(await snapshot(page)).toBe(before);
+});

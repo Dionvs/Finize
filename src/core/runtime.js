@@ -3650,6 +3650,12 @@ function renderDashboard(){
     project:options=>window.FinizeLiquidity.project(options),
     balance:openBankAccountDetails,
     income:openIncomeOverview,
+    fixed:owner=>u3OpenPlanning(owner),
+    paymentCategory:event=>{
+      if(event.type!=='fixed'||!event.planningSourceId)return '';
+      if(dashboardPreview)return dashboardPreview.result.display?.[event.id]?.category||'';
+      return dashboardPlanningSource(event)?.categorie||'';
+    },
     expenses:owner=>{mobileDestination='transactions';activeTab=owner;renderActiveTab();},
     hasPreview:()=>dashboardPreview!==null,loadBook:async()=>ensureFinancialBook(),
     readProjection:async key=>{

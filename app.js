@@ -6510,11 +6510,23 @@
   var head = (title, action2 = "") => `<div class="p3-head"><h2>${title}</h2>${action2}</div>`;
   var action = (name, label = "Bekijk alles") => `<button type="button" class="p3-link" data-p3-action="${name}">${label}<span aria-hidden="true"> ›</span></button>`;
   var meter = (value, label) => `<progress max="100" value="${Math.max(0, Math.min(100, value))}" aria-label="${escape3(label)}"></progress>`;
-  function paymentsHtml(p, label, canOpen = () => false, iconSvg2 = () => "") {
-    const rows = paymentEvents(p);
-    return rows.map((e) => {
-      const title = label(e), icon = e.amountCents > 0 ? "download" : /energie|stroom/i.test(title) ? "bolt" : /zorg|verzekering/i.test(title) ? "heart" : /internet|simpel|mobiel/i.test(title) ? "internet" : "wallet";
-      return `<li${canOpen(e) ? "" : ' class="p3-payment"'}>${canOpen(e) ? `<button type="button" class="p3-payment p3-payment-button" data-p3-event="${escape3(e.id)}">` : ""}<time datetime="${e.date}">${date(e.date)}</time><span class="p3-event-icon ${e.amountCents < 0 ? "out" : "in"}" aria-hidden="true">${iconSvg2(icon)}</span><span class="p3-payment-copy"><strong>${escape3(title)}</strong><small>${status(e.status)}${e.dateQuality === "estimated" ? " · Geschat" : ""}</small></span><strong class="${e.amountCents < 0 ? "" : "p3-positive"}">${e.amountCents > 0 ? "+ " : ""}${money2(e.amountCents)}</strong>${canOpen(e) ? "</button>" : ""}</li>`;
+  function paymentsHead(iconSvg2, mobile) {
+    return mobile ? head(`<button type="button" class="p3-all-payments" data-p3-action="payments">${iconSvg2("calendar")}Komende betalingen</button>`, action("fixed", "Vaste lasten")) : head("Komende betalingen", action("payments", "Bekijk alles"));
+  }
+  function paymentsHtml(p, deps) {
+    const mobile = matchMedia("(max-width:767px)").matches;
+    return paymentEvents(p).map((e) => {
+      const title = deps.eventLabel(e), open = deps.canOpenEvent(e);
+      const icon = e.amountCents > 0 ? "download" : /energie|stroom/i.test(title) ? "bolt" : /zorg|verzekering/i.test(title) ? "heart" : /internet|simpel|mobiel/i.test(title) ? "internet" : "wallet";
+      const [day, month] = date(e.date).split(" ");
+      const category = mobile && deps.paymentCategory(e);
+      const subtitle = mobile ? { fixed: category ? "Vaste last " + category.toLocaleLowerCase("nl-NL") : "Vaste last", income: "Inkomsten", salary: "Inkomsten", allowance: e.amountCents > 0 ? "Ontvangst" : "Overboeking" }[e.type] : status(e.status);
+      const amount = mobile ? money2(Math.abs(e.amountCents)) : (e.amountCents > 0 ? "+ " : "") + money2(e.amountCents);
+      const row = `<time datetime="${e.date}">${mobile ? `${day}<small>${month}</small>` : date(e.date)}</time>
+      ${mobile ? "" : `<span class="p3-event-icon ${e.amountCents < 0 ? "out" : "in"}" aria-hidden="true">${deps.iconSvg(icon)}</span>`}
+      <span class="p3-payment-copy"><strong>${escape3(title)}</strong><small>${escape3(subtitle)}${e.dateQuality === "estimated" ? " · Geschat" : ""}</small></span>
+      <strong class="${e.amountCents > 0 ? "p3-positive" : ""}">${mobile ? `<span class="sr-only">${e.amountCents < 0 ? "Af" : "Bij"} </span>` : ""}${amount}</strong>`;
+      return open ? `<li><button type="button" class="p3-payment p3-payment-button" data-p3-event="${escape3(e.id)}">${row}</button></li>` : `<li class="p3-payment">${row}</li>`;
     }).join("") || '<li class="p3-empty">Geen toekomstige vaste betalingen of inkomsten binnen deze periode.</li>';
   }
   function chartHtml(p, width = 720, compact = false) {
@@ -6901,7 +6913,7 @@
           error2.textContent = "";
           periodLabel.textContent = forecastPeriod(chart2);
           drawChart(root2, true);
-          const nextPayments = paymentsHtml(chart2, deps.eventLabel, deps.canOpenEvent, deps.iconSvg);
+          const nextPayments = paymentsHtml(chart2, deps);
           if (payments.innerHTML !== nextPayments) payments.innerHTML = nextPayments;
           showBudgetNotice(root2, profile, month, scope, ((_h = deps.hasPreview) == null ? void 0 : _h.call(deps)) ? recorded.result.budgetProposal : initialProposal);
           return;
@@ -7000,7 +7012,7 @@
         error2.textContent = "";
         periodLabel.textContent = forecastPeriod(p);
         drawChart(root2, true);
-        const nextPayments = paymentsHtml(p, deps.eventLabel, deps.canOpenEvent, deps.iconSvg);
+        const nextPayments = paymentsHtml(p, deps);
         if (payments.innerHTML !== nextPayments) payments.innerHTML = nextPayments;
         const budgetProposal = month === asOfDate.slice(0, 7) ? candidate === deps.state() ? initialProposal : (_o = deps.budgetProposal) == null ? void 0 : _o.call(deps, profile, month) : null;
         showBudgetNotice(root2, profile, month, scope, budgetProposal);
@@ -7008,7 +7020,8 @@
           const summary = deps.summary(owner());
           const display = Object.fromEntries(p.events.map((event2) => [event2.id, {
             label: deps.eventLabel(event2),
-            canOpen: deps.canOpenEvent(event2)
+            canOpen: deps.canOpenEvent(event2),
+            ...event2.type === "fixed" ? { category: deps.paymentCategory(event2) } : {}
           }]));
           (_p = deps.saveProjection) == null ? void 0 : _p.call(deps, key, { kpis: basis.kpis, chart: p, summary, profile, display, budgetProposal: budgetProposal != null ? budgetProposal : null }, basis.projectionInput);
         }
@@ -7046,6 +7059,9 @@
         custom = "";
       }
       mobile.addEventListener("change", (event2) => {
+        const list2 = root2.querySelector("[data-p3-payments]");
+        list2.previousElementSibling.outerHTML = paymentsHead(deps.iconSvg, event2.matches);
+        if (projection) list2.innerHTML = paymentsHtml(projection, deps);
         if (!event2.matches || filter === "month" && !custom) return;
         filter = "month";
         custom = "";
@@ -7068,7 +7084,7 @@
       selectedMonth = month;
       const bounds = dashboardPeriod({ month, today: deps.today() });
       root2.classList.add("p3-dashboard");
-      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface">${root2.querySelector(".account-header") ? "" : deps.accountSelector()}<div class="p3-overview"><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div class="feedback" data-tone="danger" data-p3-projection-error role="alert"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", '<p><span class="p3-wide">Oranje toont het verleden, groen vandaag en de toekomst. </span><span class="p3-mobile">De blauwe lijn toont het saldo. De ruit markeert het minimum en de stippellijn de buffer.</span> Kies een dag voor bedragen en betalingen.</p>'))}<div class="p3-period-controls"><button type="button" class="p3-mobile" data-p3-details aria-expanded="false">Grafiekdetails <span aria-hidden="true">⌄</span></button><label class="p3-filter-select"><span class="p3-wide">Periode</span> <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><div class="p3-mobile" data-p3-metrics></div></div><section class="p3-payments-section">${head("Komende betalingen", action("payments", "Bekijk alles"))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
+      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface">${root2.querySelector(".account-header") ? "" : deps.accountSelector()}<div class="p3-overview"><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div class="feedback" data-tone="danger" data-p3-projection-error role="alert"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", '<p><span class="p3-wide">Oranje toont het verleden, groen vandaag en de toekomst. </span><span class="p3-mobile">De blauwe lijn toont het saldo. De ruit markeert het minimum en de stippellijn de buffer.</span> Kies een dag voor bedragen en betalingen.</p>'))}<div class="p3-period-controls"><button type="button" class="p3-mobile" data-p3-details aria-expanded="false">Grafiekdetails <span aria-hidden="true">⌄</span></button><label class="p3-filter-select"><span class="p3-wide">Periode</span> <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><div class="p3-mobile" data-p3-metrics></div></div><section class="p3-payments-section">${paymentsHead(deps.iconSvg, mobile.matches)}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
       (_a2 = root2.querySelector(".p3-person")) == null ? void 0 : _a2.toggleAttribute("hidden", context === "gezamenlijk");
       const isInfoOpen = (panel) => typeof panel.showPopover === "function" ? panel.matches(":popover-open") : panel.dataset.open === "true";
       const closeInfo = (panel) => {
@@ -7240,12 +7256,18 @@
             case "accounts":
               deps.balance();
               break;
-            case "payments":
-              deps.modal(`<h2>Betalingen binnen je prognoseperiode</h2><p>${date((projection == null ? void 0 : projection.displayStartDate) || (projection == null ? void 0 : projection.asOfDate))} tot en met ${date((_e = projection == null ? void 0 : projection.horizon) == null ? void 0 : _e.endDate)}</p><ul class="p3-payments">${projection ? paymentsHtml(projection, deps.eventLabel, deps.canOpenEvent, deps.iconSvg) : "<li>Stel eerst je prognose in.</li>"}</ul>`, (id) => {
+            case "fixed":
+              deps.fixed(owner());
+              break;
+            case "payments": {
+              const heading = mobile.matches ? "" : `<h2>Betalingen binnen je prognoseperiode</h2><p>${date((projection == null ? void 0 : projection.displayStartDate) || (projection == null ? void 0 : projection.asOfDate))} tot en met ${date((_e = projection == null ? void 0 : projection.horizon) == null ? void 0 : _e.endDate)}</p>`;
+              const rows = projection ? paymentsHtml(projection, deps) : "<li>Stel eerst je prognose in.</li>";
+              deps.modal(`${heading}<ul class="p3-payments">${rows}</ul>`, (id) => {
                 const event2 = paymentEvents(projection).find((e2) => e2.id === id);
                 if (event2) deps.openEvent(event2);
-              });
+              }, mobile.matches ? "Komende betalingen · " + deps.monthLabel() : void 0);
               break;
+            }
             case "goals":
               deps.navigate("spaardoelen");
               break;
@@ -16753,6 +16775,13 @@
       project: (options) => window.FinizeLiquidity.project(options),
       balance: openBankAccountDetails,
       income: openIncomeOverview,
+      fixed: (owner) => u3OpenPlanning(owner),
+      paymentCategory: (event2) => {
+        var _a2, _b2, _c2;
+        if (event2.type !== "fixed" || !event2.planningSourceId) return "";
+        if (dashboardPreview) return ((_b2 = (_a2 = dashboardPreview.result.display) == null ? void 0 : _a2[event2.id]) == null ? void 0 : _b2.category) || "";
+        return ((_c2 = dashboardPlanningSource(event2)) == null ? void 0 : _c2.categorie) || "";
+      },
       expenses: (owner) => {
         mobileDestination = "transactions";
         activeTab = owner;
