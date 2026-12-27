@@ -6142,6 +6142,55 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
 .p3-balance-sync.is-syncing{inline-size:.85rem;block-size:.85rem;border:1px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:u4-cloud-spin 1s linear infinite}
 @media (prefers-reduced-motion:reduce){.p3-balance-sync.is-syncing{animation:none}}
 
+.p3-overview{display:contents}
+.p3-overview .p3-mobile,.p3-recap-link .p3-mobile{display:none}
+@media(max-width:767px){
+  .p3-dashboard .p3-surface{padding:0 0 var(--space-m)}
+  .p3-overview .p3-wide{display:none}
+  .p3-overview .p3-mobile{display:inline-flex}
+  .p3-overview{display:grid;grid-template-columns:minmax(0,1fr);background:var(--surface-card);border:1px solid var(--border-default);border-radius:var(--radius-card);padding:12px}
+  .p3-overview [data-p3-outlook],.p3-overview .p3-savings-card{display:contents}
+  .p3-overview .p3-savings-balance{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:0;border:0;padding:0;order:-4}
+  .p3-overview [data-p3-action="balance"]{width:auto;grid-template-columns:auto 1fr;column-gap:5px;max-width:100%}
+  .p3-overview [data-p3-action="balance"] span{font-size:14px;color:var(--text-secondary)}
+  .p3-overview [data-p3-action="balance"] strong{grid-column:1/-1;font-size:clamp(26px,8.5vw,36px);font-weight:700;letter-spacing:var(--tracking-amount);overflow-wrap:anywhere}
+  .p3-overview .p3-savings-balance .p3-balance-arrow{grid-row:1;grid-column:2;justify-self:start;font-size:18px}
+  .p3-overview .p3-savings-balance>small{order:1;width:100%}
+  .p3-overview .p3-savings-balance>.p3-recap-link{gap:4px;padding:0 7px;border:1px solid var(--action-primary);border-radius:8px;background:var(--success-bg);font-size:14px;font-weight:500}
+  .p3-overview .p3-chart-section{order:-3;margin:0}
+  .p3-overview .p3-savings-art{display:none}
+  .p3-overview .p3-savings-main{order:-2;min-height:0;padding:0;margin-top:8px;overflow:visible}
+  .p3-overview .p3-savings-copy{display:grid;grid-template-columns:minmax(110px,1fr) auto;align-items:center;gap:0 4px;padding:0 12px;border-radius:16px;background:var(--success-bg);color:var(--success-text)}
+  .p3-overview .p3-savings-copy.is-neutral{background:var(--surface-accent);color:var(--text-primary)}
+  .p3-overview .p3-savings-copy h2{min-width:0;display:flex;align-items:center;gap:7px;margin:0;min-height:44px;font-size:14px;font-weight:500;color:inherit}
+  .p3-overview .p3-savings-copy svg{width:21px;height:21px}
+  .p3-overview .p3-savings-amount{color:inherit;min-width:0;font-size:var(--type-kpi);overflow-wrap:anywhere}
+  .p3-overview .p3-savings-date{grid-column:1/-1;font-size:12px;padding-bottom:6px}
+  .p3-overview .p3-savings-copy button.p3-info-button{position:absolute;inset:0;width:100%;height:100%;margin:0;font-size:0}
+  .p3-dashboard .p3-summary .p3-allowance{display:none}
+  .p3-overview [data-p3-metrics]{order:-1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin-top:5px}
+  .p3-overview [data-p3-metrics] button{display:grid;justify-items:center;gap:6px;min-height:54px;padding:5px 0;border:0;background:transparent;color:var(--text-secondary);font-size:clamp(12px,3.55vw,14px)}
+  .p3-overview [data-p3-metrics] strong{color:var(--text-primary);font-weight:500;max-width:100%;overflow-wrap:anywhere}
+  .p3-overview .p3-period-controls{margin:0;display:flex;align-items:center}
+  .p3-overview [data-p3-details]{min-height:44px;align-items:center;gap:3px;padding:0;border:0;background:transparent;font-size:12px;color:var(--text-secondary)}
+  .p3-overview [data-p3-details][aria-expanded=true] span{transform:rotate(180deg)}
+  .p3-overview .p3-chart-legend{display:flex;color:var(--text-secondary)}
+  .p3-overview .p3-chart-legend .p3-mobile{color:var(--info-text)}
+  .p3-overview .p3-chart-section:has([data-p3-details][aria-expanded=false]) :is(.p3-chart-legend,.p3-day-select,.p3-chart-stats){display:none}
+  .p3-overview .p3-chart-section:has([data-p3-details][aria-expanded=false]) [data-p3-point]:not(:focus,[aria-pressed=true]):not(:only-of-type){opacity:0;pointer-events:none}
+  .p3-overview .p3-filter-select,.p3-overview .p3-custom{display:none}
+  .p3-overview .p3-chart-section>.p3-head{float:left;gap:0;min-height:44px}
+  .p3-overview .p3-chart-section>.p3-head h2{display:none}
+  .p3-overview .p3-chart-section>.p3-head button{width:44px;height:44px;padding:0}
+  .p3-overview .p3-period{clear:both}
+  .p3-overview .p3-chart-section:has(.p3-chart) .p3-period{display:none}
+  .p3-overview:has([data-p3-details][aria-expanded=false]) :is(.p3-extra:not(.has-bank-message),.p3-account-name,.p3-outlook-footer:not(:has(button)),.p3-chart-section>.p3-head){display:none}
+  .p3-overview .p3-chart .p3-gridline{stroke:var(--border-default);stroke-dasharray:3 3}
+  .p3-overview .p3-chart .p3-hit{pointer-events:none}
+  .p3-overview .p3-chart .p3-line{stroke:var(--info-text);stroke-width:2}
+  .p3-overview .p3-chart .p3-area{fill:var(--info-text);opacity:.14}
+}
+
 /* Finize bron: month-recap.css */
 .p3-savings-balance > .p3-recap-link {
   display: flex;

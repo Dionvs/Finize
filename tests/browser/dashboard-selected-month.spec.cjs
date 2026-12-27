@@ -15,12 +15,18 @@ for(const width of [320,390,768,1440])test(`gekozen kalendermaand, onbekende dag
  const before=await snapshot(page);
  await expect(page.locator('[data-p3-day] option')).toHaveCount(31);
  await expect(page.locator('[data-p3-day]')).toHaveValue('2026-10-01');
+ if(width<768)await page.locator('[data-p3-details]').click();
  await page.locator('[data-p3-day]').selectOption('2026-10-01');
  await expect(page.locator('[data-p3-point-detail]')).toContainText('Saldo onbekend');
  await expect(page.locator('g[data-p3-point="2026-10-01"]')).toHaveCount(0);
  await expect(page.locator('[data-p3-unknown-days]')).toContainText('1 okt – 13 okt');
- await page.locator('[data-p3-filter]').selectOption('7');
- await expect(page.locator('[data-p3-period]')).toContainText('20 okt');
+ if(width<768){
+   await expect(page.locator('[data-p3-filter]')).toBeHidden();
+   await expect(page.locator('[data-p3-period]')).toContainText('31 okt');
+ }else{
+   await page.locator('[data-p3-filter]').selectOption('7');
+   await expect(page.locator('[data-p3-period]')).toContainText('20 okt');
+ }
  await changeMonth(page,'2026-11');
  await expect(page.locator('[data-p3-day] option')).toHaveCount(30);
  await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-11-30');
@@ -57,7 +63,7 @@ test('kalenderjaarovergang reset periode en eigen datum bij maandwissel',async({
  await expect(page.locator('[data-p3-day] option')).toHaveCount(31);
 });
 test('kort filter en eigen datum zijn begrensd; onbekende historische maand heeft geen lijn',async({page})=>{
- await boot(page,390);await page.clock.setFixedTime(new Date('2026-10-30T12:00:00Z'));
+ await boot(page,768);await page.clock.setFixedTime(new Date('2026-10-30T12:00:00Z'));
  await page.locator('[data-p3-filter]').selectOption('14');await expect(page.locator('[data-p3-day] option')).toHaveCount(2);
  await changeMonth(page,'2026-11');await page.locator('[data-p3-filter]').selectOption('7');await expect(page.locator('[data-p3-day] option')).toHaveCount(7);
  await page.locator('[data-p3-filter]').selectOption('custom');await expect(page.locator('[data-p3-custom]')).toHaveAttribute('min','2026-11-01');await expect(page.locator('[data-p3-custom]')).toHaveAttribute('max','2026-11-30');
@@ -65,11 +71,12 @@ test('kort filter en eigen datum zijn begrensd; onbekende historische maand heef
  await expect(page.locator('[data-p3-outlook]')).toContainText('binnen de geselecteerde maand');
  await expect(page.locator('.p3-line')).toHaveCount(0);
  await changeMonth(page,'2026-09');await expect(page.locator('[data-p3-day] option')).toHaveCount(30);
- await expect(page.locator('.p3-line')).toHaveCount(0);await page.locator('[data-p3-day]').selectOption('2026-09-01');await expect(page.locator('[data-p3-point-detail]')).toContainText('Saldo onbekend');
+ await expect(page.locator('.p3-line')).toHaveCount(0);
+ await page.locator('[data-p3-day]').selectOption('2026-09-01');await expect(page.locator('[data-p3-point-detail]')).toContainText('Saldo onbekend');
  await page.screenshot({path:'.cache/dashboard-selected-month/september-onbekend-390.png',fullPage:true});
 });
 test('late oktoberrespons kan november niet overschrijven',async({page})=>{
- await boot(page,390);
+ await boot(page,768);
  await page.evaluate(()=>{const original=FinizeLiquidity;window.__monthDelayed=[];window.FinizeLiquidity={...original,project:async options=>{const result=await original.project(options);if(options.startDate==='2026-10-14')await new Promise(resolve=>window.__monthDelayed.push(resolve));return result;}};});
  await page.locator('[data-p3-filter]').selectOption('7');await page.waitForFunction(()=>__monthDelayed.length===1);
  await changeMonth(page,'2026-11');await page.evaluate(()=>__monthDelayed.forEach(resolve=>resolve()));
@@ -80,7 +87,7 @@ test('late oktoberrespons kan november niet overschrijven',async({page})=>{
  await expect(page.locator('[data-p3-period]')).toContainText('1 nov – 30 nov 2026');
 });
 test('historisch salarisfilter en toekomstige korte horizon blijven bij hun geselecteerde maand',async({page})=>{
- await boot(page,390);await changeMonth(page,'2026-09');await page.locator('[data-p3-filter]').selectOption('salary');
+ await boot(page,768);await changeMonth(page,'2026-09');await page.locator('[data-p3-filter]').selectOption('salary');
  await expect(page.locator('[data-p3-period]')).toContainText('1 sep – 25 sep 2026');
  await expect(page.locator('[data-p3-day] option')).toHaveCount(25);await expect(page.locator('.p3-line')).toHaveCount(0);
  await changeMonth(page,'2026-11');await page.locator('[data-p3-filter]').selectOption('7');
@@ -132,11 +139,13 @@ for(const width of [390,430,1440])test('betalingskaart toont toekomstige vaste p
  expect(scroll.height).toBeLessThanOrEqual(360);expect(scroll.content).toBeGreaterThan(scroll.height);expect(scroll.top).toBeGreaterThan(0);expect(scroll.overflow).toBe('auto');
  fs.mkdirSync('.cache/upcoming-payments',{recursive:true});
  await page.screenshot({path:'.cache/upcoming-payments/dashboard-'+width+'.png',fullPage:true});
- await page.locator('[data-p3-filter]').selectOption('7');
- await expect(list.locator('time')).toHaveCount(10);
- await page.locator('[data-p3-filter]').selectOption('custom');
- await page.locator('[data-p3-custom]').fill('2026-10-19');
- await page.locator('[data-p3-custom]').dispatchEvent('change');
- await expect(list).toContainText('Geen toekomstige vaste betalingen of inkomsten');
+ if(width>=768){
+   await page.locator('[data-p3-filter]').selectOption('7');
+   await expect(list.locator('time')).toHaveCount(10);
+   await page.locator('[data-p3-filter]').selectOption('custom');
+   await page.locator('[data-p3-custom]').fill('2026-10-19');
+   await page.locator('[data-p3-custom]').dispatchEvent('change');
+   await expect(list).toContainText('Geen toekomstige vaste betalingen of inkomsten');
+ }
  expect(await snapshot(page)).toEqual(before);expect(errors).toEqual([]);
 });

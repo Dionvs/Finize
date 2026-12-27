@@ -3649,6 +3649,8 @@ function renderDashboard(){
     budgetProposal:currentBudgetProposal,today:localTransactionToday,month:getSelectedMonth,monthLabel:()=>monthLabel(getSelectedMonth()),ownerLabel,eur,
     project:options=>window.FinizeLiquidity.project(options),
     balance:openBankAccountDetails,
+    income:openIncomeOverview,
+    expenses:owner=>{mobileDestination='transactions';activeTab=owner;renderActiveTab();},
     hasPreview:()=>dashboardPreview!==null,loadBook:async()=>ensureFinancialBook(),
     readProjection:async key=>{
       const store=DataAdapter.store(),verified=DataAdapter.verifiedBase;
@@ -3752,7 +3754,7 @@ function renderDashboard(){
       else if(event.type==='fixed')u3OpenPlanning(state.accountProfiles.find(p=>p.id===event.accountProfileId)?.accountOwner||'gezamenlijk');
       else if(event.type==='income')u3OpenPlanning(state.accountProfiles.find(p=>p.id===event.accountProfileId)?.accountOwner||'gezamenlijk');
     }),navigate:tab=>{activeTab=tab;renderActiveTab();},
-    modal:(html,onEvent)=>{const opened=u3AdminModal(`<div class="u3-admin-head"><div>Vooruitblik</div><button type="button" class="text-button" data-u3-close>Sluiten</button></div>`+html);opened.modal.querySelectorAll('[data-p3-event]').forEach(button=>button.onclick=()=>onEvent(button.dataset.p3Event));},
+    modal:(html,onEvent,title='Vooruitblik')=>{const opened=u3AdminModal(`<div class="u3-admin-head"><div>${textSafe(title)}</div><button type="button" class="text-button" data-u3-close>Sluiten</button></div>`+html);opened.modal.querySelectorAll('[data-p3-event]').forEach(button=>button.onclick=()=>onEvent(button.dataset.p3Event));},
     summary:owner=>withConfirmedFinancialView(()=>{
       if(dashboardPreview)return dashboardPreview.result.summary;
       const r=calcScenario(state),month=getSelectedMonth();
@@ -3761,7 +3763,10 @@ function renderDashboard(){
       const used=round2(budgets.reduce((sum,b)=>sum+sumTransactions(owner,b.post||b.categorie,month,b.id),0));
       const allowances=(owner==='gezamenlijk'?['dion','dara']:[owner]).map(person=>({name:ownerLabel(person),amount:r[person].zakgeld}));
       const goals=calcGroep(state.spaardoelen[owner]||[],owner==='gezamenlijk'?r.spaarpotDezeMaand:r[owner].beschikbaarVoorSparen,TODAY).sort((a,b)=>Number(!!b.doel.favoriet)-Number(!!a.doel.favoriet));
-      return {budget,used,allowances,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
+      const income=owner==='gezamenlijk'?dashboardIncomeBreakdown(month).total:
+        canViewPersonalTab(owner)&&personalKpiVisible(owner,'income')?personalIncomeOverview(owner,r[owner].zakgeld,month).total:null;
+      const expenses=sumTransactionEffects(state,'realExpense',{month,account:owner});
+      return {income,expenses,budget,used,allowances,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
     }),
     eventLabel:event=>{
       if(dashboardPreview)return dashboardPreview.result.display?.[event.id]?.label || 'Betaling';
@@ -7937,7 +7942,7 @@ async function rebuildWarmDashboard(store,key){
     return round2(budgets.reduce((sum,row)=>sum+budgetActual(next.state,key.month,owner,row.post||row.categorie,row.id),0));
   });
   const result={...display,kpis:{...kpis,financialBasis:recorded.basis.sha256},
-    chart:{...chart,financialBasis:recorded.basis.sha256},summary:{...display.summary,used:actual}};
+    chart:{...chart,financialBasis:recorded.basis.sha256},summary:{...display.summary,used:actual,expenses:sumTransactionEffects(next.state,'realExpense',{month:key.month,account:owner})}};
   if(!await store.matchesVerifiedHead(recorded.basis.sha256))return null;
   const {fromHash,basis}=recorded;
   setTimeout(()=>void Promise.all([
@@ -7960,8 +7965,8 @@ async function readWarmDashboard(session, selectedMonth=null){
   const scope=normalizeAccountSession(session);
   const owner=scope?.book==='personal'?scope.role||'dion':scope?.book==='household'?'gezamenlijk':
     preference.context==='persoonlijk'?(scope?.role||(['dion','dara'].includes(preference.person)?preference.person:'dion')):'gezamenlijk';
-  const filter=preference.month===view.month&&['7','14','custom','salary'].includes(preference.filter)?preference.filter:'month';
-  const custom=preference.month===view.month?preference.custom||'':'';
+  const filter=window.innerWidth>=768&&preference.month===view.month&&['7','14','custom','salary'].includes(preference.filter)?preference.filter:'month';
+  const custom=window.innerWidth>=768&&preference.month===view.month?preference.custom||'':'';
   try{
     const store=DataAdapter.store(),audience=projectionAudience();
     const variant=dashboardProjectionVariant(owner,localTransactionToday(),filter,custom);

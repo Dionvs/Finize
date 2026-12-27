@@ -46,7 +46,7 @@ const dialog = page=>page.getByRole('dialog',{name:/Maandrecap/});
 const sceneTitles = ['Een terugblik op deze maand.','Deze maand ontvingen jullie','Deze maand uitgegeven','Budgetten','Daadwerkelijk beschikbaar om te sparen','Te verdelen over spaardoelen','Een blik vooruit · Buffer'];
 
 test('refresh labels retained forecast amounts and preserves the selected period and payment rows',async({page})=>{
-  await boot(page,{width:390,time:'2026-10-25T12:00:00Z'});
+  await boot(page,{width:768,time:'2026-10-25T12:00:00Z'});
   const period=page.locator('[data-p3-period]');
   const filter=page.locator('[data-p3-filter]');
   await filter.selectOption('14');
@@ -188,7 +188,7 @@ test('onvoldoende saldo voor vaste inleg en bereikt doel blijven feitelijk',asyn
   await expect(panel.locator('[data-scene="6"]')).toContainText('Doel bereikt.');
 });
 test('prognosefilter houdt de recap bereikbaar bij ontbrekende of ongeldige einddatum',async({page})=>{
-  await boot(page);
+  await boot(page,{width:768});
   await page.locator('[data-p3-filter]').selectOption('custom');
   await expect(page.locator('[data-p3-outlook]')).toContainText('Kies een einddatum');
   await recapLink(page).click();
@@ -230,4 +230,26 @@ test.describe('aanraakbediening',()=>{
     await recap('Dara','€ 654,00');
     await expect(page.locator('[data-p3-person]')).toHaveValue('dara');
   });
+});
+
+test('mobiele saldokaart gebruikt de maandbedragen en opent de bijbehorende overzichten',async({page})=>{
+  await boot(page);
+  const action=name=>page.locator('[data-p3-action="'+name+'"]');
+  const details=page.locator('[data-p3-details]');
+  await expect(page.locator('[data-p3-day]')).toBeHidden();
+  await details.click();
+  await expect(page.locator('[data-p3-day]')).toBeVisible();
+  await expect(page.locator('.p3-chart-legend')).toBeVisible();
+  await expect(page.locator('.p3-chart-stats')).toBeVisible();
+  await details.click();
+  await expect(action('income')).toContainText('5.460,00');
+  await action('income').click();
+  await expect(page.locator('#incomeEditModal')).toContainText('5.460,00');
+  await page.locator('[data-close-income-overview]').click();
+  await action('distribution').click();
+  await expect(page.locator('#incomeEditModal .p3-allowance-row')).toHaveCount(2);
+  await page.locator('#incomeEditModal [data-u3-close]').click();
+  await expect(action('expenses')).toContainText('4.775,00');
+  await action('expenses').click();
+  await expect(page.locator('.joint-transactions-card:visible')).toContainText('4.775,00');
 });
