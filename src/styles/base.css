@@ -1056,6 +1056,32 @@ button.sheet-handle{display:none}
     position:sticky;top:0;z-index:35;isolation:isolate;
     padding:calc(12px + env(safe-area-inset-top)) 0 0;background:var(--bg-primary);
   }
+  .ledger-search,.ledger-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .ledger-search label{position:relative;flex:1;min-width:0;margin:0}
+  .ledger-search label .ui-svg{position:absolute;left:8px;top:50%;transform:translateY(-50%);width:22px;height:22px;color:var(--text-secondary)}
+  .ledger-search input{padding-left:36px}
+  .ledger-search button.icon-button{color:var(--text-secondary);border-color:var(--border-functional);background:var(--surface-card)}
+  .ledger-search button[aria-pressed=true]{color:var(--action-primary);border-color:currentColor;background:var(--selection-bg)}
+  .ledger-actions{margin-top:8px;gap:4px;flex-wrap:wrap}
+  .ledger-actions button{font-weight:500;gap:4px}
+  .ledger-actions button.text-button{font-size:var(--type-small);text-decoration:underline;text-underline-offset:2px}
+  .ledger-actions button.primary{font-size:var(--type-body)}
+  .ledger-tools>.text-button{display:flex}
+  .ledger-list h2{margin:16px 0 4px;color:var(--text-secondary);font-size:var(--type-body);font-weight:400}
+  .ledger-row{
+    display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:center;
+    width:100%;padding:8px 0;background:transparent;border:0;border-bottom:1px solid var(--border-default);
+    border-radius:0;text-align:left;font-weight:400;line-height:var(--leading-body);
+  }
+  .ledger-icon{display:grid;place-items:center;width:36px;height:36px;background:var(--surface-accent);color:var(--text-secondary);border-radius:var(--radius-control)}
+  .ledger-icon .ui-svg{width:24px;height:24px}
+  .ledger-copy{overflow-wrap:anywhere}
+  .ledger-copy small{display:block;color:var(--text-secondary);font-size:var(--type-small)}
+  .ledger-row strong{font-weight:600;white-space:nowrap}
+  .ledger-credit{color:var(--success-text)}
+  .ledger-filter-dialog form,.ledger-filter-dialog [data-ledger-range]:not([hidden]){display:grid;gap:12px;margin-top:12px}
+  .ledger-filter-dialog [data-ledger-range]:not([hidden]){margin:0}
+  .ledger-filter-dialog label{margin:0;min-width:0}
   .account-month{
     display:grid;grid-template-columns:44px minmax(0,1fr) 44px;
     align-items:center;border:1px solid var(--border-functional);border-radius:var(--radius-full);
@@ -1069,7 +1095,6 @@ button.sheet-handle{display:none}
   .account-month-label::first-letter{text-transform:uppercase}
   .account-month .month-popover{inset:calc(62px + env(safe-area-inset-top)) 0 auto;margin:auto;max-height:70dvh;overflow:auto}
   .account-header .p3-toolbar{margin:0;gap:6px}
-  .account-header .p3-person{margin:0}
   .account-header .p3-context{width:100%;flex-basis:100%}
   .account-bank,.account-bank .p3-bank-update,.account-bank summary{
     display:flex;gap:4px;align-items:center;

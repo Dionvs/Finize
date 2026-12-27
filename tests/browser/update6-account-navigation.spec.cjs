@@ -46,6 +46,21 @@ test('mobiel houdt vier knoppen in de afgesproken volgorde',async({page})=>{
 });
 
 for(const role of ['dion','dara']){
+  test(`Persoonlijk opent direct de ingelogde rekening van ${role} op mobiel`,async({page})=>{
+    await page.setViewportSize({width:390,height:844});
+    await page.addInitScript(person=>localStorage.setItem('finize-dashboard-context',JSON.stringify({person})),role==='dion'?'dara':'dion');
+    await installAccount(page,{role});
+    await page.locator('#tab-dashboard [data-p3-context=persoonlijk]').click();
+    await expect(page.locator('.wrap.active [data-p3-person]')).toHaveCount(0);
+    await page.locator('#bottomNav [data-tab=transactions]').click();
+    const ledger=page.locator('#tab-'+role+'.active');
+    await expect(ledger.locator('.ledger-list')).toBeVisible();
+    await expect(ledger.locator('[data-p3-person]')).toHaveCount(0);
+    await ledger.locator('[data-p3-context=gezamenlijk]').click();
+    await page.locator('#tab-gezamenlijk [data-p3-context=persoonlijk]').click();
+    await expect(ledger.locator('.ledger-list')).toBeVisible();
+  });
+
   test(`spaardoelen zijn voor ${role} visueel afgeschermd en dashboard toont alleen favorieten`,async({page})=>{
     await page.setViewportSize({width:390,height:844});
     await installAccount(page,{role});

@@ -1,6 +1,6 @@
 const {test,expect}=require('@playwright/test');
 const fs=require('node:fs');
-const {boot,navigate}=require('./helpers/v118-ux-fixture.cjs');
+const {boot,navigate,openAccount}=require('./helpers/v118-ux-fixture.cjs');
 test.setTimeout(90000);
 async function changeMonth(page,month){
  await page.locator('#monthPickerButton').click();
@@ -37,15 +37,16 @@ for(const width of [320,390,768,1440])test(`gekozen kalendermaand, onbekende dag
  await expect(page.locator('.p3-goals')).toContainText('Favoriete spaardoelen');
  const r=await page.evaluate(()=>FinizeUpdate3.scenarioResult());
  const eur=n=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(n);
- await navigate(page,'gezamenlijk');
+ await openAccount(page,'gezamenlijk');
  await expect(page.locator('#tab-gezamenlijk')).toContainText(eur(r.variabelBudgetTotaal));
  await navigate(page,'dashboard');
  await expect(page.locator('.p3-allowance')).toContainText(eur(r.dion.zakgeld));
  await expect(page.locator('[data-p3-payments]').locator('..').locator('[data-p3-action="payments"]')).toBeVisible();
  await page.locator('[data-p3-context="persoonlijk"]').click();
  await expect(page.locator('[data-p3-period]')).toContainText('1 nov – 30 nov 2026');
- await page.locator('[data-p3-person]').selectOption('dara');
- await expect(page.locator('.p3-account-name')).toHaveText('Rekening: Dara betalen');
+ if(width<768)await expect(page.locator('[data-p3-person]')).toHaveCount(0);
+ else await page.locator('[data-p3-person]').selectOption('dara');
+ await expect(page.locator('.p3-account-name')).toHaveText(width<768?'Rekening: Dion betalen':'Rekening: Dara betalen');
  await expect(page.locator('[data-p3-day] option')).toHaveCount(30);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1)).toBe(false);
  fs.mkdirSync('.cache/dashboard-selected-month',{recursive:true});

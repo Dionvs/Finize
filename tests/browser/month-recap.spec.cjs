@@ -226,9 +226,10 @@ test.describe('aanraakbediening',()=>{
     await recap('Gezamenlijke rekening','€ 5.460,00');
     await page.locator('[data-p3-context="persoonlijk"]').tap();
     await recap('Dion','€ 321,00');
-    await page.locator('[data-p3-person]').selectOption('dara');
+    await page.evaluate(()=>document.querySelector('#tabs [data-tab="dara"]').click());
+    await page.locator('#bottomNav [data-tab=dashboard]').tap();
     await recap('Dara','€ 654,00');
-    await expect(page.locator('[data-p3-person]')).toHaveValue('dara');
+    await expect(page.locator('[data-p3-person]')).toHaveCount(0);
   });
 });
 
@@ -313,4 +314,76 @@ test('favoriete spaardoelen openen eerst alleen-lezen details en daarna het geko
   await expect(page.locator('#goalEditName')).toHaveValue('Vakantie');
   await page.locator('[data-close-goal-editor]').click();
   expect(await page.evaluate(()=>JSON.stringify(state.spaardoelen))).toBe(before);
+});
+
+test('mobiele transacties zoeken, filteren en sorteren uitgaven en inkomsten afzonderlijk',async({page})=>{
+  const book=seed();
+  book.transactions[1].description='Jumbo';
+  book.transactions.push(manual('bonus','2026-10-10','inkomen',20));
+  await boot(page,{book});
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  const ledger=page.locator('.wrap.active'),rows=ledger.locator('.ledger-row');
+  const filter=ledger.locator('[data-ledger-filter]'),form=page.locator('.ledger-filter-dialog form');
+  const submit=form.locator('[type=submit]');
+  await expect(ledger.locator('.ledger-list h2')).toHaveText(['10 oktober 2026','9 oktober 2026','8 oktober 2026']);
+  await expect(ledger.locator('[data-ledger-review]')).toHaveCount(0);
+  await ledger.getByRole('searchbox').fill('jumbo');
+  await expect(rows).toHaveCount(1);
+  await rows.click();
+  await expect(page.locator('#jointTxDescription')).toHaveValue('Jumbo');
+  await page.getByRole('button',{name:'Annuleren'}).click();
+  await ledger.getByRole('searchbox').fill('');
+  for(const order of ['high','low']){
+    await filter.click();
+    await form.locator('[name=order]').selectOption(order);
+    await submit.click();
+    await expect(ledger.locator('.ledger-list h2')).toHaveCount(0);
+    const ids=await rows.evaluateAll(nodes=>nodes.map(el=>el.dataset.ledgerId));
+    expect(ids).toEqual(order==='high'?['actual-fixed','actual-food','actual-ride','actual-fun','actual-income','bonus']:
+      ['actual-fun','actual-ride','actual-food','actual-fixed','bonus','actual-income']);
+  }
+  await filter.click();
+  await form.locator('[name=period]').selectOption('range');
+  await form.locator('[name=from]').fill('2026-07');
+  await form.locator('[name=to]').fill('2026-08');
+  await form.locator('[name=order]').selectOption('oldest');
+  await form.locator('[name=kind]').selectOption('expense');
+  await submit.click();
+  await expect(ledger.locator('.ledger-list h2')).toHaveText(['7 juli 2026','7 augustus 2026']);
+  await filter.click();
+  await form.locator('[name=period]').selectOption('month');
+  await form.locator('[name=budget]').selectOption('vervoer');
+  await form.locator('[name=account]').selectOption('joint');
+  await submit.click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Vervoer');
+  await filter.click();
+  await form.locator('[data-ledger-reset]').click();
+  await expect(rows).toHaveCount(6);
+  await ledger.locator('[data-ledger-add]').click();
+  await expect(page.locator('#transactionModal')).toContainText('Transactie toevoegen');
+  await page.getByRole('button',{name:'Annuleren'}).click();
+  await ledger.locator('[data-ledger-import]').click();
+  await expect(page.getByRole('button',{name:'Bank-CSV importeren'})).toBeVisible();
+});
+
+test('alle maanden scrollen door zonder dubbele dagkop, met vaste acties en navigatie',async({page})=>{
+  const book=seed();
+  for(let i=0;i<60;i++)book.transactions.push(manual('item-'+i,'2026-10-10','uitgave',1));
+  await boot(page,{book,width:320});
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  await page.locator('[data-ledger-filter]').click();
+  await page.locator('.ledger-filter-dialog [name=period]').selectOption('all');
+  await page.locator('.ledger-filter-dialog [type=submit]').click();
+  const header=page.locator('.wrap.active .ledger-tools');
+  const top=(await header.boundingBox()).y;
+  await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+  await expect(page.locator('.ledger-row')).toHaveCount(71);
+  await expect(page.locator('.ledger-list h2').filter({hasText:'10 oktober 2026'})).toHaveCount(1);
+  expect((await header.boundingBox()).y).toBe(top);
+  await expect(page.locator('#bottomNav')).toBeInViewport();
+  await page.locator('[data-ledger-filter]').click();
+  await page.locator('[data-ledger-overview]').click();
+  await page.locator('[data-ledger-back]').click();
+  await expect(page.locator('[data-ledger-period]')).toContainText('Alle maanden');
 });

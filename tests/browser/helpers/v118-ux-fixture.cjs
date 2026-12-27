@@ -51,8 +51,11 @@ async function openAccount(page, owner) {
   const context = owner === 'gezamenlijk' ? owner : 'persoonlijk';
   const selector = page.locator(`.wrap.active [data-p3-context="${context}"]`);
   if (await selector.count() && await selector.getAttribute('aria-pressed') !== 'true') await selector.click();
-  const person = page.locator('.wrap.active [data-p3-person]:visible');
-  if (context === 'persoonlijk' && await person.count() && await person.inputValue() !== owner) await person.selectOption(owner);
-  await page.locator('#tab-' + owner + '.active').waitFor();
+  // Local fixtures have no sign-in. Seed the other personal context through the existing account tab.
+  if (context === 'persoonlijk' && await page.evaluate(id=>!window.FinizeAuth?.enabled && !document.getElementById('tab-'+id).classList.contains('active'),owner)) await navigate(page,owner);
+  const account=page.locator('#tab-' + owner + '.active');
+  await account.locator('[data-ledger-filter]').click();
+  await page.locator('[data-ledger-overview]').click();
+  await account.locator('[data-ledger-back]').waitFor();
 }
 module.exports = { boot, navigate, openAccount };

@@ -11,7 +11,7 @@ import { balanceRequiredMonths, checkpointHistory } from './balance-checkpoints.
 import { providerBalanceAnchor } from './provider-balances.mjs';
 import { profileSync, profileStart, profileCount } from '../storage/performance.mjs';
 import { salaryPerson } from './salary-assignment.mjs';
-import { budgetAssignmentMatches, budgetNameKey } from './budget-assignment.mjs';
+import { budgetAssignmentMatches, budgetNameKey, resolveBudgetAssignment } from './budget-assignment.mjs';
 import { budgetActual, bankText, unmatchedMonthlyRefundTotal, representedFixedRefund, projectTransaction, selectTransactionProjections, withRenderTransactionProjections, updateStandaloneExpenseProjection, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, financialForecastForMonth, forecastVariableExpense, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
 import { selectBankTransactions, administrativeBankTransactionPages, administrativeBankTransactionIndex, sourceRecordKey } from './bank-sources.mjs';
 import { createAccountBalanceUI } from '../ui/account-balances.mjs';
@@ -37,7 +37,7 @@ import { findImportConflicts } from '../import/import-sync-protocol.mjs';
 import { cloneState as clone } from "./state.js";
 import { CURRENT_SCHEMA_VERSION, migrateStateData, detectSchemaVersion, ensureStableRowIds, stableId } from './data-normalization.mjs';
 import { householdControls, bindHouseholdControls } from '../ui/household.mjs';
-import { normalizeDataTransaction, assertOriginalBankDataUnchanged, getTransactionClassification, getTransactionFinancialDestination, getTransactionAccountContext, getTransactionSource, getTransactionDate, INCOME_TRANSACTION_TYPES } from './transaction-model.mjs';
+import { normalizeDataTransaction, assertOriginalBankDataUnchanged, getTransactionClassification, getTransactionFinancialDestination, getTransactionAccountContext, getTransactionSource, getTransactionProcessingStatus, getTransactionDate, INCOME_TRANSACTION_TYPES } from './transaction-model.mjs';
 import { describeMutationError } from './mutation-errors.mjs';
 import { plannedOccurrences, occurrenceDates } from './recurring-occurrences.mjs';
 import { synchronizeChangedSavings, assertFinancialMutationSafe, prepareManualFinancialTransaction, manualExpenseDependencies, upsertManualFinancialTransaction, setSavingsCoverageAllocation, removeSavingsCoverageAllocation, correctGoalBalance, localTransactionToday, assertManualCandidateSafe } from './transaction-processing.mjs';
@@ -1046,7 +1046,8 @@ function compactTransactionLabel(tx,imports=window.FinizeUpdate4?.importStore?.b
 
 function transactionRowView(tx,imports,source=state){
   return {id:tx.id,date:tx.date,category:tx.category,label:compactTransactionLabel(tx,imports),
-    amount:transactionDisplayAmount(tx,source),source:getTransactionSource(tx)};
+    amount:transactionDisplayAmount(tx,source),source:getTransactionSource(tx),
+    pending:['csv','bank-api'].includes(getTransactionSource(tx))&&['nakijken','onbekend'].includes(getTransactionProcessingStatus(tx))};
 }
 function renderOverviewTransactionRow(tx,owner){
   const {label,amount}=tx,separator=label.indexOf(' – ');
@@ -3478,7 +3479,7 @@ function accountSelector(){
   const accounts=['gezamenlijk','persoonlijk'];
   const choices=accounts.map((key,i)=>'<button type="button" data-p3-context="'+key+'" aria-pressed="'+(Boolean(i)===personal)+'">'+
     iconSvg(i?'person':'users')+(i?'Persoonlijk':'Gezamenlijk')+'</button>').join('');
-  const people=update6AccountContext().enabled?'':'<label class="p3-person"'+(personal?'':' hidden')+'>Persoon <select data-p3-person>'+
+  const people=window.innerWidth<768||update6AccountContext().enabled?'':'<label class="p3-person"'+(personal?'':' hidden')+'>Persoon <select data-p3-person>'+
     ['dion','dara'].map(id=>'<option value="'+id+'"'+(id===person?' selected':'')+'>'+textSafe(ownerLabel(id))+'</option>').join('')+'</select></label>';
   return '<div class="p3-toolbar"><div class="p3-context segmented" role="group" aria-label="Rekening">'+choices+'</div>'+people+'</div>';
 }
@@ -3660,7 +3661,7 @@ function renderDashboard(){
       if(dashboardPreview)return dashboardPreview.result.display?.[event.id]?.category||'';
       return dashboardPlanningSource(event)?.categorie||'';
     },
-    expenses:owner=>{mobileDestination='transactions';activeTab=owner;renderActiveTab();},
+    expenses:owner=>{mobileDestination='expenses';activeTab=owner;renderActiveTab();},
     hasPreview:()=>dashboardPreview!==null,loadBook:async()=>ensureFinancialBook(),
     readProjection:async key=>{
       const store=DataAdapter.store(),verified=DataAdapter.verifiedBase;
@@ -3924,7 +3925,7 @@ async function readAccountMonthView(owner,month){
   const hash=previewHeadHash();
   const {status,basis,result}=await store.projections.readProjection(accountMonthProjectionKey(store,owner,month));
   if(status!=='verified'||basis.sha256!==hash||result.owner!==owner||result.month!==month||
-      !await matchesDashboardHouseholdBasis(result))return null;
+      result.view.transactions.some(row=>row.pending===undefined)||!await matchesDashboardHouseholdBasis(result))return null;
   await loadGoalViewImages({groups:[{goals:result.view.goals}]}).catch(()=>{});
   return dashboardPreview===preview&&store===DataAdapter.store()&&hash===previewHeadHash()?result:null;
 }
@@ -5497,7 +5498,9 @@ function updateMobileBank(){
     const details=document.createElement('details');
     details.className='p3-bank-detail';
     details.innerHTML='<summary></summary>';
-    details.append(connection.querySelector('[data-bank-status]'),connection.querySelector('[data-bank-review]'));
+    const review=connection.querySelector('[data-bank-review]');
+    if(slot.parentElement.querySelector('.ledger-tools'))review.hidden=true;
+    details.append(connection.querySelector('[data-bank-status]'),review);
     connection.replaceChildren(details,sync);
     window.FinizeBank.bind(slot,profile);
   }
@@ -5524,7 +5527,7 @@ function positionMobilePage(root){
   const destination=mobileDestination;
   mobileDestination=null;
   if(window.innerWidth>=768)return;
-  const card=destination==='transactions'&&root.querySelector('.joint-transactions-card');
+  const card=destination==='expenses'&&root.querySelector('.joint-transactions-card');
   if(!card){window.scrollTo(0,0);return;}
   const header=root.querySelector('.account-header');
   window.scrollTo(0,window.scrollY+card.getBoundingClientRect().top-(header?.offsetHeight||0)-8);
@@ -5678,11 +5681,205 @@ function applyMobileSavingsDesign(root,groups){
   if(history){surface.append(history);history.classList.remove('manage-stack');history.classList.add('mt-history');const details=history.querySelector('.manage-section');details.className='mt-history-details';details.querySelector('summary').innerHTML=`<span class="mt-icon">${iconSvg('calendar')}</span><strong>Spaargeschiedenis</strong><span class="mt-chevron" aria-hidden="true">›</span>`;}
 }
 
+// The transaction tab and the account overview share the same owner and month.
+let mobileLedger=null,ledgerObserver=null;
+const ledgerDate=new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+const ledgerDefaults=()=>({period:'month',from:getSelectedMonth(),to:getSelectedMonth(),kind:'',account:'',budget:'',order:'newest'});
+function ledgerDay(value){
+  const day=new Date(value+'T12:00:00Z');
+  return Number.isNaN(day.getTime())?'Datum onbekend':ledgerDate.format(day);
+}
+function ledgerFiltersActive(filters){
+  return filters.period!=='month'||filters.kind||filters.account||filters.budget||filters.order!=='newest';
+}
+function ledgerRow(row,flat){
+  const title=row.label.split(' – ')[0],amount=eur(row.amount);
+  const category=row.pending?'Nog te beoordelen':row.category||'Ongecategoriseerd';
+  return `<button type="button" class="ledger-row" data-ledger-id="${attrSafe(row.id)}">
+    <span class="ledger-icon" aria-hidden="true">${iconSvg('receipt')}</span>
+    <span class="ledger-copy"><span>${textSafe(title)}</span><small>${textSafe(category)}${flat?` · ${ledgerDay(row.date)}`:''}</small></span>
+    <strong class="${row.amount>0?'ledger-credit':''}">${amount}</strong></button>`;
+}
+function ledgerRows(owner,view,filters){
+  if(filters.period==='month'&&!filters.budget&&!filters.kind&&!filters.account)return view.transactions;
+  const months=new Map();
+  const rows=accountTransactionPages(owner,filters.period==='month'?getSelectedMonth():null).slice(0);
+  return rows.filter(row=>filters.period!=='range'||(row.date.slice(0,7)>=filters.from&&row.date.slice(0,7)<=filters.to))
+    .map(tx=>{
+      const row=transactionRowView(tx);
+      const transfer=['naar-spaarrekening','van-spaarrekening','interne-overboeking','maandelijkse-bijdrage','extra-bijdrage','sparen'].includes(getTransactionClassification(tx));
+      row.kind=transfer?'transfer':row.amount>0?'income':'expense';
+      row.accountId=tx.accountProfileId;
+      if(filters.budget){
+        const month=row.date.slice(0,7);
+        if(!months.has(month))months.set(month,resolveVariableBudgetsForMonth(state,month,owner));
+        const assigned=resolveBudgetAssignment(state,month,owner,{category:row.category,budgetItemId:tx.processing?.budgetItemId||tx.budgetItemId},months.get(month));
+        row.budget=budgetNameKey(assigned?.post||assigned?.categorie);
+      }
+      return row;
+    });
+}
+function ledgerMatches(row,filters,query){
+  if(filters.kind&&filters.kind!==row.kind)return false;
+  if(filters.account&&row.accountId!==filters.account)return false;
+  if(filters.budget&&filters.budget!==(row.budget||'-'))return false;
+  if(!query)return true;
+  return [row.label,row.category,row.date,formatDateNL(row.date),eur(row.amount),String(row.amount).replace('.',',')]
+    .some(value=>String(value||'').toLocaleLowerCase('nl-NL').includes(query));
+}
+function renderMobileLedger(el,owner,view,screen){
+  const rows=ledgerRows(owner,view,screen.filters);
+  const pending=rows.some(row=>row.pending);
+  const filters=screen.filters;
+  if(!pending)screen.review=false;
+  el.innerHTML=mobileHeader('Transacties')+'<section class="ledger-list" aria-label="Transacties"></section>';
+  const header=el.querySelector('.account-header');
+  header.insertAdjacentHTML('beforeend',`<div class="ledger-tools">
+    <div class="ledger-search">
+      <label>${iconSvg('search')}<input type="search" aria-label="Zoek transactie" placeholder="Zoek transactie" autocomplete="off" value="${attrSafe(screen.query)}"></label>
+      <button type="button" class="icon-button" aria-label="Filters" data-ledger-filter aria-pressed="${!!ledgerFiltersActive(filters)}">${iconSvg('filter')}</button>
+    </div>
+    <div class="ledger-actions">
+      <button type="button" class="text-button" data-ledger-import>${iconSvg('download')}CSV importeren</button>
+      <button type="button" class="primary small" data-ledger-add>${iconSvg('plus')}Toevoegen</button>
+    </div>
+    ${filters.period!=='month'?`<button type="button" class="text-button" data-ledger-period>${filters.period==='all'?(state.__finizePartialHistory?'Geladen maanden':'Alle maanden'):monthLabel(filters.from)+' – '+monthLabel(filters.to)} ${iconSvg('close')}</button>`:''}
+    ${pending?`<button type="button" class="text-button" data-ledger-review aria-pressed="${screen.review}">${screen.review?'Alle transacties':'Transacties nakijken'}</button>`:''}
+  </div>`);
+  const list=el.querySelector('.ledger-list'),search=header.querySelector('input[type=search]');
+  const current=()=>mobileLedger===screen&&list.isConnected&&activeTab===owner&&screen.month===getSelectedMonth()&&screen.scope===financialScope();
+  function draw(){
+    const query=screen.query.trim().toLocaleLowerCase('nl-NL');
+    const matches=rows.filter(row=>(!screen.review||row.pending)&&ledgerMatches(row,filters,query));
+    if(filters.order==='oldest')matches.sort((a,b)=>a.date.localeCompare(b.date));
+    const flat=['high','low'].includes(filters.order);
+    if(flat)matches.sort((a,b)=>Number(a.amount>=0)-Number(b.amount>=0)||
+      (filters.order==='high'?-1:1)*(Math.abs(a.amount)-Math.abs(b.amount)));
+    ledgerObserver?.disconnect();
+    list.innerHTML=matches.length?'':'<p class="hint" role="status">Geen transacties gevonden.</p>';
+    let lastDate='',start=0;
+    function append(){
+      const batch=matches.slice(start,screen.limit);
+      list.insertAdjacentHTML('beforeend',batch.map(row=>{
+        const heading=!flat&&row.date!==lastDate?`<h2>${ledgerDay(row.date)}</h2>`:'';
+        lastDate=row.date;
+        return heading+ledgerRow(row,flat);
+      }).join(''));
+      start+=batch.length;
+      if(start>=matches.length)return;
+      list.insertAdjacentHTML('beforeend','<button type="button" class="ghost" data-ledger-more>Meer transacties</button>');
+      const more=list.lastElementChild;
+      more.onclick=()=>{
+        if(!current()||!more.isConnected)return;
+        ledgerObserver?.disconnect();
+        more.remove();
+        screen.limit+=transactionPageSize;
+        append();
+      };
+      if(window.IntersectionObserver){
+        ledgerObserver=new IntersectionObserver(entries=>{
+          if(entries.some(entry=>entry.isIntersecting))more.click();
+        },{rootMargin:'400px'});
+        ledgerObserver.observe(more);
+      }
+    }
+    append();
+  }
+  function resetList(){screen.limit=transactionPageSize;window.scrollTo(0,0);draw();}
+  search.oninput=()=>{screen.query=search.value;resetList();};
+  header.querySelector('[data-ledger-add]').onclick=()=>openContextTransactionModal(owner);
+  header.querySelector('[data-ledger-import]').onclick=()=>withFinancialBook(()=>{
+    if(current())window.openBankImportForOwner(owner);
+  });
+  const filter=header.querySelector('[data-ledger-filter]');
+  filter.onclick=()=>withFinancialBook(()=>{if(current())openLedgerFilters(owner,screen,filter);});
+  const period=header.querySelector('[data-ledger-period]');
+  if(period)period.onclick=()=>{filters.period='month';screen.limit=transactionPageSize;renderActiveTab();window.scrollTo(0,0);};
+  const review=header.querySelector('[data-ledger-review]');
+  if(review)review.onclick=()=>{
+    screen.review=!screen.review;
+    if(screen.review){screen.query=search.value='';filters.kind=filters.budget=filters.account='';filter.setAttribute('aria-pressed',String(!!ledgerFiltersActive(filters)));}
+    review.textContent=screen.review?'Alle transacties':'Transacties nakijken';
+    review.setAttribute('aria-pressed',String(screen.review));
+    resetList();
+  };
+  list.onclick=event=>{
+    const button=event.target.closest('[data-ledger-id]');
+    if(button&&current())openContextTransactionModal(owner,button.dataset.ledgerId);
+  };
+  draw();
+}
+
+function openLedgerFilters(owner,screen,trigger){
+  const filters=screen.filters;
+  const accounts=(state.accountProfiles||[]).filter(row=>row.accountOwner===owner);
+  const budgets=new Map();
+  const months=new Set([screen.month,...accountTransactionPages(owner,null).slice(0).map(row=>row.date.slice(0,7))]);
+  for(const month of months){
+    for(const row of resolveVariableBudgetsForMonth(state,month,owner)){
+      const name=row.post||row.categorie;
+      if(name)budgets.set(budgetNameKey(name),name);
+    }
+  }
+  const select=(key,label,options)=>`<label>${label}<select name="${key}">${options.map(([value,name])=>
+    `<option value="${attrSafe(value)}" ${filters[key]===value?'selected':''}>${textSafe(name)}</option>`).join('')}</select></label>`;
+  const {modal,close}=u3AdminModal(`
+    <div class="u3-admin-head"><h2>Filters</h2><button type="button" class="icon-button" data-u3-close aria-label="Sluiten">${iconSvg('close')}</button></div>
+    <form>
+      ${select('period','Periode',[['month','Geselecteerde maand'],['all',state.__finizePartialHistory?'Geladen maanden':'Alle maanden'],['range','Eigen bereik']])}
+      <div data-ledger-range>
+        <label>Van maand<input type="month" name="from" required value="${filters.from}"></label>
+        <label>Tot en met maand<input type="month" name="to" required value="${filters.to}"></label>
+      </div>
+      ${select('kind','Transactietype',[['','Alle transacties'],['expense','Uitgaven'],['income','Inkomsten'],['transfer','Overboekingen']])}
+      ${select('account','Bankrekening',[['','Alle rekeningen'],...accounts.map(row=>[row.id,row.name||row.id])])}
+      ${select('budget','Budget',[['','Alle budgetten'],...budgets,['-','Geen budget']])}
+      ${select('order','Sorteren',[['newest','Nieuwste eerst'],['oldest','Oudste eerst'],['high','Hoogste bedrag'],['low','Laagste bedrag']])}
+      <button type="button" class="ghost" data-ledger-overview>Rekeningoverzicht</button>
+      <div class="modal-actions"><button type="button" class="ghost" data-ledger-reset>Resetten</button><button type="submit" class="primary">Toepassen</button></div>
+    </form>`,'ledger-filter-dialog',()=>trigger.focus({preventScroll:true}));
+  const form=modal.querySelector('form'),fields=form.elements;
+  function updateRange(){
+    const hidden=fields.period.value!=='range';
+    form.querySelector('[data-ledger-range]').hidden=hidden;
+    fields.from.disabled=fields.to.disabled=hidden;
+    fields.to.min=fields.from.value;
+  }
+  form.onchange=updateRange;
+  updateRange();
+  function apply(next,overview=false){
+    close();
+    if(screen!==mobileLedger||activeTab!==owner||screen.scope!==financialScope())return;
+    Object.assign(screen,{filters:next,overview,limit:transactionPageSize,review:overview&&screen.review});
+    renderActiveTab();
+    window.scrollTo(0,0);
+  }
+  form.querySelector('[data-ledger-overview]').onclick=()=>apply(filters,true);
+  form.querySelector('[data-ledger-reset]').onclick=()=>{screen.query='';apply(ledgerDefaults());};
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const values=Object.fromEntries(new FormData(form));
+    if(values.period==='range'&&(!/^\d{4}-(0[1-9]|1[012])$/.test(values.from)||!/^\d{4}-(0[1-9]|1[012])$/.test(values.to)||values.from>values.to)){
+      showQuickToast('Kies een geldig maandbereik.','warning');return;
+    }
+    apply({...ledgerDefaults(),...values});
+  };
+}
+
 function renderEmptyVisualTab(tabId, title){
   const el = document.getElementById(tabId);
   if (!el) return;
   const owner = tabId.replace('tab-','');
-  el.innerHTML = renderSharedEmptyTabHeader(title || '') + renderMobileAccountOverview(owner);
+  const scope=financialScope(),month=getSelectedMonth();
+  if(mobileLedger?.scope!==scope||mobileLedger.owner!==owner||mobileLedger.month!==month){
+    mobileLedger={scope,owner,month,filters:ledgerDefaults(),query:'',review:false,limit:transactionPageSize,overview:mobileLedger?.overview&&mobileLedger.scope===scope&&mobileLedger.owner===owner};
+  }
+  if(mobileDestination)mobileLedger.overview=mobileDestination==='expenses';
+  if(!mobileLedger.overview)renderMobileLedger(el,owner,accountMonthView(owner),mobileLedger);
+  else{
+    el.innerHTML=renderSharedEmptyTabHeader(title||'')+'<button type="button" class="text-button" data-ledger-back>'+iconSvg('previous')+'Terug naar transacties</button>'+renderMobileAccountOverview(owner);
+    el.querySelector('[data-ledger-back]').onclick=()=>{mobileDestination='transactions';renderActiveTab();};
+  }
   applyReadOnlyPersonalTab(el,owner);
 }
 
@@ -6064,6 +6261,9 @@ function renderActiveTabMeasured(sameView){
     if(activeTab==='gezamenlijk' && currentBook()==='personal')return openBook('household',activeTab);
     if(activeTab===update6AccountContext().role && currentBook()==='household')return openBook('personal','persoonlijk');
   }
+  ledgerObserver?.disconnect();
+  ledgerObserver=null;
+  if(window.innerWidth>=768||mobileLedger?.owner!==activeTab)mobileLedger=null;
   if(activeTab!=='dashboard')p3Dashboard?.unmount();
   if(['gezamenlijk','dion','dara'].includes(activeTab))rememberOwner(activeTab);
   if (['dion','dara'].includes(activeTab) && !canViewPersonalTab(activeTab)) activeTab='settings';
@@ -6122,8 +6322,6 @@ function renderActiveTabMeasured(sameView){
       selector?.querySelectorAll('[data-p3-context]').forEach(button=>button.onclick=()=>{
         selectAccount(button.dataset.p3Context==='gezamenlijk'?'gezamenlijk':navigationContext().person);
       });
-      const people=selector?.querySelector('[data-p3-person]');
-      if(people)people.onchange=()=>selectAccount(people.value);
     }
   }
   const changed=changedParts??[root];
@@ -6313,6 +6511,9 @@ function rescueMonthControl(){
     home.insertBefore(control, home.firstChild);
   }
 }
+window.matchMedia('(min-width:768px)').addEventListener('change',()=>{
+  if(['gezamenlijk','dion','dara'].includes(activeTab))renderActiveTab();
+});
 // Keep the loaded dashboard and chart intact when crossing the mobile breakpoint.
 window.addEventListener('resize', ()=>{
   const root=document.querySelector('#tab-dashboard.active');

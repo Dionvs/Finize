@@ -10,7 +10,7 @@ for(const width of [195,320,390,430])test(`header en enkele navigatierij blijven
  const header=page.locator('#tab-dion .account-header');
  await expect(header.locator('.account-bank')).toContainText('Geen bankgegevens beschikbaar');
  await expect(header.locator('[data-p3-context="persoonlijk"]')).toHaveAttribute('aria-pressed','true');
- await expect(header.locator('[data-p3-person]')).toHaveValue('dion');
+ await expect(header.locator('[data-p3-person]')).toHaveCount(0);
  const boxes=await header.evaluate(h=>['.account-month','.p3-context','.account-bank'].map(selector=>h.querySelector(selector).getBoundingClientRect().toJSON()));
  expect(boxes[1].top).toBeGreaterThanOrEqual(boxes[0].bottom);
  expect(boxes[2].top).toBeGreaterThanOrEqual(boxes[1].bottom);
@@ -54,11 +54,12 @@ for(const width of [320,390])test(`compacte header en maandpil op ${width}px`,as
  await expect(header.locator('#monthPickerButton')).toHaveAccessibleName('september 2026');
  await header.screenshot({path:info.outputPath(`compact-header-${width}.png`)});
  await page.locator('#bottomNav [data-tab="transactions"]').click();
- const card=page.locator('#tab-gezamenlijk .joint-transactions-card');
+ const card=page.locator('#tab-gezamenlijk .ledger-list');
  await expect(card).toBeInViewport();
  const top=(await header.boundingBox());
  expect(top.y).toBe(0);
  expect((await card.boundingBox()).y).toBeGreaterThanOrEqual(top.height-1);
- await page.evaluate(()=>window.scrollTo(0,0));
+ await header.locator('[data-ledger-filter]').click();
+ await page.locator('[data-ledger-overview]').click();
  await expect(page.locator('#tab-gezamenlijk [data-mt-add-fixed]')).toBeVisible();
 });

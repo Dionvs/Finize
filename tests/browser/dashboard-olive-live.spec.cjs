@@ -69,7 +69,8 @@ for(const width of [320,390,430,768,1280,1440])test(`nieuw dashboard ${width}px`
   await page.locator('[data-p3-day]').selectOption('2026-10-16');
   await expect(page.locator('[data-p3-point-detail]')).toBeVisible();
   await page.locator('[data-p3-context="persoonlijk"]').click();
-  await expect(page.locator('[data-p3-person]')).toBeVisible();
+  if(width<768)await expect(page.locator('[data-p3-person]')).toHaveCount(0);
+  else await expect(page.locator('[data-p3-person]')).toBeVisible();
   await expect(page.locator('.p3-allowance-row')).toHaveCount(1);
   await page.locator('[data-p3-action="goals"]').click();
   expect(await page.evaluate(()=>document.querySelector('.wrap.active')?.id)).toBe('tab-spaardoelen');
