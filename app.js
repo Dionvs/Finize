@@ -6510,6 +6510,27 @@
   var head = (title, action2 = "") => `<div class="p3-head"><h2>${title}</h2>${action2}</div>`;
   var action = (name, label = "Bekijk alles") => `<button type="button" class="p3-link" data-p3-action="${name}">${label}<span aria-hidden="true"> ›</span></button>`;
   var meter = (value, label) => `<progress max="100" value="${Math.max(0, Math.min(100, value))}" aria-label="${escape3(label)}"></progress>`;
+  var budgetPercent = new Intl.NumberFormat("nl-NL", { style: "percent", maximumFractionDigits: 1 });
+  function budgetRowsHtml(usage, deps) {
+    if (!usage) return "";
+    const row = ({ id, label, amount, budget }) => {
+      const ratio2 = deps.budgetStatus(amount, budget).ratio;
+      const value = budget > 0 ? budgetPercent.format(ratio2) : "";
+      const width = Math.min(100, Math.max(0, ratio2 * 100));
+      const amounts = budget > 0 ? `${deps.eur(amount)} / ${deps.eur(budget)}` : deps.eur(amount);
+      return `<button type="button" class="p3-budget-row${ratio2 > 1 ? " is-over" : ""}" data-p3-action="budget" data-budget-id="${escape3(id)}" data-category="${escape3(label)}">
+      <span class="p3-budget-icon" aria-hidden="true">${deps.iconSvg(budget == null ? "more" : deps.categoryIconName(label))}</span>
+      <span class="p3-budget-copy">
+        <span class="p3-budget-line"><span>${escape3(label)}</span><strong>${amounts}</strong></span>
+        ${value ? `<span class="progress-track" aria-hidden="true"><span class="progress-fill" style="width:${width}%"></span></span>` : ""}
+      </span>
+      ${value ? `<span class="p3-percent">${value}</span>` : ""}
+    </button>`;
+    };
+    const rows = usage.rows.map(row);
+    if (usage.unassignedAmount != null) rows.push(row({ label: "Ongecategoriseerd", amount: usage.unassignedAmount }));
+    return rows.join("") || '<p class="p3-empty">Nog geen budgetten voor deze maand.</p>';
+  }
   function paymentsHead(iconSvg2, mobile) {
     return mobile ? head(`<button type="button" class="p3-all-payments" data-p3-action="payments">${iconSvg2("calendar")}Komende betalingen</button>`, action("fixed", "Vaste lasten")) : head("Komende betalingen", action("payments", "Bekijk alles"));
   }
@@ -6658,6 +6679,9 @@
         showAllowance ? metric("distribution", "Zakgeld", data.allowances.reduce((sum2, row) => sum2 + row.amount, 0)) : ""
       ].join("");
       if (metrics.innerHTML !== figures) metrics.innerHTML = figures;
+      const budgets = root2.querySelector("[data-p3-budgets]");
+      const budgetRows = budgetRowsHtml(data.mobileBudgets, deps);
+      if (budgets.innerHTML !== budgetRows) budgets.innerHTML = budgetRows;
       const favorites = data.goals.filter((g) => g.doel.favoriet).slice(0, 2);
       const markup = `<section class="p3-allowance">${head("Zakgeld")}${data.retainedJointIncome ? `<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>` : ""}<div class="p3-allowance-grid">${data.allowances.map((p) => {
         const share = allowanceShare(p.amount, data.allowanceDistribution);
@@ -7084,7 +7108,10 @@
       selectedMonth = month;
       const bounds = dashboardPeriod({ month, today: deps.today() });
       root2.classList.add("p3-dashboard");
-      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface">${root2.querySelector(".account-header") ? "" : deps.accountSelector()}<div class="p3-overview"><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div class="feedback" data-tone="danger" data-p3-projection-error role="alert"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", '<p><span class="p3-wide">Oranje toont het verleden, groen vandaag en de toekomst. </span><span class="p3-mobile">De blauwe lijn toont het saldo. De ruit markeert het minimum en de stippellijn de buffer.</span> Kies een dag voor bedragen en betalingen.</p>'))}<div class="p3-period-controls"><button type="button" class="p3-mobile" data-p3-details aria-expanded="false">Grafiekdetails <span aria-hidden="true">⌄</span></button><label class="p3-filter-select"><span class="p3-wide">Periode</span> <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><div class="p3-mobile" data-p3-metrics></div></div><section class="p3-payments-section">${paymentsHead(deps.iconSvg, mobile.matches)}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
+      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface">${root2.querySelector(".account-header") ? "" : deps.accountSelector()}<div class="p3-overview"><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div class="feedback" data-tone="danger" data-p3-projection-error role="alert"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", '<p><span class="p3-wide">Oranje toont het verleden, groen vandaag en de toekomst. </span><span class="p3-mobile">De blauwe lijn toont het saldo. De ruit markeert het minimum en de stippellijn de buffer.</span> Kies een dag voor bedragen en betalingen.</p>'))}<div class="p3-period-controls"><button type="button" class="p3-mobile" data-p3-details aria-expanded="false">Grafiekdetails <span aria-hidden="true">⌄</span></button><label class="p3-filter-select"><span class="p3-wide">Periode</span> <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><div class="p3-mobile" data-p3-metrics></div></div><section class="p3-payments-section">${paymentsHead(deps.iconSvg, mobile.matches)}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><section class="p3-budgets-section">
+      ${head(deps.iconSvg("handCoins") + "Budgetten", action("edit-budgets", "Wijzigen"))}
+      <div data-p3-budgets></div>
+    </section><div class="p3-summary" data-p3-summary></div></div>`);
       (_a2 = root2.querySelector(".p3-person")) == null ? void 0 : _a2.toggleAttribute("hidden", context === "gezamenlijk");
       const isInfoOpen = (panel) => typeof panel.showPopover === "function" ? panel.matches(":popover-open") : panel.dataset.open === "true";
       const closeInfo = (panel) => {
@@ -7239,6 +7266,12 @@
               break;
             case "expenses":
               deps.expenses(owner());
+              break;
+            case "edit-budgets":
+              deps.editBudgets(owner());
+              break;
+            case "budget":
+              deps.budgetTransactions(button.dataset.category, owner(), button.dataset.budgetId);
               break;
             case "distribution": {
               const details = (_b3 = root2.querySelector(".p3-allowance")) == null ? void 0 : _b3.cloneNode(true);
@@ -13634,6 +13667,7 @@
       more: '<circle cx="7" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="17" cy="12" r="1.3" fill="currentColor" stroke="none"/>',
       dashboard: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
       cloud: '<path d="M7.5 18H18a3 3 0 0 0 .4-6A5.5 5.5 0 0 0 8 10.2A4 4 0 0 0 7.5 18Z"/><path d="M9.5 14.5l2 2l3.5-4"/>',
+      handCoins: '<path d="M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17"/><path d="m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9"/><path d="m2 16 6 6"/><circle cx="16" cy="9" r="2.9"/><circle cx="6" cy="5" r="3"/>',
       calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
       plus: '<path d="M12 5v14M5 12h14"/>',
       edit: '<path d="m15 5 4 4M4 20l5-1 12-12-5-5L4 14v6Z"/>',
@@ -16776,6 +16810,9 @@
       balance: openBankAccountDetails,
       income: openIncomeOverview,
       fixed: (owner) => u3OpenPlanning(owner),
+      budgetStatus,
+      editBudgets: (owner) => openJointVariableCostsModal(false, owner),
+      budgetTransactions: openBudgetTransactionsModal,
       paymentCategory: (event2) => {
         var _a2, _b2, _c2;
         if (event2.type !== "fixed" || !event2.planningSourceId) return "";
@@ -16790,7 +16827,7 @@
       hasPreview: () => dashboardPreview !== null,
       loadBook: async () => ensureFinancialBook(),
       readProjection: async (key) => {
-        var _a2, _b2, _c2;
+        var _a2, _b2, _c2, _d, _e;
         const store = DataAdapter.store(), verified = DataAdapter.verifiedBase;
         if (dashboardPreview) {
           if (dashboardPreview.firstPaint && JSON.stringify(dashboardPreview.key) === JSON.stringify(key)) {
@@ -16802,9 +16839,10 @@
         const attempted = !!(verified == null ? void 0 : verified.manualExpense);
         result2 != null ? result2 : result2 = await store.projections.readProjection(key);
         if (!attempted && result2.status === "stale" && result2.key) result2 = (_a2 = await reuseDashboardWorkset(store, result2.key)) != null ? _a2 : result2;
+        if (window.innerWidth < 768 && !((_c2 = (_b2 = result2.result) == null ? void 0 : _b2.summary) == null ? void 0 : _c2.mobileBudgets)) return null;
         const hasHouseholdBasis = await matchesDashboardHouseholdBasis(result2.result);
-        const sourceHash = (_b2 = previewHeadHash()) != null ? _b2 : DataAdapter.verifiedBase === verified ? verified == null ? void 0 : verified.sha256 : null;
-        if (!hasHouseholdBasis || !sourceHash || ((_c2 = result2.basis) == null ? void 0 : _c2.sha256) !== sourceHash) return null;
+        const sourceHash = (_d = previewHeadHash()) != null ? _d : DataAdapter.verifiedBase === verified ? verified == null ? void 0 : verified.sha256 : null;
+        if (!hasHouseholdBasis || !sourceHash || ((_e = result2.basis) == null ? void 0 : _e.sha256) !== sourceHash) return null;
         if (!dashboardPreview && verified && !verified.manualExpense && result2.status === "verified") {
           setTimeout(() => void store.rememberWriteBasis(verified.state, sourceHash).catch((error2) => console.warn("De schrijfwerkset kon niet lokaal worden voorbereid.", error2)), 0);
         }
@@ -16941,7 +16979,8 @@
         const goals = calcGroep(state.spaardoelen[owner] || [], owner === "gezamenlijk" ? r.spaarpotDezeMaand : r[owner].beschikbaarVoorSparen, TODAY).sort((a, b) => Number(!!b.doel.favoriet) - Number(!!a.doel.favoriet));
         const income = owner === "gezamenlijk" ? dashboardIncomeBreakdown(month).total : canViewPersonalTab(owner) && personalKpiVisible(owner, "income") ? personalIncomeOverview(owner, r[owner].zakgeld, month).total : null;
         const expenses = sumTransactionEffects(state, "realExpense", { month, account: owner });
-        return { income, expenses, budget, used, allowances, retainedJointIncome: r.forecast.allowanceBasis.retainedJointIncome || 0, allowanceDistribution: [r.dion.zakgeld, r.dara.zakgeld], goals };
+        const mobileBudgets = dashboardBudgetUsage(state, month, owner, budgets);
+        return { income, expenses, budget, used, mobileBudgets, allowances, retainedJointIncome: r.forecast.allowanceBasis.retainedJointIncome || 0, allowanceDistribution: [r.dion.zakgeld, r.dara.zakgeld], goals };
       }),
       eventLabel: (event2) => {
         var _a2, _b2, _c2;
@@ -17190,9 +17229,9 @@
     <div class="u5-fixed-costs-overview-list">${rows || '<p class="hint">Nog geen vaste lasten.</p>'}</div>
   </div>`;
   }
-  function mobileBudgetUsage(owner, data) {
+  function mobileBudgetRows(source, month, owner, items) {
     const joint = owner === "gezamenlijk", budgets = /* @__PURE__ */ new Map();
-    for (const row of (data == null ? void 0 : data.variabel) || []) {
+    for (const row of items || []) {
       const label = String(row.post || row.categorie || "").trim();
       if (!label && (!joint || !Number(row.bedrag))) continue;
       const key = row.id || label.toLocaleLowerCase(), previous = budgets.get(key);
@@ -17202,8 +17241,18 @@
         budget: joint ? round23(((previous == null ? void 0 : previous.budget) || 0) + (Number(row.bedrag) || 0)) : Number(row.bedrag) || 0
       });
     }
-    const rows = [...budgets.values()].map((row) => ({ ...row, amount: budgetActual(state, getSelectedMonth(), owner, row.label, row.id) }));
+    return [...budgets.values()].map((row) => ({ ...row, amount: budgetActual(source, month, owner, row.label, row.id) }));
+  }
+  function mobileBudgetUsage(owner, data) {
+    const rows = mobileBudgetRows(state, getSelectedMonth(), owner, data == null ? void 0 : data.variabel);
     return { rows, uncategorized: round23(sumTransactions(owner) - rows.reduce((sum2, row) => sum2 + row.amount, 0)) };
+  }
+  function dashboardBudgetUsage(source, month, owner, items) {
+    const rows = mobileBudgetRows(source, month, owner, items);
+    const category = "Ongecategoriseerd", key = budgetNameKey(category);
+    if (rows.some((row) => budgetNameKey(row.label) === key)) return { rows };
+    const matches = categoryProcessingDetails(source, month, owner, { budgetOnly: true }).filter((tx) => budgetNameKey(tx.category) === key && budgetAssignmentMatches(source, month, owner, tx, category));
+    return { rows, unassignedAmount: matches.length ? round23(matches.reduce((sum2, tx) => sum2 + tx.displayImpact, 0)) : null };
   }
   function renderMobileBudgetUsage(owner, { rows: items, uncategorized }) {
     const joint = owner === "gezamenlijk";
@@ -21709,15 +21758,16 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const { kpis, chart } = profileSync("dashboard.workset.rebuild", () => projectStoredDashboard(next, key, display.profile));
     if ([...kpis.requiredMonths, ...chart.requiredMonths].some((month) => !workset.months.includes(month))) return null;
     const owner = display.profile.accountOwner;
-    const actual = withRenderTransactionProjections(() => {
+    const budgetSummary = withRenderTransactionProjections(() => {
       const budgets = resolveVariableBudgetsForMonth(next.state, key.month, owner);
-      return round23(budgets.reduce((sum2, row) => sum2 + budgetActual(next.state, key.month, owner, row.post || row.categorie, row.id), 0));
+      const used = round23(budgets.reduce((sum2, row) => sum2 + budgetActual(next.state, key.month, owner, row.post || row.categorie, row.id), 0));
+      return { used, mobileBudgets: dashboardBudgetUsage(next.state, key.month, owner, budgets) };
     });
     const result2 = {
       ...display,
       kpis: { ...kpis, financialBasis: recorded.basis.sha256 },
       chart: { ...chart, financialBasis: recorded.basis.sha256 },
-      summary: { ...display.summary, used: actual, expenses: sumTransactionEffects(next.state, "realExpense", { month: key.month, account: owner }) }
+      summary: { ...display.summary, ...budgetSummary, expenses: sumTransactionEffects(next.state, "realExpense", { month: key.month, account: owner }) }
     };
     if (!await store.matchesVerifiedHead(recorded.basis.sha256)) return null;
     const { fromHash, basis } = recorded;
@@ -21728,7 +21778,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     return { ...recorded, key, result: result2, status: "verified" };
   }
   async function readWarmDashboard(session, selectedMonth = null) {
-    var _a2, _b2, _c2;
+    var _a2, _b2, _c2, _d;
     const view = requestedBookView(session);
     const tab = selectedMonth ? "dashboard" : view.tab;
     if (selectedMonth) view.month = selectedMonth;
@@ -21755,6 +21805,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         profileCount("startup.dashboardProjection." + recorded.status);
         return null;
       }
+      if (tab === "dashboard" && window.innerWidth < 768 && !((_d = recorded.result.summary) == null ? void 0 : _d.mobileBudgets)) return null;
       if (tab === "dashboard" && view.month === localTransactionToday().slice(0, 7) && !Object.hasOwn(recorded.result, "budgetProposal")) return null;
       if (tab === "spaardoelen") {
         if (!recorded.result.goalView) return null;

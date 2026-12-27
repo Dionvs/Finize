@@ -11,7 +11,7 @@ import { balanceRequiredMonths, checkpointHistory } from './balance-checkpoints.
 import { providerBalanceAnchor } from './provider-balances.mjs';
 import { profileSync, profileStart, profileCount } from '../storage/performance.mjs';
 import { salaryPerson } from './salary-assignment.mjs';
-import { budgetAssignmentMatches } from './budget-assignment.mjs';
+import { budgetAssignmentMatches, budgetNameKey } from './budget-assignment.mjs';
 import { budgetActual, bankText, unmatchedMonthlyRefundTotal, representedFixedRefund, projectTransaction, selectTransactionProjections, withRenderTransactionProjections, updateStandaloneExpenseProjection, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, financialForecastForMonth, forecastVariableExpense, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
 import { selectBankTransactions, administrativeBankTransactionPages, administrativeBankTransactionIndex, sourceRecordKey } from './bank-sources.mjs';
 import { createAccountBalanceUI } from '../ui/account-balances.mjs';
@@ -785,6 +785,7 @@ function iconSvg(name){
     more:'<circle cx="7" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="17" cy="12" r="1.3" fill="currentColor" stroke="none"/>',
     dashboard:'<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
     cloud:'<path d="M7.5 18H18a3 3 0 0 0 .4-6A5.5 5.5 0 0 0 8 10.2A4 4 0 0 0 7.5 18Z"/><path d="M9.5 14.5l2 2l3.5-4"/>',
+    handCoins:'<path d="M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17"/><path d="m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9"/><path d="m2 16 6 6"/><circle cx="16" cy="9" r="2.9"/><circle cx="6" cy="5" r="3"/>',
     calendar:'<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
     plus:'<path d="M12 5v14M5 12h14"/>',
     edit:'<path d="m15 5 4 4M4 20l5-1 12-12-5-5L4 14v6Z"/>',
@@ -3651,6 +3652,9 @@ function renderDashboard(){
     balance:openBankAccountDetails,
     income:openIncomeOverview,
     fixed:owner=>u3OpenPlanning(owner),
+    budgetStatus,
+    editBudgets:owner=>openJointVariableCostsModal(false,owner),
+    budgetTransactions:openBudgetTransactionsModal,
     paymentCategory:event=>{
       if(event.type!=='fixed'||!event.planningSourceId)return '';
       if(dashboardPreview)return dashboardPreview.result.display?.[event.id]?.category||'';
@@ -3670,6 +3674,7 @@ function renderDashboard(){
       const attempted=!!verified?.manualExpense;
       result??=await store.projections.readProjection(key);
       if(!attempted&&result.status==='stale'&&result.key)result=await reuseDashboardWorkset(store,result.key)??result;
+      if(window.innerWidth<768&&!result.result?.summary?.mobileBudgets)return null;
       const hasHouseholdBasis=await matchesDashboardHouseholdBasis(result.result);
       const sourceHash=previewHeadHash()??
         (DataAdapter.verifiedBase===verified?verified?.sha256:null);
@@ -3772,7 +3777,8 @@ function renderDashboard(){
       const income=owner==='gezamenlijk'?dashboardIncomeBreakdown(month).total:
         canViewPersonalTab(owner)&&personalKpiVisible(owner,'income')?personalIncomeOverview(owner,r[owner].zakgeld,month).total:null;
       const expenses=sumTransactionEffects(state,'realExpense',{month,account:owner});
-      return {income,expenses,budget,used,allowances,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
+      const mobileBudgets=dashboardBudgetUsage(state,month,owner,budgets);
+      return {income,expenses,budget,used,mobileBudgets,allowances,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
     }),
     eventLabel:event=>{
       if(dashboardPreview)return dashboardPreview.result.display?.[event.id]?.label || 'Betaling';
@@ -4004,17 +4010,30 @@ function renderFixedCostsOverviewCard(owner,data,total){
 
 
 /* ---------- gezamenlijk / dion / dara ---------- */
-function mobileBudgetUsage(owner,data){
+function mobileBudgetRows(source,month,owner,items){
   const joint=owner==='gezamenlijk',budgets=new Map();
-  for(const row of data?.variabel||[]){
+  for(const row of items||[]){
     const label=String(row.post||row.categorie||'').trim();
     if(!label&&(!joint||!Number(row.bedrag)))continue;
     const key=row.id||label.toLocaleLowerCase(),previous=budgets.get(key);
     budgets.set(key,{id:row.id,label:label||'Budget',
       budget:joint?round2((previous?.budget||0)+(Number(row.bedrag)||0)):Number(row.bedrag)||0});
   }
-  const rows=[...budgets.values()].map(row=>({...row,amount:budgetActual(state,getSelectedMonth(),owner,row.label,row.id)}));
+  return [...budgets.values()].map(row=>({...row,amount:budgetActual(source,month,owner,row.label,row.id)}));
+}
+
+function mobileBudgetUsage(owner,data){
+  const rows=mobileBudgetRows(state,getSelectedMonth(),owner,data?.variabel);
   return {rows,uncategorized:round2(sumTransactions(owner)-rows.reduce((sum,row)=>sum+row.amount,0))};
+}
+
+function dashboardBudgetUsage(source,month,owner,items){
+  const rows=mobileBudgetRows(source,month,owner,items);
+  const category='Ongecategoriseerd',key=budgetNameKey(category);
+  if(rows.some(row=>budgetNameKey(row.label)===key))return {rows};
+  const matches=categoryProcessingDetails(source,month,owner,{budgetOnly:true})
+    .filter(tx=>budgetNameKey(tx.category)===key&&budgetAssignmentMatches(source,month,owner,tx,category));
+  return {rows,unassignedAmount:matches.length?round2(matches.reduce((sum,tx)=>sum+tx.displayImpact,0)):null};
 }
 
 function renderMobileBudgetUsage(owner,{rows:items,uncategorized}){
@@ -7943,12 +7962,13 @@ async function rebuildWarmDashboard(store,key){
   // A changed receipt or opening anchor needs a wider proven selection.
   if([...kpis.requiredMonths,...chart.requiredMonths].some(month=>!workset.months.includes(month)))return null;
   const owner=display.profile.accountOwner;
-  const actual=withRenderTransactionProjections(()=>{
+  const budgetSummary=withRenderTransactionProjections(()=>{
     const budgets=resolveVariableBudgetsForMonth(next.state,key.month,owner);
-    return round2(budgets.reduce((sum,row)=>sum+budgetActual(next.state,key.month,owner,row.post||row.categorie,row.id),0));
+    const used=round2(budgets.reduce((sum,row)=>sum+budgetActual(next.state,key.month,owner,row.post||row.categorie,row.id),0));
+    return {used,mobileBudgets:dashboardBudgetUsage(next.state,key.month,owner,budgets)};
   });
   const result={...display,kpis:{...kpis,financialBasis:recorded.basis.sha256},
-    chart:{...chart,financialBasis:recorded.basis.sha256},summary:{...display.summary,used:actual,expenses:sumTransactionEffects(next.state,'realExpense',{month:key.month,account:owner})}};
+    chart:{...chart,financialBasis:recorded.basis.sha256},summary:{...display.summary,...budgetSummary,expenses:sumTransactionEffects(next.state,'realExpense',{month:key.month,account:owner})}};
   if(!await store.matchesVerifiedHead(recorded.basis.sha256))return null;
   const {fromHash,basis}=recorded;
   setTimeout(()=>void Promise.all([
@@ -7990,6 +8010,7 @@ async function readWarmDashboard(session, selectedMonth=null){
       profileCount('startup.dashboardProjection.'+recorded.status);
       return null;
     }
+    if(tab==='dashboard'&&window.innerWidth<768&&!recorded.result.summary?.mobileBudgets)return null;
     // Old dashboard snapshots predate F02 and must be refreshed once.
     if(tab==='dashboard'&&view.month===localTransactionToday().slice(0,7)&&!Object.hasOwn(recorded.result,'budgetProposal'))return null;
     if(tab==='spaardoelen'){

@@ -168,3 +168,17 @@ test('mobiele betalingen openen de volledige lijst en het vaste-lastenbeheer van
  await expect(modal).toContainText('Dion vaste lasten');
  expect(await snapshot(page)).toBe(before);
 });
+
+test('dashboardbudgetten volgen de gekozen rekening en blijven mobiel',async({page})=>{
+ await boot(page,390);
+ const list=page.locator('[data-p3-budgets]');
+ await expect(list).toBeVisible();
+ await expect(list).not.toContainText('Ongecategoriseerd');
+ const joint=await list.textContent();
+ await page.locator('[data-p3-context="persoonlijk"]').click();
+ await expect(list).not.toHaveText(joint);
+ await page.locator('[data-p3-context="gezamenlijk"]').click();
+ await expect(list).toHaveText(joint);
+ await page.setViewportSize({width:768,height:900});
+ await expect(list).toBeHidden();
+});

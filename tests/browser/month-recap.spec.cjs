@@ -32,11 +32,11 @@ function seed(balance=284500) {
   ];
   return {...visual,...books};
 }
-async function boot(page,{width=390,height=844,time='2026-10-31T12:00:00Z',balance}={}) {
+async function boot(page,{width=390,height=844,time='2026-10-31T12:00:00Z',balance,book=seed(balance)}={}) {
   await page.setViewportSize({width,height});
   await page.clock.setFixedTime(new Date(time));
   await page.route('https://**',route=>route.abort());
-  await page.addInitScript(data=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(data)),seed(balance));
+  await page.addInitScript(data=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(data)),book);
   await page.goto('/');
   await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await expect(page.getByRole('button',{name:'Huidig saldo'})).toBeVisible();
@@ -252,4 +252,35 @@ test('mobiele saldokaart gebruikt de maandbedragen en opent de bijbehorende over
   await expect(action('expenses')).toContainText('4.775,00');
   await action('expenses').click();
   await expect(page.locator('.joint-transactions-card:visible')).toContainText('4.775,00');
+});
+
+test('mobiele budgetregels tonen de maand, Figma-kleuren en uitsluitend bijbehorende transacties',async({page})=>{
+  const book=seed();
+  book.budgetDefaultsHistory.gezamenlijk[0].rows.push({id:'empty',post:'Cadeaus',bedrag:0},{id:'zero',post:'Kleding',bedrag:0});
+  book.transactions.push(manual('gift','2026-10-11','uitgave',14,{category:'Cadeaus'}),
+    manual('loose','2026-10-10','uitgave',15.16,{category:'Ongecategoriseerd'}));
+  await boot(page,{book});
+  const list=page.locator('[data-p3-budgets]');
+  const row=label=>list.locator('[data-category="'+label+'"]');
+  await expect(list.locator('button')).toHaveCount(6);
+  expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+  for(const [name,percentage,token] of [['Boodschappen','87%','--success-text'],['Vervoer','116,7%','--warning-text']]){
+    await expect(row(name).locator('.p3-percent')).toHaveText(percentage);
+    const color=await page.evaluate(token=>getComputedStyle(document.documentElement).getPropertyValue(token).trim(),token);
+    expect(await row(name).evaluate(el=>getComputedStyle(el).getPropertyValue('--budget-color').trim())).toBe(color);
+  }
+  for(const [label,amount] of [['Kleding','0,00'],['Cadeaus','14,00'],['Ongecategoriseerd','15,16']]){
+    await expect(row(label).locator('strong')).toHaveText('€ '+amount);
+    await expect(row(label).locator('.progress-track,.p3-percent')).toHaveCount(0);
+  }
+  for(const [label,amount] of [['Vervoer','175,00'],['Ongecategoriseerd','15,16']]){
+    await row(label).click();
+    const modal=page.locator('#transactionModal');
+    await expect(modal.locator('h2')).toHaveText(label);
+    await expect(modal.locator('.budget-transaction-row')).toHaveCount(1);
+    await expect(modal).toContainText(amount);
+    await modal.locator('[data-close-budget-transactions]').click();
+  }
+  await page.locator('[data-p3-action="edit-budgets"]').click();
+  await expect(page.locator('#incomeEditModal .joint-variable-editor-row')).toHaveCount(5);
 });

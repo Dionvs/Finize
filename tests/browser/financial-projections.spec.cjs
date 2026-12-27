@@ -181,7 +181,7 @@ test('the dashboard opens from its verified durable results and loads the book o
     if(pending)await store.acknowledgeCloud(pending.sha256);
   });
   const financialView=()=>page.locator(
-    '.p3-savings-main, .p3-savings-balance button strong, [data-p3-chart-stats], [data-p3-payments], [data-p3-summary]'
+    '.p3-savings-main, .p3-savings-balance button strong, [data-p3-chart-stats], [data-p3-payments], [data-p3-budgets], [data-p3-summary]'
   ).allTextContents();
   const previousResults=await financialView();
   const previous = await balance.textContent();

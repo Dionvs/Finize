@@ -6112,6 +6112,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
 .p3-chart-stat small{font-size:var(--type-small);white-space:nowrap}.p3-chart-stat strong{font-size:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .p3-chart-stat .p3-info-button{font-size:12px;border:0;background:none;padding:0;min-width:20px;min-height:30px;color:#65824d}
 @media(min-width:768px){
+.p3-budgets-section{display:none}
 .p3-payments-section{border-top:1px solid var(--border-default);padding-top:13px}
 .p3-dashboard .p3-payments{margin:4px 0 0}.p3-dashboard [data-p3-payments]{max-height:210px;scrollbar-color:#98aa74 #f4ecde}
 .p3-dashboard .p3-payment{min-height:47px;font-size:13px;gap:8px}
@@ -6123,12 +6124,29 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
 .p3-dashboard .p3-payment>strong{font-size:13px}.p3-dashboard .p3-positive{color:var(--success-text)}
 }
 @media(max-width:767px){
+  .p3-budgets-section{margin-top:8px;border-top:1px solid var(--border-default)}
+  .p3-budgets-section .p3-head h2{display:flex;align-items:center;gap:12px}
+  [data-p3-budgets]{--budget-height:46px}
+  .p3-budgets-section .p3-budget-row{--budget-color:var(--success-text);display:grid;align-items:center;grid-template-columns:35px minmax(0,1fr) minmax(46px,max-content);gap:8px;width:100%;min-height:var(--budget-height);padding:5px 0;border:0;text-align:left;background:transparent;font-size:var(--type-body);line-height:1.25}
+  .p3-budget-row.is-over{--budget-color:var(--warning-text)}
+  .p3-budget-icon{display:grid;place-items:center;height:35px;background:var(--surface-accent);color:var(--text-secondary);border:1px solid var(--border-default);border-radius:var(--radius-small)}
+  .p3-budget-icon .ui-svg{width:22px;height:22px}
+  .p3-budget-copy{display:flex;flex-direction:column;gap:5px}
+  .p3-budget-row:not(:has(.p3-percent)) .p3-budget-copy{grid-column:2/-1}
+  .p3-budget-line{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 4px;overflow-wrap:anywhere}
+  .p3-budget-line strong{font-weight:500;max-width:100%;font-variant-numeric:tabular-nums}
+  [data-p3-budgets]:has(>:nth-child(5)){max-height:calc(4 * var(--budget-height));overflow-y:auto;padding-right:8px}
+  @media(max-width:365px){
+    .p3-budgets-section .p3-budget-row{font-size:13px}
+  }
+  .p3-budget-row .progress-fill{background:var(--budget-color)}
+  .p3-percent{font-weight:600;text-align:right;font-size:var(--type-small);color:var(--budget-color);white-space:nowrap}
   .p3-payments-section{margin-top:4px}
   .p3-payments-section .p3-head{flex-wrap:nowrap}
-  .p3-payments-section .p3-head h2{font-size:clamp(14px,4.1vw,16px)}
+  :is(.p3-payments-section,.p3-budgets-section) .p3-head h2{font-size:clamp(14px,4.1vw,16px)}
   .p3-payments-section .p3-all-payments{display:flex;align-items:center;text-align:left;gap:12px;padding:0;border:0;background:transparent}
-  .p3-all-payments .ui-svg{width:22px;height:22px;flex-shrink:0}
-  .p3-dashboard .p3-payments-section .p3-link{font-size:var(--type-body);font-weight:500;white-space:nowrap}
+  .p3-all-payments .ui-svg,.p3-budgets-section .p3-head .ui-svg{width:22px;height:22px;flex-shrink:0}
+  .p3-dashboard :is(.p3-payments-section,.p3-budgets-section) .p3-link{font-size:var(--type-body);font-weight:500;white-space:nowrap}
   .p3-payments{--payment-height:46px;margin:0}
   .p3-dashboard [data-p3-payments]{max-height:calc(4 * var(--payment-height));scrollbar-gutter:auto;padding-right:8px}
   .p3-payments .p3-payment{display:grid;grid-template-columns:35px minmax(0,1fr) auto;gap:12px;border:0;padding:4px 0;min-height:var(--payment-height);font-size:var(--type-body);line-height:1.22}
