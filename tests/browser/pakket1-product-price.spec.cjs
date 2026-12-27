@@ -19,12 +19,17 @@ test('B1 desktop tabelbewerker behoudt bedrag en verdeling bij ontbrekende prijs
  await page.locator(`[data-table-subgoal-toggle][data-goal-id="${id}"]`).click();
  const link=page.locator('[data-goal-subgoal-field="link"][data-subgoal-id="b1-child"]');
  await link.fill('https://winkel.example/product');await link.dispatchEvent('change');
- await expect(page.locator('.quick-toast')).toContainText('geen prijs');
+ await expect(page.locator(page.viewportSize().width<768?'.goal-product [role=status]':'.quick-toast')).toContainText('geen prijs');
  await expect.poll(()=>page.evaluate(()=>state.spaardoelen.gezamenlijk[0].subdoelen[0].productInfo?.price)).toBe(null);
  expect(await page.evaluate(()=>state.spaardoelen.gezamenlijk[0].doelbedrag)).toBe(150);
  expect(await financialState(page)).toEqual(before);
 });
-async function open(page,id){
+async function open(page,id,edit=true){
+ if(page.viewportSize().width<768){
+   await page.locator(`.savings-goals .p3-favorite[data-goal-id="${id}"]`).click();
+   if(edit)await page.locator('[data-edit-child]').first().click();
+   return page.locator('.goal-product');
+ }
  await page.locator(`[data-open-goal-editor="gezamenlijk:${id}"]:visible`).first().click();
  await page.locator('#incomeEditModal details summary',{hasText:'Subdoelen'}).click();
  return page.locator('[data-u2-child="0"]');
@@ -35,7 +40,7 @@ const financialState=page=>page.evaluate(()=>({
 }));
 for(const width of [390,1440]){
  test(`B1 ${width}px expliciete handmatige saldocorrectie blijft mogelijk`,async({page})=>{
-  const id=await boot(page,width,null);await open(page,id);
+  const id=await boot(page,width,null);await open(page,id,false);
   await page.locator('#goalEditSaved').fill('75');
   await page.locator('#goalEditSave').click();await expect(page.locator('#incomeEditModal')).not.toHaveClass(/open/);
   const saved=await page.evaluate(id=>({balance:state.spaardoelen.gezamenlijk.find(g=>g.id===id).algespaard,corrections:state.savingsGoalLedger.filter(e=>e.goalId===id&&e.source==='manual-correction')}),id);
@@ -47,9 +52,10 @@ for(const width of [390,1440]){
    if(label!=='zonder link'){
     await row.locator('[data-u2-child-link]').fill('https://winkel.example/product');
     await row.locator('[data-u2-child-link]').dispatchEvent('change');
-    if(['ontbrekend','leeg','ongeldig'].includes(label))await expect(page.locator('.quick-toast')).toContainText('geen prijs');
+    if(['ontbrekend','leeg','ongeldig'].includes(label))await expect(page.locator(page.viewportSize().width<768?'.goal-product [role=status]':'.quick-toast')).toContainText('geen prijs');
     await expect(row.locator('[data-u2-child-target]')).toHaveValue(String(expected));
    }
+   if(width<768)await page.locator('.goal-product .primary').click();
    await page.locator('#goalEditSave').click();await expect(page.locator('#incomeEditModal')).not.toHaveClass(/open/);
    expect(await page.evaluate(()=>state.spaardoelen.gezamenlijk[0].doelbedrag)).toBe(expected);
    expect(await page.evaluate(()=>state.spaardoelen.gezamenlijk[0].algespaard)).toBe(100);
@@ -59,6 +65,7 @@ for(const width of [390,1440]){
    await page.locator('[data-tab="spaardoelen"]:visible').first().click();
    const reopened=await open(page,id);await expect(reopened.locator('[data-u2-child-target]')).toHaveValue(String(expected));
    await expect(page.locator('#goalEditSaved')).toHaveValue('100');
+   if(width<768)await page.locator('.goal-product .primary').click();
    await page.locator('#goalEditSave').click();await expect(page.locator('#incomeEditModal')).not.toHaveClass(/open/);
    expect(await page.evaluate(()=>state.spaardoelen.gezamenlijk[0].doelbedrag)).toBe(expected);
    expect(await page.evaluate(()=>state.spaardoelen.gezamenlijk[0].algespaard)).toBe(100);
@@ -69,14 +76,22 @@ for(const width of [390,1440]){
  test(`B1 ${width}px nieuw doel met handmatig subdoelbedrag en product zonder prijs`,async({page})=>{
   await boot(page,width,null);
   await page.locator('[data-add-goal="gezamenlijk"]:visible').first().click();
-  await page.locator('#incomeEditModal details summary',{hasText:'Subdoelen'}).click();
+  if(width<768){
+    await page.locator('#goalEditName').fill('Nieuw B1 doel');
+    await page.locator('[data-goal-next]').click();
+  }else await page.locator('#incomeEditModal details summary',{hasText:'Subdoelen'}).click();
   await page.locator('[data-u2-add-child]').click();
-  const row=page.locator('[data-u2-child="0"]');
+  const row=page.locator(width<768?'.goal-product':'[data-u2-child="0"]');
+  if(width<768)await row.locator('[data-u2-child-name]').fill('Hotel');
   await row.locator('[data-u2-child-target]').fill('150');
   await row.locator('[data-u2-child-link]').fill('https://winkel.example/product');await row.locator('[data-u2-child-link]').dispatchEvent('change');
-  await expect(page.locator('.quick-toast')).toContainText('geen prijs');
+  await expect(page.locator(page.viewportSize().width<768?'.goal-product [role=status]':'.quick-toast')).toContainText('geen prijs');
   await expect(row.locator('[data-u2-child-target]')).toHaveValue('150');
-  await page.locator('#goalEditName').fill('Nieuw B1 doel');
+  if(width<768){
+    await row.locator('.primary').click();
+    await page.locator('[data-goal-next]').click();
+    await page.locator('[data-goal-next]').click();
+  }else await page.locator('#goalEditName').fill('Nieuw B1 doel');
   await page.locator('#goalEditSave').click();await expect(page.locator('#incomeEditModal')).not.toHaveClass(/open/);
   expect(await page.evaluate(()=>state.spaardoelen.gezamenlijk.find(g=>g.naam==='Nieuw B1 doel').doelbedrag)).toBe(150);
  });

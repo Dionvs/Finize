@@ -119,6 +119,7 @@ function createGoalRecord(owner){
 async function createGoalForOwner(owner){
   if(!manageableGoalOwnerKeys().includes(owner))return;
   const goal=createGoalRecord(owner);
+  if(window.innerWidth<768)return openMobileGoalEditor(owner,goal.id,{...goal,naam:''});
   if(!await commitChange(()=>state.spaardoelen[owner].push(goal),{render:false}))return;
   openMobileGoalEditor(owner,goal.id);
 }
@@ -3248,7 +3249,7 @@ function renderGoalOverviewTable(doelen, spaarpotDezeMaand, owner='gezamenlijk')
       const progress=target>0?Math.min(100,Math.round(saved/target*100)):0;
       const done=target>0&&saved>=target;
       const active=!done&&children.slice(0,childIndex).every(previous=>(Number(previous.gespaard)||0)>=(Number(previous.doelbedrag)||0));
-      return `<div class="u2-accordion-child ${done?'done':active?'active':''}"><strong>${textSafe(child.naam||'Subdoel')}</strong><span>${eur(saved)} / ${eur(target)}${saved>target?` · Extra ${eur(saved-target)}`:''}</span><div class="progress-track"><div class="progress-fill" style="width:${progress}%"></div></div></div>`;
+      return `<div class="u2-accordion-child ${done?'done':active?'active':''}"><strong>${textSafe(child.naam||'Subdoel')}${window.innerWidth<768&&child.gekocht?' · Gekocht':''}</strong><span>${eur(saved)} / ${eur(target)}${saved>target?` · Extra ${eur(saved-target)}`:''}</span><div class="progress-track"><div class="progress-fill" style="width:${progress}%"></div></div></div>`;
     }).join('');
     return `<tr>
       <td>${name}</td>
@@ -4319,7 +4320,7 @@ function goalChildRows(goal){
     const saved=Math.min(target,Math.max(0,Number(child.gespaard)||0));
     const progress=target>0?Math.min(100,Math.round(saved/target*100)):0;
     const stateClass=child.voltooid?'done':active?.id===child.id?'active':'';
-    return `<div class="u2-accordion-child ${stateClass}"><strong>${textSafe(child.naam||'Subdoel')}</strong><span>${eur(saved)} / ${eur(target)}${saved>target?` · Extra ${eur(saved-target)}`:''}</span><div class="progress-track"><div class="progress-fill" style="width:${progress}%"></div></div></div>`;
+    return `<div class="u2-accordion-child ${stateClass}"><strong>${textSafe(child.naam||'Subdoel')}${window.innerWidth<768&&child.gekocht?' · Gekocht':''}</strong><span>${eur(saved)} / ${eur(target)}${saved>target?` · Extra ${eur(saved-target)}`:''}</span><div class="progress-track"><div class="progress-fill" style="width:${progress}%"></div></div></div>`;
   }).join('');
   return children;
 }
@@ -4356,14 +4357,14 @@ function goalEditorGroup(owner){
   return goalViewGroups().find(group=>group.owner===owner);
 }
 
-function openMobileGoalEditor(owner,id){
+function openMobileGoalEditor(owner,id,newGoal){
   if(!manageableGoalOwnerKeys().includes(owner))return;
   const group=goalEditorGroup(owner);
-  if(!group&&dashboardPreview)return withFinancialBook(()=>openMobileGoalEditor(owner,id));
-  const index=group?.goals.findIndex(goal=>goal.id===id)??-1;
+  if(!group&&dashboardPreview)return withFinancialBook(()=>openMobileGoalEditor(owner,id,newGoal));
+  const index=newGoal?group?.goals.length??-1:group?.goals.findIndex(goal=>goal.id===id)??-1;
   if(index<0)return;
-  const goal=group.goals[index],preview=dashboardPreview,scope=activeStorageKeys()?.state;
-  const original=preview&&JSON.stringify(goal);
+  const goal=newGoal||group.goals[index],preview=dashboardPreview,scope=activeStorageKeys()?.state;
+  const original=preview&&!newGoal&&JSON.stringify(goal);
   const verifyGoalEdit=async()=>{
     if(preview)await ensureFinancialBook();
     if(scope!==activeStorageKeys()?.state||original&&
@@ -4372,6 +4373,7 @@ function openMobileGoalEditor(owner,id){
   };
   const modal = document.getElementById('incomeEditModal');
   modal.finizeGoalEdit=null;
+  modal.goalDraft=null;
   const name = ownerLabel(owner);
   modal.innerHTML = `<div class="modal goal-detail-editor"><div class="joint-variable-editor-header"><div><div class="section-kicker">${name} · ${monthLabel(getSelectedMonth())}</div><h2>Spaardoel bewerken</h2></div><button type="button" class="text-button" data-close-goal-editor>Sluiten</button></div><div class="modal-grid"><label class="full">Naam<input id="goalEditName" type="text" value="${textSafe(goal.naam || '')}"></label><label>Al gespaard<span class="field-unit" data-unit="€"><input id="goalEditSaved" type="number" step="0.01" inputmode="decimal" value="${Number(goal.algespaard)||0}"></span></label><label>Doelbedrag<span class="field-unit" data-unit="€"><input id="goalEditTarget" type="number" step="0.01" inputmode="decimal" value="${Number(goal.doelbedrag)||0}"></span></label><label>Doeldatum<input id="goalEditDate" type="date" value="${textSafe(goal.doeldatum || '')}"></label><label>Vaste inleg p/m<span class="field-unit" data-unit="€"><input id="goalEditMonthly" type="number" step="0.01" inputmode="decimal" value="${Number(goal.vasteInleg)||0}"></span></label><label class="choice-card goal-editor-fixed-only"><input id="goalEditFixedOnly" type="checkbox" ${goal.vastBedrag?'checked':''}><span>Alleen vaste inleg — niet meedoen met verdeling naar rato</span></label><label>Rendement<span class="field-unit" data-unit="%"><input id="goalEditReturn" type="number" step="0.01" inputmode="decimal" value="${Math.round((Number(goal.rendement)||0)*10000)/100}"></span></label><label>Periode<select id="goalEditPeriod"><option value="jaarlijks" ${goal.rendementPeriode !== 'maandelijks'?'selected':''}>Jaarlijks</option><option value="maandelijks" ${goal.rendementPeriode === 'maandelijks'?'selected':''}>Maandelijks</option></select></label><label class="full goal-editor-favorite"><input id="goalEditFavorite" type="checkbox" ${goal.favoriet?'checked':''}> Favoriet doel</label><section class="goal-calculation-card" id="goalEditCalculation"></section></div><div class="modal-actions"><button type="button" class="danger-ghost" id="goalEditDelete">Verwijderen</button><button type="button" class="primary" id="goalEditSave">Opslaan</button></div></div>`;
   modal.classList.add('open','goal-detail-editor-open');
@@ -4401,11 +4403,30 @@ function openMobileGoalEditor(owner,id){
   imageField.querySelector('#goalEditImageRemove').addEventListener('click',()=>{goalImageData='';imagePreview.style.backgroundImage='';imagePreview.textContent='Geen afbeelding';imageInput.value='';imageInput.dispatchEvent(new Event('input',{bubbles:true}));imageStatus.textContent='Afbeelding verwijderd. Sla het doel op om dit te bevestigen.';imageField.querySelector('#goalEditImageRemove').disabled=true;});
   const calculation = modal.querySelector('#goalEditCalculation');
   const draftItem=()=>{
-    const draft={...goal,algespaard:round2(bankAmount(modal.querySelector('#goalEditSaved').value)||0),doelbedrag:round2(bankAmount(modal.querySelector('#goalEditTarget').value)||0),doeldatum:modal.querySelector('#goalEditDate').value,vasteInleg:round2(bankAmount(modal.querySelector('#goalEditMonthly').value)||0),rendement:(bankAmount(modal.querySelector('#goalEditReturn').value)||0)/100,rendementPeriode:modal.querySelector('#goalEditPeriod').value,vastBedrag:modal.querySelector('#goalEditFixedOnly').checked};
+    const draft={...goal,algespaard:round2(bankAmount(modal.querySelector('#goalEditSaved').value)||0),doelbedrag:round2(bankAmount(modal.querySelector('#goalEditTarget').value)||0),doeldatum:modal.querySelector('#goalEditDate').value,vasteInleg:round2(bankAmount(modal.querySelector('#goalEditMonthly').value)||0),rendement:(bankAmount(modal.querySelector('#goalEditReturn').value)||0)/100,rendementPeriode:modal.querySelector('#goalEditPeriod').value,vastBedrag:modal.querySelector('#goalEditFixedOnly')?.checked};
+    if(modal.goalDraft){
+      Object.assign(draft,modal.goalDraft());
+      const destination=goalEditorGroup(draft.eigenaar)||group;
+      const list=destination.goals.filter(item=>item.id!==id).map(item=>({...item}));
+      const position=draft.eigenaar===owner?Math.min(index,list.length):list.length;
+      list.splice(position,0,draft);
+      return calcGroep(list,destination.pot,TODAY)[position];
+    }
     const drafts=group.goals.map((item,itemIndex)=>itemIndex===index?draft:item);
+    if(newGoal)drafts.push(draft);
     return calcGroep(drafts,group.pot,TODAY)[index];
   };
-  const renderCalculation=()=>{const item=draftItem(); calculation.innerHTML=`<h3>Berekening deze maand</h3><div class="goal-calculation-total"><span>Nodig per maand</span><strong>${item.benodigdPerMaand === null ? 'Geen einddatum' : eur(item.benodigdPerMaand)}</strong></div><div class="goal-calculation-total"><span>Inleg deze maand</span><strong>${eur(item.werkelijkeInleg)}</strong></div>${goalMonthlyInlegBreakdown(item)}<p class="goal-calculation-note">Spaargeld totaal ${eur(item.spaarpotDezeMaand)} − vaste inleg ${eur(item.totaalVasteInleg)} = ${eur(item.extraPot)} voor verdeling naar rato.</p>`;};
+  const renderCalculation=()=>{
+    const item=draftItem();
+    if(modal.goalDraft){
+      const line=(label,amount)=>`<div><span>${label}</span><strong>${amount}</strong></div>`;
+      calculation.innerHTML=line('Nodig per maand',item.benodigdPerMaand==null?'Geen einddatum':eur(item.benodigdPerMaand))+
+        line('Vaste inleg',eur(item.vasteInlegWerkelijk))+line('Naar rato',eur(item.berekendeExtraInleg))+
+        line('Inleg deze maand',eur(item.werkelijkeInleg))+
+        (item.onvoldoendeVasteInleg?'<small>De geplande inleg is te laag voor alle vaste bedragen.</small>':'');
+      return;
+    }
+    calculation.innerHTML=`<h3>Berekening deze maand</h3><div class="goal-calculation-total"><span>Nodig per maand</span><strong>${item.benodigdPerMaand === null ? 'Geen einddatum' : eur(item.benodigdPerMaand)}</strong></div><div class="goal-calculation-total"><span>Inleg deze maand</span><strong>${eur(item.werkelijkeInleg)}</strong></div>${goalMonthlyInlegBreakdown(item)}<p class="goal-calculation-note">Spaargeld totaal ${eur(item.spaarpotDezeMaand)} − vaste inleg ${eur(item.totaalVasteInleg)} = ${eur(item.extraPot)} voor verdeling naar rato.</p>`;};
   ['goalEditSaved','goalEditTarget','goalEditDate','goalEditMonthly','goalEditReturn','goalEditPeriod','goalEditFixedOnly'].forEach(id=>modal.querySelector('#'+id).addEventListener('input',renderCalculation));
   renderCalculation();
   const close=()=>{modal.classList.remove('open','goal-detail-editor-open');modal.innerHTML='';renderActiveTab();};
@@ -4426,6 +4447,13 @@ function openMobileGoalEditor(owner,id){
       const selectedOwner=modal.querySelector('#u2GoalOwner')?.value;
       const targetOwner=manageableGoalOwnerKeys().includes(selectedOwner)?selectedOwner:owner;
       if(!await commitChange(()=>{
+        if(newGoal){
+          if(!manageableGoalOwnerKeys().includes(targetOwner))throw new Error('Rekening niet beschikbaar.');
+          const created={...newGoal,...changes,algespaard:0,eigenaar:targetOwner};
+          state.spaardoelen[targetOwner].push(created);
+          u2SetGoalSavedAmount(created,savedAmount);
+          return;
+        }
         const current=state.spaardoelen[owner].find(item=>item.id===id);
         if(!current)throw new Error('Dit spaardoel is intussen verplaatst of verwijderd. Heropen de actuele stand.');
         Object.assign(current,changes,{algespaard:savedAmount});u2NormalizeChildren(current);u2SetGoalSavedAmount(current,savedAmount);
@@ -6900,11 +6928,22 @@ document.addEventListener('keydown', (e)=>{
 /* ---------- Update 2: slimme spaardoelenplanner ---------- */
 const U2_SCHEMA_VERSION = 4;
 
+// The manual base includes bought items. Subtract them once, after applying the minimum.
+function goalAmounts(children,base){
+  let total=0,bought=0;
+  for(const child of children){
+    const cents=Math.max(0,Math.round((Number(child.doelbedrag)||0)*100));
+    total+=cents;
+    if(child.gekocht)bought+=cents;
+  }
+  const free=Math.max(0,Math.round((Number(base)||0)*100)-total);
+  return {target:(total+free-bought)/100,free:free/100,bought:bought/100};
+}
 function u2GoalTarget(goal){
-  const children = Array.isArray(goal?.subdoelen) ? goal.subdoelen : [];
-  return round2(children.length
-    ? children.reduce((sum, child)=>sum + Math.max(0, Number(child.doelbedrag)||0), 0)
-    : Math.max(0, Number(goal?.doelbedrag)||0));
+  const children=goal?.subdoelen;
+  return Array.isArray(children)&&children.length
+    ? goalAmounts(children,goal.handmatigDoelbedrag).target
+    : round2(Math.max(0,Number(goal?.doelbedrag)||0));
 }
 function u2GoalSaved(goal){return round2(Math.max(Number(goal?.algespaard)||0,(goal?.subdoelen||[]).reduce((sum,child)=>sum+Math.max(0,Number(child.gespaard)||0),0)));}
 function u2NormalizeChildren(goal){
@@ -6976,7 +7015,8 @@ calcDoel = function(doel, today){
   const vasteInleg = Math.max(0, Number(doel.vasteInleg)||0);
   const rendement = monthlyRateFromGoal(doel);
   const nogTeGaan = Math.max(0, round2(doelbedrag - algespaard));
-  const voortgang = doelbedrag>0 ? Math.min(1, algespaard/doelbedrag) : 0;
+  const purchased=doel.subdoelen?.some(child=>child.gekocht);
+  const voortgang = doelbedrag>0 ? Math.min(1, algespaard/doelbedrag) : purchased?1:0;
   const months = monthsRemaining(doel.doeldatum, today);
   let benodigdeExtraInleg = null;
   let benodigdPerMaand = null;
@@ -6992,6 +7032,7 @@ calcDoel = function(doel, today){
     }
     benodigdPerMaand = round2(vasteInleg + benodigdeExtraInleg);
   }else if(months===0){benodigdeExtraInleg=0;benodigdPerMaand=0;verwachteWaarde=round2(algespaard);}
+  if(purchased&&nogTeGaan===0&&months!==null)benodigdPerMaand=0;
   const historieGemiddelde = u2AverageContribution(doel);
   const gemiddeldeInleg = historieGemiddelde === null ? vasteInleg : historieGemiddelde;
   const verwachteEinddatum = u2ExpectedDate(doel, gemiddeldeInleg);
@@ -7188,14 +7229,244 @@ function u2OpenProcessModal(owner){
 }
 
 
+function editMobileSubgoal(parent,original,stored,apply){
+  const child=original?clone(original):{id:uid(),naam:'',gespaard:0,link:''};
+  const dialog=document.createElement('dialog');
+  dialog.className='goal-product';
+  dialog.setAttribute('aria-labelledby','productTitle');
+  dialog.innerHTML=`<form class="recurring-fields">
+    <h2 id="productTitle">Subdoel ${original?'bewerken':'toevoegen'}</h2>
+    <label>Naam<input name="title" data-u2-child-name value="${attrSafe(child.naam)}" placeholder="Bijv. hotel"></label>
+    <label>Bedrag<span class="field-unit" data-unit="€"><input name="amount" data-u2-child-target type="number" step="0.01" min="0" inputmode="decimal" value="${child.doelbedrag??''}" placeholder="0,00"></span></label>
+    <label>Productlink (optioneel)<input name="link" data-u2-child-link type="url" value="${attrSafe(child.link||'')}" placeholder="https://…"></label>
+    <small role="status" hidden></small>
+    <label><input type="checkbox" name="purchased" ${child.gekocht?'checked':''}> Gekocht</label>
+    ${original?`<button type="button" class="danger-ghost" data-u2-child-remove>${iconSvg('trash')}Subdoel verwijderen</button>`:''}
+    <div class="modal-actions"><button type="button" class="ghost">Annuleren</button><button type="submit" class="primary">Opslaan</button></div>
+  </form>`;
+  document.body.append(dialog);
+  const form=dialog.querySelector('form'),{title,amount,link,purchased}=form.elements;
+  const status=form.querySelector('small');
+  let pending;
+  link.onchange=()=>{
+    pending=null;
+    status.hidden=true;
+    const url=normalizeProductUrl(link.value);
+    if(!shouldFetchProductSnapshot(child,url))return;
+    status.hidden=false;
+    status.textContent='Productgegevens ophalen…';
+    const before=amount.value;
+    pending=fetchProductSnapshot(url).then(snapshot=>{
+      if(!dialog.open||normalizeProductUrl(link.value)!==url)return;
+      child.naam=title.value;
+      applyProductSnapshot(child,snapshot);
+      title.value=child.naam;
+      if(amount.value===before&&snapshot.price!==null&&child.doelbedrag!=null)amount.value=child.doelbedrag;
+      status.textContent=snapshot.price===null?'Product gevonden, maar geen prijs. Controleer het bedrag.':'Controleer de productgegevens.';
+    }).catch(()=>{
+      if(normalizeProductUrl(link.value)===url)status.textContent='Vul naam en bedrag handmatig in. De link kon niet worden gelezen.';
+    });
+  };
+  dialog.onclose=()=>dialog.remove();
+  form.querySelector('.ghost').onclick=()=>dialog.close();
+  const remove=form.querySelector('[data-u2-child-remove]');
+  if(remove)remove.onclick=async()=>{
+    if(stored&&!await confirmRemoval('Dit subdoel verwijderen?'))return;
+    if(parent.isConnected&&dialog.open){dialog.close();apply(null);}
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const save=form.querySelector('[type=submit]');
+    if(save.disabled)return;
+    save.disabled=true;
+    const request=pending;
+    await request;
+    save.disabled=false;
+    if(!parent.isConnected||!dialog.open||request!==pending||!form.reportValidity())return;
+    if(!title.value.trim())return reportFieldError(title,'Vul een naam in.');
+    Object.assign(child,{naam:title.value.trim(),doelbedrag:round2(amount.valueAsNumber||0),link:link.value.trim(),gekocht:purchased.checked});
+    dialog.close();
+    apply(child);
+  };
+  dialog.showModal();
+}
+function setupMobileGoal(modal,goal,creating,drafts){
+  const grid=modal.querySelector('.modal-grid'),panel=grid.parentElement;
+  grid.className='goal-form';
+  const field=key=>modal.querySelector('#goalEdit'+key);
+  const title=field('Name'),date=field('Date'),target=field('Target'),saved=field('Saved');
+  const save=field('Save'),remove=field('Delete'),monthly=field('Monthly');
+  const image=field('Image').closest('label'),calculation=field('Calculation');
+  const head=panel.firstElementChild,close=head.querySelector('[data-close-goal-editor]');
+  head.className='recurring-head';
+  head.firstElementChild.remove();
+  close.className='icon-button';
+  close.setAttribute('aria-label','Sluiten');
+  close.innerHTML=iconSvg('close');
+  head.insertAdjacentHTML('afterbegin',`<h2>Spaardoel ${creating?'toevoegen':'bewerken'}</h2>`);
+  const caption=(input,label)=>{input.closest('label').firstChild.textContent=label;};
+  caption(title,'Naam spaardoel');
+  caption(monthly,'Vaste maandelijkse inleg (optioneel)');
+  caption(saved,creating?'Beginsaldo':'Gespaard saldo');
+  title.placeholder='Bijv. vakantie';
+  title.required=true;
+  saved.min=target.min=monthly.min='0';
+  if(creating){monthly.value=target.value='';monthly.placeholder=target.placeholder='0,00';}
+  caption(date,'Einddatum (optioneel)');
+  const nodes=keys=>keys.map(key=>field(key).closest('label'));
+  const [nameField,amountField,dateField,monthlyField,savedField,favorite,rate,period]=nodes(['Name','Target','Date','Monthly','Saved','Favorite','Return','Period']);
+  const pages=Array.from({length:4},()=>Object.assign(document.createElement('section'),{className:'recurring-fields'}));
+  const [identity,plan,strategy,review]=pages;
+  if(creating)grid.classList.add('goal-steps');
+  identity.innerHTML=`<label>Rekening<select id="u2GoalOwner">${manageableGoalOwnerKeys().map(key=>`<option value="${key}" ${key===goal.eigenaar?'selected':''}>${textSafe(ownerLabel(key))}</option>`).join('')}</select></label>`;
+  identity.prepend(nameField,image);
+  identity.append(favorite);
+  const preview=image.querySelector('.goal-image-preview');
+  image.querySelector('span').textContent='Afbeelding kiezen';
+  image.querySelector('input').setAttribute('aria-label','Afbeelding kiezen');
+  const placeholder=()=>{if(!preview.style.backgroundImage)preview.innerHTML=goalIcon({naam:title.value});};
+  title.addEventListener('input',placeholder);
+  image.querySelector('#goalEditImageRemove').addEventListener('click',placeholder);
+  placeholder();
+  const children=document.createElement('section');
+  children.className='goal-children';
+  plan.append(amountField,dateField,children);
+  strategy.innerHTML=`<label><input id="u2GoalRatio" type="checkbox" ${goal.ratoVerdeling?'checked':''}> Automatische verdeling naar rato</label>
+    <details class="u2-editor-details"><summary>Rendement</summary><div class="recurring-fields"></div></details>`;
+  strategy.prepend(monthlyField);
+  strategy.querySelector('details div').append(rate,period);
+  strategy.append(calculation);
+  review.append(savedField);
+  remove.innerHTML=iconSvg('trash')+'Spaardoel verwijderen';
+  if(creating)remove.remove();else review.append(remove);
+  grid.replaceChildren(...pages);
+  const owner=identity.querySelector('select'),ratio=strategy.querySelector('input[type=checkbox]');
+  let base=drafts.length?goal.handmatigDoelbedrag??null:Number(target.value)||null;
+  const amounts=()=>goalAmounts(drafts,base);
+  const info=document.createElement('small');
+  info.id='goalTargetInfo';
+  info.dataset.goalFree='';
+  amountField.append(info);
+  target.setAttribute('aria-describedby',info.id);
+  function showTarget(updateField=true){
+    const {target:value,free,bought}=amounts();
+    if(updateField)target.value=drafts.length||base!==null?value:'';
+    info.textContent=!drafts.length?'Laat leeg om de bedragen van je subdoelen te gebruiken.':
+      base===null?'Automatisch berekend uit je openstaande subdoelen.':
+      eur(free)+' vrij in te vullen'+(value+bought>base?' · Basis '+eur(base):'');
+  }
+  target.addEventListener('input',()=>{
+    base=target.value===''?null:round2(target.valueAsNumber+amounts().bought);
+    showTarget(false);
+  },true);
+  target.addEventListener('blur',()=>{if(target.validity.valid)showTarget();});
+  modal.goalDraft=()=>({eigenaar:owner.value,ratoVerdeling:ratio.checked,vastBedrag:!ratio.checked,
+    handmatigDoelbedrag:base,doelbedrag:amounts().target,subdoelen:drafts.map((item,volgorde)=>({...item,volgorde}))});
+  modal.finizeGoalEdit=modal.goalDraft;
+  const refresh=()=>monthly.dispatchEvent(new Event('input'));
+  owner.onchange=ratio.onchange=refresh;
+  const marker=document.createElement('input');
+  marker.type='hidden';
+  children.before(marker);
+  function renderChildren(changed=false){
+    showTarget();
+    children.innerHTML=`<div class="budget-list-head"><h3>Subdoelen</h3><button type="button" class="primary small" data-u2-add-child>${iconSvg('plus')}Toevoegen</button></div>
+      ${drafts.length?'<small>Je spaart van boven naar beneden. Gekochte subdoelen tellen niet mee voor het doelbedrag.</small>':''}
+      ${drafts.map((child,i)=>`<div class="goal-child" data-u2-child="${i}">
+        <div><button type="button" class="icon-button" data-u2-child-up aria-label="Subdoel omhoog" ${i?'':'disabled'}>${iconSvg('previous')}</button>
+        <button type="button" class="icon-button" data-u2-child-down aria-label="Subdoel omlaag" ${i===drafts.length-1?'disabled':''}>${iconSvg('next')}</button></div>
+        <div><button type="button" class="goal-child-edit" data-edit-child><strong>${textSafe(child.naam)}</strong>${iconSvg('edit')}</button>
+        <small>${eur(child.gespaard||0)} / ${eur(child.doelbedrag||0)}</small>
+        <label><input type="checkbox" ${child.gekocht?'checked':''}> Gekocht</label></div></div>`).join('')}`;
+    const edit=index=>{
+      const child=drafts[index];
+      editMobileSubgoal(grid,child,child&&goal.subdoelen?.some(item=>item.id===child.id),updated=>{
+        drafts.splice(index,child?1:0,...(updated?[updated]:[]));
+        renderChildren(true);
+      });
+    };
+    children.querySelector('[data-u2-add-child]').onclick=()=>edit(drafts.length);
+    children.querySelectorAll('[data-u2-child]').forEach((row,i)=>{
+      row.querySelector('[data-edit-child]').onclick=()=>edit(i);
+      row.querySelector('input').onchange=event=>{
+        drafts[i].gekocht=event.target.checked;
+        showTarget();
+        refresh();
+      };
+      row.querySelectorAll('.icon-button').forEach((button,j)=>button.onclick=()=>{
+        drafts.splice(i+(j?1:-1),0,...drafts.splice(i,1));
+        renderChildren(true);
+      });
+    });
+    if(changed){
+      marker.value=String(Number(marker.value)+1);
+      marker.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    refresh();
+  }
+  renderChildren();
+  function validate(page){
+    if(page===identity&&!title.value.trim()){reportFieldError(title,'Vul een naam in.');return false;}
+    for(const input of page.querySelectorAll('input')){
+      if(!input.validity.valid){
+        const details=input.closest('details');
+        if(details)details.open=true;
+        input.reportValidity();
+        return false;
+      }
+    }
+    return true;
+  }
+  save.addEventListener('click',event=>{
+    if(!pages.every(validate)){event.preventDefault();event.stopImmediatePropagation();}
+  },true);
+  if(!creating){
+    save.insertAdjacentHTML('beforebegin','<button type="button" class="ghost">Annuleren</button>');
+    save.previousElementSibling.onclick=()=>close.click();
+    return;
+  }
+  const titles=['Personaliseer je spaardoel','Bepaal je spaardoel','Spaarstrategie','Controleer je spaardoel'];
+  head.insertAdjacentHTML('afterbegin',`<button type="button" class="icon-button" aria-label="Vorige stap">${iconSvg('previous')}</button>`);
+  const back=head.firstElementChild;
+  const heading=document.createElement('header');
+  grid.prepend(heading);
+  const summary=document.createElement('dl');
+  review.append(summary);
+  save.insertAdjacentHTML('beforebegin','<button type="button" class="primary" data-goal-next>Volgende</button>');
+  const next=save.previousElementSibling;
+  save.parentElement.classList.add('goal-steps-actions');
+  let step=0;
+  function show(index){
+    step=index;
+    heading.innerHTML=`<small>Stap ${step+1} van 4</small><span class="progress-track"><span class="progress-fill" style="width:${(step+1)*25}%"></span></span><h3>${titles[step]}</h3>`;
+    pages.forEach((page,i)=>page.hidden=i!==step);
+    next.hidden=step===3;
+    save.hidden=step!==3;
+    back.hidden=step===0;
+    if(step===3){
+      const rows=[['Naam',title.value],['Rekening',owner.selectedOptions[0].text],['Doelbedrag',eur(amounts().target)],['Einddatum',date.value?formatDateNL(date.value):'Geen'],['Vaste inleg',eur(monthly.value||0)],['Automatische verdeling',ratio.checked?'Aan':'Uit']];
+      summary.innerHTML=rows.map(([key,value])=>`<div><dt>${key}</dt><dd>${textSafe(value)}</dd></div>`).join('');
+    }
+    const body=grid.closest('.overlay-content');
+    if(body){body.scrollTop=0;heading.tabIndex=-1;heading.focus({preventScroll:true});}
+  }
+  back.onclick=()=>show(step-1);
+  next.onclick=()=>{if(validate(pages[step]))show(step+1);};
+  show(0);
+}
+
 const u2BaseGoalEditor=openMobileGoalEditor;
-openMobileGoalEditor=function(owner,id){
-  const goal=u2BaseGoalEditor(owner,id);
+openMobileGoalEditor=function(owner,id,newGoal){
+  const goal=u2BaseGoalEditor(owner,id,newGoal);
   if(!goal||typeof goal.then==='function')return goal;
   const modal=document.getElementById('incomeEditModal');
   const grid=modal.querySelector('.modal-grid');
   const targetInput=modal.querySelector('#goalEditTarget');
   let drafts=clone(goal.subdoelen||[]);
+  if(window.innerWidth<768){
+    setupMobileGoal(modal,goal,Boolean(newGoal),drafts);
+    return;
+  }
   const productLookups=new Map();
   const ownerField=document.createElement('label');
   ownerField.innerHTML=`Eigenaar<select id="u2GoalOwner">${manageableGoalOwnerKeys().map(value=>`<option value="${value}" ${value===owner?'selected':''}>${textSafe(ownerLabel(value))}</option>`).join('')}</select>`;
@@ -7207,12 +7478,12 @@ openMobileGoalEditor=function(owner,id){
   const renderChildren=()=>{
     section.innerHTML=`<div class="u2-subgoal-head"><div><h3>Subdoelen</h3><p>Er wordt altijd van boven naar beneden gespaard.</p></div><button type="button" class="ghost small" data-u2-add-child>+ Subdoel</button></div><div class="u2-subgoal-list">${drafts.map((child,index)=>`<div class="u2-subgoal-row" draggable="true" data-u2-child="${index}"><span class="u2-drag" title="Sleep om te verplaatsen">⋮⋮</span><label>Naam<input aria-label="Naam subdoel" data-u2-child-name="${index}" value="${textSafe(child.naam||'')}"></label><label>Doelbedrag<span class="field-unit" data-unit="€"><input aria-label="Doelbedrag subdoel" type="number" min="0" step="0.01" data-u2-child-target="${index}" value="${Number(child.doelbedrag)||0}"></span></label><label>Link (optioneel)<input aria-label="Link subdoel" type="url" data-u2-child-link="${index}" value="${textSafe(child.link||'')}" placeholder="Optionele link"></label><span>${eur(Number(child.gespaard)||0)}</span><button type="button" class="ghost small" data-u2-child-up="${index}" ${index===0?'disabled':''}>↑</button><button type="button" class="ghost small" data-u2-child-down="${index}" ${index===drafts.length-1?'disabled':''}>↓</button><button type="button" class="danger-ghost small" aria-label="Subdoel verwijderen" data-u2-child-remove="${index}">×</button></div>`).join('')||'<p class="hint">Nog geen subdoelen. Het hoofddoelbedrag blijft handmatig instelbaar.</p>'}</div>`;
     targetInput.disabled=drafts.length>0;
-    if(drafts.length) targetInput.value=round2(drafts.reduce((sum,child)=>sum+(Number(child.doelbedrag)||0),0));
+    if(drafts.length) targetInput.value=u2GoalTarget({...goal,subdoelen:drafts});
     const sync=()=>{
       section.querySelectorAll('[data-u2-child-name]').forEach(input=>drafts[Number(input.dataset.u2ChildName)].naam=input.value);
       section.querySelectorAll('[data-u2-child-target]').forEach(input=>drafts[Number(input.dataset.u2ChildTarget)].doelbedrag=Math.max(0,round2(bankAmount(input.value)||0)));
       section.querySelectorAll('[data-u2-child-link]').forEach(input=>drafts[Number(input.dataset.u2ChildLink)].link=input.value);
-      if(drafts.length) targetInput.value=round2(drafts.reduce((sum,child)=>sum+(Number(child.doelbedrag)||0),0));
+      if(drafts.length) targetInput.value=u2GoalTarget({...goal,subdoelen:drafts});
     };
     const lookupProduct=async input=>{
       sync();
@@ -7230,7 +7501,7 @@ openMobileGoalEditor=function(owner,id){
         const target=row?.querySelector('[data-u2-child-target]');
         if(nameInput)nameInput.value=current.naam||'';
         if(target)target.value=Number(current.doelbedrag)||0;
-        if(drafts.length)targetInput.value=round2(drafts.reduce((sum,item)=>sum+(Number(item.doelbedrag)||0),0));
+        if(drafts.length)targetInput.value=u2GoalTarget({...goal,subdoelen:drafts});
         if(snapshot.price===null)showQuickToast('Product gevonden, maar geen prijs. Vul het bedrag handmatig in.','warning');
       }).catch(error=>{
         console.info('Productinformatie bij subdoel niet automatisch aangevuld.',error?.message||error);
@@ -7295,6 +7566,7 @@ openMobileGoalEditor=function(owner,id){
       eigenaar:newOwner,
       ratoVerdeling:modal.querySelector('#u2GoalRatio').checked,
       vastBedrag:!modal.querySelector('#u2GoalRatio').checked,
+      handmatigDoelbedrag:drafts.length?goal.handmatigDoelbedrag??null:Number(targetInput.value)||null,
       subdoelen:drafts.map((child,index)=>({...child,volgorde:index}))
     };
     u2NormalizeChildren(extras);
