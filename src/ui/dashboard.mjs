@@ -82,27 +82,27 @@ function goalProgress(item){
   const percentage=Math.max(0,Math.min(100,item.voortgang*100));
   return `<span class="progress-track" aria-hidden="true"><span class="progress-fill" style="width:${percentage}%"></span></span>`;
 }
-function mobileFavorite(item,deps){
+export function mobileGoalRow(item,deps,favorite=true){
   const goal=item.doel,end=goalDate(goal.doeldatum);
-  return `<button type="button" class="p3-favorite" data-p3-action="favorite" data-goal-id="${escape(goal.id)}">
+  return `<button type="button" class="p3-favorite" ${favorite?'data-p3-action="favorite"':''} data-goal-id="${escape(goal.id)}">
     ${deps.goalIcon(goal)}
     <span class="p3-favorite-copy">
       <span class="p3-favorite-line"><strong>${escape(goal.naam||'Spaardoel')} <span aria-hidden="true">›</span></strong><span>Inleg deze maand</span></span>
-      <span class="p3-favorite-line"><span>${deps.eur(goal.algespaard)} / ${deps.eur(goal.doelbedrag)}</span><b class="${item.werkelijkeInleg>0?'':'is-zero'}">${deps.eur(item.werkelijkeInleg)}</b></span>
+      <span class="p3-favorite-line"><span>${deps.eur(goal.algespaard)} / ${deps.eur(goal.doelbedrag)}</span><b class="${item.werkelijkeInleg>0?'':'is-zero'}">${item.werkelijkeInleg==null?'—':deps.eur(item.werkelijkeInleg)}</b></span>
       ${goalProgress(item)}
       ${end?`<span class="p3-favorite-meta"><time datetime="${escape(goal.doeldatum)}">${end}</time>${item.benodigdPerMaand==null?'':`<span>Nodig per maand ${deps.eur(item.benodigdPerMaand)}</span>`}</span>`:''}
     </span>
   </button>`;
 }
 // Alleen de zichtbare rijen bepalen de lijsthoogte, ook bij meerregelige tekst.
-function dashboardRows(rows,limit){
+export function dashboardRows(rows,limit){
   if(rows.length<=limit)return rows.join('');
   return rows.slice(0,limit).join('')+'<div class="p3-more-rows">'+rows.slice(limit).join('')+'</div>';
 }
 function favoritesHtml(items,deps,mobile){
   const actionLink=action('goals',mobile?'Bekijk alles':'Bekijk alle spaardoelen');
   const title=(mobile?deps.iconSvg('piggy'):'')+'Favoriete spaardoelen';
-  const rows=mobile?items.map(item=>mobileFavorite(item,deps)):items.slice(0,2).map(({doel,voortgang})=>
+  const rows=mobile?items.map(item=>mobileGoalRow(item,deps)):items.slice(0,2).map(({doel,voortgang})=>
     `<div class="p3-goal">${deps.goalIcon(doel)}<div><strong>${escape(doel.naam)}</strong><span>${deps.eur(doel.algespaard)} van ${deps.eur(doel.doelbedrag)}</span>${meter(voortgang*100,doel.naam)}</div><span aria-hidden="true">›</span></div>`);
   const list=dashboardRows(rows,3);
   return `<section class="p3-goals">${head(title,mobile?actionLink:'')}<div class="p3-goal-list">${list||'<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${mobile?'':actionLink}</section>`;

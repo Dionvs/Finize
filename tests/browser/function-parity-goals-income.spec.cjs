@@ -37,7 +37,8 @@ for(const role of ['dion','dara']){
     for(const width of [390,768,1024,1280]){
       await openGoals(page,width);
       if(width<768){
-        await page.locator(`.mobile-goal-section[data-goal-owner="${role}"] [data-add-goal="${role}"]`).click();
+        await page.locator('#tab-spaardoelen [data-p3-context=persoonlijk]').click();
+        await page.locator(`.savings-goals[data-goal-owner="${role}"] [data-add-goal="${role}"]`).click();
       }else{
         await page.locator(`[data-u5-goal-filter="${role}"]`).click();
         await page.locator(`.u5-goal-list [data-add-goal="${role}"]`).click();
@@ -63,11 +64,12 @@ for(const role of ['dion','dara']){
   });
 }
 
-test('spaarpot verwerken en geschiedenis zijn mobiel, tablet en desktop bereikbaar',async({page})=>{
+test('spaargeschiedenis blijft bereikbaar en handmatig verwerken staat alleen op tablet en desktop',async({page})=>{
   await installAccount(page,'dion');
   for(const width of [390,768,1024,1280]){
     await openGoals(page,width);
-    await expect(page.locator('[data-u2-process-owner="gezamenlijk"]')).toBeVisible();
+    if(width<768)await expect(page.locator('[data-u2-process-owner]')).toHaveCount(0);
+    else await expect(page.locator('[data-u2-process-owner="gezamenlijk"]')).toBeVisible();
     await expect(page.getByText('Spaargeschiedenis',{exact:true})).toBeVisible();
   }
 });
@@ -92,7 +94,7 @@ test('de gedeelde doelbewerker bewaart eigenaar, verdeling en subdoelen over vie
     renderActiveTab();
   });
   await openGoals(page,390);
-  await page.locator('[data-open-goal-editor="gezamenlijk:parity-goal"]').first().click();
+  await page.locator('.savings-goals .p3-favorite[data-goal-id="parity-goal"]').first().click();
   await page.locator('#goalEditName').fill('Nieuwe laptop');
   await page.locator('#goalEditMonthly').fill('35');
   await page.locator('#goalEditReturn').fill('2.5');

@@ -6169,7 +6169,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
   :is(.p3-goal-list,[data-p3-budgets]):has(>.p3-more-rows){overflow-y:auto;padding-right:var(--space-xs)}
   .p3-more-rows{height:0}
   .p3-goals .p3-favorite,.p3-budgets-section .p3-budget-row{display:grid;align-items:center;gap:var(--space-xs);width:100%;padding:calc(var(--space-s) / 2) 0;background:transparent;border:0;text-align:left;color:var(--text-primary)}
-  .p3-goals .p3-favorite{grid-template-columns:35px minmax(0,1fr)}
+  .p3-dashboard .p3-goals .p3-favorite{grid-template-columns:35px minmax(0,1fr)}
   .p3-favorite-copy{display:flex;flex-direction:column;gap:var(--space-xxs);min-width:0;font-size:var(--type-small);line-height:1.25;color:var(--text-secondary)}
   .p3-favorite-line,.p3-favorite-meta{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-xxs) var(--space-xs);min-width:0;overflow-wrap:anywhere}
   .p3-favorite-line strong{color:var(--text-primary);font-size:var(--type-body);font-weight:400}
@@ -6238,7 +6238,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
 .p3-favorite-detail dt{color:var(--text-secondary)}
 .p3-favorite-detail dd{margin:0 0 0 auto;font-weight:600}
 .p3-favorite-detail [data-edit-favorite]{width:100%}
-.p3-dashboard .p3-goal-list{display:block}
+:is(.p3-dashboard,.savings-goals) .p3-goal-list{display:block}
 .p3-dashboard .p3-goal{display:grid;grid-template-columns:40px minmax(0,1fr) 15px;gap:9px;margin:0;padding:10px 0;border-bottom:1px solid var(--border-subtle);font-size:13px}
 .p3-goal .joint-savings-goal-icon{width:38px!important;height:38px!important;min-width:38px!important;border-radius:50%!important}
 .p3-dashboard .p3-goal>div:nth-child(2){display:flex;flex-direction:column;gap:2px}
@@ -6937,34 +6937,59 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   .mt-goal-month{font-size:11px}
   .mt-goal-month b{font-size:13px;color:var(--success-text);margin-left:4px}
   .mt-goal .mt-chevron{align-self:center;margin-left:3px}
-  html body.v4-app .mt-surface.mt-savings{display:block;margin:0;padding-top:8px}
-  .mt-savings-hero>span:first-child{display:none}
-  .mt-savings-hero>small{display:block;font-size:var(--type-h3);font-weight:600}
-  .mt-savings-hero>strong{display:block;font-size:var(--type-hero);letter-spacing:var(--tracking-amount);color:var(--success-text);line-height:var(--leading-amount);font-variant-numeric:tabular-nums;white-space:nowrap;overflow-x:auto}
-  .mt-savings-hero>em{display:block;font-size:14px;font-style:normal}
-  .mt-savings-hero .mt-art{height:130px;width:48%}
-  .mt-total-progress{display:flex;align-items:center;gap:10px;width:65%;margin-top:10px}
-  .mt-total-progress strong{font-size:12px;white-space:nowrap}
-  html body.v4-app .mt-surface .mt-monthly{display:grid;grid-template-columns:38px 1fr;gap:0 10px;padding:14px 0;background:transparent;border:0;box-shadow:none;border-radius:0}
-  .mt-monthly>.mt-icon{grid-column:1;grid-row:1/3;align-self:center}
-  .mt-monthly>span:not(.mt-icon),.mt-monthly>em{display:none}
-  .mt-monthly>small{grid-column:2;font-size:14px}
-  .mt-monthly>strong{grid-column:2;font-size:var(--type-kpi);font-weight:600;line-height:var(--leading-amount);font-variant-numeric:tabular-nums}
-  .mt-savings .mobile-goal-section{margin:0;padding-bottom:8px}
-  .mt-savings .mt-owner-heading{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:2px 7px;margin:0 0 5px}
-  .mt-owner-heading h2{grid-column:1;grid-row:1}.mt-owner-heading .u2-inline-actions>span{grid-column:1;grid-row:2}.mt-owner-heading .mt-process{grid-column:2;grid-row:1/3}.mt-owner-heading .mt-pot{grid-column:3;grid-row:1/3}
-  .mt-savings .u2-inline-actions{display:contents}
-  .mt-savings .u2-inline-actions>span{margin-right:auto;font-size:13px;color:var(--text-primary)}
-  .mt-savings .u2-inline-actions>span strong{font-size:16px;color:var(--success-text)}
-  html body.v4-app .mt-surface .mt-process{background:var(--action-primary);color:var(--text-inverse);border:0;border-radius:var(--radius-full);padding:var(--space-xs);font-weight:600;font-size:var(--type-small);min-height:44px}
-  .mt-savings .mobile-goal-list{display:block;background:transparent;border:0;border-radius:0;box-shadow:none;padding:0;margin:0}
-  .mt-summary{border-top:1px solid var(--border-default);padding:0;margin:0}
-  .mt-summary>summary{display:flex;align-items:center;gap:10px;list-style:none;min-height:48px;font-weight:700;font-size:14px;cursor:pointer}
-  .mt-summary>summary::-webkit-details-marker{display:none}
-  .mt-summary>summary .mt-icon{background:none}
-  .mt-summary>summary .mt-chevron{margin-left:auto}
-  .mt-summary[open]>summary .mt-chevron{transform:rotate(90deg)}
-  .mt-summary>.card{background:transparent;box-shadow:none;border:0;padding:8px 0}
+  .savings-total{display:grid;gap:12px;padding:12px;background:var(--surface-card);border:1px solid var(--border-default);border-radius:var(--radius-card)}
+  .savings-total h2,.savings-heading h2{margin:0;font-size:var(--type-h3);font-weight:600;line-height:var(--leading-heading)}
+  .savings-total h2{color:var(--text-secondary)}
+  .savings-total>strong{font-size:var(--type-hero);line-height:var(--leading-amount);letter-spacing:var(--tracking-amount);overflow-wrap:anywhere}
+  .savings-bar{display:flex;height:16px;border-radius:var(--radius-full);background:var(--surface-accent);overflow:hidden}
+  :is(.savings-bar,.savings-legend) span:first-child{--goal-color:var(--success-graphic)}
+  :is(.savings-bar,.savings-legend) span:nth-child(2){--goal-color:var(--accent-terracotta)}
+  :is(.savings-bar,.savings-legend) span:nth-child(3){--goal-color:var(--accent-purple)}
+  :is(.savings-bar,.savings-legend) span:nth-child(4){--goal-color:var(--accent-teal)}
+  .savings-bar span{min-width:0;background:var(--goal-color)}
+  .savings-bar span+span{border-left:2px solid var(--surface-card)}
+  .savings-legend{display:flex;flex-wrap:wrap;gap:8px 12px;font-size:var(--type-small);font-weight:500}
+  .savings-legend span{display:flex;align-items:center;gap:4px;overflow-wrap:anywhere}
+  .savings-legend span::before{content:"";flex:none;width:12px;height:12px;border-radius:50%;background:var(--goal-color)}
+  .savings-month,.savings-heading,.savings-heading h2,.savings-link{display:flex;align-items:center;gap:8px}
+  .savings-month,.savings-link{width:100%;min-height:44px;padding:4px 8px;text-align:left;font-weight:400}
+  .savings-total .ui-svg,.savings-heading .ui-svg,.savings-link .ui-svg{flex:none;width:20px;height:20px}
+  .savings-month{background:var(--success-bg);color:var(--text-secondary);border:0;border-radius:var(--radius-card);flex-wrap:wrap}
+  .savings-month strong{margin-inline-start:auto;font-size:var(--type-kpi);font-weight:600;color:var(--success-text)}
+  .savings-free{display:flex;align-items:center;gap:8px;padding:8px;border-radius:var(--radius-control);font-size:var(--type-body);background:var(--warning-bg);color:var(--warning-text)}
+  .savings-link .ui-svg{margin-inline-start:auto}
+  .p3-goals.savings-goals{margin-top:8px}
+  .savings-heading{justify-content:space-between;flex-wrap:wrap;margin-bottom:4px}
+  .savings-heading button.small{font-size:var(--type-body);font-weight:500;gap:4px}
+  .savings-link{margin-top:8px;color:var(--action-primary);border-color:currentColor}
+  .savings-allocation dl{margin:12px 0}
+  .savings-allocation dl>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:12px 0;border-bottom:1px solid var(--border-default)}
+  .savings-allocation dt{overflow-wrap:anywhere}
+  .savings-allocation dd{margin:0 0 0 auto;font-weight:600}
+  .savings-allocation .ghost{width:100%;margin-top:12px}
+  .savings-plan,.savings-actions:not([hidden]){display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+  .savings-plan label{margin:0;font-size:var(--type-body);color:var(--text-primary)}
+  .savings-plan .field-unit{width:132px;max-width:100%}
+  .savings-actions{flex-basis:100%}
+  .savings-row{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center}
+  .savings-row .p3-favorite{grid-area:1/1/2/-1;grid-template-columns:44px minmax(0,1fr)}
+  .savings-row .joint-savings-goal-icon{justify-self:center;z-index:2}
+  .savings-row .goal-direct-order-controls{grid-area:1/1;z-index:1;width:44px;height:88px;grid-template-rows:repeat(2,44px)}
+  .savings-row .goal-direct-order-arrow.up{padding-bottom:16px}
+  .savings-row .goal-direct-order-arrow.down{padding-top:16px}
+  .savings-row .goal-direct-order-arrow::before{width:16px;height:16px;background-size:16px}
+  .savings-children{grid-column:2;min-width:0;margin-inline-start:var(--space-xs)}
+  :is(.savings-children,.savings-history) summary{cursor:pointer;display:flex;align-items:center;gap:8px;font-size:var(--type-body);min-height:44px;color:var(--action-primary)}
+  :is(.savings-children,.savings-history) summary::-webkit-details-marker{display:none}
+  :is(.savings-children,.savings-history) summary .ui-svg{width:16px;height:16px}
+  :is(.savings-children,.savings-history)[open] summary .ui-svg{transform:rotate(90deg)}
+  .savings-children .u2-accordion-child{display:flex;flex-wrap:wrap;justify-content:space-between;font-size:var(--type-small);padding-bottom:12px}
+  .savings-children .u2-accordion-child strong{white-space:normal;overflow-wrap:anywhere}
+  .savings-children .progress-track{flex-basis:100%}
+  .savings-history{margin-top:12px;border-top:1px solid var(--border-default)}
+  .savings-history summary{justify-content:space-between;font-weight:600}
+  .savings-history .u2-history-list article{gap:4px;padding:8px 0;font-size:var(--type-body);overflow-wrap:anywhere}
+  .savings-history .u2-history-list article :is(span,small){font-size:var(--type-small);color:var(--text-secondary)}
   html body.v4-app[data-real-active-tab] .wrap .mt-surface .joint-transactions-card{height:auto!important;min-height:0!important;max-height:none!important;display:block!important}
   html body.v4-app .mt-surface .joint-transactions-list{display:block;flex:none;min-height:0;max-height:210px}
   html body.v4-app .mt-surface .joint-transactions-card-head h2{font-size:20px!important;line-height:1.2!important}
@@ -6974,18 +6999,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   html body.v4-app .mt-surface .mt-kpi .fixed-payment-amounts>span:first-child::after{content:' betaald';color:var(--text-secondary);font-size:var(--type-small);font-weight:400}
   html body.v4-app .mt-surface .mt-kpi .fixed-payment-amounts>span:last-child{margin-bottom:7px}
   html body.v4-app .mt-surface .mt-heading h2{margin-right:auto}
-  .mt-savings .mt-art{position:relative;display:block;width:100%;height:100px;bottom:auto;right:auto;object-position:right bottom;margin-top:8px}
-  .mt-savings-hero>strong,.mt-savings-hero>em,.mt-savings-hero>small{position:relative;max-width:100%}
-  html body.v4-app .mt-surface .mt-history .mt-history-details>summary{background:transparent;border:0;box-shadow:none;font-size:14px!important}
-  html body.v4-app .mt-surface .mobile-goal-summary-line{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:7px 0;font-size:12px}
-  html body.v4-app .mt-surface .mobile-goal-summary-line i{display:none}
-  html body.v4-app .mt-surface .mt-history{margin:0;border-top:1px solid var(--border-default)}
-  .mt-history .mt-history-details{border:0;border-radius:0;background:transparent;box-shadow:none;margin:0}
-  .mt-history .mt-history-details>summary{display:flex;align-items:center;cursor:pointer;min-height:48px;padding:10px 0;font-size:14px}
   html body.v4-app .mt-surface .goal-table-wrap{max-width:100%;overflow:auto}
   html body.v4-app .mt-surface .goal-table{min-width:900px}
-  .mt-history summary .mt-chevron{margin-left:auto}
-  .mt-history summary .mt-icon{background:none}
   @container(max-width:22rem){
     .mt-kpi+.mt-kpi{border-left:0;padding-left:0}
     .mt-fixed-row{grid-template-columns:43px 30px minmax(0,1fr) 12px}
@@ -6995,9 +7010,6 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     .mt-fixed-row time,.mt-fixed-row>.mt-icon{grid-row:1/3}
     .mt-heading{flex-wrap:wrap}
     .mt-heading h2{flex-basis:100%}
-    .mt-savings .mt-owner-heading{grid-template-columns:minmax(0,1fr);gap:6px}
-    .mt-owner-heading h2,.mt-owner-heading .u2-inline-actions>span,.mt-owner-heading .mt-process,.mt-owner-heading .mt-pot{grid-column:1;grid-row:auto}
-    .mt-owner-heading .mt-process,.mt-owner-heading .mt-pot{justify-self:start}
   }
   @media(max-width:359px){
     html body.v4-app .mt-surface{padding-inline:10px}
@@ -7013,7 +7025,6 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     html body.v4-app .mt-surface .joint-transaction-row{grid-template-columns:32px 25px minmax(0,1fr);gap:5px}
     html body.v4-app .mt-surface .joint-transaction-amount{grid-column:3}
     html body.v4-app .mt-surface .joint-transaction-add-btn{font-size:10px}
-    .mt-savings .mt-owner-heading{grid-template-columns:minmax(0,1fr);gap:6px}
   }
 }
 </style>
@@ -13601,13 +13612,13 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const percentage = Math.max(0, Math.min(100, item.voortgang * 100));
     return `<span class="progress-track" aria-hidden="true"><span class="progress-fill" style="width:${percentage}%"></span></span>`;
   }
-  function mobileFavorite(item, deps) {
+  function mobileGoalRow(item, deps, favorite = true) {
     const goal = item.doel, end = goalDate(goal.doeldatum);
-    return `<button type="button" class="p3-favorite" data-p3-action="favorite" data-goal-id="${escape3(goal.id)}">
+    return `<button type="button" class="p3-favorite" ${favorite ? 'data-p3-action="favorite"' : ""} data-goal-id="${escape3(goal.id)}">
     ${deps.goalIcon(goal)}
     <span class="p3-favorite-copy">
       <span class="p3-favorite-line"><strong>${escape3(goal.naam || "Spaardoel")} <span aria-hidden="true">›</span></strong><span>Inleg deze maand</span></span>
-      <span class="p3-favorite-line"><span>${deps.eur(goal.algespaard)} / ${deps.eur(goal.doelbedrag)}</span><b class="${item.werkelijkeInleg > 0 ? "" : "is-zero"}">${deps.eur(item.werkelijkeInleg)}</b></span>
+      <span class="p3-favorite-line"><span>${deps.eur(goal.algespaard)} / ${deps.eur(goal.doelbedrag)}</span><b class="${item.werkelijkeInleg > 0 ? "" : "is-zero"}">${item.werkelijkeInleg == null ? "—" : deps.eur(item.werkelijkeInleg)}</b></span>
       ${goalProgress(item)}
       ${end ? `<span class="p3-favorite-meta"><time datetime="${escape3(goal.doeldatum)}">${end}</time>${item.benodigdPerMaand == null ? "" : `<span>Nodig per maand ${deps.eur(item.benodigdPerMaand)}</span>`}</span>` : ""}
     </span>
@@ -13620,7 +13631,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function favoritesHtml(items, deps, mobile) {
     const actionLink = action("goals", mobile ? "Bekijk alles" : "Bekijk alle spaardoelen");
     const title = (mobile ? deps.iconSvg("piggy") : "") + "Favoriete spaardoelen";
-    const rows = mobile ? items.map((item) => mobileFavorite(item, deps)) : items.slice(0, 2).map(({ doel, voortgang }) => `<div class="p3-goal">${deps.goalIcon(doel)}<div><strong>${escape3(doel.naam)}</strong><span>${deps.eur(doel.algespaard)} van ${deps.eur(doel.doelbedrag)}</span>${meter(voortgang * 100, doel.naam)}</div><span aria-hidden="true">›</span></div>`);
+    const rows = mobile ? items.map((item) => mobileGoalRow(item, deps)) : items.slice(0, 2).map(({ doel, voortgang }) => `<div class="p3-goal">${deps.goalIcon(doel)}<div><strong>${escape3(doel.naam)}</strong><span>${deps.eur(doel.algespaard)} van ${deps.eur(doel.doelbedrag)}</span>${meter(voortgang * 100, doel.naam)}</div><span aria-hidden="true">›</span></div>`);
     const list2 = dashboardRows(rows, 3);
     return `<section class="p3-goals">${head(title, mobile ? actionLink : "")}<div class="p3-goal-list">${list2 || '<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${mobile ? "" : actionLink}</section>`;
   }
@@ -20083,6 +20094,9 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     if (!await commitChange(() => state.spaardoelen[owner].push(goal), { render: false })) return;
     openMobileGoalEditor(owner, goal.id);
   }
+  function goalOrderControls(label) {
+    return `<span class="goal-direct-order-controls" aria-label="Volgorde aanpassen"><button type="button" class="goal-direct-order-arrow up" data-goal-move="-1" aria-label="${label} omhoog" title="Omhoog"></button><button type="button" class="goal-direct-order-arrow down" data-goal-move="1" aria-label="${label} omlaag" title="Omlaag"></button></span>`;
+  }
   function bindDirectGoalOrdering(root2) {
     if (root2.id === "tab-spaardoelen") {
       root2.querySelectorAll(".mobile-savings-overview > .manage-stack").forEach((stack) => stack.remove());
@@ -20109,7 +20123,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           card.dataset.goalId = id;
           if (!card.querySelector(":scope > .goal-direct-order-controls")) {
             const label = attrSafe(((_a3 = goalsForView(rowOwner || owner).find((goal) => goal.id === id)) == null ? void 0 : _a3.naam) || "Spaardoel");
-            card.insertAdjacentHTML("afterbegin", `<span class="goal-direct-order-controls" aria-label="Volgorde aanpassen"><button type="button" class="goal-direct-order-arrow up" data-goal-move="-1" aria-label="${label} omhoog" title="Omhoog"></button><button type="button" class="goal-direct-order-arrow down" data-goal-move="1" aria-label="${label} omlaag" title="Omlaag"></button></span>`);
+            card.insertAdjacentHTML("afterbegin", goalOrderControls(label));
           }
         });
       });
@@ -24671,6 +24685,17 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     else desktopAccountParts.set(root2, parts2);
     applyReadOnlyPersonalTab(root2, key);
   }
+  function goalChildRows(goal) {
+    const active2 = u2ActiveChild(goal);
+    const children = goal.subdoelen.map((child) => {
+      const target = Math.max(0, Number(child.doelbedrag) || 0);
+      const saved = Math.min(target, Math.max(0, Number(child.gespaard) || 0));
+      const progress = target > 0 ? Math.min(100, Math.round(saved / target * 100)) : 0;
+      const stateClass = child.voltooid ? "done" : (active2 == null ? void 0 : active2.id) === child.id ? "active" : "";
+      return `<div class="u2-accordion-child ${stateClass}"><strong>${textSafe(child.naam || "Subdoel")}</strong><span>${eur(saved)} / ${eur(target)}${saved > target ? ` · Extra ${eur(saved - target)}` : ""}</span><div class="progress-track"><div class="progress-fill" style="width:${progress}%"></div></div></div>`;
+    }).join("");
+    return children;
+  }
   function renderMobileGoalRow(item, owner) {
     var _a2;
     const goal = item.doel;
@@ -24682,14 +24707,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const iconToneClass = goalImage ? "" : ` tone-${owner === "gezamenlijk" ? "green" : owner}`;
     const row = `<div class="mobile-goal-row"><span class="mobile-goal-icon${iconToneClass}${goalImage ? " has-image" : ""}"${imageStyle}>${goalImage ? "" : goalIcon(goal)}</span><div class="mobile-goal-main"><strong>${textSafe(goal.naam || "Spaardoel")}</strong><span>${eur(saved)} van ${eur(target)}</span><div class="progress-track"><div class="progress-fill" style="width:${progress}%"></div></div><em class="mobile-goal-needed">Nodig p/m: ${item.benodigdPerMaand === null ? "—" : eur(item.benodigdPerMaand)}</em>${goalMonthlyInlegText(item)}<em>Doel: ${goal.doeldatum ? formatDateNL(goal.doeldatum) : "Geen einddatum"}</em></div><div class="mobile-goal-side"><b>${progress}%</b><button type="button" class="ghost small" data-open-goal-editor="${owner}:${textSafe(goal.id)}">Bekijk doel</button></div></div>`;
     if (!((_a2 = goal.subdoelen) == null ? void 0 : _a2.length)) return row;
-    const active2 = u2ActiveChild(goal);
-    const children = goal.subdoelen.map((child) => {
-      const target2 = Math.max(0, Number(child.doelbedrag) || 0);
-      const saved2 = Math.min(target2, Math.max(0, Number(child.gespaard) || 0));
-      const progress2 = target2 > 0 ? Math.min(100, Math.round(saved2 / target2 * 100)) : 0;
-      const stateClass = child.voltooid ? "done" : (active2 == null ? void 0 : active2.id) === child.id ? "active" : "";
-      return `<div class="u2-accordion-child ${stateClass}"><strong>${textSafe(child.naam || "Subdoel")}</strong><span>${eur(saved2)} / ${eur(target2)}${saved2 > target2 ? ` · Extra ${eur(saved2 - target2)}` : ""}</span><div class="progress-track"><div class="progress-fill" style="width:${progress2}%"></div></div></div>`;
-    }).join("");
+    const children = goalChildRows(goal);
     const body = `<div class="u2-accordion-body">${children}<button type="button" class="ghost small u2-accordion-edit" data-open-goal-editor="${owner}:${textSafe(goal.id)}">Subdoelen beheren</button></div>`;
     return `<details class="u2-goal-accordion"><summary>${row}</summary>${body}</details>`;
   }
@@ -24910,9 +24928,21 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       await createGoalForOwner(owner);
     });
   }
+  function savingsHistory(visibleOwners) {
+    const history2 = Object.values(goalViewHistory()).filter((entry) => visibleOwners.includes(entry.eigenaar)).sort((a, b) => String(b.maand).localeCompare(String(a.maand)));
+    return `<div class="u2-history-list">${history2.map((entry) => `<article><strong>${textSafe(ownerLabel(entry.eigenaar))} · ${monthLabel(entry.maand)}</strong><span>Spaarpot ${eur(entry.spaarpot)} · verdeeld ${eur(entry.verdeeld)} · onverdeeld ${eur(entry.onverdeeld)}</span><small>${entry.transacties.map((tx) => `${textSafe(tx.doelNaam)} ${eur(tx.bedrag)}`).join(" · ")}</small></article>`).join("") || '<p class="hint">Nog geen maanden verwerkt.</p>'}</div>`;
+  }
   function renderMobileSpaardoelen() {
     const useMobileDesign = window.innerWidth < 768;
     const groups = goalViewGroups().filter((group) => !useMobileDesign || group.owner === navigationContext().owner).map(({ owner, label, pot, goals }) => ({ key: owner, label: textSafe(label), pot, items: calcGroep(goals, pot, TODAY) }));
+    if (useMobileDesign) {
+      const target2 = document.getElementById("tab-spaardoelen");
+      if (!groups.length) {
+        target2.innerHTML = mobileHeader("Spaardoelen") + '<p class="hint">Geen rekening beschikbaar.</p>';
+        return;
+      }
+      return renderSavingsScreen(target2, groups[0]);
+    }
     const all = groups.flatMap((group) => group.items);
     const saved = round23(all.reduce((sum2, item) => sum2 + (Number(item.doel.algespaard) || 0), 0));
     const target = round23(all.reduce((sum2, item) => sum2 + (Number(item.doel.doelbedrag) || 0), 0));
@@ -24929,10 +24959,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const root2 = document.getElementById("tab-spaardoelen");
     root2.innerHTML = `${renderSharedEmptyTabHeader("Spaardoelen")}<div class="mobile-savings-overview"><div class="mobile-savings-kpis"><div class="card"><span>◈</span><small>Totaal gespaard</small><strong>${eur(saved)}</strong><em>van ${eur(target)}</em></div><div class="card"><span>◎</span><small>Totaal doelbedrag</small><strong>${eur(target)}</strong><em>zichtbare doelen samen</em></div><div class="card"><span>↗</span><small>Gemiddelde voortgang</small><strong>${pct(average)}</strong><em>op basis van doelbedrag</em></div><div class="card"><span>€</span><small>Inleg deze maand</small><strong>${eur(monthly)}</strong><em>${monthLabel(getSelectedMonth())}</em></div></div>${groups.map((group) => renderMobileGoalGroup(group, useMobileDesign)).join("")}<div class="mobile-savings-summary-grid"><div class="card"><h2>Verdeling van spaardoelen</h2>${distribution}<p>Percentages gebaseerd op totaal doelbedrag per groep.</p></div><div class="card"><h2>Inleg deze maand</h2>${monthSummary}<strong class="mobile-savings-month-total">${eur(monthly)} totaal</strong></div></div><div class="manage-stack">${groups.map((group) => `<details class="manage-section" data-goal-owner="${group.key}"><summary><span class="manage-title">Spaardoelen beheren — ${group.label}</span><span class="expand-chevron"></span></summary><div class="manage-body"><button type="button" class="ghost mobile-goal-manage-open" data-open-goal-manager="${group.key}">Open full-screen beheer</button></div></details>`).join("")}</div></div>`;
     const visibleOwners = groups.map((group) => group.key);
-    const history2 = Object.values(goalViewHistory()).filter((entry) => visibleOwners.includes(entry.eigenaar)).sort((a, b) => String(b.maand).localeCompare(String(a.maand)));
-    const historyHtml = `<div class="u2-history-list">${history2.map((entry) => `<article><strong>${textSafe(ownerLabel(entry.eigenaar))} · ${monthLabel(entry.maand)}</strong><span>Spaarpot ${eur(entry.spaarpot)} · verdeeld ${eur(entry.verdeeld)} · onverdeeld ${eur(entry.onverdeeld)}</span><small>${entry.transacties.map((tx) => `${textSafe(tx.doelNaam)} ${eur(tx.bedrag)}`).join(" · ")}</small></article>`).join("") || '<p class="hint">Nog geen maanden verwerkt.</p>'}</div>`;
+    const historyHtml = savingsHistory(visibleOwners);
     root2.insertAdjacentHTML("beforeend", `<div class="manage-stack u2-history-stack">${renderManageSection("Spaargeschiedenis", historyHtml, false)}</div>`);
-    if (useMobileDesign) applyMobileSavingsDesign(root2, groups);
     root2.querySelectorAll(".u2-goal-accordion [data-open-goal-editor]").forEach((btn) => btn.addEventListener("click", (event2) => {
       event2.preventDefault();
       event2.stopPropagation();
@@ -26206,68 +26234,126 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const add = root2.querySelector(".mt-transactions .joint-transaction-add-btn");
     if (add) add.innerHTML = `${iconSvg("receipt")}<span>Importeren / document →</span>`;
   }
-  function applyMobileSavingsDesign(root2, groups) {
-    const surface = root2.querySelector(".mobile-savings-overview");
-    if (!surface) return;
-    surface.classList.add("mt-surface", "mt-savings");
-    const kpis = surface.querySelector(".mobile-savings-kpis");
-    const cards = [...kpis.children], hero = cards[0];
-    hero.className = "mt-hero mt-savings-hero";
-    const percentage = cards[2].querySelector("strong").textContent.replace(".", ",");
-    const fill = Math.min(100, Math.max(0, parseFloat(percentage.replace(",", ".")) || 0));
-    hero.insertAdjacentHTML("beforeend", `<img class="mt-art" src="dashboard-house.webp" alt=""><div class="mt-total-progress"><span class="progress-track"><span class="progress-fill" style="width:${fill}%"></span></span><strong>${textSafe(percentage)}</strong></div>`);
-    surface.prepend(hero);
-    const monthly = cards[3];
-    monthly.className = "mt-monthly";
-    monthly.insertAdjacentHTML("afterbegin", `<span class="mt-icon">${iconSvg("euro")}</span>`);
-    hero.insertAdjacentElement("afterend", monthly);
-    kpis.remove();
-    surface.querySelectorAll(".mobile-goal-section").forEach((section) => {
-      const owner = section.dataset.goalOwner, group = groups.find((row) => row.key === owner);
-      if (!group) return;
-      const { pot } = group;
-      section.classList.add("mt-section");
-      const h2 = section.querySelector("h2"), actions = section.querySelector(".u2-inline-actions");
-      const heading = document.createElement("div");
-      heading.className = "mt-heading mt-owner-heading";
-      section.prepend(heading);
-      heading.append(h2);
-      if (actions) {
-        heading.append(actions);
-        actions.querySelector("span").innerHTML = `Spaarpot <strong>${eur(pot)}</strong>`;
-        actions.querySelector("button").className = "mt-process";
+  function savingsChart(items) {
+    const ranked = items.map(({ doel }) => ({ name: doel.naam || "Spaardoel", amount: Number(doel.algespaard) || 0 })).filter((part) => part.amount > 0).sort((a, b) => b.amount - a.amount);
+    const parts2 = ranked.slice(0, 3);
+    if (ranked.length > 3) parts2.push({ name: "Overig", amount: round23(ranked.slice(3).reduce((sum2, part) => sum2 + part.amount, 0)) });
+    const total2 = parts2.reduce((sum2, part) => sum2 + part.amount, 0);
+    if (!total2) return "";
+    const label = parts2.map((part) => part.name + " " + eur(part.amount)).join(", ");
+    return `<div class="savings-bar" role="img" aria-label="${attrSafe(label)}">${parts2.map((part) => `<span style="flex-grow:${part.amount / total2}"></span>`).join("")}</div>
+    <div class="savings-legend">${parts2.map((part) => `<span>${textSafe(part.name)}</span>`).join("")}</div>`;
+  }
+  function savingsGoalRow(item, owner, editable) {
+    var _a2;
+    const goal = item.doel, label = attrSafe(goal.naam || "Spaardoel");
+    const controls = editable ? goalOrderControls(label) : "";
+    const children = ((_a2 = goal.subdoelen) == null ? void 0 : _a2.length) ? `<details class="savings-children">
+    <summary>Subdoelen (${goal.subdoelen.length})${iconSvg("next")}</summary>
+    ${goalChildRows(goal)}
+  </details>` : "";
+    return `<div class="savings-row" data-reorder-goal data-goal-owner="${owner}" data-goal-id="${attrSafe(goal.id)}">
+    ${controls}${mobileGoalRow(item, { eur, goalIcon: goalImageIcon }, false)}${children}
+  </div>`;
+  }
+  function showSavingsAllocation(trigger, items, monthly, unallocated) {
+    const line = (name, value) => `<div><dt>${textSafe(name)}</dt><dd>${value == null ? "—" : eur(value)}</dd></div>`;
+    const warning = items.some((item) => item.onvoldoendeVasteInleg) ? "Er is onvoldoende ruimte voor alle vaste inleggen." : "";
+    const { modal, close } = u3AdminModal(`
+    <div class="u3-admin-head"><h2>Spaarverdeling</h2><button type="button" class="icon-button" aria-label="Sluiten" data-u3-close>${iconSvg("close")}</button></div>
+    <p>${monthLabel(getSelectedMonth())} · ${textSafe(ownerLabel(navigationContext().owner))}</p>
+    <dl>${line("Inleg deze maand", monthly)}
+      ${items.map((item) => line(item.doel.naam || "Spaardoel", item.werkelijkeInleg)).join("")}
+      ${unallocated > 0 ? line("Onverdeeld", unallocated) : ""}
+    </dl>
+    ${warning ? `<p class="u2-warning">${warning}</p>` : ""}
+    <p class="hint">Dit is een voorstel. Je daadwerkelijke inleg komt uit transacties.</p>
+    <button type="button" class="ghost" data-u3-close>Terug</button>`, "savings-allocation", () => trigger.focus({ preventScroll: true }));
+    modal.firstElementChild.setAttribute("aria-label", "Spaarverdeling");
+    modal.firstElementChild.onkeydown = (event2) => {
+      if (event2.key === "Escape") close();
+    };
+  }
+  function renderSavingsScreen(root2, group) {
+    var _a2, _b2;
+    const owner = group.key, month = getSelectedMonth(), scope = financialScope();
+    const editable = manageableGoalOwnerKeys().includes(owner);
+    const items = group.items, planned = Math.max(0, round23(group.pot || 0));
+    const unallocated = (_b2 = (_a2 = items[0]) == null ? void 0 : _a2.onverdeeld) != null ? _b2 : planned;
+    const saved = round23(items.reduce((sum2, item) => sum2 + (Number(item.doel.algespaard) || 0), 0));
+    root2.innerHTML = mobileHeader("Spaardoelen") + `
+    <section class="savings-total">
+      <h2>Totaal gespaard</h2><strong>${eur(saved)}</strong>
+      ${savingsChart(items)}
+      <form class="savings-plan">
+        <label for="savingsPlan">Inleg deze maand</label>
+        <span class="field-unit" data-unit="€"><input id="savingsPlan" type="number" inputmode="decimal" step="0.01" min="0" required value="${planned.toFixed(2)}" ${editable ? "" : "readonly"}></span>
+        <div hidden class="savings-actions"><button type="reset" class="ghost">Annuleren</button><button type="submit" class="primary">Opslaan</button></div>
+      </form>
+      <div class="savings-month" role="status">${iconSvg("piggy")}Veilig te sparen<strong>…</strong></div>
+      ${unallocated > 0 ? `<div class="savings-free" role="status">${iconSvg("info")}<span>${eur(unallocated)} onverdeeld spaargeld</span></div>` : ""}
+    </section>
+    <section class="p3-goals savings-goals" data-goal-owner="${owner}">
+      <div class="savings-heading"><h2>${iconSvg("piggy")}Mijn spaardoelen</h2>
+      ${editable ? `<button type="button" class="primary small" data-add-goal="${owner}">${iconSvg("plus")}Toevoegen</button>` : ""}</div>
+      <div class="p3-goal-list">${dashboardRows(items.map((item) => savingsGoalRow(item, owner, editable)), 3) || '<p class="hint">Nog geen spaardoelen.</p>'}</div>
+      <button type="button" class="savings-link" data-allocation>Spaarverdeling bekijken${iconSvg("next")}</button>
+    </section><details class="savings-history"><summary>Spaargeschiedenis${iconSvg("next")}</summary>${savingsHistory([owner])}</details>`;
+    const total2 = root2.querySelector(".savings-total");
+    const current = () => total2.isConnected && activeTab === "spaardoelen" && month === getSelectedMonth() && scope === financialScope() && owner === navigationContext().owner;
+    root2.querySelectorAll(".p3-favorite").forEach((button) => {
+      button.onclick = () => {
+        if (current() && editable) openMobileGoalEditor(owner, button.dataset.goalId);
+      };
+    });
+    const form = root2.querySelector(".savings-plan"), input = form.querySelector("input");
+    const actions = form.querySelector(".savings-actions"), save = actions.querySelector("[type=submit]");
+    input.oninput = () => {
+      actions.hidden = input.valueAsNumber === planned;
+    };
+    form.onreset = () => {
+      actions.hidden = true;
+    };
+    form.onsubmit = async (event2) => {
+      event2.preventDefault();
+      if (!editable || !current() || save.disabled) return;
+      const value = input.valueAsNumber;
+      if (!Number.isFinite(value) || value < 0) return reportFieldError(input, "Vul een geldig spaarbedrag in.");
+      setButtonBusy(save, true);
+      try {
+        if (dashboardPreview) await ensureFinancialBook();
+        if (!current()) return;
+        if (!await commitChange(() => setSavingsPlanForMonth(state, owner, month, value), { render: false })) return;
+        if (current()) renderActiveTab();
+        showQuickToast("Spaarbedrag voor deze maand opgeslagen");
+      } finally {
+        setButtonBusy(save, false);
       }
-      actions == null ? void 0 : actions.insertAdjacentHTML("beforeend", `<button type="button" class="mt-pot" data-add-goal="${owner}">+ Spaardoel</button>`);
-    });
-    const summaries = surface.querySelector(".mobile-savings-summary-grid");
-    [...summaries.children].forEach((card, index) => {
-      var _a2;
-      const details = document.createElement("details");
-      details.className = "mt-summary";
-      const title = index === 0 ? "Verdeling van spaardoelen" : "Inleg per rekening";
-      details.innerHTML = `<summary><span class="mt-icon">${iconSvg(index === 0 ? "chart" : "euro")}</span>${title}<span class="mt-chevron" aria-hidden="true">›</span></summary>`;
-      (_a2 = card.querySelector("h2")) == null ? void 0 : _a2.remove();
-      details.append(card);
-      summaries.before(details);
-    });
-    summaries.remove();
-    const managers = surface.querySelector(".manage-stack");
-    if (managers) {
-      const details = document.createElement("details");
-      details.className = "mt-summary";
-      details.innerHTML = '<summary>Doelen beheren<span class="mt-chevron" aria-hidden="true">›</span></summary>';
-      managers.before(details);
-      details.append(managers);
+    };
+    const link = root2.querySelector("[data-allocation]");
+    link.onclick = () => showSavingsAllocation(link, items, planned, unallocated);
+    async function loadSavings() {
+      var _a3, _b3;
+      if ((dashboardPreview == null ? void 0 : dashboardPreview.month) === month && ((_a3 = dashboardPreview.result.profile) == null ? void 0 : _a3.accountOwner) === owner && ((_b3 = dashboardPreview.result.kpis) == null ? void 0 : _b3.monthEndSavings))
+        return dashboardPreview.result.kpis.monthEndSavings;
+      if (dashboardPreview) await ensureFinancialBook();
+      if (!current()) return;
+      const profile = primaryAccount(state.accountProfiles || [], owner);
+      if (!profile) return;
+      const projection = await window.FinizeLiquidity.project({ accountProfileId: profile.id, asOfDate: localTransactionToday(), incomeKpis: true, monthEndSavingsMonth: month });
+      return projection.monthEndSavings;
     }
-    const history2 = root2.querySelector(".u2-history-stack");
-    if (history2) {
-      surface.append(history2);
-      history2.classList.remove("manage-stack");
-      history2.classList.add("mt-history");
-      const details = history2.querySelector(".manage-section");
-      details.className = "mt-history-details";
-      details.querySelector("summary").innerHTML = `<span class="mt-icon">${iconSvg("calendar")}</span><strong>Spaargeschiedenis</strong><span class="mt-chevron" aria-hidden="true">›</span>`;
-    }
+    loadSavings().catch(() => null).then((saving) => {
+      var _a3;
+      if (!current()) return;
+      const cents6 = (_a3 = saving == null ? void 0 : saving.safeCents) != null ? _a3 : saving == null ? void 0 : saving.indicativeCents;
+      const monthly = cents6 == null ? null : cents6 / 100;
+      const indicative = (saving == null ? void 0 : saving.status) === "provisional";
+      const amount = total2.querySelector(".savings-month strong");
+      amount.textContent = monthly == null ? "—" : eur(monthly);
+      if (indicative) amount.insertAdjacentHTML("beforebegin", "<small>Indicatie</small>");
+      if (monthly == null) total2.querySelector(".savings-month").insertAdjacentHTML("afterend", '<small role="status">Veilig te sparen is voor deze maand niet bekend.</small>');
+    });
   }
   var mobileLedger = null, ledgerObserver = null;
   var ledgerDate = new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
@@ -27168,7 +27254,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
   }
   window.matchMedia("(min-width:768px)").addEventListener("change", () => {
-    if (["gezamenlijk", "dion", "dara"].includes(activeTab)) renderActiveTab();
+    if (["gezamenlijk", "dion", "dara", "spaardoelen"].includes(activeTab)) renderActiveTab();
   });
   window.addEventListener("resize", () => {
     var _a2, _b2, _c2;

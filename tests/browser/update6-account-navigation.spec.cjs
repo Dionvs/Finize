@@ -79,10 +79,12 @@ for(const role of ['dion','dara']){
     const expectedOwner=role==='dion'?'Dion':'Dara';
     const hiddenOwner=role==='dion'?'Dara':'Dion';
     const goals=page.locator('#tab-spaardoelen');
-    await expect(goals.locator('.mobile-goal-section h2')).toHaveText(['Gezamenlijk']);
+    await expect(goals.locator('.savings-goals h2')).toHaveText('Mijn spaardoelen');
+    await expect(goals.locator('.savings-goals')).toHaveAttribute('data-goal-owner','gezamenlijk');
     await expect(goals).not.toContainText(hiddenOwner+' favoriet');
     await goals.locator('[data-p3-context="persoonlijk"]').click();
-    await expect(goals.locator('.mobile-goal-section h2')).toHaveText([expectedOwner]);
+    await expect(goals.locator('.savings-goals')).toHaveAttribute('data-goal-owner',role);
+    await expect(goals.locator('.savings-goals')).toContainText(expectedOwner+' favoriet');
     await expect(goals.locator('[data-p3-person]')).toHaveCount(0);
     await expect(page.locator('#tab-spaardoelen')).not.toContainText(`${hiddenOwner} favoriet`);
     expect(await page.evaluate(owner=>window.state.spaardoelen[owner].length,role==='dion'?'dara':'dion')).toBe(2);

@@ -45,11 +45,11 @@ for(const width of [320,390,430])test(`grote bedragen en lange namen blijven ber
   state.spaardoelen.gezamenlijk[0].doelbedrag=12345678.90;
  });
  await navigate(page,'spaardoelen');
- const total=page.locator('.mt-savings-hero>strong');
+ const total=page.locator('.savings-total>strong');
  await expect(total).toHaveText(/€\s12\.\d{3}\.\d{3},\d{2}/);
- await expect(page.locator('.mt-goal-copy').first()).toContainText('12.345.678,90');
+ await expect(page.locator('.savings-row .p3-favorite-copy').first()).toContainText('12.345.678,90');
  expect(await total.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
- const name=page.locator('.mt-goal-copy>strong').first();
+ const name=page.locator('.savings-row .p3-favorite-line strong').first();
  await expect(name).toContainText('gezamenlijke woning');
  expect(await name.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
  await page.screenshot({path:info.outputPath(`doelen-${width}.png`),fullPage:true});

@@ -409,7 +409,8 @@ test('spaardoelkaarten wijzigen direct van volgorde zonder beheerpop-up',async({
     ];
     document.querySelector('.v4-bottom-nav [data-tab="spaardoelen"]').click();
   });
-  const ownerSection=page.locator('.mobile-goal-section').filter({has:page.getByRole('heading',{name:'Dion',exact:true})});
+  await page.locator('#tab-spaardoelen [data-p3-context=persoonlijk]').click();
+  const ownerSection=page.locator('.savings-goals[data-goal-owner=dion]');
   await expect(ownerSection.locator('[data-reorder-goal]')).toHaveCount(2);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(ownerSection.getByRole('button',{name:'Eerste doel omhoog'})).toBeDisabled();
@@ -421,7 +422,7 @@ test('spaardoelkaarten wijzigen direct van volgorde zonder beheerpop-up',async({
   await expect.poll(()=>page.evaluate(()=>state.spaardoelen.dion.map(goal=>goal.id).join(','))).toBe('direct-b,direct-a');
   await ownerSection.getByRole('button',{name:'Tweede doel omlaag'}).click();
   await expect.poll(()=>page.evaluate(()=>state.spaardoelen.dion.map(goal=>goal.id).join(','))).toBe('direct-a,direct-b');
-  await ownerSection.getByRole('button',{name:'+ Spaardoel'}).click();
+  await ownerSection.getByRole('button',{name:'Toevoegen'}).click();
   await expect(page.getByRole('heading',{name:'Spaardoel bewerken'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Spaardoelen beheren'})).toHaveCount(0);
   await expect.poll(()=>page.evaluate(()=>state.spaardoelen.dion.length)).toBe(3);
@@ -489,8 +490,8 @@ test('mobiele spaardoelbalken volgen de beschikbare kaartbreedte', async ({ page
   expect(sources.map(parseEuro).reduce((a,b)=>a+b,0)).toBeCloseTo(total,2);
   await income.getByRole('button',{name:'Sluiten',exact:true}).click();
   await page.locator('.v4-bottom-nav [data-tab="spaardoelen"]').click();
-  const measurements=await page.locator('#tab-spaardoelen .mt-goal-copy').evaluateAll(items=>items.map(item=>{
-    const amount=item.querySelector(':scope > span'),bar=item.querySelector('.progress-track'),inleg=item.querySelector('.mt-goal-month');
+  const measurements=await page.locator('#tab-spaardoelen .p3-favorite-copy').evaluateAll(items=>items.map(item=>{
+    const amount=item.querySelector(':scope > span'),bar=item.querySelector('.progress-track'),inleg=item.querySelector('.p3-favorite-line:nth-child(2)');
     return {amount:amount.getBoundingClientRect().width,bar:bar.getBoundingClientRect().width,inleg:inleg.getBoundingClientRect().width,overflow:item.scrollWidth-item.clientWidth};
   }));
   expect(measurements.length).toBeGreaterThan(0);
