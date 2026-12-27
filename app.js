@@ -18219,6 +18219,109 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       return `<option value="${attrSafe(goal.id)}" ${goal.id === (tx.savingsGoalId || ((_a3 = tx.processing) == null ? void 0 : _a3.savingsGoalId)) ? "selected" : ""}>${textSafe(ownerLabel(goal.owner) + " · " + goal.naam)}</option>`;
     }).join("")}</select></label><label data-p4-refund>Refundcategorie<input id="${prefix}RefundCategory" value="${attrSafe(tx.refundCategory || ((_d = tx.processing) == null ? void 0 : _d.refundCategory) || "")}" placeholder="Historische categorie"></label><label data-p4-refund>Refundmaand<input id="${prefix}RefundMonth" type="month" value="${attrSafe(tx.refundMonth || ((_e = tx.processing) == null ? void 0 : _e.refundMonth) || "")}"></label><label data-manual-fixed>Maand vaste last<input id="${prefix}FixedMonth" type="month" value="${attrSafe(tx.fixedOccurrenceMonth || ((_f = tx.processing) == null ? void 0 : _f.fixedOccurrenceMonth) || getTransactionDate(tx).slice(0, 7))}"></label><label data-manual-fixed>Betaalmoment vaste last<select id="${prefix}Fixed"><option value="">Kies vast betaalmoment</option></select></label><label data-manual-salary>Salaris van<select id="${prefix}SalaryPerson"><option value="">Kies de persoon</option>${financialPeople().map((person) => `<option value="${person}" ${person === (salaryPerson(tx, candidate) || owner) ? "selected" : ""}>${textSafe(ownerLabel(person))}</option>`).join("")}</select></label><label data-manual-income>Inkomstenbron<select id="${prefix}Income"><option value="">Geen koppeling</option></select></label>`;
   }
+  function mobileTransactionChoices(select, bank = false) {
+    if (window.innerWidth >= 768 || select.dataset.choicesReady) return;
+    select.dataset.choicesReady = "true";
+    const label = select.closest("label"), host = document.createElement("div");
+    host.className = "tx-choices";
+    label.before(host);
+    label.hidden = true;
+    const options = [...select.options];
+    const groups = [
+      ["Uitgave", bank ? ["uitgave"] : ["uitgave", "vaste-last"]],
+      ["Inkomen", bank ? ["inkomen"] : ["inkomen", ...INCOME_TRANSACTION_TYPES]],
+      ["Overboeking", bank ? ["sparen", "overboeking"] : ["sparen", "naar-spaarrekening", "van-spaarrekening"]]
+    ];
+    groups.push(["Meer", options.map((o) => o.value).filter((v) => v !== "niet-meetellen" && !groups.some(([, values]) => values.includes(v)))]);
+    function choose(value) {
+      if (select.value === value) return;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    function draw() {
+      var _a2;
+      const active2 = groups.findIndex(([, values2]) => values2.includes(select.value));
+      const values = ((_a2 = groups[active2]) == null ? void 0 : _a2[1]) || [];
+      host.innerHTML = `<span>Type transactie</span><div class="segmented" role="group" aria-label="Type transactie">${groups.map(([name], i) => `<button type="button" aria-pressed="${active2 === i}">${name}</button>`).join("")}</div>`;
+      host.querySelectorAll("button").forEach((button, i) => button.onclick = () => {
+        if (bank && i === 3 && active2 !== i) {
+          const menu = host.querySelector(".tx-more");
+          if (menu) {
+            menu.remove();
+            return;
+          }
+          const more = document.createElement("div");
+          more.className = "tx-more";
+          for (const option of options.filter((o) => groups[i][1].includes(o.value))) {
+            const item = document.createElement("button");
+            item.type = "button";
+            item.className = "ghost";
+            item.textContent = option.text;
+            item.onclick = () => choose(option.value);
+            more.append(item);
+          }
+          button.parentElement.after(more);
+        } else if (active2 !== i) choose(groups[i][1][0]);
+      });
+      if (!bank && active2 === 0) {
+        host.append(expenseChoices(select.value === "vaste-last", (fixed) => choose(fixed ? "vaste-last" : "uitgave")));
+      } else if (values.length > 1) {
+        const sub = document.createElement("label");
+        sub.textContent = ["", "Soort inkomen", "Soort overboeking", "Overig type"][active2];
+        const field = document.createElement("select");
+        for (const option of options) if (values.includes(option.value)) field.add(new Option(option.text, option.value));
+        field.value = select.value;
+        field.onchange = (event2) => {
+          event2.stopPropagation();
+          choose(field.value);
+        };
+        sub.append(field);
+        host.append(sub);
+      } else if (active2 === 3) host.insertAdjacentHTML("beforeend", "<strong>" + textSafe(select.selectedOptions[0].text) + "</strong>");
+    }
+    select.addEventListener("change", draw);
+    draw();
+  }
+  function expenseChoices(fixed, onChange) {
+    const block = document.createElement("div");
+    block.className = "tx-choices";
+    block.innerHTML = `<span>Soort uitgave</span><div class="segmented" role="group" aria-label="Soort uitgave"><button type="button" aria-pressed="${fixed}">Vaste last</button><button type="button" aria-pressed="${!fixed}">Budget</button></div>`;
+    block.querySelectorAll("button").forEach((button, i) => button.onclick = () => {
+      if (fixed !== (i === 0)) onChange(i === 0);
+    });
+    return block;
+  }
+  function mobileManualForm(modal, prefix, account, existing) {
+    var _a2;
+    const fields2 = modal.querySelector(".transaction-detail-fields"), processing = fields2.querySelector(".transaction-processing-fields");
+    const input = (key) => fields2.querySelector("#" + prefix + key);
+    const title = input("Description"), amount = input("Amount"), note = input("Note");
+    const hero = document.createElement("div");
+    hero.className = "tx-summary";
+    hero.innerHTML = `${iconSvg("receipt")}<strong></strong><b></b><small>Handmatige transactie · ${textSafe(account)}</small>`;
+    const refresh = () => {
+      hero.querySelector("strong").textContent = title.value.trim() || (existing ? "Handmatige transactie" : "Nieuwe transactie");
+      hero.querySelector("b").textContent = eur(Number(amount.value) || 0);
+    };
+    title.oninput = amount.oninput = refresh;
+    refresh();
+    fields2.before(hero);
+    (_a2 = modal.querySelector(".transaction-detail-identity")) == null ? void 0 : _a2.remove();
+    fields2.querySelector(".transaction-detail-account").remove();
+    title.closest("label").firstChild.textContent = "Naam";
+    note.closest("label").firstChild.textContent = "Extra omschrijving (optioneel)";
+    fields2.querySelector("[data-manual-category]").firstChild.textContent = "Budget";
+    processing.prepend(input("Type").closest("label"));
+    processing.append(fields2.querySelector("[data-manual-category]"));
+    mobileTransactionChoices(input("Type"));
+    const coverage = modal.querySelector("[data-p4-open-coverage]");
+    if (coverage) {
+      const details = document.createElement("details");
+      details.innerHTML = "<summary>Geavanceerde opties</summary>";
+      coverage.before(details);
+      details.append(coverage);
+    }
+  }
   function bindFinancialProcessingFields(modal, prefix, owner, existing, account, candidate) {
     const date2 = modal.querySelector(`#${prefix}Date`), type = modal.querySelector(`#${prefix}Type`), category = modal.querySelector(`#${prefix}Category`);
     const update2 = () => {
@@ -18312,6 +18415,19 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       if (returnToList) returnToList();
       else (_a3 = trigger == null ? void 0 : trigger.focus) == null ? void 0 : _a3.call(trigger, { preventScroll: true });
     };
+    if (window.innerWidth < 768) {
+      mobileManualForm(modal, prefix, name, existing);
+      if (existing && getTransactionSource(existing) === "manual") {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "danger-ghost";
+        remove.innerHTML = iconSvg("trash") + "Transactie verwijderen";
+        modal.querySelector(".modal-actions").before(remove);
+        remove.onclick = async () => {
+          if (await confirmRemoval("Deze handmatige transactie verwijderen?") && await removeWithUndo("transactions", existing.id, "Transactie verwijderd")) close();
+        };
+      }
+    }
     modal.querySelector("#btnClose" + suffix).onclick = close;
     modal.querySelector("#btnCancel" + suffix).onclick = close;
     bindModalBackdrop(modal, close);
@@ -22637,6 +22753,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   Object.assign(window, {
     bankOwnerCategories,
     confirmRemoval,
+    mobileTransactionChoices,
+    expenseChoices,
     iconSvg,
     commitChange,
     coordinateImportCommit: (operation) => {
@@ -25537,7 +25655,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         destination = `<select data-u4-split-field="withdrawalBudgetCategory" aria-label="Optionele budgetcategorie split ${index + 1}"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root2, owner, split.withdrawalBudgetCategory, getTransactionDate(row).slice(0, 7))}</select>`;
       } else destination = `<span>${esc(family === "sparen" ? "Naar hetzelfde spaardoel" : split.category || "Verwerking")}</span>`;
       const errors = rowProcessingValidation(row, root2.state).errors.filter((error2) => error2.splitIndex === index);
-      return `<div class="u4-split-line${family === "inkomen" ? " u4-income-split" : ""}" data-u4-split="${index}" data-u4-split-id="${escAttr(split.id || "")}"><div class="u4-split-row"><label>Bedrag<span class="field-unit" data-unit="€"><input type="number" min="0" step="0.01" value="${Number(split.amount) || 0}" data-u4-split-field="amount" aria-label="Bedrag split ${index + 1}"></span></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index + 1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded && !(family === "inkomen" && (split.transactionType || p.transactionType) === "salaris") ? `<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS2.map((value) => option(value, ownerLabel2(value), owner)).join("")}</select></label>` : ""}${extra}</div>${errors.map((error2) => `<p class="u4-error" role="status">${esc(error2.message)}</p>`).join("")}</div>`;
+      return `<div class="u4-split-line${family === "inkomen" ? " u4-income-split" : ""}" data-u4-split="${index}" data-u4-split-id="${escAttr(split.id || "")}"><div class="u4-split-row">${window.innerWidth < 768 ? `<strong>Onderdeel ${index + 1}</strong>` : ""}<label>Bedrag<span class="field-unit" data-unit="€"><input type="number" min="0" step="0.01" value="${Number(split.amount) || 0}" data-u4-split-field="amount" aria-label="Bedrag split ${index + 1}"></span></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index + 1} verwijderen">${window.innerWidth < 768 ? root2.iconSvg("trash") : "×"}</button></div><div class="u4-context-grid">${!excluded && !(family === "inkomen" && (split.transactionType || p.transactionType) === "salaris") ? `<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS2.map((value) => option(value, ownerLabel2(value), owner)).join("")}</select></label>` : ""}${extra}</div>${errors.map((error2) => `<p class="u4-error" role="status">${esc(error2.message)}</p>`).join("")}</div>`;
     }
     function sourceConfirmationFields(root2, draft, row) {
       const candidates = (root2.state.transactions || []).filter((tx) => tx.source === "manual" && getTransactionAccountContext(tx, { accountProfiles: root2.state.accountProfiles }) === row.accountOwner && !(root2.state.manualTransactionReplacements || []).some((replacement) => {
@@ -25672,13 +25790,66 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         reopenForReview(row);
       }
     }
+    function allocationHtml({ expectedCents, actualCents, differenceCents }) {
+      const percent = expectedCents ? Math.min(100, Math.max(0, 100 * actualCents / expectedCents)) : 0;
+      return `<div><strong>Verdeeld</strong><span>${euro4(actualCents / 100)} / ${euro4(expectedCents / 100)}</span></div>
+      <span class="progress-track"><span class="progress-fill${differenceCents < 0 ? " amber" : ""}" style="width:${percent}%"></span></span>
+      ${differenceCents ? "" : "<small>Volledig verdeeld</small>"}`;
+    }
     function splitEditorHtml(root2, row) {
       var _a2;
-      const p = row.processing;
-      return `<div class="u4-split-list">${(p.splits || []).map((split, index) => splitHtml(root2, row, split, index)).join("")}</div><button type="button" class="ghost small" data-u4-add-split>${((_a2 = p.splits) == null ? void 0 : _a2.length) ? "+ Regel" : "Splitsen"}</button>${(() => {
-        const d = splitDifference(p);
-        return `<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents ? "" : "hidden"}>${d.differenceCents > 0 ? "Nog " + euro4(d.differenceCents / 100) + " te verdelen" : d.differenceCents < 0 ? euro4(-d.differenceCents / 100) + " te veel verdeeld" : ""}</p>`;
-      })()}`;
+      const p = row.processing, active2 = (_a2 = p.splits) == null ? void 0 : _a2.length, mobile = window.innerWidth < 768;
+      const d = splitDifference(p);
+      const status2 = `<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents ? "" : "hidden"}>${d.differenceCents > 0 ? "Nog " + euro4(d.differenceCents / 100) + " te verdelen" : d.differenceCents < 0 ? euro4(-d.differenceCents / 100) + " te veel verdeeld" : ""}</p>`;
+      return `${mobile && active2 ? `<div class="u4-allocation" role="status">${allocationHtml(d)}</div>${status2}` : ""}
+      <div class="u4-split-list">${(p.splits || []).map((split, index) => splitHtml(root2, row, split, index)).join("")}</div>
+      <button type="button" class="ghost small" data-u4-add-split>${mobile ? active2 ? "+ Onderdeel toevoegen" : "Transactie splitsen" : active2 ? "+ Regel" : "Splitsen"}</button>
+      ${mobile && active2 ? "" : status2}`;
+    }
+    function mobileBankForm(card) {
+      if (window.innerWidth >= 768 || !card.classList.contains("u4-focus-row")) return;
+      const family = card.querySelector("[data-u4-family]");
+      if (!family || family.dataset.choicesReady) return;
+      const source = UI.draft.rows.find((item) => String(item.id) === card.dataset.u4Row);
+      const original2 = source == null ? void 0 : source.bankOriginal;
+      if (original2) {
+        const summary = card.querySelector(".u4-focus-open");
+        summary.querySelector("strong").textContent = original2.rawDescription || original2.description || "Onbekende transactie";
+        summary.querySelector(".u4-compact-date").textContent = displayDate(original2.bankDate) + " · " + ownerLabel2(source.accountOwner || UI.draft.accountOwner);
+      }
+      const field = (key) => card.querySelector('[data-u4-field="' + key + '"]');
+      const advanced = card.querySelector(".u4-more-grid"), details = advanced.closest("details");
+      details.querySelector("summary").textContent = "Geavanceerde opties";
+      const date2 = field("processingDate"), amount = field("processedAmount") || field("singleLineAmount");
+      date2.closest("label").firstChild.textContent = "Verwerkingsdatum";
+      amount.closest("label").firstChild.textContent = "Verwerkt bedrag";
+      advanced.prepend(date2.closest("label"), amount.closest("label"));
+      const note = field("note").closest("label");
+      note.firstChild.textContent = "Extra omschrijving (optioneel)";
+      family.closest("label").before(note);
+      UI.root.mobileTransactionChoices(family, true);
+      const include = field("include");
+      include.closest("label").firstChild.textContent = "Meetellen in berekeningen";
+      if (family.value === "niet-meetellen") {
+        include.closest("label").hidden = true;
+        family.closest("label").before(Object.assign(document.createElement("strong"), { textContent: "Niet meetellen" }));
+      }
+      const list2 = details.querySelector(".u4-split-list");
+      if (list2) details.before(...[...details.children].filter((el) => !el.matches("summary,.u4-more-grid")));
+      for (const category of card.querySelectorAll('[data-u4-field="category"],[data-u4-split-field="destination"]')) {
+        const fixed = category.value === "Vaste lasten";
+        const label = category.closest("label") || document.createElement("label");
+        if (!label.contains(category)) {
+          category.before(label);
+          label.append("Budget", category);
+        } else label.firstChild.textContent = "Budget";
+        label.before(UI.root.expenseChoices(fixed, (next) => {
+          category.value = next ? "Vaste lasten" : "Ongecategoriseerd";
+          category.dispatchEvent(new Event("change", { bubbles: true }));
+        }));
+        label.hidden = fixed;
+        for (const option2 of category.options) if (option2.value === "Vaste lasten") option2.hidden = true;
+      }
     }
     function rowHtml(root2, row) {
       var _a2, _b2;
@@ -25747,9 +25918,16 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       }
     }
     function showApprovalResult(root2, draft, modal, result2, focusId = "") {
-      var _a2, _b2, _c2;
+      var _a2, _b2, _c2, _d;
+      if (window.innerWidth < 768 && focusId && UI.focusRow === String(focusId) && UI.draft === draft && result2.total > 0 && result2.committed === result2.total) {
+        const hasList = typeof UI.returnToList === "function";
+        closeDraft();
+        if (hasList) (_a2 = root2.renderActiveTab) == null ? void 0 : _a2.call(root2);
+        else document.querySelector('#bottomNav [data-tab="transactions"]').click();
+        return;
+      }
       renderDraftModalPreservingView(root2, draft, modal, focusId);
-      (_a2 = root2.renderActiveTab) == null ? void 0 : _a2.call(root2);
+      (_b2 = root2.renderActiveTab) == null ? void 0 : _b2.call(root2);
       const body = modal.querySelector(".u4-modal-body");
       const feedback = document.createElement("div");
       feedback.setAttribute("data-u4-group-result", "");
@@ -25757,7 +25935,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       feedback.textContent = approvalGroupSummary(result2);
       for (const item of result2.results.filter((row) => row.status !== "geslaagd")) {
         const source = draft.rows.find((row) => row.id === item.rowId), line = document.createElement("p");
-        line.textContent = `${((_b2 = source == null ? void 0 : source.bankOriginal) == null ? void 0 : _b2.bankDate) || ""} · ${euro4(((_c2 = source == null ? void 0 : source.bankOriginal) == null ? void 0 : _c2.amount) || 0)} · ${item.message || "Niet geprobeerd"}`;
+        line.textContent = `${((_c2 = source == null ? void 0 : source.bankOriginal) == null ? void 0 : _c2.bankDate) || ""} · ${euro4(((_d = source == null ? void 0 : source.bankOriginal) == null ? void 0 : _d.amount) || 0)} · ${item.message || "Niet geprobeerd"}`;
         feedback.appendChild(line);
       }
       body == null ? void 0 : body.prepend(feedback);
@@ -25999,6 +26177,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         const selected = !!UI.focusRow && row.dataset.u4Row === UI.focusRow;
         row.classList.toggle("u4-focus-row", selected);
         if (selected) {
+          mobileBankForm(row);
           (_a2 = row.closest("details.u4-section")) == null ? void 0 : _a2.setAttribute("open", "");
           active2 = true;
         }
@@ -26081,18 +26260,19 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       if (rowId && !openRows.includes(rowId) && !focus) (_a2 = findDraftRowElement(next, rowId)) == null ? void 0 : _a2.scrollIntoView({ block: "nearest" });
     }
     function renderDraftRowCard(root2, draft, modal, rowId) {
-      var _a2;
+      var _a2, _b2;
       const row = draft.rows.find((item) => String(item.id) === String(rowId));
       const current = findDraftRowElement(modal, rowId);
       if (!row || !current) return false;
-      const detailsOpen = Boolean(current.querySelector("details[open]"));
+      const detailsOpen = Boolean((_a2 = current.querySelector(".u4-more-grid")) == null ? void 0 : _a2.closest("details").open);
       const scroller = modal.querySelector(".u4-import-modal"), scrollTop = (scroller == null ? void 0 : scroller.scrollTop) || 0;
       const focus = splitFocus(current);
       const wrapper = document.createElement("div");
       wrapper.innerHTML = rowHtml(root2, row);
       const replacement = wrapper.firstElementChild;
-      if (detailsOpen) (_a2 = replacement.querySelector("details")) == null ? void 0 : _a2.setAttribute("open", "");
+      if (detailsOpen) (_b2 = replacement.querySelector(".u4-more-grid")) == null ? void 0 : _b2.closest("details").setAttribute("open", "");
       current.replaceWith(replacement);
+      mobileBankForm(replacement);
       restoreSplitFocus(replacement, focus);
       if (scroller) scroller.scrollTop = scrollTop;
       return true;
@@ -26271,6 +26451,8 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
             if (line && input && input !== event2.target) input.value = line.amount;
           });
           const difference = splitDifference(row.processing), status2 = container.querySelector("[data-u4-split-total]");
+          const allocation = container.querySelector(".u4-allocation");
+          if (allocation) allocation.innerHTML = allocationHtml(difference);
           if (status2) {
             status2.textContent = difference.differenceCents > 0 ? "Nog " + euro4(difference.differenceCents / 100) + " te verdelen" : difference.differenceCents < 0 ? euro4(-difference.differenceCents / 100) + " te veel verdeeld" : "";
             status2.hidden = !difference.differenceCents;

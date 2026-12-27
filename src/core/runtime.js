@@ -4793,6 +4793,100 @@ function financialProcessingFields(prefix,owner,tx={},candidate=state){
   const typeOptions=MANUAL_PROCESSING_TYPES.some(([value])=>value===type)?MANUAL_PROCESSING_TYPES:[...MANUAL_PROCESSING_TYPES,[type,'Bestaand type · '+type]];
   return `<label data-manual-distribution class="u2-checkbox"><input id="${prefix}Distribution" type="checkbox" ${(tx.processing?.meetellenVoorVerdeling??tx.meetellenVoorVerdeling)!==false?'checked':''}> Meetellen voor zakgeldverdeling</label><p data-manual-distribution class="hint">Uitgevinkt blijft dit inkomen bij gezamenlijk, bijvoorbeeld om te sparen.</p><label>Soort<select id="${prefix}Type">${typeOptions.map(([value,label])=>`<option value="${value}" ${value===type?'selected':''}>${textSafe(label)}</option>`).join('')}</select></label><label data-p4-goal>Spaardoel<select id="${prefix}Goal"><option value="">Kies spaardoel</option>${goals.map(goal=>`<option value="${attrSafe(goal.id)}" ${goal.id===(tx.savingsGoalId||tx.processing?.savingsGoalId)?'selected':''}>${textSafe(ownerLabel(goal.owner)+' · '+goal.naam)}</option>`).join('')}</select></label><label data-p4-refund>Refundcategorie<input id="${prefix}RefundCategory" value="${attrSafe(tx.refundCategory||tx.processing?.refundCategory||'')}" placeholder="Historische categorie"></label><label data-p4-refund>Refundmaand<input id="${prefix}RefundMonth" type="month" value="${attrSafe(tx.refundMonth||tx.processing?.refundMonth||'')}"></label><label data-manual-fixed>Maand vaste last<input id="${prefix}FixedMonth" type="month" value="${attrSafe(tx.fixedOccurrenceMonth||tx.processing?.fixedOccurrenceMonth||getTransactionDate(tx).slice(0,7))}"></label><label data-manual-fixed>Betaalmoment vaste last<select id="${prefix}Fixed"><option value="">Kies vast betaalmoment</option></select></label><label data-manual-salary>Salaris van<select id="${prefix}SalaryPerson"><option value="">Kies de persoon</option>${financialPeople().map(person=>`<option value="${person}" ${person===(salaryPerson(tx,candidate)||owner)?'selected':''}>${textSafe(ownerLabel(person))}</option>`).join('')}</select></label><label data-manual-income>Inkomstenbron<select id="${prefix}Income"><option value="">Geen koppeling</option></select></label>`;
 }
+// The existing selects remain the source of truth for validation and saving.
+function mobileTransactionChoices(select,bank=false){
+  if(window.innerWidth>=768||select.dataset.choicesReady)return;
+  select.dataset.choicesReady='true';
+  const label=select.closest('label'),host=document.createElement('div');
+  host.className='tx-choices';
+  label.before(host);
+  label.hidden=true;
+  const options=[...select.options];
+  const groups=[
+    ['Uitgave',bank?['uitgave']:['uitgave','vaste-last']],
+    ['Inkomen',bank?['inkomen']:['inkomen',...INCOME_TRANSACTION_TYPES]],
+    ['Overboeking',bank?['sparen','overboeking']:['sparen','naar-spaarrekening','van-spaarrekening']]
+  ];
+  groups.push(['Meer',options.map(o=>o.value).filter(v=>v!=='niet-meetellen'&&!groups.some(([,values])=>values.includes(v)))]);
+  function choose(value){
+    if(select.value===value)return;
+    select.value=value;
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  function draw(){
+    const active=groups.findIndex(([,values])=>values.includes(select.value));
+    const values=groups[active]?.[1]||[];
+    host.innerHTML=`<span>Type transactie</span><div class="segmented" role="group" aria-label="Type transactie">${groups.map(([name],i)=>`<button type="button" aria-pressed="${active===i}">${name}</button>`).join('')}</div>`;
+    host.querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{
+      if(bank&&i===3&&active!==i){
+        const menu=host.querySelector('.tx-more');
+        if(menu){menu.remove();return;}
+        const more=document.createElement('div');
+        more.className='tx-more';
+        for(const option of options.filter(o=>groups[i][1].includes(o.value))){
+          const item=document.createElement('button');
+          item.type='button';
+          item.className='ghost';
+          item.textContent=option.text;
+          item.onclick=()=>choose(option.value);
+          more.append(item);
+        }
+        button.parentElement.after(more);
+      }else if(active!==i)choose(groups[i][1][0]);
+    });
+    if(!bank&&active===0){
+      host.append(expenseChoices(select.value==='vaste-last',fixed=>choose(fixed?'vaste-last':'uitgave')));
+    }else if(values.length>1){
+      const sub=document.createElement('label');
+      sub.textContent=['','Soort inkomen','Soort overboeking','Overig type'][active];
+      const field=document.createElement('select');
+      for(const option of options)if(values.includes(option.value))field.add(new Option(option.text,option.value));
+      field.value=select.value;
+      field.onchange=event=>{event.stopPropagation();choose(field.value);};
+      sub.append(field);
+      host.append(sub);
+    }else if(active===3)host.insertAdjacentHTML('beforeend','<strong>'+textSafe(select.selectedOptions[0].text)+'</strong>');
+  }
+  select.addEventListener('change',draw);
+  draw();
+}
+function expenseChoices(fixed,onChange){
+  const block=document.createElement('div');
+  block.className='tx-choices';
+  block.innerHTML=`<span>Soort uitgave</span><div class="segmented" role="group" aria-label="Soort uitgave"><button type="button" aria-pressed="${fixed}">Vaste last</button><button type="button" aria-pressed="${!fixed}">Budget</button></div>`;
+  block.querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{if(fixed!==(i===0))onChange(i===0);});
+  return block;
+}
+function mobileManualForm(modal,prefix,account,existing){
+  const fields=modal.querySelector('.transaction-detail-fields'),processing=fields.querySelector('.transaction-processing-fields');
+  const input=key=>fields.querySelector('#'+prefix+key);
+  const title=input('Description'),amount=input('Amount'),note=input('Note');
+  const hero=document.createElement('div');
+  hero.className='tx-summary';
+  hero.innerHTML=`${iconSvg('receipt')}<strong></strong><b></b><small>Handmatige transactie · ${textSafe(account)}</small>`;
+  const refresh=()=>{
+    hero.querySelector('strong').textContent=title.value.trim()||(existing?'Handmatige transactie':'Nieuwe transactie');
+    hero.querySelector('b').textContent=eur(Number(amount.value)||0);
+  };
+  title.oninput=amount.oninput=refresh;
+  refresh();
+  fields.before(hero);
+  modal.querySelector('.transaction-detail-identity')?.remove();
+  fields.querySelector('.transaction-detail-account').remove();
+  title.closest('label').firstChild.textContent='Naam';
+  note.closest('label').firstChild.textContent='Extra omschrijving (optioneel)';
+  fields.querySelector('[data-manual-category]').firstChild.textContent='Budget';
+  processing.prepend(input('Type').closest('label'));
+  processing.append(fields.querySelector('[data-manual-category]'));
+  mobileTransactionChoices(input('Type'));
+  const coverage=modal.querySelector('[data-p4-open-coverage]');
+  if(coverage){
+    const details=document.createElement('details');
+    details.innerHTML='<summary>Geavanceerde opties</summary>';
+    coverage.before(details);
+    details.append(coverage);
+  }
+}
 function bindFinancialProcessingFields(modal,prefix,owner,existing,account,candidate){
   const date=modal.querySelector(`#${prefix}Date`),type=modal.querySelector(`#${prefix}Type`),category=modal.querySelector(`#${prefix}Category`);
   const update=()=>{
@@ -4859,12 +4953,26 @@ async function openContextTransactionModal(owner,transactionId='',returnToList){
   const date=existing?getTransactionDate(existing):manualDefaultDate(month,today),categories=jointVariableCategoryOptions(existing?.category||'',destination,date.slice(0,7),formState),name=ownerLabel(account);
   modal.innerHTML=`<div class="modal joint-transaction-fullscreen-editor transaction-detail-editor"><div class="transaction-detail-head"><h2>Transactie ${existing?'aanpassen':'toevoegen'}</h2><button class="icon-button" id="btnClose${suffix}" aria-label="Sluiten">${iconSvg('close')}</button></div>${existing?`<div class="transaction-detail-identity"><span class="transaction-overview-icon" aria-hidden="true">${iconSvg(categoryIconName(existing.category||''))}</span><div><strong>${textSafe(compactTransactionLabel(existing))}</strong><small>${textSafe(formatDateNL(date))}</small></div></div>`:''}<div class="modal-grid transaction-detail-fields"><label class="full">Omschrijving<input id="${prefix}Description" type="text" value="${attrSafe(existing?.description||'')}"></label><label>Bedrag<span class="field-unit" data-unit="€"><input id="${prefix}Amount" type="number" required step="0.01" inputmode="decimal" value="${existing?Number(existing.amount)||'':''}"></span></label><label>Betaaldatum<input id="${prefix}Date" type="date" required max="${today}" value="${attrSafe(date)}"></label><label data-manual-category>Categorie<select id="${prefix}Category">${categories.map(category=>`<option value="${attrSafe(category)}" ${category===existing?.category?'selected':''}>${textSafe(category)}</option>`).join('')}</select></label><div class="transaction-detail-account"><span>Betaald vanuit</span><strong>${textSafe(name)}</strong></div><label class="full">Notitie<input id="${prefix}Note" value="${attrSafe(existing?.note||'')}"></label><div class="transaction-processing-fields full">${financialProcessingFields(prefix,destination,existing||{},formState)}</div></div><p class="hint" data-p4-error role="alert"></p>${existing?`<button class="ghost" data-p4-open-coverage="${attrSafe(existing.id)}">Spaardekking beheren</button>`:''}<div class="modal-actions"><button class="ghost" id="btnCancel${suffix}">Annuleren</button><button class="primary" id="btnSave${suffix}">${existing?'Wijzigingen opslaan':'Transactie opslaan'}</button></div></div>`;
   modal.classList.add('open','joint-transaction-modal-open');bindFinancialProcessingFields(modal,prefix,destination,existing,account,formState);
+
   const trigger=document.activeElement;
   const close=()=>{
     modal.classList.remove('open','joint-transaction-modal-open');
     if(returnToList)returnToList();
     else trigger?.focus?.({preventScroll:true});
   };
+  if(window.innerWidth<768){
+    mobileManualForm(modal,prefix,name,existing);
+    if(existing&&getTransactionSource(existing)==='manual'){
+      const remove=document.createElement('button');
+      remove.type='button';
+      remove.className='danger-ghost';
+      remove.innerHTML=iconSvg('trash')+'Transactie verwijderen';
+      modal.querySelector('.modal-actions').before(remove);
+      remove.onclick=async()=>{
+        if(await confirmRemoval('Deze handmatige transactie verwijderen?')&&await removeWithUndo('transactions',existing.id,'Transactie verwijderd'))close();
+      };
+    }
+  }
   modal.querySelector('#btnClose'+suffix).onclick=close;modal.querySelector('#btnCancel'+suffix).onclick=close;bindModalBackdrop(modal,close);
   modal.querySelector('[data-p4-open-coverage]')?.addEventListener('click',()=>openSavingsCoverageModal(existing.id));
   const manualId=existing?.id||uid(),createdAt=existing?.createdAt||new Date().toISOString();
@@ -8732,6 +8840,7 @@ initializeApp();
 Object.assign(window,{
   bankOwnerCategories,
   confirmRemoval,
+  mobileTransactionChoices,expenseChoices,
   iconSvg,
   commitChange,
   coordinateImportCommit:operation=>{

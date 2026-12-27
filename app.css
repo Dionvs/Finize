@@ -5343,14 +5343,49 @@ button.icon-only-finize{width:34px;height:34px;padding:0!important;border-radius
 .u4-split-line{padding:12px 0;border-bottom:1px solid var(--border-soft);min-width:0}
 .u4-split-row{grid-template-columns:minmax(80px,110px) minmax(0,1fr) 44px;align-items:center}
 .u4-split-row button{min-height:44px}.u4-split-line .u4-context-grid{margin-top:8px}
-@media(max-width:600px){.u4-split-row{grid-template-columns:110px minmax(0,1fr) 36px;gap:5px}.u4-split-line .u4-context-grid{grid-template-columns:1fr 1fr}}
 .u4-income-split .u4-split-row{grid-template-columns:minmax(0,160px) minmax(0,1fr) 44px;align-items:end}
 .u4-income-split .u4-context-grid>.u4-muted{grid-column:1/-1}
-@media(max-width:600px){
-  .u4-income-split .u4-split-row{grid-template-columns:minmax(0,1fr) 44px}
-  .u4-income-split .u4-split-row>label:nth-child(2){grid-column:1/-1;grid-row:2}
-  .u4-income-split .u4-split-row>button{grid-column:2;grid-row:1}
-  .u4-income-split .u4-context-grid{grid-template-columns:1fr}
+@media(max-width:767px){
+  .u4-allocation,.u4-split-line{padding:12px;border:1px solid var(--border-default);border-radius:12px;background:var(--card)}
+  .u4-allocation{display:flex;flex-direction:column;gap:8px;margin-top:16px}
+  .u4-allocation>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;font-variant-numeric:tabular-nums}
+  .u4-allocation small{color:var(--success-text)}
+  .u4-split-line{margin:12px 0}
+  .u4-split-line .u4-split-row{grid-template-columns:minmax(0,1fr) 44px;gap:12px;align-items:center}
+  .u4-split-row>:not(strong,button){grid-column:1/-1}
+  .u4-split-row>button{grid-column:2;grid-row:1}
+  .u4-split-line .u4-context-grid{grid-template-columns:minmax(0,1fr);gap:12px;margin-top:12px}
+  .u4-split-line .u4-context-grid:empty{display:none}
+  .u4-focus-row [data-u4-add-split]{width:100%;min-height:44px}
+}
+@media(max-width:767px){
+  .tx-more{display:grid;gap:4px}
+  .u4-focus-mode .u4-modal-head p{display:none}
+  .u4-focus-mode .u4-modal-head h2{font-size:var(--type-h2)}
+  .tx-summary{display:grid;justify-items:center;text-align:center;gap:4px;padding:8px 0 16px;overflow-wrap:anywhere}
+  .tx-summary .ui-svg{width:44px;height:44px;padding:8px;border-radius:50%;background:var(--surface-secondary)}
+  .tx-summary b,.u4-focus-row .u4-compact-amount{font-size:var(--type-hero);font-variant-numeric:tabular-nums}
+  .tx-summary small{color:var(--text-secondary)}
+  .tx-choices{display:grid;gap:8px;min-width:0}
+  .tx-choices>span{font-size:var(--type-small);font-weight:500}
+  .tx-choices .segmented{flex-wrap:wrap}
+  .tx-choices .segmented button{flex:1 0 auto;font-size:var(--type-small);padding:0 4px}
+  .transaction-detail-editor details summary{min-height:44px;padding:12px 0}
+  .transaction-detail-editor .transaction-processing-fields{gap:16px}
+  .u4-focus-mode .u4-section:has(.u4-focus-row){overflow:visible;border:0;background:transparent}
+  .u4-focus-mode .u4-section-list{padding:0}
+  .u4-focus-mode .u4-import-row.u4-focus-row{display:flex;flex-direction:column;padding:0}
+  .u4-focus-row .u4-import-row-main{display:contents}
+  .u4-focus-row .u4-row-approval{order:1;position:sticky;bottom:0;z-index:2;background:var(--bg);padding:12px 0;gap:8px}
+  .u4-focus-row .u4-row-approval button{flex:1;min-height:44px}
+  .u4-focus-row .u4-row-approval [data-u4-select-approval]{display:none}
+  .u4-focus-mode .u4-focus-head{flex-wrap:wrap;margin-bottom:12px}
+  .u4-focus-mode .u4-focus-head h2{font-size:var(--type-h2)}
+  .u4-focus-row .u4-row-grid,.u4-focus-row .u4-dependent-grid,.u4-focus-row .u4-more-grid{grid-template-columns:minmax(0,1fr);gap:16px}
+  .u4-focus-row label[hidden]{display:none}
+  .u4-focus-row .u4-focus-open{display:flex;flex-direction:column;align-items:center;text-align:center;white-space:normal;gap:4px}
+  .u4-focus-row .u4-compact-date{order:1}
+  .u4-focus-row .u4-focus-open strong{white-space:normal;overflow-wrap:anywhere}
 }
 .u4-suggestion{display:grid;gap:6px;min-width:0;padding:10px 0;color:var(--text);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .u4-suggestion p{margin:0}

@@ -48,14 +48,18 @@ test('bankregel openen toont één verwerking en behoudt oorspronkelijke gegeven
  const before=await page.evaluate(()=>JSON.stringify({state,original:window.__reviewDraft.rows[0].bankOriginal}));
  await expect(row.locator('.u4-row-grid')).toBeHidden();await expect(row.locator('[data-u4-select-approval]')).toBeVisible();await row.screenshot({path:info.outputPath('bankimport-compact.png')});
  await row.locator('[data-u4-focus-open]').click();await expect(page.locator('.u4-import-modal')).toHaveClass(/u4-focus-mode/);await expect(row.getByRole('heading',{name:'Transactie aanpassen'})).toBeVisible();
+ await expect(row.locator('[data-u4-field="processingDate"]')).toBeHidden();
+ await row.getByText('Geavanceerde opties',{exact:true}).click();
  await expect(row.locator('[data-u4-field="processingDate"]')).toBeVisible();await expect(row.locator('[data-u4-field="processedAmount"]')).toBeVisible();await expect(row.locator('[data-u4-approve]')).toBeVisible();
  await page.screenshot({path:info.outputPath('banktransactie-aanpassen.png')});
- await row.locator('[data-u4-family]').selectOption('sparen');await expect(page.locator('.u4-import-modal')).toHaveClass(/u4-focus-mode/);await expect(row.locator('[data-u4-field="savingsGoalId"]')).toBeVisible();
+ await row.getByRole('button',{name:'Overboeking',exact:true}).click();await expect(page.locator('.u4-import-modal')).toHaveClass(/u4-focus-mode/);await expect(row.locator('[data-u4-field="savingsGoalId"]')).toBeVisible();
  await row.locator('[data-u4-focus-back]').click();await expect(page.locator('.u4-import-modal')).not.toHaveClass(/u4-focus-mode/);expect(await page.evaluate(()=>JSON.stringify({state,original:window.__reviewDraft.rows[0].bankOriginal}))).toBe(before);
 });
 
 test('bankregel verwerken vanuit de gerichte weergave vraagt de bestaande goedkeuring',async({page})=>{
  await page.setViewportSize({width:390,height:844});const row=await openReview(page);await row.locator('[data-u4-focus-open]').click();await row.locator('[data-u4-approve]').click();await expect.poll(()=>page.evaluate(()=>state.transactions.some(tx=>tx.importTransactionId==='review-row'&&tx.processingStatus==='goedgekeurd'))).toBe(true);
+ await expect(page.locator('#u4ImportModalRoot')).toBeHidden();
+ await expect(page.locator('[data-ledger-add]:visible')).toBeVisible();
 });
 
 test('compacte regels blijven selecteerbaar voor groepsgoedkeuring',async({page})=>{
@@ -159,7 +163,10 @@ for(const width of [390,1440])test(`gezinsoverschrijving op ${width}px zonder pr
   // Confirm the fixture genuinely started without private bank profiles.
   expect(await page.evaluate(()=>state.accountProfiles.map(p=>p.accountOwner))).toEqual(['gezamenlijk']);
   await row.locator('[data-u4-focus-open]').click();
-  await row.locator('[data-u4-family]').selectOption('overboeking');
+  if(width<768){
+    await row.getByRole('button',{name:'Overboeking',exact:true}).click();
+    await row.locator('.tx-choices select').selectOption('overboeking');
+  }else await row.locator('[data-u4-family]').selectOption('overboeking');
   const target=row.locator('[data-u4-field="transferCounterpartyOwner"]');
   await expect(target.locator('option')).toHaveText(['Kies gezinsrekening','Dion','Dara']);
   await expect(row.locator('[data-u4-field="destinationAccountProfileId"]')).toHaveCount(0);
@@ -199,4 +206,29 @@ for(const width of [390,1280])test(`splitsen behoudt Meer, scrollpositie en bedr
   await expect(row.locator('[data-u4-split]')).toHaveCount(2);
   await expect(more).toHaveAttribute('open','');
   expect(await page.evaluate(()=>window.__reviewDraft.rows[0].processing.splits.length)).toBe(2);
+});
+
+test('mobiele bankregel behoudt het origineel bij wijzigen, splitsen en uitsluiten',async({page})=>{
+  await page.setViewportSize({width:320,height:740});
+  const row=await openReview(page);
+  const original=()=>page.evaluate(()=>window.__reviewDraft.rows[0].bankOriginal);
+  const before=await original();
+  await row.locator('[data-u4-focus-open]').click();
+  await row.getByRole('button',{name:'Meer',exact:true}).click();
+  await row.getByRole('button',{name:'Terugbetaling',exact:true}).click();
+  await expect(row.locator('.u4-dependent-grid')).toContainText('Soort terugbetaling');
+  await row.getByRole('button',{name:'Uitgave',exact:true}).click();
+  await row.locator('[data-u4-add-split]').click();
+  const first=row.locator('[data-u4-split="0"]');
+  await first.getByRole('button',{name:'Vaste last',exact:true}).click();
+  await expect(first.locator('[data-u4-split-field=fixedExpenseId]')).toBeVisible();
+  await first.getByRole('button',{name:'Budget',exact:true}).click();
+  await first.locator('[data-u4-split-field=destination]').selectOption('Overig');
+  await expect(row.locator('.u4-allocation')).toContainText('Volledig verdeeld');
+  expect(await row.locator('.u4-allocation .progress-track').evaluate(el=>el.clientWidth)).toBeGreaterThan(180);
+  await row.getByText('Geavanceerde opties',{exact:true}).click();
+  await row.locator('[data-u4-field=processingDate]').fill('2026-08-03');
+  await row.locator('[data-u4-field=include]').selectOption('false');
+  await expect(row.locator('[data-u4-family]')).toHaveValue('niet-meetellen');
+  expect(await original()).toEqual(before);
 });

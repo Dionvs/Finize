@@ -492,3 +492,34 @@ test('mobiele budgeteditor scheidt ingangsmaand, maanduitzondering en beëindigi
   expect(await amount('2026-11')).toBe(650);
   expect(await page.evaluate(()=>FinizePlanning.budgets('2026-12','gezamenlijk').map(row=>row.id))).toEqual(['ride','fun']);
 });
+
+test('mobiele handmatige transactie houdt rekening vast en bewaart naam, bedrag en notitie',async({page})=>{
+  await boot(page,{width:320});
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  await page.locator('[data-ledger-add]:visible').click();
+  const form=page.locator('#transactionModal');
+  const summary=form.locator('.tx-summary');
+  await expect(summary).toContainText('Gezamenlijk');
+  await expect(form.locator('[data-u4-add-split]')).toHaveCount(0);
+  await form.locator('#jointTxDescription').fill('Testwinkel voor een hele lange omschrijving');
+  await form.locator('#jointTxAmount').fill('12.34');
+  await form.locator('#jointTxNote').fill('Contant');
+  await expect(summary).toContainText('12,34');
+  await form.getByRole('button',{name:'Vaste last',exact:true}).click();
+  await expect(form.locator('#jointTxFixed')).toBeVisible();
+  await form.getByRole('button',{name:'Overboeking',exact:true}).click();
+  await expect(form.locator('#jointTxGoal')).toBeVisible();
+  await form.getByRole('button',{name:'Meer',exact:true}).click();
+  await expect(form.locator('#jointTxRefundMonth')).toBeVisible();
+  await form.getByRole('button',{name:'Uitgave',exact:true}).click();
+  await form.locator('#jointTxCategory').selectOption({label:'Boodschappen'});
+  await form.locator('#btnSaveJointTransaction').click();
+  await expect(form).toBeHidden();
+  const row=page.locator('[data-ledger-id]').filter({hasText:'Testwinkel'});
+  await row.click();
+  await expect(form.locator('#jointTxNote')).toHaveValue('Contant');
+  await expect(form.locator('#jointTxAmount')).toHaveValue('12.34');
+  await form.getByRole('button',{name:'Transactie verwijderen'}).click();
+  await page.locator('.remove-confirm .danger-ghost').press('Enter',{delay:3200});
+  await expect(row).toHaveCount(0);
+});

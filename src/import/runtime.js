@@ -1695,7 +1695,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       destination=`<select data-u4-split-field="withdrawalBudgetCategory" aria-label="Optionele budgetcategorie split ${index+1}"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root,owner,split.withdrawalBudgetCategory,getTransactionDate(row).slice(0,7))}</select>`;
     }else destination=`<span>${esc(family==='sparen'?'Naar hetzelfde spaardoel':split.category||'Verwerking')}</span>`;
     const errors=rowProcessingValidation(row,root.state).errors.filter(error=>error.splitIndex===index);
-    return `<div class="u4-split-line${family==='inkomen'?' u4-income-split':''}" data-u4-split="${index}" data-u4-split-id="${escAttr(split.id||'')}"><div class="u4-split-row"><label>Bedrag<span class="field-unit" data-unit="€"><input type="number" min="0" step="0.01" value="${Number(split.amount)||0}" data-u4-split-field="amount" aria-label="Bedrag split ${index+1}"></span></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index+1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded&&!(family==='inkomen'&&(split.transactionType||p.transactionType)==='salaris')?`<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS.map(value=>option(value,ownerLabel(value),owner)).join('')}</select></label>`:''}${extra}</div>${errors.map(error=>`<p class="u4-error" role="status">${esc(error.message)}</p>`).join('')}</div>`;
+    return `<div class="u4-split-line${family==='inkomen'?' u4-income-split':''}" data-u4-split="${index}" data-u4-split-id="${escAttr(split.id||'')}"><div class="u4-split-row">${window.innerWidth<768?`<strong>Onderdeel ${index+1}</strong>`:''}<label>Bedrag<span class="field-unit" data-unit="€"><input type="number" min="0" step="0.01" value="${Number(split.amount)||0}" data-u4-split-field="amount" aria-label="Bedrag split ${index+1}"></span></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index+1} verwijderen">${window.innerWidth<768?root.iconSvg('trash'):'×'}</button></div><div class="u4-context-grid">${!excluded&&!(family==='inkomen'&&(split.transactionType||p.transactionType)==='salaris')?`<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS.map(value=>option(value,ownerLabel(value),owner)).join('')}</select></label>`:''}${extra}</div>${errors.map(error=>`<p class="u4-error" role="status">${esc(error.message)}</p>`).join('')}</div>`;
   }
   function sourceConfirmationFields(root,draft,row){
     const candidates=(root.state.transactions||[]).filter(tx=>tx.source==='manual'&&getTransactionAccountContext(tx,{accountProfiles:root.state.accountProfiles})===row.accountOwner&&!(root.state.manualTransactionReplacements||[]).some(replacement=>replacement.active!==false&&replacement.manualTransaction?.id===tx.id));
@@ -1805,9 +1805,63 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       row.processing.category=category;row.processing.budgetItemId='';reopenForReview(row);
     }
   }
+  function allocationHtml({expectedCents,actualCents,differenceCents}){
+    const percent=expectedCents?Math.min(100,Math.max(0,100*actualCents/expectedCents)):0;
+    return `<div><strong>Verdeeld</strong><span>${euro(actualCents/100)} / ${euro(expectedCents/100)}</span></div>
+      <span class="progress-track"><span class="progress-fill${differenceCents<0?' amber':''}" style="width:${percent}%"></span></span>
+      ${differenceCents?'':'<small>Volledig verdeeld</small>'}`;
+  }
   function splitEditorHtml(root,row){
-    const p=row.processing;
-    return `<div class="u4-split-list">${(p.splits||[]).map((split,index)=>splitHtml(root,row,split,index)).join('')}</div><button type="button" class="ghost small" data-u4-add-split>${p.splits?.length?'+ Regel':'Splitsen'}</button>${(()=>{const d=splitDifference(p);return `<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents?'':'hidden'}>${d.differenceCents>0?'Nog '+euro(d.differenceCents/100)+' te verdelen':d.differenceCents<0?euro(-d.differenceCents/100)+' te veel verdeeld':''}</p>`;})()}`;
+    const p=row.processing,active=p.splits?.length,mobile=window.innerWidth<768;
+    const d=splitDifference(p);
+    const status=`<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents?'':'hidden'}>${d.differenceCents>0?'Nog '+euro(d.differenceCents/100)+' te verdelen':d.differenceCents<0?euro(-d.differenceCents/100)+' te veel verdeeld':''}</p>`;
+    return `${mobile&&active?`<div class="u4-allocation" role="status">${allocationHtml(d)}</div>${status}`:''}
+      <div class="u4-split-list">${(p.splits||[]).map((split,index)=>splitHtml(root,row,split,index)).join('')}</div>
+      <button type="button" class="ghost small" data-u4-add-split>${mobile?(active?'+ Onderdeel toevoegen':'Transactie splitsen'):(active?'+ Regel':'Splitsen')}</button>
+      ${mobile&&active?'':status}`;
+  }
+  function mobileBankForm(card){
+    if(window.innerWidth>=768||!card.classList.contains('u4-focus-row'))return;
+    const family=card.querySelector('[data-u4-family]');
+    if(!family||family.dataset.choicesReady)return;
+    const source=UI.draft.rows.find(item=>String(item.id)===card.dataset.u4Row);
+    const original=source?.bankOriginal;
+    if(original){
+      const summary=card.querySelector('.u4-focus-open');
+      summary.querySelector('strong').textContent=original.rawDescription||original.description||'Onbekende transactie';
+      summary.querySelector('.u4-compact-date').textContent=displayDate(original.bankDate)+' · '+ownerLabel(source.accountOwner||UI.draft.accountOwner);
+    }
+    const field=key=>card.querySelector('[data-u4-field="'+key+'"]');
+    const advanced=card.querySelector('.u4-more-grid'),details=advanced.closest('details');
+    details.querySelector('summary').textContent='Geavanceerde opties';
+    const date=field('processingDate'),amount=field('processedAmount')||field('singleLineAmount');
+    date.closest('label').firstChild.textContent='Verwerkingsdatum';
+    amount.closest('label').firstChild.textContent='Verwerkt bedrag';
+    advanced.prepend(date.closest('label'),amount.closest('label'));
+    const note=field('note').closest('label');
+    note.firstChild.textContent='Extra omschrijving (optioneel)';
+    family.closest('label').before(note);
+    UI.root.mobileTransactionChoices(family,true);
+    const include=field('include');
+    include.closest('label').firstChild.textContent='Meetellen in berekeningen';
+    if(family.value==='niet-meetellen'){
+      include.closest('label').hidden=true;
+      family.closest('label').before(Object.assign(document.createElement('strong'),{textContent:'Niet meetellen'}));
+    }
+    const list=details.querySelector('.u4-split-list');
+    if(list)details.before(...[...details.children].filter(el=>!el.matches('summary,.u4-more-grid')));
+    for(const category of card.querySelectorAll('[data-u4-field="category"],[data-u4-split-field="destination"]')){
+      const fixed=category.value==='Vaste lasten';
+      const label=category.closest('label')||document.createElement('label');
+      if(!label.contains(category)){category.before(label);label.append('Budget',category);}
+      else label.firstChild.textContent='Budget';
+      label.before(UI.root.expenseChoices(fixed,next=>{
+        category.value=next?'Vaste lasten':'Ongecategoriseerd';
+        category.dispatchEvent(new Event('change',{bubbles:true}));
+      }));
+      label.hidden=fixed;
+      for(const option of category.options)if(option.value==='Vaste lasten')option.hidden=true;
+    }
   }
   function rowHtml(root,row){
     const p=row.processing;const original=row.bankOriginal;
@@ -1863,6 +1917,14 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     });}finally{session.approving=false;}
   }
   function showApprovalResult(root,draft,modal,result,focusId=''){
+    if(window.innerWidth<768&&focusId&&UI.focusRow===String(focusId)&&UI.draft===draft&&
+       result.total>0&&result.committed===result.total){
+      const hasList=typeof UI.returnToList==='function';
+      closeDraft();
+      if(hasList)root.renderActiveTab?.();
+      else document.querySelector('#bottomNav [data-tab="transactions"]').click();
+      return;
+    }
     renderDraftModalPreservingView(root,draft,modal,focusId);root.renderActiveTab?.();
     const body=modal.querySelector('.u4-modal-body');
     const feedback=document.createElement('div');feedback.setAttribute('data-u4-group-result','');feedback.setAttribute('role','status');
@@ -2037,7 +2099,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
   function applyImportFocus(modal){
     const panel=modal.querySelector('.u4-import-modal'),rows=[...modal.querySelectorAll('[data-u4-row]')];
     let active=false;
-    for(const row of rows){const selected=!!UI.focusRow&&row.dataset.u4Row===UI.focusRow;row.classList.toggle('u4-focus-row',selected);if(selected){row.closest('details.u4-section')?.setAttribute('open','');active=true;}}
+    for(const row of rows){const selected=!!UI.focusRow&&row.dataset.u4Row===UI.focusRow;row.classList.toggle('u4-focus-row',selected);if(selected){mobileBankForm(row);row.closest('details.u4-section')?.setAttribute('open','');active=true;}}
     panel?.classList.toggle('u4-focus-mode',active);
   }
   async function applyProfile(root,draft,modal){
@@ -2103,14 +2165,15 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     const row=draft.rows.find(item=>String(item.id)===String(rowId));
     const current=findDraftRowElement(modal,rowId);
     if(!row||!current)return false;
-    const detailsOpen=Boolean(current.querySelector('details[open]'));
+    const detailsOpen=Boolean(current.querySelector('.u4-more-grid')?.closest('details').open);
     const scroller=modal.querySelector('.u4-import-modal'),scrollTop=scroller?.scrollTop||0;
     const focus=splitFocus(current);
     const wrapper=document.createElement('div');
     wrapper.innerHTML=rowHtml(root,row);
     const replacement=wrapper.firstElementChild;
-    if(detailsOpen)replacement.querySelector('details')?.setAttribute('open','');
+    if(detailsOpen)replacement.querySelector('.u4-more-grid')?.closest('details').setAttribute('open','');
     current.replaceWith(replacement);
+    mobileBankForm(replacement);
     restoreSplitFocus(replacement,focus);
     if(scroller)scroller.scrollTop=scrollTop;
     return true;
@@ -2215,6 +2278,8 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
         // Replacing the card here loses the user's next amount or Save click.
         container.querySelectorAll('[data-u4-split]').forEach(node=>{const line=row.processing.splits[Number(node.dataset.u4Split)],input=node.querySelector('[data-u4-split-field="amount"]');if(line&&input&&input!==event.target)input.value=line.amount;});
         const difference=splitDifference(row.processing),status=container.querySelector('[data-u4-split-total]');
+        const allocation=container.querySelector('.u4-allocation');
+        if(allocation)allocation.innerHTML=allocationHtml(difference);
         if(status){status.textContent=difference.differenceCents>0?'Nog '+euro(difference.differenceCents/100)+' te verdelen':difference.differenceCents<0?euro(-difference.differenceCents/100)+' te veel verdeeld':'';status.hidden=!difference.differenceCents;}
         if(wasApproved){const button=container.querySelector('[data-u4-reopen]');if(button){button.removeAttribute('data-u4-reopen');button.setAttribute('data-u4-approve','');button.textContent='Opslaan en verwerken';button.className='primary small';}const badge=container.querySelector('.u4-status');if(badge){badge.className='u4-status nakijken';badge.textContent='Nakijken';}}
       }else if(rerender)renderDraftRowCard(root,draft,modal,row.id);

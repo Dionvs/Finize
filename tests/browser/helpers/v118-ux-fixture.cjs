@@ -58,4 +58,17 @@ async function openAccount(page, owner) {
   await page.locator('[data-ledger-overview]').click();
   await account.locator('[data-ledger-back]').waitFor();
 }
-module.exports = { boot, navigate, openAccount };
+async function chooseManualType(page,prefix,type){
+  const form=page.locator('#transactionModal');
+  if(page.viewportSize().width>=768)return form.locator('#'+prefix+'Type').selectOption(type);
+  const click=name=>form.getByRole('button',{name,exact:true}).click();
+  if(type==='uitgave'||type==='vaste-last'){
+    await click('Uitgave');
+    await click(type==='uitgave'?'Budget':'Vaste last');
+  }else if(type==='terugbetaling')await click('Meer');
+  else{
+    await click(['sparen','naar-spaarrekening','van-spaarrekening'].includes(type)?'Overboeking':'Inkomen');
+    await form.locator('.tx-choices select').selectOption(type);
+  }
+}
+module.exports = { boot, navigate, openAccount, chooseManualType };
