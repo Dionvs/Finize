@@ -361,7 +361,7 @@ function update() {
     if (target && visible(target) && !target.closest('[inert]')) target.focus({ preventScroll: true });
     else if (previous) {
       if (oldSession?.openerSelector) pendingRestore={selector:oldSession.openerSelector,until:performance.now()+2000};
-      [...document.querySelectorAll('.tab-btn.active')].find(visible)?.focus({ preventScroll: true });
+      [...document.querySelectorAll('.tab-btn.active,.bottom-nav-btn.active')].find(visible)?.focus({ preventScroll: true });
     }
     return;
   }

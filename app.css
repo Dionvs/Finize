@@ -1006,7 +1006,7 @@ button.sheet-handle{display:none}
   padding:12px 16px;font-size:var(--type-body);line-height:1.45;overflow-wrap:anywhere;
 }
 .quick-toast.feedback{
-  position:fixed;bottom:calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 16px);
+  position:fixed;bottom:calc(var(--mobile-nav-height) + 16px);
   inset-inline:12px;max-width:440px;margin-inline:auto;z-index:20001;
   display:flex;align-items:center;gap:8px;padding:4px 8px 4px 14px;
   box-shadow:var(--shadow-floating);border:1px solid currentColor;
@@ -1155,7 +1155,64 @@ button.sheet-handle{display:none}
   color:var(--muted);
 }
 
-.v4-bottom-nav{ display:none; }
+@media(min-width:768px){.v4-bottom-nav{display:none}}
+@media(max-width:767px){
+  .v4-bottom-nav{
+    position:fixed;inset:auto 0 0;z-index:60;
+    display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+    background:var(--surface-accent);border-top:1px solid var(--border-functional);
+    padding:6px env(safe-area-inset-right) calc(6px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  }
+  .bottom-nav-btn{
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    min-width:0;min-height:60px;padding:0 1px;border:0;border-radius:0;
+    background:transparent;font-size:var(--type-small);font-weight:500;
+    line-height:1.3;color:var(--text-secondary);overflow-wrap:anywhere;
+  }
+  .bottom-nav-btn>span{max-width:100%}
+  .bottom-nav-btn .bn-icon{display:grid;place-items:center;width:min(64px,100%);height:32px;border-radius:var(--radius-full)}
+  .bottom-nav-btn .bn-icon svg{width:24px;height:24px}
+  .bottom-nav-btn.active{font-weight:600}
+  .bottom-nav-btn.active .bn-icon{color:var(--action-primary);background:var(--success-bg)}
+  .account-header{
+    position:sticky;top:0;z-index:35;isolation:isolate;
+    padding:calc(12px + env(safe-area-inset-top)) 0 0;background:var(--bg-primary);
+  }
+  .account-month{
+    display:grid;grid-template-columns:44px minmax(0,1fr) 44px;
+    align-items:center;border:1px solid var(--border-functional);border-radius:var(--radius-full);
+    background:var(--surface-card);margin-bottom:12px;
+  }
+  .account-month #monthControl{position:static;width:100%;min-width:0}
+  .account-month button.icon-button,.account-month-label{
+    border:0;background:transparent;color:var(--text-primary);min-height:42px;width:100%;padding:0;
+  }
+  .account-month-label{font-size:var(--type-body);font-weight:600}
+  .account-month-label::first-letter{text-transform:uppercase}
+  .account-month .month-popover{inset:calc(62px + env(safe-area-inset-top)) 0 auto;margin:auto;max-height:70dvh;overflow:auto}
+  .account-header .p3-toolbar{margin:0;gap:6px}
+  .account-header .p3-person{margin:0}
+  .account-header .p3-context{width:100%;flex-basis:100%}
+  .account-bank,.account-bank .p3-bank-update,.account-bank summary{
+    display:flex;gap:4px;align-items:center;
+  }
+  .account-bank{min-height:38px;font-size:var(--type-small);color:var(--text-secondary)}
+  .account-bank .p3-bank-update{margin:0;width:100%;justify-content:space-between}
+  .account-bank .p3-bank-detail{margin:0;color:inherit;font-size:inherit}
+  .account-bank .p3-bank-detail summary{color:inherit;list-style:none;cursor:pointer;min-height:44px}
+  .account-bank summary::-webkit-details-marker{display:none}
+  .account-bank .ui-svg{flex:none;width:16px;height:16px}
+  .account-bank summary.complete .ui-svg{color:var(--action-primary)}
+  .account-bank button.icon-button{color:inherit;margin-inline-start:auto;justify-content:flex-end;padding-right:2px}
+  .account-bank [data-bank-status]{display:block;margin-bottom:8px}
+  .account-bank details[open]{padding-bottom:8px}
+  .account-header .segmented button{font-size:var(--type-body);padding-inline:4px}
+  @media(max-width:300px){
+    .account-header .segmented button{overflow-wrap:anywhere;flex-wrap:wrap}
+    .account-month-label{overflow-wrap:anywhere}
+    .account-header{position:relative}
+  }
+}
 .v4-mobile-only,
 .v4-mobile-only-grid,
 .v4-mobile-only-block,
@@ -1192,86 +1249,6 @@ button.sheet-handle{display:none}
 
 
 
-.v4-bottom-nav .bottom-nav-btn > span:not(.bn-icon){
-  display:block !important;
-  visibility:visible !important;
-  opacity:1 !important;
-  font-size:9.4px !important;
-  line-height:1.05 !important;
-  max-width:100% !important;
-  min-width:0 !important;
-  overflow:visible !important;
-  text-overflow:clip !important;
-  white-space:nowrap !important;
-  color:inherit !important;
-}
-.v4-bottom-nav .bottom-nav-btn{
-  overflow:visible !important;
-}
-
-
-/* Bottom nav: transparent icons inside soft round mockup buttons */
-
-.v4-bottom-nav .bottom-nav-btn .bn-icon img{
-  width:100% !important;
-  height:100% !important;
-  object-fit:contain !important;
-  display:block !important;
-  pointer-events:none;
-  background:transparent !important;
-  border:0 !important;
-}
-
-
-/* Softer bottom nav icon tiles; no hard active ring around Dashboard */
-.v4-bottom-nav .bottom-nav-btn .bn-icon{
-  margin:0 auto 2px !important;
-  background:rgba(237,243,230,.62) !important;
-  border:1px solid rgba(124,142,73,.10) !important;
-  border-radius:999px !important;
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.30) !important;
-  overflow:hidden !important;
-  padding:6px !important;
-}
-.v4-bottom-nav .bottom-nav-btn.active .bn-icon{
-  background:rgba(237,243,230,.78) !important;
-  border-color:rgba(124,142,73,.10) !important;
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.30) !important;
-}
-
-
-/* Remove remaining circle/ring around Dashboard nav icon */
-
-
-/* Dashboard icon should use the same soft round tile as the other nav icons */
-.v4-bottom-nav .bottom-nav-btn[data-tab="dashboard"] .bn-icon,
-.v4-bottom-nav .bottom-nav-btn[data-tab="dashboard"].active .bn-icon{;
-  border:1px solid rgba(124,142,73,.10) !important;
-  outline:0 !important;
-  padding:6px !important;
-  border-radius:999px !important;
-}
-/* Remove remaining circle/ring around Dashboard nav icon */
-
-
-/* Dashboard icon should use the same soft round tile as the other nav icons */
-.v4-bottom-nav .bottom-nav-btn[data-tab="dashboard"] .bn-icon{ background:rgba(237,243,230,.62) !important; }
-/* Remove remaining circle/ring around Dashboard nav icon */
-
-
-/* Dashboard icon should use the same soft round tile as the other nav icons */
-.v4-bottom-nav .bottom-nav-btn[data-tab="dashboard"] .bn-icon{ box-shadow:inset 0 0 0 1px rgba(255,255,255,.30) !important; }
-.v4-bottom-nav .bottom-nav-btn[data-tab="dashboard"].active .bn-icon{
-  box-shadow:none !important;
-  border-color:transparent !important;
-  background:rgba(237,243,230,.78) !important;
-}
-.v4-bottom-nav .bottom-nav-btn[data-tab="dashboard"] .bn-icon img{
-  background:transparent !important;
-  border:0 !important;
-  box-shadow:none !important;
-  outline:0 !important;
-}
 
 
 
@@ -1721,16 +1698,6 @@ body.v4-app{ padding:0 0 84px; }
   .v4-dashboard-heading h2{ font-size:22px; }
   .v4-dashboard-heading p{ font-size:13px; }
 
-  .v4-bottom-nav .tab-btn::before{ content:none; }
-
-
-  .bottom-nav-btn.active{
-    background:var(--navy-deep);
-    color:var(--navy-bright);
-    box-shadow:none;
-    border-color:transparent;
-  }
-  .bottom-nav-btn.active::before{ color:var(--navy-bright); }
 
 
 .v4-main{ padding:20px 20px 120px; }
@@ -2147,21 +2114,6 @@ body.v4-app[data-active-tab="dashboard"] .dashboard-goals-preview .goals-preview
   }
 
 
-  body.v4-app[data-active-tab="dashboard"] .bottom-nav-btn{
-    justify-content:center;
-    gap:1px;
-    border-radius:22px;
-    padding:4px 2px;
-    font-size:0;
-  }
-
-  body.v4-app[data-active-tab="dashboard"] .bottom-nav-btn.active{
-    background:transparent;
-  }
-  body.v4-app[data-active-tab="dashboard"] .bottom-nav-btn.active .bn-icon{
-    outline:4px solid rgba(124,142,73,.22);
-    background:var(--surface-card);
-  }
 
 body.v4-app[data-active-tab="dashboard"] .mobile-title-block{
     flex:1 1 auto;
@@ -2296,61 +2248,6 @@ body.v4-app[data-active-tab="dashboard"] .v4-bottom-card.card-scroll .scroll-are
     margin-top:12px;
   }
 
-.v4-bottom-nav{
-    left:0;
-    right:0;
-    bottom:0;
-    border-radius:24px;
-    display:flex;
-    position:fixed;
-    background:rgba(255,250,244,.97);
-    backdrop-filter:blur(18px);
-    border-top:1px solid var(--border);
-    padding:5px 4px calc(5px + env(safe-area-inset-bottom));
-    z-index:60;
-    justify-content:space-between;
-    align-items:center;
-  }
-  .bottom-nav-btn{
-    flex:1;
-    display:flex;
-    flex-direction:column;
-    align-items:center;
-    gap:2px;
-    background:none;
-    border:0;
-    box-shadow:none;
-    padding:6px 2px;
-    margin:0 2px;
-    font-size:10.5px;
-    font-weight:750;
-    color:var(--text-faint);
-    border-radius:12px;
-    justify-content:center;
-    min-width:0;
-  }
-  .bottom-nav-btn .bn-icon{
-    width:34px;
-    height:34px;
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    font-size:15px;
-    border-radius:999px;
-    overflow:hidden;
-    flex:0 0 auto;
-  }
-  .bottom-nav-btn span:last-child{
-    display:block;
-    max-width:100%;
-    overflow:hidden;
-    text-overflow:ellipsis;
-    white-space:nowrap;
-    line-height:1.05;
-  }
-  .bottom-nav-btn[data-tab="spaardoelen"] span:last-child{
-    font-size:9.2px;
-  }
 
 body.v4-app[data-real-active-tab="gezamenlijk"] .joint-first-row,
   body.v4-app[data-real-active-tab="gezamenlijk"] .joint-fullwidth-card,
@@ -2480,9 +2377,6 @@ body.v4-app .mobile-savings-kpis{
     white-space:nowrap !important;
   }
 
-body.v4-app[data-active-tab="dashboard"] .v4-main{
-    padding:10px 10px 108px !important;
-  }
   body.v4-app[data-active-tab="dashboard"] #tab-dashboard{
   }
 
@@ -2847,30 +2741,10 @@ body.v4-app[data-active-tab="dashboard"] .v4-main{
     font-weight:900;
   }
 
-  /* bottom nav */
-
-
-  body.v4-app[data-active-tab="dashboard"] .bottom-nav-btn .bn-icon{
-    width:42px !important;
-    height:42px !important;
-    border-radius:999px;
-    background:#ddf4c8;
-    color:var(--green);
-    font-size:16px;
-    box-shadow:inset 0 0 0 1px rgba(124,142,73,.10);
-  }
-
-html,
+  html,
   body.v4-app{
     width:100% !important;
-    overflow-x:hidden !important;
-  }
-
-  body.v4-app[data-active-tab="dashboard"] .v4-main{
-    padding-left:10px !important;
-    padding-right:10px !important;
-    padding-top:10px !important;
-    padding-bottom:0 !important;
+    overflow-x:clip !important;
   }
 
   body.v4-app[data-active-tab="dashboard"] #tab-dashboard{
@@ -2898,9 +2772,9 @@ body.v4-app[data-active-tab="dashboard"] .v4-mobile-only-grid{ display:grid !imp
     width:100vw !important;
     max-width:none !important;
     margin:0 !important;
-    padding:10px 10px 0 !important;
+    padding:0 12px !important;
     box-sizing:border-box !important;
-    overflow-x:hidden !important;
+    overflow-x:clip !important;
   }
 
   body.v4-app[data-active-tab="dashboard"] #tab-dashboard{
@@ -3010,20 +2884,6 @@ body.v4-app[data-active-tab="dashboard"] .manage-stack{ box-sizing:border-box !i
     margin:3px 0 9px !important;
   }
 
-  body.v4-app[data-active-tab="dashboard"] .v4-bottom-nav{
-    left:10px !important;
-    right:10px !important;
-    bottom:10px !important;
-    height:auto !important;
-    padding:6px 7px calc(6px + env(safe-area-inset-bottom)) !important;
-    border-radius:24px !important;
-    border:1px solid var(--border-default);
-    background:var(--surface-card);
-    box-shadow:var(--shadow-floating);
-    width:auto !important;
-    max-width:none !important;
-    box-sizing:border-box !important;
-  }
 
 /* keep finize + online in same spot relative to logo */
 
@@ -3653,50 +3513,6 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-accordion-card{
     box-sizing:border-box !important;
   }
 
-body.v4-app .v4-bottom-nav .bottom-nav-btn{
-    gap:3px !important;
-    padding:5px 2px;
-    display:flex !important;
-    flex-direction:column !important;
-    align-items:center !important;
-    justify-content:center !important;
-    min-width:0 !important;
-    overflow:visible !important;
-  }
-
-  body.v4-app .v4-bottom-nav .bottom-nav-btn .bn-icon{
-    width:42px !important;
-    height:42px !important;
-    flex:0 0 42px !important;
-    border-radius:999px !important;
-    box-sizing:border-box !important;
-    display:flex !important;
-    align-items:center !important;
-    justify-content:center !important;
-  }
-
-  body.v4-app .v4-bottom-nav .bottom-nav-btn.active .bn-icon{
-    background:rgba(237,243,230,.78) !important;
-    border:1px solid rgba(124,142,73,.16) !important;
-    outline:0 !important;
-  }
-
-  body.v4-app .v4-bottom-nav .bottom-nav-btn[data-tab="dashboard"].active .bn-icon{
-    background:rgba(237,243,230,.78) !important;
-    border:1px solid rgba(124,142,73,.16) !important;
-    outline:0 !important;
-    padding:6px !important;
-  }
-
-  body.v4-app .v4-bottom-nav .bottom-nav-btn[data-tab="dashboard"] .bn-icon img{
-    max-width:100% !important;
-    max-height:100% !important;
-    object-fit:contain !important;
-    background:transparent !important;
-    border:0 !important;
-    box-shadow:none !important;
-    outline:0 !important;
-  }
 
 body.v4-app[data-active-tab="dashboard"] .mobile-kpi-edit-hint{
     font-size:6.2px !important;
@@ -3737,12 +3553,6 @@ body.v4-app[data-active-tab="dashboard"] .mobile-kpi-edit-hint{
     box-sizing:border-box !important;
   }
 
-body.v4-app .v4-bottom-nav .bottom-nav-btn.active .bn-icon,
-  body.v4-app .v4-bottom-nav .bottom-nav-btn[data-tab="dashboard"].active .bn-icon{
-    box-shadow:
-      0 0 0 3px rgba(124,142,73,.16),
-      inset 0 0 0 1px rgba(255,255,255,.35) !important;
-  }
 
 body.v4-app[data-real-active-tab="gezamenlijk"] .joint-kpi-card{
     justify-content:flex-start !important;
@@ -4605,13 +4415,6 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-variable-overview-card{
     max-width:100%;
     padding-bottom:calc(var(--mobile-nav-height, 96px) + 24px) !important;
   }
-  body.v4-app .v4-bottom-nav{
-    height:auto;
-    overflow:visible !important;
-    bottom:max(8px, env(safe-area-inset-bottom)) !important;
-    padding-bottom:env(safe-area-inset-bottom);
-    min-width:0;
-  }
   body.v4-app .mobile-header-top,
   body.v4-app .mobile-header-top > *,
   body.v4-app .card-head,
@@ -4715,10 +4518,6 @@ body.v4-app .modal-content{ min-width:0; }
     body.v4-app .goal-manager-row{ padding:5px 3px !important; }
     body.v4-app .goal-manager-head{ font-size:6px !important; }
     body.v4-app .goal-manager-row input{ padding:3px !important; font-size:8px !important; }
-    body.v4-app .v4-bottom-nav{ left:6px !important; right:6px !important; max-width:calc(100% - 12px); }
-    body.v4-app .v4-bottom-nav .bottom-nav-btn{ min-width:0; padding-left:1px !important; padding-right:1px !important; }
-    body.v4-app .v4-bottom-nav .bottom-nav-btn .bn-icon{ width:28px !important; height:28px !important; }
-    body.v4-app .v4-bottom-nav .bottom-nav-btn span:last-child{ font-size:10px !important; letter-spacing:normal; white-space:normal; }
   }
 }
 
@@ -4852,7 +4651,7 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
 .u6-readonly-banner>.ui-svg{width:20px;height:20px;color:var(--icon-blue);flex:0 0 auto}
 .u6-readonly-banner>span{display:grid;gap:2px}
 .u6-readonly-banner small{color:var(--text-dim)}
-.tab-btn[data-tab="settings"] .u5-nav-icon,.v4-bottom-nav .bottom-nav-btn[data-tab="settings"] .bn-icon{background:rgba(233,241,251,.82)!important;color:var(--icon-blue)}
+.tab-btn[data-tab="settings"] .u5-nav-icon{background:rgba(233,241,251,.82)!important;color:var(--icon-blue)}
 
 @media(max-width:767px){
   .u6-settings-grid{grid-template-columns:1fr;gap:12px}
@@ -5170,7 +4969,6 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
   vector-effect:non-scaling-stroke;
 }
 .u5-nav-icon,
-.bn-icon,
 .icon-badge,
 .mobile-kpi-icon,
 .progress-item-icon,
@@ -5198,10 +4996,6 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 .tab-btn[data-tab="spaardoelen"] .u5-nav-icon{background:rgba(247,230,218,.82);color:var(--icon-terra)}
 .tab-btn[data-tab="data"] .u5-nav-icon{background:rgba(233,241,251,.82);color:var(--icon-blue)}
 .tab-btn.active .u5-nav-icon{background:rgba(255,255,255,.76);color:currentColor;box-shadow:none}
-.bn-icon svg{width:18px !important;height:18px !important}
-.v4-bottom-nav .bottom-nav-btn[data-tab="dion"] .bn-icon{background:rgba(233,241,251,.82) !important;color:var(--icon-blue)}
-.v4-bottom-nav .bottom-nav-btn[data-tab="dara"] .bn-icon{background:rgba(238,241,223,.88) !important;color:var(--icon-sage)}
-.v4-bottom-nav .bottom-nav-btn[data-tab="spaardoelen"] .bn-icon{background:rgba(247,230,218,.82) !important;color:var(--icon-terra)}
 .icon-badge,.mobile-kpi-icon,.progress-item-icon,.budget-preview-thumb,.dashboard-goal-preview-thumb,.goal-thumb{
   border:1px solid rgba(111,138,85,.10);
 }
@@ -5219,8 +5013,6 @@ button.icon-only-finize{width:34px;height:34px;padding:0!important;border-radius
 .month-picker-btn .finize-action-icon{color:var(--icon-sage)}
 @media(max-width:767px){
   .u5-nav-icon{width:30px!important;height:30px!important;min-width:30px}
-  .v4-bottom-nav .bottom-nav-btn .bn-icon{padding:6px!important}
-  .v4-bottom-nav .bottom-nav-btn.active .bn-icon{outline:none!important;box-shadow:inset 0 0 0 1px rgba(111,138,85,.16)!important}
 }
 
 /* Finize bron: import.css */
@@ -5438,10 +5230,6 @@ button.icon-only-finize{width:34px;height:34px;padding:0!important;border-radius
 @media(max-width:700px){.u4-validation-overlay{padding:0;place-items:end stretch}.u4-validation-dialog{width:100%;max-height:92dvh;border-radius:22px 22px 0 0}.u4-validation-head{padding:14px}.u4-validation-item{grid-template-columns:1fr}.u4-validation-item b{justify-self:start}}
 
 /* v40 — dashboard navigation, scrollable budget card and transaction drill-down */
-.v4-bottom-nav .bottom-nav-btn .bn-icon svg{
-  width:100%;
-  height:100%;
-}
 .budget-preview-card{
   display:flex;
   flex-direction:column;
@@ -6057,10 +5845,6 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
     line-height:1.2 !important;
   }
 
-  html.finize-ios-phone body.v4-app .v4-bottom-nav .bottom-nav-btn span:last-child{
-    font-size:9px !important;
-    letter-spacing:-.015em !important;
-  }
 
 }
 
@@ -6072,9 +5856,6 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
   html.finize-ios-phone body.v4-app .mobile-kpi-value,
   html.finize-ios-phone body.v4-app[data-active-tab="dashboard"] .mobile-kpi-value{
     font-size:17px !important;
-  }
-  html.finize-ios-phone body.v4-app .v4-bottom-nav .bottom-nav-btn span:last-child{
-    font-size:8px !important;
   }
 }
 
@@ -6103,7 +5884,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
 .p3-filters [aria-pressed=true]{background:var(--navy-bright);color:#fff}
 .p3-filters{display:flex;gap:4px;max-width:100%;overflow:auto;scrollbar-width:thin}
 .p3-filters button{background:var(--bg);flex-shrink:0}
-.p3-custom,.p3-person{display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:12px}
+.p3-custom,.p3-person:not([hidden]){display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:12px}
 .p3-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .p3-kpi{display:flex;align-items:center;text-align:left;gap:12px;border:1px solid var(--border-soft);border-radius:12px;padding:14px 12px;background:var(--card);min-width:0}
 .p3-kpi:first-child{background:var(--green-bg)}
@@ -6287,7 +6068,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
 /* Dashboardrichting november: mobiele compositie op ieder scherm. */
 .p3-dashboard{width:min(100%,480px);margin-inline:auto}
 .p3-dashboard .p3-surface{display:flex;flex-direction:column;gap:0;padding:var(--space-xs) var(--space-s) var(--space-m);background:var(--bg-primary);font-size:var(--type-body);line-height:var(--leading-body)}
-.p3-dashboard .p3-toolbar{display:flex;align-items:center;gap:10px;margin:0 0 13px}
+.p3-surface .p3-toolbar{display:flex;align-items:center;gap:10px;margin:0 0 13px}
 .p3-dashboard .p3-person{margin:0;font-size:12px}
 .p3-dashboard .p3-person select{width:95px;min-height:44px;border-radius:var(--radius-full)}
 .p3-savings-card{overflow:hidden;border-radius:var(--radius-card);background:var(--surface-card);border:1px solid var(--border-default)}
@@ -6556,7 +6337,6 @@ body.v4-app .goal-direct-order-arrow::after{content:"";position:absolute;inset:0
 
 /* Darker incumbent hues only on text and controls that failed the audit. */
 body.v4-app :is(.value.pos,.mobile-savings-month-total,.joint-variable-edit-label,.mobile-kpi-edit-hint){color:#526632!important}
-body.v4-app .v4-bottom-nav .bottom-nav-btn:not(.active)>span:last-child{color:var(--text-dim)!important}
 body.v4-app .v4-sidebar .tab-btn.active{color:#526632!important}
 body.v4-app :is(.metric-sub,.income-source-link,.status-card p,.page-heading p,.u6-inline-note,.mobile-status-pill,.mobile-goal-needed){color:var(--text-dim)!important}
 body.v4-app[data-active-tab="dashboard"] .mobile-status-pill{color:var(--text-dim)!important}
@@ -6645,35 +6425,6 @@ body.v4-app .fixed-payment-label{display:block;margin:3px 0 5px;font-size:10px;f
   html body.v4-app .mobile-header-top .mobile-month-slot{grid-column:3;grid-row:1;align-self:start;position:static !important;transform:none !important;margin-left:0 !important;max-width:100%;min-height:25.25px !important;height:auto !important}
   html body.v4-app[data-active-tab] .mobile-header-top #monthControl .month-picker-btn{min-height:25.25px !important;height:25.25px !important;padding:2px 4px !important;font-size:13px !important}
   html body.v4-app :is(.mobile-status-pill,.joint-transaction-add-btn)::after{content:none}
-  html body.v4-app .v4-bottom-nav{
-    display:flex;
-    flex-wrap:nowrap;
-    gap:2px;
-    align-items:stretch;
-    height:auto !important;
-    padding:6px 6px calc(6px + env(safe-area-inset-bottom)) !important;
-    overflow-x:auto !important;
-    overflow-y:hidden !important;
-    overscroll-behavior-x:contain;
-    scroll-padding-inline:6px;
-    scrollbar-width:thin;
-  }
-  html body.v4-app .v4-bottom-nav .bottom-nav-btn{
-    flex:1 0 auto;
-    min-width:44px !important;
-    min-height:56px;
-    padding:4px 3px !important;
-    margin:0;
-    touch-action:manipulation;
-  }
-  html body.v4-app .v4-bottom-nav .bottom-nav-btn .bn-icon{width:28px !important;height:28px !important;flex-basis:28px !important}
-  html body.v4-app .v4-bottom-nav .bottom-nav-btn span:last-child{
-    white-space:nowrap !important;
-    overflow:visible;
-    overflow-wrap:normal;
-    line-height:1.3;
-    font-size:9.5px !important;
-  }
   html body.v4-app .progress-fill{transition:none}
   html body.v4-app :is(.p3-info-button,.goal-direct-order-arrow){min-width:44px !important;min-height:44px !important}
   html body.v4-app .p3-info-button::after{content:none}

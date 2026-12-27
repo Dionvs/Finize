@@ -22,7 +22,7 @@
 .p3-filters [aria-pressed=true]{background:var(--navy-bright);color:#fff}
 .p3-filters{display:flex;gap:4px;max-width:100%;overflow:auto;scrollbar-width:thin}
 .p3-filters button{background:var(--bg);flex-shrink:0}
-.p3-custom,.p3-person{display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:12px}
+.p3-custom,.p3-person:not([hidden]){display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:12px}
 .p3-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .p3-kpi{display:flex;align-items:center;text-align:left;gap:12px;border:1px solid var(--border-soft);border-radius:12px;padding:14px 12px;background:var(--card);min-width:0}
 .p3-kpi:first-child{background:var(--green-bg)}
@@ -206,7 +206,7 @@
 /* Dashboardrichting november: mobiele compositie op ieder scherm. */
 .p3-dashboard{width:min(100%,480px);margin-inline:auto}
 .p3-dashboard .p3-surface{display:flex;flex-direction:column;gap:0;padding:var(--space-xs) var(--space-s) var(--space-m);background:var(--bg-primary);font-size:var(--type-body);line-height:var(--leading-body)}
-.p3-dashboard .p3-toolbar{display:flex;align-items:center;gap:10px;margin:0 0 13px}
+.p3-surface .p3-toolbar{display:flex;align-items:center;gap:10px;margin:0 0 13px}
 .p3-dashboard .p3-person{margin:0;font-size:12px}
 .p3-dashboard .p3-person select{width:95px;min-height:44px;border-radius:var(--radius-full)}
 .p3-savings-card{overflow:hidden;border-radius:var(--radius-card);background:var(--surface-card);border:1px solid var(--border-default)}

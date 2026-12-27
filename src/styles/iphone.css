@@ -120,10 +120,6 @@
     line-height:1.2 !important;
   }
 
-  html.finize-ios-phone body.v4-app .v4-bottom-nav .bottom-nav-btn span:last-child{
-    font-size:9px !important;
-    letter-spacing:-.015em !important;
-  }
 
 }
 
@@ -135,8 +131,5 @@
   html.finize-ios-phone body.v4-app .mobile-kpi-value,
   html.finize-ios-phone body.v4-app[data-active-tab="dashboard"] .mobile-kpi-value{
     font-size:17px !important;
-  }
-  html.finize-ios-phone body.v4-app .v4-bottom-nav .bottom-nav-btn span:last-child{
-    font-size:8px !important;
   }
 }

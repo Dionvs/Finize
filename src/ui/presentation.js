@@ -35,7 +35,7 @@ import {
     document.querySelectorAll('.v4-sidebar .tab-btn[data-tab]').forEach(button=>{
       const mobileIcon = document.querySelector(`.v4-bottom-nav .bottom-nav-btn[data-tab="${button.dataset.tab}"] .bn-icon`);
       const sidebarIcon = button.querySelector('.u5-nav-icon');
-      if (mobileIcon && sidebarIcon){
+      if (mobileIcon && sidebarIcon && button.dataset.tab!=='settings'){
         sidebarIcon.replaceChildren(...[...mobileIcon.childNodes].map(node=>node.cloneNode(true)));
       }else if (sidebarIcon && button.dataset.tab === 'data'){
         sidebarIcon.innerHTML = iconSvg('receipt');

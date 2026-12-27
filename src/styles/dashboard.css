@@ -128,7 +128,6 @@
   vector-effect:non-scaling-stroke;
 }
 .u5-nav-icon,
-.bn-icon,
 .icon-badge,
 .mobile-kpi-icon,
 .progress-item-icon,
@@ -156,10 +155,6 @@
 .tab-btn[data-tab="spaardoelen"] .u5-nav-icon{background:rgba(247,230,218,.82);color:var(--icon-terra)}
 .tab-btn[data-tab="data"] .u5-nav-icon{background:rgba(233,241,251,.82);color:var(--icon-blue)}
 .tab-btn.active .u5-nav-icon{background:rgba(255,255,255,.76);color:currentColor;box-shadow:none}
-.bn-icon svg{width:18px !important;height:18px !important}
-.v4-bottom-nav .bottom-nav-btn[data-tab="dion"] .bn-icon{background:rgba(233,241,251,.82) !important;color:var(--icon-blue)}
-.v4-bottom-nav .bottom-nav-btn[data-tab="dara"] .bn-icon{background:rgba(238,241,223,.88) !important;color:var(--icon-sage)}
-.v4-bottom-nav .bottom-nav-btn[data-tab="spaardoelen"] .bn-icon{background:rgba(247,230,218,.82) !important;color:var(--icon-terra)}
 .icon-badge,.mobile-kpi-icon,.progress-item-icon,.budget-preview-thumb,.dashboard-goal-preview-thumb,.goal-thumb{
   border:1px solid rgba(111,138,85,.10);
 }
@@ -177,6 +172,4 @@ button.icon-only-finize{width:34px;height:34px;padding:0!important;border-radius
 .month-picker-btn .finize-action-icon{color:var(--icon-sage)}
 @media(max-width:767px){
   .u5-nav-icon{width:30px!important;height:30px!important;min-width:30px}
-  .v4-bottom-nav .bottom-nav-btn .bn-icon{padding:6px!important}
-  .v4-bottom-nav .bottom-nav-btn.active .bn-icon{outline:none!important;box-shadow:inset 0 0 0 1px rgba(111,138,85,.16)!important}
 }

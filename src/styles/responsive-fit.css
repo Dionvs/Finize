@@ -36,35 +36,6 @@
   html body.v4-app .mobile-header-top .mobile-month-slot{grid-column:3;grid-row:1;align-self:start;position:static !important;transform:none !important;margin-left:0 !important;max-width:100%;min-height:25.25px !important;height:auto !important}
   html body.v4-app[data-active-tab] .mobile-header-top #monthControl .month-picker-btn{min-height:25.25px !important;height:25.25px !important;padding:2px 4px !important;font-size:13px !important}
   html body.v4-app :is(.mobile-status-pill,.joint-transaction-add-btn)::after{content:none}
-  html body.v4-app .v4-bottom-nav{
-    display:flex;
-    flex-wrap:nowrap;
-    gap:2px;
-    align-items:stretch;
-    height:auto !important;
-    padding:6px 6px calc(6px + env(safe-area-inset-bottom)) !important;
-    overflow-x:auto !important;
-    overflow-y:hidden !important;
-    overscroll-behavior-x:contain;
-    scroll-padding-inline:6px;
-    scrollbar-width:thin;
-  }
-  html body.v4-app .v4-bottom-nav .bottom-nav-btn{
-    flex:1 0 auto;
-    min-width:44px !important;
-    min-height:56px;
-    padding:4px 3px !important;
-    margin:0;
-    touch-action:manipulation;
-  }
-  html body.v4-app .v4-bottom-nav .bottom-nav-btn .bn-icon{width:28px !important;height:28px !important;flex-basis:28px !important}
-  html body.v4-app .v4-bottom-nav .bottom-nav-btn span:last-child{
-    white-space:nowrap !important;
-    overflow:visible;
-    overflow-wrap:normal;
-    line-height:1.3;
-    font-size:9.5px !important;
-  }
   html body.v4-app .progress-fill{transition:none}
   html body.v4-app :is(.p3-info-button,.goal-direct-order-arrow){min-width:44px !important;min-height:44px !important}
   html body.v4-app .p3-info-button::after{content:none}

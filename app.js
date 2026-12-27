@@ -6613,8 +6613,6 @@
     let generation = 0, projection = null, filter = "month", custom = "", context = "gezamenlijk", year = null, localPerson = "dion", selectedMonth = null;
     try {
       const pref = JSON.parse(localStorage.getItem("finize-dashboard-context") || "null");
-      if ((pref == null ? void 0 : pref.context) === "persoonlijk") context = pref.context;
-      if (["dion", "dara"].includes(pref == null ? void 0 : pref.person)) localPerson = pref.person;
       if (["month", "7", "14", "custom", "salary"].includes(pref == null ? void 0 : pref.filter)) filter = pref.filter;
       if ((pref == null ? void 0 : pref.month) === deps.month()) custom = pref.custom || "";
       else filter = "month";
@@ -6629,7 +6627,7 @@
     } catch (e) {
     }
     function owner() {
-      return context === "gezamenlijk" ? "gezamenlijk" : deps.personalRole() || localPerson;
+      return deps.navigationContext().owner;
     }
     function savePreference() {
       try {
@@ -7024,12 +7022,14 @@
       if (filter !== "custom" || custom) void load(root2, 0, true);
       return true;
     }, mount(root2) {
-      var _a2, _b2, _c2, _d;
+      var _a2, _b2;
       unmount();
       controller = new AbortController();
       const signal = controller.signal;
       bindBufferWarning(root2, signal);
-      if ((_a2 = deps.book) == null ? void 0 : _a2.call(deps)) context = deps.book() === "personal" ? "persoonlijk" : "gezamenlijk";
+      const selection = deps.navigationContext();
+      context = selection.personal ? "persoonlijk" : "gezamenlijk";
+      localPerson = selection.person;
       const month = deps.month();
       if (selectedMonth !== null && selectedMonth !== month) {
         filter = "month";
@@ -7040,8 +7040,8 @@
       selectedMonth = month;
       const bounds = dashboardPeriod({ month, today: deps.today() });
       root2.classList.add("p3-dashboard");
-      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface"><div class="p3-toolbar"><div class="p3-context segmented" role="group" aria-label="Dashboardcontext">${(((_b2 = deps.book) == null ? void 0 : _b2.call(deps)) && !deps.hasHousehold() ? [] : ["gezamenlijk", "persoonlijk"]).map((c) => `<button type="button" data-p3-context="${c}" aria-pressed="${context === c}">${deps.iconSvg(c === "gezamenlijk" ? "users" : "person")}${c === "gezamenlijk" ? "Gezamenlijk" : "Persoonlijk"}</button>`).join("")}</div>${!deps.personalRole() ? `<label class="p3-person">Persoon <select data-p3-person><option value="dion" ${localPerson === "dion" ? "selected" : ""}>Dion</option><option value="dara" ${localPerson === "dara" ? "selected" : ""}>Dara</option></select></label>` : ""}</div><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div class="feedback" data-tone="danger" data-p3-projection-error role="alert"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", "<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>"))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head("Komende betalingen", action("payments", "Bekijk alles"))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
-      (_c2 = root2.querySelector(".p3-person")) == null ? void 0 : _c2.toggleAttribute("hidden", context === "gezamenlijk");
+      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface">${root2.querySelector(".account-header") ? "" : deps.accountSelector()}<div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div class="feedback" data-tone="danger" data-p3-projection-error role="alert"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", "<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>"))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head("Komende betalingen", action("payments", "Bekijk alles"))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
+      (_a2 = root2.querySelector(".p3-person")) == null ? void 0 : _a2.toggleAttribute("hidden", context === "gezamenlijk");
       const isInfoOpen = (panel) => typeof panel.showPopover === "function" ? panel.matches(":popover-open") : panel.dataset.open === "true";
       const closeInfo = (panel) => {
         var _a3;
@@ -7099,7 +7099,7 @@
         });
       }, { signal });
       window.addEventListener("finize:bank-sync-status", () => updateBankSync(root2), { signal });
-      if (!((_d = deps.hasPreview) == null ? void 0 : _d.call(deps))) renderLower(root2);
+      if (!((_b2 = deps.hasPreview) == null ? void 0 : _b2.call(deps))) renderLower(root2);
       observeChart(root2);
       void load(root2);
       const hideHover = () => {
@@ -7164,6 +7164,8 @@
             return;
           }
           context = button.dataset.p3Context;
+          deps.rememberOwner(context === "persoonlijk" ? localPerson : "gezamenlijk");
+          deps.updateMobileBank();
           savePreference();
           root2.querySelectorAll("[data-p3-context]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.p3Context === context)));
           const person = root2.querySelector(".p3-person");
@@ -7215,6 +7217,8 @@
         }
         if (e.target.matches("[data-p3-person]")) {
           localPerson = e.target.value;
+          deps.rememberOwner(localPerson);
+          deps.updateMobileBank();
           savePreference();
           renderLower(root2);
           load(root2);
@@ -13569,6 +13573,10 @@
       trash: '<path d="M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7"/>',
       upload: '<path d="M12 16V5M8 9l4-4l4 4"/><path d="M5 16v3h14v-3"/>',
       download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+      previous: '<path d="m15 18-6-6 6-6"/>',
+      next: '<path d="m9 18 6-6-6-6"/>',
+      profile: '<circle cx="10" cy="7" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h5"/><circle cx="18" cy="17" r="3"/><path d="M18 12v2m0 6v2m-5-5h2m6 0h2m-8.5-3.5 1.4 1.4m4.2 4.2 1.4 1.4m0-7-1.4 1.4m-4.2 4.2-1.4 1.4"/>',
+      "refresh-cw": '<path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 6.74 3.03L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-6.74-3.03L3 16"/><path d="M8 16H3v5"/>',
       sync: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M4.6 9a8 8 0 0 1 13-4L20 12M4 12l2.4 7a8 8 0 0 0 13-4"/>',
       undo: '<path d="M9 7L5 11l4 4"/><path d="M5 11h8a6 6 0 0 1 6 6"/>',
       circleCheck: '<circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/>',
@@ -13595,7 +13603,7 @@
   function iconBadge(name, tone = "green", extra = "") {
     return `<span class="icon-badge tone-${tone} ${extra}">${iconSvg(name)}</span>`;
   }
-  var FINIZE_NAV_ICONS = { dashboard: "dashboard", gezamenlijk: "users", dion: "person", dara: "person", spaardoelen: "piggy", data: "cloud", settings: "settings" };
+  var FINIZE_NAV_ICONS = { transactions: "receipt", dashboard: "dashboard", gezamenlijk: "users", dion: "person", dara: "person", spaardoelen: "piggy", data: "cloud", settings: "settings" };
   function finizeIconWrap(name, cls = "finize-action-icon") {
     return `<span class="${cls}" aria-hidden="true">${iconSvg(name)}</span>`;
   }
@@ -13611,7 +13619,7 @@
     root2.querySelectorAll(".bottom-nav-btn[data-tab] .bn-icon").forEach((slot) => {
       var _a2;
       const tab = (_a2 = slot.closest("[data-tab]")) == null ? void 0 : _a2.dataset.tab;
-      const iconName = FINIZE_NAV_ICONS[tab] || "dashboard";
+      const iconName = tab === "settings" ? "profile" : FINIZE_NAV_ICONS[tab];
       if (slot.dataset.finizeIcon === iconName) return;
       slot.dataset.finizeIcon = iconName;
       slot.innerHTML = iconSvg(iconName);
@@ -14353,7 +14361,7 @@
   }
   function openBook(book, tab) {
     const user = activeAuthSession.user;
-    sessionStorage.setItem("finize-view:" + user.uid, JSON.stringify({ book, tab }));
+    sessionStorage.setItem("finize-view:" + user.uid, JSON.stringify({ book, tab, month: getSelectedMonth() }));
     location.reload();
   }
   function activeStorageKeys() {
@@ -14371,6 +14379,16 @@
     } catch (e) {
       return {};
     }
+  }
+  function requestedBookView(session) {
+    var _a2;
+    const view = readBookView(localStorage, bookViewKey());
+    const entry = readBookView(sessionStorage, ((_a2 = session == null ? void 0 : session.user) == null ? void 0 : _a2.uid) && "finize-view:" + session.user.uid);
+    if (entry.book === currentBook() && entry.tab) {
+      view.tab = entry.tab;
+      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(entry.month)) view.month = entry.month;
+    }
+    return view;
   }
   function saveBookView() {
     const key = bookViewKey();
@@ -16124,6 +16142,7 @@
     if (cloud) cloud.textContent = CloudAdapter.statusText();
     const save = document.getElementById("saveStatus");
     const status2 = CloudAdapter.statusText();
+    document.querySelectorAll("[data-profile-status]").forEach((label) => label.textContent = status2);
     const online = CloudAdapter.isConnected() && status2 !== "Synchronisatie mislukt" && !CloudAdapter.conflict;
     if (save) {
       save.textContent = status2;
@@ -16488,6 +16507,51 @@
     });
   }
   var p3Dashboard;
+  var localContext;
+  function navigationContext() {
+    const role = update6AccountContext().role;
+    if (!localContext) {
+      const pref = readBookView(localStorage, "finize-dashboard-context");
+      localContext = { personal: pref.context === "persoonlijk", person: pref.person === "dara" ? "dara" : "dion" };
+    }
+    const personal = currentBook() ? currentBook() === "personal" : localContext.personal;
+    const person = role || localContext.person;
+    return { personal, person, owner: personal ? person : "gezamenlijk" };
+  }
+  function rememberOwner(owner) {
+    if (currentBook() || isReadOnlyPersonalTab(owner)) return;
+    const prev = navigationContext();
+    if (prev.owner === owner) return;
+    localContext = { personal: owner !== "gezamenlijk", person: owner === "gezamenlijk" ? prev.person : owner };
+    try {
+      const pref = readBookView(localStorage, "finize-dashboard-context");
+      localStorage.setItem("finize-dashboard-context", JSON.stringify({ ...pref, context: localContext.personal ? "persoonlijk" : "gezamenlijk", person: localContext.person }));
+    } catch (e) {
+    }
+  }
+  function accountSelector() {
+    const { personal, person } = navigationContext();
+    if (currentBook() && !activeAuthSession.assignment.householdId) return "";
+    const accounts = ["gezamenlijk", "persoonlijk"];
+    const choices = accounts.map((key, i) => '<button type="button" data-p3-context="' + key + '" aria-pressed="' + (Boolean(i) === personal) + '">' + iconSvg(i ? "person" : "users") + (i ? "Persoonlijk" : "Gezamenlijk") + "</button>").join("");
+    const people = update6AccountContext().enabled ? "" : '<label class="p3-person"' + (personal ? "" : " hidden") + ">Persoon <select data-p3-person>" + ["dion", "dara"].map((id) => '<option value="' + id + '"' + (id === person ? " selected" : "") + ">" + textSafe(ownerLabel(id)) + "</option>").join("") + "</select></label>";
+    return '<div class="p3-toolbar"><div class="p3-context segmented" role="group" aria-label="Rekening">' + choices + "</div>" + people + "</div>";
+  }
+  function selectAccount(owner) {
+    if (owner === navigationContext().owner || isReadOnlyPersonalTab(owner)) return;
+    const accountPage = ["gezamenlijk", "dion", "dara"].includes(activeTab);
+    if (currentBook()) {
+      if (owner === "gezamenlijk" && !activeAuthSession.assignment.householdId) return;
+      const target = owner === "gezamenlijk" ? "household" : "personal";
+      return openBook(target, accountPage ? target === "personal" ? "persoonlijk" : "gezamenlijk" : activeTab);
+    }
+    rememberOwner(owner);
+    if (accountPage) {
+      activeTab = owner;
+      mobileDestination = "transactions";
+    }
+    renderActiveTab();
+  }
   function projectionAudience() {
     var _a2, _b2, _c2;
     if (!currentBook()) return null;
@@ -16615,16 +16679,7 @@
   function renderDashboard() {
     rescueMonthControl();
     const root2 = document.getElementById("tab-dashboard");
-    root2.innerHTML = `    <div class="mobile-header-top v4-mobile-only-block">
-      <div class="mobile-brand">
-        <div class="mobile-brand-icon"><img src="finize-mobile-brand.webp" alt="" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"><span class="mobile-brand-icon-fallback">F</span></div>
-        <div>
-          <h1 class="mobile-tab-title">Dashboard</h1>
-        </div>
-      </div>
-      <div class="mobile-month-slot" id="mobileMonthSlot"></div>
-      <button type="button" class="mobile-status-pill" data-tab-shortcut="data">Online</button>
-    </div>
+    root2.innerHTML = `${window.innerWidth < 768 ? mobileHeader("Dashboard") : ""}
     <div class="v4-dashboard-heading v4-desktop-only-block">
       <div>
         <h2>Dashboard</h2>
@@ -16634,7 +16689,10 @@
 `;
     p3Dashboard != null ? p3Dashboard : p3Dashboard = createDashboard({
       profiles: () => dashboardPreview ? [dashboardPreview.result.profile] : state.accountProfiles || [],
-      personalRole: () => update6AccountContext().role,
+      navigationContext,
+      accountSelector,
+      rememberOwner,
+      updateMobileBank,
       book: currentBook,
       hasHousehold: () => {
         var _a2;
@@ -16762,7 +16820,7 @@
       goalIconName,
       bankMarkup: (profile) => {
         var _a2;
-        return ((_a2 = window.FinizeBank) == null ? void 0 : _a2.render(profile, { compact: true })) || "";
+        return window.innerWidth < 768 ? "" : ((_a2 = window.FinizeBank) == null ? void 0 : _a2.render(profile, { compact: true })) || "";
       },
       bindBank: (panel, profile) => {
         var _a2;
@@ -17158,9 +17216,6 @@
       button.hidden = owner !== context.role && !canViewPersonalTab(owner);
       const label = button.querySelector(".u5-nav-label");
       if (label) label.textContent = ownerLabel(owner) + (owner === context.role ? " (jij)" : "");
-    });
-    document.querySelectorAll('.v4-bottom-nav .bottom-nav-btn[data-tab="dion"],.v4-bottom-nav .bottom-nav-btn[data-tab="dara"]').forEach((button) => {
-      button.hidden = button.dataset.tab !== context.role;
     });
     if (currentBook()) {
       const assignment = activeAuthSession.assignment;
@@ -17572,7 +17627,7 @@
   }
   function renderMobileSpaardoelen() {
     const useMobileDesign = window.innerWidth < 768;
-    const groups = goalViewGroups().map(({ owner, label, pot, goals }) => ({ key: owner, label: textSafe(label), pot, items: calcGroep(goals, pot, TODAY) }));
+    const groups = goalViewGroups().filter((group) => !useMobileDesign || group.owner === navigationContext().owner).map(({ owner, label, pot, goals }) => ({ key: owner, label: textSafe(label), pot, items: calcGroep(goals, pot, TODAY) }));
     const all = groups.flatMap((group) => group.items);
     const saved = round23(all.reduce((sum2, item) => sum2 + (Number(item.doel.algespaard) || 0), 0));
     const target = round23(all.reduce((sum2, item) => sum2 + (Number(item.doel.doelbedrag) || 0), 0));
@@ -17588,7 +17643,7 @@
     const monthSummary = groupSummary.map((group) => `<div class="mobile-goal-summary-line"><span>${group.label}</span><i><b style="width:${monthly > 0 ? Math.round(group.monthly / monthly * 100) : 0}%"></b></i><strong>${eur(group.monthly)}</strong></div>`).join("");
     const root2 = document.getElementById("tab-spaardoelen");
     root2.innerHTML = `${renderSharedEmptyTabHeader("Spaardoelen")}<div class="mobile-savings-overview"><div class="mobile-savings-kpis"><div class="card"><span>◈</span><small>Totaal gespaard</small><strong>${eur(saved)}</strong><em>van ${eur(target)}</em></div><div class="card"><span>◎</span><small>Totaal doelbedrag</small><strong>${eur(target)}</strong><em>zichtbare doelen samen</em></div><div class="card"><span>↗</span><small>Gemiddelde voortgang</small><strong>${pct(average)}</strong><em>op basis van doelbedrag</em></div><div class="card"><span>€</span><small>Inleg deze maand</small><strong>${eur(monthly)}</strong><em>${monthLabel(getSelectedMonth())}</em></div></div>${groups.map((group) => renderMobileGoalGroup(group, useMobileDesign)).join("")}<div class="mobile-savings-summary-grid"><div class="card"><h2>Verdeling van spaardoelen</h2>${distribution}<p>Percentages gebaseerd op totaal doelbedrag per groep.</p></div><div class="card"><h2>Inleg deze maand</h2>${monthSummary}<strong class="mobile-savings-month-total">${eur(monthly)} totaal</strong></div></div><div class="manage-stack">${groups.map((group) => `<details class="manage-section" data-goal-owner="${group.key}"><summary><span class="manage-title">Spaardoelen beheren — ${group.label}</span><span class="expand-chevron"></span></summary><div class="manage-body"><button type="button" class="ghost mobile-goal-manage-open" data-open-goal-manager="${group.key}">Open full-screen beheer</button></div></details>`).join("")}</div></div>`;
-    const visibleOwners = visibleGoalOwnerKeys();
+    const visibleOwners = groups.map((group) => group.key);
     const history2 = Object.values(goalViewHistory()).filter((entry) => visibleOwners.includes(entry.eigenaar)).sort((a, b) => String(b.maand).localeCompare(String(a.maand)));
     const historyHtml = `<div class="u2-history-list">${history2.map((entry) => `<article><strong>${textSafe(ownerLabel(entry.eigenaar))} · ${monthLabel(entry.maand)}</strong><span>Spaarpot ${eur(entry.spaarpot)} · verdeeld ${eur(entry.verdeeld)} · onverdeeld ${eur(entry.onverdeeld)}</span><small>${entry.transacties.map((tx) => `${textSafe(tx.doelNaam)} ${eur(tx.bedrag)}`).join(" · ")}</small></article>`).join("") || '<p class="hint">Nog geen maanden verwerkt.</p>'}</div>`;
     root2.insertAdjacentHTML("beforeend", `<div class="manage-stack u2-history-stack">${renderManageSection("Spaargeschiedenis", historyHtml, false)}</div>`);
@@ -17845,7 +17900,8 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const label = monthLabel(selected);
     const compact = new Intl.DateTimeFormat("nl-NL", { month: "short", year: "2-digit", timeZone: "UTC" }).format(/* @__PURE__ */ new Date(selected + "-01T12:00:00Z"));
     button.setAttribute("aria-label", label);
-    button.innerHTML = `<span class="month-picker-label">${textSafe(label)}</span><span class="month-picker-compact-label" aria-hidden="true">${textSafe(compact)}</span>`;
+    const displayLabel = window.innerWidth < 768 && !["settings", "data"].includes(activeTab) && !isReadOnlyPersonalTab(activeTab) ? label.slice(0, -4) + selected.slice(2, 4) : label;
+    button.innerHTML = `<span class="month-picker-label">${textSafe(displayLabel)}</span><span class="month-picker-compact-label" aria-hidden="true">${textSafe(compact)}</span>`;
     button.setAttribute("aria-expanded", ((_a2 = document.getElementById("monthControl")) == null ? void 0 : _a2.classList.contains("open")) ? "true" : "false");
     panel.innerHTML = `
     <div class="year-picker">
@@ -18702,7 +18758,69 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       showQuickToast(onlyMonth ? "Maandinkomen opgeslagen" : "Standaardinkomen opgeslagen");
     });
   }
+  function mobileHeader(title) {
+    return '<header class="account-header" aria-label="' + attrSafe(title) + '"><div class="account-month" id="mobileMonthSlot"><button type="button" class="icon-button" aria-label="Vorige maand" data-month-step="-1">' + iconSvg("previous") + '</button><button type="button" class="icon-button" aria-label="Volgende maand" data-month-step="1">' + iconSvg("next") + "</button></div>" + accountSelector() + '<div class="account-bank"></div></header>';
+  }
+  function headerBankProfile() {
+    const profiles = dashboardPreview ? dashboardPreview.result.bankProfiles || [dashboardPreview.result.profile].filter(Boolean) : (state == null ? void 0 : state.accountProfiles) || [];
+    return primaryAccount(profiles, navigationContext().owner);
+  }
+  function updateMobileBank() {
+    var _a2, _b2;
+    const slot = document.querySelector(".wrap.active .account-bank");
+    if (!slot) return;
+    const profile = headerBankProfile();
+    const markup = profile && ((_a2 = window.FinizeBank) == null ? void 0 : _a2.render(profile, { compact: true }));
+    if (!markup) {
+      slot.innerHTML = iconSvg("info") + '<span>Geen bankgegevens beschikbaar</span><button type="button" class="icon-button" disabled aria-label="Bank bijwerken niet beschikbaar">' + iconSvg("refresh-cw") + "</button>";
+      delete slot.dataset.profile;
+      return;
+    }
+    if (slot.dataset.profile !== profile.id) {
+      slot.dataset.profile = profile.id;
+      slot.innerHTML = markup;
+      const connection = slot.querySelector("[data-bank-connection]");
+      const sync = connection.querySelector("[data-bank-sync]");
+      sync.className = "icon-button";
+      sync.setAttribute("aria-label", "Bank bijwerken");
+      sync.innerHTML = iconSvg("refresh-cw");
+      const details = document.createElement("details");
+      details.className = "p3-bank-detail";
+      details.innerHTML = "<summary></summary>";
+      details.append(connection.querySelector("[data-bank-status]"), connection.querySelector("[data-bank-review]"));
+      connection.replaceChildren(details, sync);
+      window.FinizeBank.bind(slot, profile);
+    }
+    const record = (_b2 = state == null ? void 0 : state.bankSyncStatus) == null ? void 0 : _b2[profile.id];
+    const date2 = new Date(record == null ? void 0 : record.fetchedAt);
+    const status2 = window.FinizeBank.syncStatus(profile.id);
+    const summary = slot.querySelector("summary");
+    const valid = !!(record == null ? void 0 : record.fetchedAt) && Number.isFinite(date2.getTime());
+    const ok = valid && record.complete && status2 === "idle";
+    const options = { timeZone: "Europe/Amsterdam" };
+    const day = (d) => d.toLocaleDateString("nl-NL", options);
+    const stamp = valid ? (day(date2) === day(/* @__PURE__ */ new Date()) ? "vandaag" : day(date2)) + " om " + date2.toLocaleTimeString("nl-NL", { ...options, hour: "2-digit", minute: "2-digit" }) : "";
+    const label = status2 === "refreshing" ? "Bankgegevens bijwerken…" : status2 === "failed" ? "Bankgegevens bijwerken mislukt" : !valid ? "Bankgegevens nog niet opgehaald" : (ok ? "Bankgegevens van " : "Onvolledige bankgegevens van ") + stamp;
+    summary.classList.toggle("complete", Boolean(ok));
+    summary.innerHTML = iconSvg(ok ? "circleCheck" : status2 === "refreshing" ? "refresh-cw" : "info") + textSafe(label);
+  }
+  window.addEventListener("finize:bank-sync-status", updateMobileBank);
+  var mobileDestination = null;
+  function positionMobilePage(root2) {
+    if (!mobileDestination) return;
+    const destination = mobileDestination;
+    mobileDestination = null;
+    if (window.innerWidth >= 768) return;
+    const card = destination === "transactions" && root2.querySelector(".joint-transactions-card");
+    if (!card) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    const header = root2.querySelector(".account-header");
+    window.scrollTo(0, window.scrollY + card.getBoundingClientRect().top - ((header == null ? void 0 : header.offsetHeight) || 0) - 8);
+  }
   function renderSharedEmptyTabHeader(title) {
+    if (window.innerWidth < 768 && activeTab !== "data" && !isReadOnlyPersonalTab(activeTab)) return mobileHeader(title);
     const header = `<div class="mobile-header-top v4-mobile-only-block">
       <div class="mobile-brand">
         <div class="mobile-brand-icon"><img src="finize-mobile-brand.webp" alt="" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"><span class="mobile-brand-icon-fallback">F</span></div>
@@ -19093,7 +19211,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
     const bankAccountsCard = `<section class="card u6-settings-card"><div class="card-head"><h2>Bankrekeningen</h2></div><p>Bekijk en beheer je bankrekeningen, rekeninggegevens en banksaldo’s.</p><button type="button" class="ghost" data-open-bank-accounts>Bankrekeningen openen</button></section>`;
     if (!context.enabled) {
-      root2.innerHTML = `${renderPageHeading("Instellingen", "Beheer je bankrekeningen, gegevens en back-ups.")}<section class="card"><div class="card-head"><h2>Data & back-up</h2></div><p class="hint">Bewaar een back-up of beheer de verbinding met je andere apparaten.</p><button type="button" class="ghost" data-tab-shortcut="data">Open Data & back-up</button></section>`;
+      root2.innerHTML = `${renderPageHeading(window.innerWidth < 768 ? "Profiel" : "Instellingen", "Beheer je bankrekeningen, gegevens en back-ups.")}<section class="card"><div class="card-head"><h2>Data & back-up</h2></div><p class="hint v4-mobile-only-block" data-profile-status></p><p class="hint">Bewaar een back-up of beheer de verbinding met je andere apparaten.</p><button type="button" class="ghost" data-tab-shortcut="data">Open Data & back-up</button></section>`;
       root2.insertAdjacentHTML("beforeend", bankAccountsCard);
       root2.querySelector("[data-open-bank-accounts]").onclick = () => openBankAccountDetails();
       return;
@@ -19112,7 +19230,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       ["variable", "Variabel gebruikt"]
     ];
     root2.innerHTML = `
-    ${renderPageHeading("Instellingen", "Beheer je account, huishouden, delen en back-ups op één plek.")}
+    ${renderPageHeading(window.innerWidth < 768 ? "Profiel" : "Instellingen", "Beheer je account, huishouden, delen en back-ups op één plek.")}
     <div class="u6-settings-grid">
       <section class="card u6-settings-card">
         <div class="card-head"><div class="card-head-title">${iconBadge("person", "green", "card-head-icon")}<h2>Account</h2></div></div>
@@ -19131,11 +19249,11 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         <label class="u6-master-switch"><span><strong>Mijn persoonlijke tab delen</strong><small>${textSafe(otherName)} kan deze dan alleen bekijken.</small></span><input type="checkbox" role="switch" data-u6-share-master ${share ? "checked" : ""}></label>
         <fieldset class="u6-kpi-sharing" ${share ? "" : "disabled"}><legend>Kaarten die zichtbaar zijn</legend>${kpis.map(([id, label]) => `<label class="choice-card"><input type="checkbox" data-u6-share-kpi="${id}" ${hidden.has(id) ? "" : "checked"}><span>${label}</span></label>`).join("")}</fieldset>
         <button type="button" class="primary" data-u6-save-sharing>Deelvoorkeuren opslaan</button>
-        <div class="auth-feedback" data-u6-sharing-feedback role="status" aria-live="polite" hidden></div>
+        <div class="feedback" data-u6-sharing-feedback role="status" aria-live="polite" hidden></div>
       </section>
       <section class="card u6-settings-card">
         <div class="card-head"><div class="card-head-title">${iconBadge("cloud", "blue", "card-head-icon")}<h2>Cloud</h2></div></div>
-        <p class="hint">Status: <strong>${textSafe(CloudAdapter.statusText())}</strong></p>
+        <p class="hint">Status: <strong data-profile-status>${textSafe(CloudAdapter.statusText())}</strong></p>
         <p>Via de cloud kun je deze administratie op je andere apparaten gebruiken.</p>
         <button type="button" class="ghost" data-tab-shortcut="data">Cloudverbinding openen</button>
       </section>
@@ -19199,14 +19317,14 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       const hiddenKpis = [...root2.querySelectorAll("[data-u6-share-kpi]")].filter((input) => !input.checked).map((input) => input.dataset.u6ShareKpi);
       setButtonBusy(button, true);
       feedback.hidden = false;
-      feedback.dataset.tone = "neutral";
+      feedback.dataset.tone = "info";
       feedback.textContent = "Opslaan…";
       try {
         await globalThis.FinizeAuth.updateSharingPreferences({ sharePersonalTab: master.checked, hiddenKpis });
         feedback.dataset.tone = "success";
         feedback.textContent = "Deelvoorkeuren opgeslagen.";
       } catch (error2) {
-        feedback.dataset.tone = "error";
+        feedback.dataset.tone = "danger";
         feedback.textContent = String((error2 == null ? void 0 : error2.message) || "Opslaan is niet gelukt.");
       } finally {
         setButtonBusy(button, false);
@@ -19270,7 +19388,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
     const sameView = renderedFinancialView == null ? void 0 : renderedFinancialView.every((value, index) => value === view[index]);
     if (!sameView || !deferredFinancialRefresh || !financialRefreshBlocker()) stopDeferredFinancialRefresh();
-    const scroll = sameView ? (_b2 = document.scrollingElement) == null ? void 0 : _b2.scrollTop : null;
+    const scroll = sameView && !mobileDestination ? (_b2 = document.scrollingElement) == null ? void 0 : _b2.scrollTop : null;
     const result2 = profileSync("ui.activeTabRender", () => withConfirmedFinancialView(() => renderActiveTabMeasured(sameView)));
     renderedFinancialView = [activeTab, getSelectedMonth(), financialScope(), window.innerWidth >= 768];
     if (scroll !== null && ((_c2 = document.scrollingElement) == null ? void 0 : _c2.scrollTop) !== scroll) document.scrollingElement.scrollTop = scroll;
@@ -19289,6 +19407,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       if (activeTab === update6AccountContext().role && currentBook() === "household") return openBook("personal", "persoonlijk");
     }
     if (activeTab !== "dashboard") p3Dashboard == null ? void 0 : p3Dashboard.unmount();
+    if (["gezamenlijk", "dion", "dara"].includes(activeTab)) rememberOwner(activeTab);
     if (["dion", "dara"].includes(activeTab) && !canViewPersonalTab(activeTab)) activeTab = "settings";
     saveBookView();
     renderMonthSelect();
@@ -19335,18 +19454,41 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       document.body.dataset.realActiveTab = activeTab;
     }
     const root2 = document.getElementById("tab-" + activeTab);
-    if (window.innerWidth < 768) bindMobileTabDesign(root2);
+    if (window.innerWidth < 768) {
+      bindMobileTabDesign(root2);
+      if (["gezamenlijk", "dion", "dara", "spaardoelen"].includes(activeTab) && !isReadOnlyPersonalTab(activeTab)) {
+        const selector = root2.querySelector(".account-header .p3-toolbar");
+        selector == null ? void 0 : selector.querySelectorAll("[data-p3-context]").forEach((button) => button.onclick = () => {
+          selectAccount(button.dataset.p3Context === "gezamenlijk" ? "gezamenlijk" : navigationContext().person);
+        });
+        const people = selector == null ? void 0 : selector.querySelector("[data-p3-person]");
+        if (people) people.onchange = () => selectAccount(people.value);
+      }
+    }
     const changed = changedParts != null ? changedParts : [root2];
     for (const part of changed) bindActiveTabControls(part);
     renderCloudStatus();
     placeMonthControl();
     placeDesktopPageHeading(root2);
+    for (const inactive of document.querySelectorAll(".wrap:not(.active) .account-header")) inactive.remove();
+    if (window.innerWidth < 768) updateMobileBank();
+    markMobileDestination();
+    positionMobilePage(root2);
     for (const part of changed) {
       (_c2 = window.FinizeUpdate5) == null ? void 0 : _c2.markNegativeValues(part);
-      part.querySelectorAll("button[aria-label]").forEach((button) => {
+      part.querySelectorAll("button[aria-label]:not(#monthPickerButton)").forEach((button) => {
         const text2 = button.innerText.replace(/\s+/g, " ").trim(), name = button.getAttribute("aria-label");
         if (text2 && !name.includes(text2)) button.setAttribute("aria-label", text2 + " · " + name);
       });
+    }
+  }
+  function markMobileDestination() {
+    const destination = isReadOnlyPersonalTab(activeTab) || activeTab === "data" ? "settings" : ["gezamenlijk", "dion", "dara"].includes(activeTab) ? "transactions" : activeTab;
+    for (const button of document.querySelectorAll("#bottomNav button")) {
+      const selected = button.dataset.tab === destination;
+      button.classList.toggle("active", selected);
+      if (selected) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
     }
   }
   function bindActiveTabControls(root2) {
@@ -19485,8 +19627,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const activeRoot = document.getElementById("tab-" + activeTab);
     const slot = activeRoot ? activeRoot.querySelector("#mobileMonthSlot") : null;
     const wantMobile = slot && window.innerWidth <= 767;
+    document.getElementById("monthPickerButton").className = wantMobile && slot.matches(".account-month") ? "account-month-label" : "month-picker-btn";
     if (wantMobile && control.parentNode !== slot) {
-      slot.appendChild(control);
+      slot.insertBefore(control, slot.querySelector('[data-month-step="1"]'));
     } else if (!wantMobile && control.parentNode !== home) {
       home.insertBefore(control, home.firstChild);
     }
@@ -19524,6 +19667,31 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
   }
   window.addEventListener("resize", () => {
+    var _a2, _b2, _c2;
+    const root2 = document.querySelector("#tab-dashboard.active");
+    const surface = root2 == null ? void 0 : root2.querySelector(".p3-surface");
+    const header = root2 == null ? void 0 : root2.querySelector(".account-header");
+    const mobile = window.innerWidth < 768;
+    if (surface && mobile !== Boolean(header)) {
+      parkMonthControlBeforeRender();
+      if (mobile) {
+        (_a2 = surface.querySelector(".p3-toolbar")) == null ? void 0 : _a2.remove();
+        (_b2 = surface.querySelector(".p3-bank-detail")) == null ? void 0 : _b2.remove();
+        root2.insertAdjacentHTML("afterbegin", mobileHeader("Dashboard"));
+        updateMobileBank();
+      } else {
+        header.remove();
+        surface.insertAdjacentHTML("afterbegin", accountSelector());
+        const balance = surface.querySelector(".p3-savings-balance");
+        const profile = headerBankProfile();
+        const markup = profile && ((_c2 = window.FinizeBank) == null ? void 0 : _c2.render(profile, { compact: true }));
+        if (balance && markup) {
+          balance.insertAdjacentHTML("beforeend", '<details class="p3-bank-detail"><summary>Bankstatus</summary>' + markup + "</details>");
+          window.FinizeBank.bind(balance, profile);
+        }
+      }
+      renderMonthSelect();
+    }
     placeMonthControl();
     placeDesktopPageHeading();
   });
@@ -19532,9 +19700,11 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (activeTab === "settings") renderActiveTab();
   });
   document.getElementById("bottomNav").addEventListener("click", (e) => {
-    const btn = e.target.closest(".tab-btn");
+    const btn = e.target.closest(".bottom-nav-btn");
     if (!btn) return;
-    activeTab = btn.dataset.tab;
+    mobileDestination = btn.dataset.tab;
+    if (mobileDestination === "settings") bankAccountsSettingsOpen = false;
+    activeTab = mobileDestination === "transactions" ? navigationContext().owner : mobileDestination;
     renderActiveTab();
   });
   document.getElementById("tabs").addEventListener("click", (e) => {
@@ -19553,18 +19723,20 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (control.classList.contains("open")) closeMonthPicker();
     else openMonthPicker();
   });
-  document.getElementById("monthPickerPanel").addEventListener("click", async (e) => {
-    e.stopPropagation();
-    const panel = e.currentTarget;
+  document.addEventListener("click", async (e) => {
+    if (!e.target.closest("#monthPickerPanel,[data-month-step]")) return;
+    const panel = document.getElementById("monthPickerPanel");
     if (panel.dataset.saving === "true") return;
     const yearBtn = e.target.closest("[data-month-year]");
     const monthBtn = e.target.closest("[data-month-value]");
-    if (!yearBtn && !monthBtn) return;
+    const step = e.target.closest("[data-month-step]");
+    if (!yearBtn && !monthBtn && !step) return;
     panel.dataset.saving = "true";
     panel.querySelectorAll("button").forEach((button) => button.disabled = true);
     try {
-      const selected = yearBtn ? yearBtn.dataset.monthYear + "-" + getSelectedMonth().slice(5, 7) : monthBtn.dataset.monthValue;
-      if (state.__finizePartialHistory && !state.verifiedPeriods.includes(selected)) {
+      const [year, month] = getSelectedMonth().split("-").map(Number);
+      const selected = step ? monthKey(new Date(year, month - 1 + Number(step.dataset.monthStep), 1)) : yearBtn ? yearBtn.dataset.monthYear + "-" + getSelectedMonth().slice(5, 7) : monthBtn.dataset.monthValue;
+      if ((state == null ? void 0 : state.__finizePartialHistory) && !state.verifiedPeriods.includes(selected)) {
         try {
           if (!CloudAdapter.recordSession) throw new Error("Deze maand is niet offline beschikbaar. Maak verbinding om de vereiste financiële gegevens te laden.");
           const result2 = await CloudAdapter.recordSession.openMonth(selected);
@@ -19575,7 +19747,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         }
       }
       bookView.month = selected;
-      if (monthBtn) closeMonthPicker();
+      if (!yearBtn) closeMonthPicker();
       renderActiveTab();
       if (yearBtn) openMonthPicker();
     } finally {
@@ -19584,8 +19756,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
   });
   document.addEventListener("click", (e) => {
-    var _a2;
-    if (!((_a2 = document.getElementById("monthControl")) == null ? void 0 : _a2.contains(e.target))) closeMonthPicker();
+    if (!e.target.closest("#monthControl,[data-month-year],[data-month-value]")) closeMonthPicker();
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeMonthPicker();
@@ -21475,10 +21646,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     return { ...recorded, key, result: result2, status: "verified" };
   }
   async function readWarmDashboard(session, selectedMonth = null) {
-    var _a2, _b2, _c2, _d;
-    const view = readBookView(localStorage, bookViewKey());
-    const entry = readBookView(sessionStorage, ((_a2 = session == null ? void 0 : session.user) == null ? void 0 : _a2.uid) && "finize-view:" + session.user.uid);
-    const tab = selectedMonth ? "dashboard" : entry.book === currentBook() && entry.tab ? entry.tab : view.tab;
+    var _a2, _b2, _c2;
+    const view = requestedBookView(session);
+    const tab = selectedMonth ? "dashboard" : view.tab;
     if (selectedMonth) view.month = selectedMonth;
     if (!["dashboard", "spaardoelen", "gezamenlijk", "dion", "dara", "persoonlijk"].includes(tab) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) || /^#uitnodiging=/.test(location.hash)) {
       profileCount("startup.dashboardProjection.viewUnavailable");
@@ -21497,9 +21667,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       recorded != null ? recorded : recorded = await store.projections.readPrimaryDashboard(view.month, variant);
       if (recorded.status === "stale" && recorded.key && tab === "dashboard" && (!known || known.month !== view.month || known.variant !== variant || !(dashboardPreview == null ? void 0 : dashboardPreview.accountChangeHash))) {
         profileCount("dashboard.workset.tryRebuild");
-        recorded = (_b2 = await reuseDashboardWorkset(store, recorded.key)) != null ? _b2 : recorded;
+        recorded = (_a2 = await reuseDashboardWorkset(store, recorded.key)) != null ? _a2 : recorded;
       }
-      if (recorded.status !== "verified" || !((_c2 = recorded.result) == null ? void 0 : _c2.profile) || recorded.result.profile.accountOwner !== owner || !((_d = recorded.result) == null ? void 0 : _d.display)) {
+      if (recorded.status !== "verified" || !((_b2 = recorded.result) == null ? void 0 : _b2.profile) || recorded.result.profile.accountOwner !== owner || !((_c2 = recorded.result) == null ? void 0 : _c2.display)) {
         profileCount("startup.dashboardProjection." + recorded.status);
         return null;
       }
@@ -21543,21 +21713,20 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     return activeAuthSession === session && store === DataAdapter.store() && (!household || !!basis && JSON.stringify(basis) === JSON.stringify(recorded.result.householdBasis));
   }
   async function readWarmGoals(session, selectedMonth) {
-    var _a2, _b2, _c2;
-    const view = readBookView(localStorage, bookViewKey());
-    const entry = readBookView(sessionStorage, ((_a2 = session == null ? void 0 : session.user) == null ? void 0 : _a2.uid) && "finize-view:" + session.user.uid);
-    const tab = entry.book === currentBook() && entry.tab ? entry.tab : view.tab;
+    var _a2, _b2;
+    const view = requestedBookView(session);
+    const tab = view.tab;
     const month = selectedMonth != null ? selectedMonth : view.month;
     if (!selectedMonth && tab !== "spaardoelen" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || /^#uitnodiging=/.test(location.hash)) return null;
     try {
       const store = DataAdapter.store(), key = goalOverviewKey(store, month);
       const recorded = await store.projections.readProjection(key);
-      if (recorded.status !== "verified" || ((_b2 = recorded.result) == null ? void 0 : _b2.month) !== month || !recorded.result.goalView || !await verifyWarmScreen(session, store, recorded)) return null;
+      if (recorded.status !== "verified" || ((_a2 = recorded.result) == null ? void 0 : _a2.month) !== month || !recorded.result.goalView || !await verifyWarmScreen(session, store, recorded)) return null;
       await loadGoalViewImages(recorded.result.goalView).catch(() => {
       });
       if (activeAuthSession !== session || store !== DataAdapter.store() || goalOverviewKey(store, month).variant !== key.variant) return null;
       const { shell, goalView, householdBasis } = recorded.result;
-      const profile = { accountOwner: ((_c2 = normalizeAccountSession(session)) == null ? void 0 : _c2.role) || "gezamenlijk" };
+      const profile = { accountOwner: ((_b2 = normalizeAccountSession(session)) == null ? void 0 : _b2.role) || "gezamenlijk" };
       return {
         basis: recorded.basis,
         month,
@@ -21571,16 +21740,15 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
   }
   async function readWarmAccount(session) {
-    var _a2, _b2, _c2, _d;
-    const view = readBookView(localStorage, bookViewKey());
-    const entry = readBookView(sessionStorage, ((_a2 = session == null ? void 0 : session.user) == null ? void 0 : _a2.uid) && "finize-view:" + session.user.uid);
-    const tab = entry.book === currentBook() && entry.tab ? entry.tab : view.tab;
-    const owner = tab === "persoonlijk" && currentBook() === "personal" ? (_b2 = normalizeAccountSession(session)) == null ? void 0 : _b2.role : tab;
+    var _a2, _b2, _c2;
+    const view = requestedBookView(session);
+    const tab = view.tab;
+    const owner = tab === "persoonlijk" && currentBook() === "personal" ? (_a2 = normalizeAccountSession(session)) == null ? void 0 : _a2.role : tab;
     if (!eligibleAccountMonth(owner) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) || /^#uitnodiging=/.test(location.hash)) return null;
     try {
       const store = DataAdapter.store();
       const recorded = await store.projections.readProjection(accountMonthProjectionKey(store, owner, view.month));
-      if (recorded.status !== "verified" || ((_c2 = recorded.result) == null ? void 0 : _c2.owner) !== owner || ((_d = recorded.result) == null ? void 0 : _d.month) !== view.month || !recorded.result.shell) return null;
+      if (recorded.status !== "verified" || ((_b2 = recorded.result) == null ? void 0 : _b2.owner) !== owner || ((_c2 = recorded.result) == null ? void 0 : _c2.month) !== view.month || !recorded.result.shell) return null;
       if (!await verifyWarmScreen(session, store, recorded)) return null;
       await loadGoalViewImages({ groups: [{ goals: recorded.result.view.goals }] }).catch(() => {
       });
@@ -21695,11 +21863,12 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
             else delete window.state;
           }
           if (!dashboardPreview) (_d = (_c2 = window.FinizeImportSync) == null ? void 0 : _c2.setScope) == null ? void 0 : _d.call(_c2);
-          const view = readBookView(localStorage, bookViewKey());
+          const view = requestedBookView(session);
           if (/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) && (!(state == null ? void 0 : state.__finizePartialHistory) || state.verifiedPeriods.includes(view.month))) bookView.month = view.month;
           const entryKey = ((_e = session == null ? void 0 : session.user) == null ? void 0 : _e.uid) && "finize-view:" + session.user.uid;
           const entry = readBookView(sessionStorage, entryKey);
-          const tab = entry.book === currentBook() && entry.tab ? entry.tab : view.tab;
+          const tab = view.tab;
+          if (entry.book === currentBook() && window.innerWidth < 768 && ["persoonlijk", "gezamenlijk"].includes(entry.tab)) mobileDestination = "transactions";
           if (tab === "persoonlijk" && currentBook() === "personal") activeTab = update6AccountContext().role;
           else if (["gezamenlijk", "dion", "dara", "dashboard", "settings", "spaardoelen", "data"].includes(tab)) activeTab = tab;
           if (entryKey && entry.tab) sessionStorage.setItem(entryKey, JSON.stringify({ book: entry.book }));
@@ -26758,7 +26927,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       document.querySelectorAll(".v4-sidebar .tab-btn[data-tab]").forEach((button) => {
         const mobileIcon = document.querySelector(`.v4-bottom-nav .bottom-nav-btn[data-tab="${button.dataset.tab}"] .bn-icon`);
         const sidebarIcon = button.querySelector(".u5-nav-icon");
-        if (mobileIcon && sidebarIcon) {
+        if (mobileIcon && sidebarIcon && button.dataset.tab !== "settings") {
           sidebarIcon.replaceChildren(...[...mobileIcon.childNodes].map((node) => node.cloneNode(true)));
         } else if (sidebarIcon && button.dataset.tab === "data") {
           sidebarIcon.innerHTML = iconSvg("receipt");
@@ -27338,7 +27507,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       if (target && visible(target) && !target.closest("[inert]")) target.focus({ preventScroll: true });
       else if (previous) {
         if (oldSession == null ? void 0 : oldSession.openerSelector) pendingRestore = { selector: oldSession.openerSelector, until: performance.now() + 2e3 };
-        (_b2 = [...document.querySelectorAll(".tab-btn.active")].find(visible)) == null ? void 0 : _b2.focus({ preventScroll: true });
+        (_b2 = [...document.querySelectorAll(".tab-btn.active,.bottom-nav-btn.active")].find(visible)) == null ? void 0 : _b2.focus({ preventScroll: true });
       }
       return;
     }

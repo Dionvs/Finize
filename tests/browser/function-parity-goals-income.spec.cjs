@@ -1,3 +1,4 @@
+const {openAccount}=require('./helpers/v118-ux-fixture.cjs');
 const {test,expect} = require('@playwright/test');
 
 async function installAccount(page,role){
@@ -123,7 +124,7 @@ test('de gedeelde doelbewerker bewaart eigenaar, verdeling en subdoelen over vie
 test('inkomen gebruikt op mobiel en desktop dezelfde historie zonder legacy-write',async({page})=>{
   await installAccount(page,'dion');
   await page.setViewportSize({width:390,height:900});
-  await page.locator('.v4-bottom-nav [data-tab="dion"]').click();
+  await openAccount(page,'dion');
   const legacyBefore=await page.evaluate(()=>JSON.stringify(state.personen.dion.vasteTeruggaven));
   await page.locator('#tab-dion [data-open-income-overview="dion"]').click();
   await page.getByRole('button',{name:'Inkomen van Dion aanpassen'}).click();

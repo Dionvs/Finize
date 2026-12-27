@@ -1,3 +1,4 @@
+const {openAccount}=require('./helpers/v118-ux-fixture.cjs');
 const { expect, test } = require('@playwright/test');
 
 const iphoneUserAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
@@ -24,7 +25,7 @@ for (const width of iphoneWidths) {
 
     await expect(page.locator('html')).toHaveClass(/finize-ios-phone/);
     // The current account cards use the responsive mobile grid.
-    await page.locator('.v4-bottom-nav [data-tab="dion"]').click();
+    await openAccount(page,'dion');
     const grid=page.locator('#tab-dion .mt-kpis');
     await expect(grid).toHaveCSS('display','grid');
     await expect(grid.locator(':scope > .mt-kpi')).toHaveCount(2);
@@ -33,7 +34,10 @@ for (const width of iphoneWidths) {
     for(const box of boxes){expect(box.width).toBeGreaterThan(100);expect(box.x).toBeGreaterThanOrEqual(0);expect(box.right).toBeLessThanOrEqual(width);}
 
     for (const tab of ['dashboard', 'gezamenlijk', 'dion', 'dara', 'spaardoelen', 'data']) {
-      if (tab === 'data') await page.locator('#tab-spaardoelen [data-tab-shortcut="data"]').click();
+      if (tab === 'data') {
+        await page.locator('#bottomNav [data-tab="settings"]').click();
+        await page.locator('#tab-settings [data-tab-shortcut="data"]').first().click();
+      } else if (['gezamenlijk','dion','dara'].includes(tab)) await openAccount(page,tab);
       else await page.locator(`.v4-bottom-nav [data-tab="${tab}"]`).click();
       const horizontalOverflow = await page.evaluate(() =>
         document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -41,7 +45,7 @@ for (const width of iphoneWidths) {
       expect(horizontalOverflow, `${tab} heeft horizontale overflow op ${width}px`).toBeLessThanOrEqual(1);
     }
 
-    await page.locator('.v4-bottom-nav [data-tab="dion"]').click();
+    await openAccount(page,'dion');
     const labelSize = await page.locator('#tab-dion .mt-remaining h2').first().evaluate(element =>
       parseFloat(getComputedStyle(element).fontSize)
     );
@@ -61,7 +65,7 @@ test('iPhone-invoervelden voorkomen Safari-inzoom, Android deelt mobiele kolomme
   const iphonePage = await iphoneContext.newPage();
   await keepTestLocal(iphonePage);
   await iphonePage.goto('/');await iphonePage.waitForFunction(()=>window.__finizeBootstrap?.rendered);
-  await iphonePage.locator('.v4-bottom-nav [data-tab="dion"]').click();
+  await openAccount(iphonePage,'dion');
   const iphoneColumns=await iphonePage.locator('#tab-dion .mt-kpis').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length);
   await iphonePage.locator('#tab-dion [data-open-owner-variable="dion"]').click();
   const iphoneInputSize = await iphonePage.getByRole('spinbutton', { name: 'Maandbudget' }).first().evaluate(element =>
@@ -78,7 +82,7 @@ test('iPhone-invoervelden voorkomen Safari-inzoom, Android deelt mobiele kolomme
   await keepTestLocal(androidPage);
   await androidPage.goto('/');await androidPage.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await expect(androidPage.locator('html')).not.toHaveClass(/finize-ios-phone/);
-  await androidPage.locator('.v4-bottom-nav [data-tab="dion"]').click();
+  await openAccount(androidPage,'dion');
   const androidColumns = await androidPage.locator('#tab-dion .mt-kpis').evaluate(element =>
     getComputedStyle(element).gridTemplateColumns.split(' ').filter(Boolean).length
   );

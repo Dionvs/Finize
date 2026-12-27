@@ -41,4 +41,18 @@ async function navigate(page, tab) {
   await page.evaluate(tab => document.querySelector(`#tabs [data-tab="${tab}"]`).click(), tab);
   if (tab === 'dashboard') await page.waitForFunction(() => !document.querySelector('[data-p3-outlook]')?.innerText.includes('laden'));
 }
-module.exports = { boot, navigate };
+// Exercise the visible navigation on both sides of the mobile breakpoint.
+async function openAccount(page, owner) {
+  if (page.viewportSize().width >= 768) {
+    await page.locator(`#tabs [data-tab="${owner}"]`).click();
+    return;
+  }
+  await page.locator('#bottomNav [data-tab="transactions"]').click();
+  const context = owner === 'gezamenlijk' ? owner : 'persoonlijk';
+  const selector = page.locator(`.wrap.active [data-p3-context="${context}"]`);
+  if (await selector.count() && await selector.getAttribute('aria-pressed') !== 'true') await selector.click();
+  const person = page.locator('.wrap.active [data-p3-person]:visible');
+  if (context === 'persoonlijk' && await person.count() && await person.inputValue() !== owner) await person.selectOption(owner);
+  await page.locator('#tab-' + owner + '.active').waitFor();
+}
+module.exports = { boot, navigate, openAccount };

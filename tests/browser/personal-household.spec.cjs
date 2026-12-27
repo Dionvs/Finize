@@ -43,8 +43,12 @@ for(const width of [390,1280])test('Eigen administratie blijft behouden bij huis
   await expect(page.locator('[data-first]')).toHaveValue('65');
   await page.getByRole('button',{name:'Verdeling opslaan'}).click();
   await expect(page.locator('[data-house-status]')).toContainText('opgeslagen');
+  await page.locator('#monthPickerButton').click();
+  await page.locator('[data-month-value$="-03"]').click();
+  const selected=await page.locator('#monthPickerButton').getAttribute('aria-label');
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=dion]').click());
   await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && state.meta.book==='personal');
+  await expect(page.locator('#monthPickerButton')).toHaveAttribute('aria-label',selected);
   expect(await page.evaluate(()=>window.FinizeTransactions.forecast(state.meta.selectedMonth).owners.dion.salary)).toBe(1000);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 });
@@ -196,7 +200,7 @@ for(const unique of [false,true])test('Gemigreerd bestaand account opent met '+(
   await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
   await expect(page.locator('[data-p3-payments]')).not.toBeEmpty();
   await expect(page.locator('.p3-goals')).toContainText('Samen op reis');
-  await expect(page.locator('.mobile-status-pill')).toContainText('Cloud opgeslagen');
+  await expect(page.locator('#saveStatus')).toContainText('Cloud opgeslagen');
   await page.waitForFunction(()=>window.proofRequested);
   const review=page.locator('#finizeLegacyReview');
   if(unique){
