@@ -54,7 +54,7 @@ test('bestaande acties openen zonder financiële state te wijzigen',async({page}
   await page.keyboard.press('Escape');
   await page.locator('[data-mt-fixed]').click();await expect(page.locator('#u3RecName')).toHaveValue('Synthetische vaste last');await page.keyboard.press('Escape');
   await page.locator('[data-mt-add-fixed]').click();await expect(page.locator('#u3RecName')).toHaveValue('');await page.keyboard.press('Escape');
-  await page.locator('[data-open-owner-variable="dion"]').click();await expect(page.locator('.joint-variable-editor-list')).toBeVisible();await page.keyboard.press('Escape');
+  await page.locator('[data-open-owner-variable="dion"]').click();await expect(page.locator('.budget-editor')).toBeVisible();await page.keyboard.press('Escape');
   await page.locator('.mt-goal-open').click();await expect(page.locator('#goalEditFavorite')).toBeVisible();await page.keyboard.press('Escape');
   await page.locator('[data-personal-saving-edit="dion"]').click();await expect(page.locator('#personalSavingInput')).toHaveValue('42.5');await page.locator('#btnCancelPersonalSaving').click();
   await page.locator('.joint-transaction-add-btn').click();await expect(page.locator('#transactionModal')).toHaveClass(/open/);await page.keyboard.press('Escape');

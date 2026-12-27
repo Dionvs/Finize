@@ -31,6 +31,12 @@
 
 /* Aanpassen van een vaste last, met bestaande formulierfuncties. */
 @media(max-width:767px){
+  .budget-editor .budget-context{margin:0 0 16px;color:var(--text-secondary);font-size:var(--type-body)}
+  .budget-list-head,.budget-list-total{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .budget-list-head h3{margin:0;font-size:var(--type-h3)}
+  .budget-list-head button.small{gap:4px;font-size:var(--type-body);font-weight:500}
+  .budget-list-total{margin-top:8px;border-top:1px solid var(--border-default);padding:16px 0;font-size:var(--type-body)}
+  .budget-list-total strong{font-size:var(--type-h3);font-variant-numeric:tabular-nums}
   .recurring-head h2,.income-settings .card-head h2{flex:1;font-size:var(--type-h2)}
   .income-settings .income-sheet-meta{margin:0 0 12px;font-size:var(--type-small);color:var(--text-secondary)}
   .income-settings .income-sheet-field{margin:0 0 16px}

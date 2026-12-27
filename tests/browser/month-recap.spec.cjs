@@ -283,7 +283,7 @@ test('mobiele budgetregels tonen de maand, Figma-kleuren en uitsluitend bijbehor
     await modal.locator('[data-close-budget-transactions]').click();
   }
   await page.locator('[data-p3-action="edit-budgets"]').click();
-  await expect(page.locator('#incomeEditModal .joint-variable-editor-row')).toHaveCount(5);
+  await expect(page.locator('#incomeEditModal [data-variable-edit]')).toHaveCount(5);
 });
 
 test('favoriete spaardoelen openen eerst alleen-lezen details en daarna het gekozen doel',async({page})=>{
@@ -447,4 +447,48 @@ test('mobiele verdeling sorteert het spaarsaldo en groepeert pas vanaf het vierd
   await expect(page.locator('.savings-goals .p3-favorite')).toHaveCount(5);
   await page.locator('.savings-goals .p3-favorite').last().click();
   await expect(page.locator('#goalEditName')).toHaveValue('Verhuizing');
+});
+
+test('mobiele budgeteditor scheidt ingangsmaand, maanduitzondering en beëindiging',async({page})=>{
+  const book=seed();
+  book.budgetDefaultsHistory.gezamenlijk.pop();
+  await boot(page,{book,width:320});
+  const amount=month=>page.evaluate(m=>FinizePlanning.budgets(m,'gezamenlijk').find(row=>row.id==='food')?.bedrag,month);
+  await page.locator('[data-p3-action=edit-budgets]').click();
+  const food=page.locator('[data-variable-edit][data-budget-id=food]');
+  const from=page.locator('[data-budget-from]');
+  const save=page.locator('[data-variable-save]');
+  await food.click();
+  await expect(from).toHaveValue('2026-10');
+  await from.fill('2026-11');
+  await page.locator('[data-variable-field=bedrag]').fill('650');
+  await save.click();
+  await expect(food).toBeVisible();
+  expect(await amount('2026-10')).toBe(500);
+  expect(await amount('2026-11')).toBe(650);
+  await page.locator('[data-variable-add]').click();
+  await expect(page.locator('[data-budget-end]')).toHaveCount(0);
+  await page.locator('[data-variable-field=post]').fill('Cadeaus');
+  await from.fill('2027-01');
+  await page.locator('[data-variable-scope]').check();
+  await expect(from).toBeHidden();
+  await save.click();
+  await expect(page.locator('[data-variable-edit]').filter({hasText:'Cadeaus'})).toBeVisible();
+  expect(await page.evaluate(()=>FinizePlanning.budgets('2027-01','gezamenlijk').length)).toBe(3);
+  await food.click();
+  await page.locator('[data-budget-end]').click();
+  await page.locator('.remove-confirm input').fill('2026-12');
+  const hold=page.locator('.remove-confirm .danger-ghost');
+  await hold.press('Space',{delay:350});
+  await expect(hold.locator('progress')).toHaveJSProperty('value',0);
+  expect(await amount('2026-12')).toBe(650);
+  await hold.press('Enter',{delay:3200});
+  await expect(food).toBeVisible();
+  expect(await amount('2026-11')).toBe(650);
+  expect(await amount('2026-12')).toBeUndefined();
+  await page.locator('.budget-editor .modal-actions [data-u3-close]').click();
+  await page.reload();
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  expect(await amount('2026-11')).toBe(650);
+  expect(await page.evaluate(()=>FinizePlanning.budgets('2026-12','gezamenlijk').map(row=>row.id))).toEqual(['ride','fun']);
 });

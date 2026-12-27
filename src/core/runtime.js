@@ -1,10 +1,10 @@
-import { usesLegacyPersonalPlanning, allowanceDivision, setAllowanceDivision, resolveRecurringAmount, resolveRecurringConfig, resolveFixedExpensesForMonth, resolveIncomeSourcesForMonth, resolveVariableBudgetsForMonth, resolvePlannedIncomeForMonth, setRecurringFromMonth, endRecurringFromMonth, nextPlanningMonth, setBudgetForMonth, setPlannedIncomeFromMonth, validateTimelineState, expenseCategoriesForMonth, setSavingsPlanForMonth, setIncomeSourceForMonth, endIncomeSourceFromMonth } from './planning-timeline.mjs';
+import { usesLegacyPersonalPlanning, allowanceDivision, setAllowanceDivision, resolveRecurringAmount, resolveRecurringConfig, resolveFixedExpensesForMonth, resolveIncomeSourcesForMonth, resolveVariableBudgetsForMonth, resolvePlannedIncomeForMonth, setRecurringFromMonth, endRecurringFromMonth, nextPlanningMonth, setBudgetItemForMonth, setBudgetForMonth, setPlannedIncomeFromMonth, validateTimelineState, expenseCategoriesForMonth, setSavingsPlanForMonth, setIncomeSourceForMonth, endIncomeSourceFromMonth } from './planning-timeline.mjs';
 import { historicalAccountBalances, applyAccountProfileCommand, assertAccountProfileMutation } from './account-profiles.mjs';
 import { incomeSourceLabel, personalMonthIncome, personalMonthRemaining } from './personal-month-summary.mjs';
 import { newerProviderBalance, attachCurrentBalance, selectCurrentAccountBalance, selectStoredProviderBalance } from './current-account-balance.mjs';
 import { installBankConnection } from '../ui/bank-connection.mjs';
 import { fixedPaymentDay, fixedCashDate } from './liquidity-settings.mjs';
-import { createDashboard, dashboardPeriod, primaryAccount, mobileGoalRow, dashboardRows } from '../ui/dashboard.mjs';
+import { createDashboard, dashboardPeriod, primaryAccount, mobileGoalRow, dashboardRows, budgetRowsHtml } from '../ui/dashboard.mjs';
 import { prepareHistoricalSavings, readHistoricalSavings, recordHistoricalSavings } from './historical-savings.mjs';
 import { recapAvailable, recapDate, recapMonths, selectMonthRecap } from './month-recap.mjs';
 import { balanceRequiredMonths, checkpointHistory } from './balance-checkpoints.mjs';
@@ -4998,7 +4998,7 @@ function showUndoToast(message, undo){
   showQuickToast(message,'success',undo);
 }
 
-function confirmRemoval(message){
+function confirmRemoval(message,endMonth=''){
   if(document.querySelector('.remove-confirm'))return Promise.resolve(false);
   return new Promise(resolve=>{
     const dialog = document.createElement('dialog');
@@ -5008,6 +5008,18 @@ function confirmRemoval(message){
     dialog.innerHTML = '<header><h2 id="removeTitle">Verwijderen</h2><button class="icon-button" aria-label="Sluiten">'+iconSvg('close')+'</button></header>'+
       '<p id="removeQuestion"></p><p id="removeHelp">Houd Verwijderen 3 seconden ingedrukt. Gebruik de spatiebalk of Enter op je toetsenbord. Laat eerder los om te stoppen.</p>'+
       '<div><button class="ghost" autofocus>Annuleren</button><button class="danger-ghost" aria-describedby="removeHelp"><span>Verwijderen</span><progress max="3000" value="0" aria-label="Voortgang verwijderen"></progress></button></div>';
+    let monthField;
+    if(endMonth){
+      dialog.querySelector('h2').textContent='Beëindigen';
+      dialog.querySelector('.danger-ghost span').textContent='Beëindigen';
+      dialog.querySelector('progress').setAttribute('aria-label','Voortgang beëindigen');
+      const help=dialog.querySelector('#removeHelp');
+      help.textContent=help.textContent.replace('Verwijderen','Beëindigen');
+      help.insertAdjacentHTML('beforebegin','<label>Beëindigen vanaf<input type="month" required></label>');
+      monthField=dialog.querySelector('input');
+      monthField.value=endMonth;
+      monthField.oninput=reset;
+    }
     dialog.querySelector('#removeQuestion').textContent = message;
     const button = dialog.querySelector('.danger-ghost');
     const progress = button.querySelector('progress');
@@ -5020,7 +5032,7 @@ function confirmRemoval(message){
       progress.value = 0;
     }
     function start(source){
-      if(input || !dialog.open)return;
+      if(input || !dialog.open || (monthField&&!monthField.reportValidity()))return;
       input = source;
       const startTime = performance.now();
       function tick(){
@@ -5065,7 +5077,7 @@ function confirmRemoval(message){
       window.removeEventListener('blur',reset);
       document.removeEventListener('visibilitychange',reset);
       dialog.remove();
-      resolve(dialog.returnValue==='confirmed');
+      resolve(dialog.returnValue==='confirmed'&&(monthField?.value??true));
     };
     document.body.append(dialog);
     dialog.showModal();
@@ -5124,8 +5136,88 @@ function renderJointVariableBudgetEditorRows(rows){
   }).join('');
 }
 
+function openMobileBudgets(owner){
+  const month=getSelectedMonth(),scope=financialScope();
+  const current=()=>month===getSelectedMonth()&&scope===financialScope();
+  const account=`${textSafe(ownerLabel(owner))} · ${monthLabel(month)}`;
+  const header=title=>`<div class="recurring-head">
+    ${title==='Budgetten'?'':`<button type="button" class="icon-button" data-budget-back aria-label="Terug naar budgetten">${iconSvg('previous')}</button>`}
+    <h2>${title}</h2><button type="button" class="icon-button" data-u3-close aria-label="Sluiten">${iconSvg('close')}</button>
+  </div>`;
+  function overview(){
+    if(!current())return;
+    const source=resolveVariableBudgetsForMonth(state,month,owner);
+    const rows=mobileBudgetRows(state,month,owner,source);
+    const {modal}=u3AdminModal(`${header('Budgetten')}
+      <p class="budget-context">${account}</p>
+      <div class="budget-list-head"><h3>Maandbudgetten</h3>
+        <button type="button" class="primary small" data-variable-add>${iconSvg('plus')}Toevoegen</button>
+      </div>
+      <div class="p3-budgets-section">${budgetRowsHtml({rows},{eur,budgetStatus,iconSvg,categoryIconName},true)}</div>
+      <div class="budget-list-total"><span>Totaal maandbudget</span><strong>${eur(round2(sumBedrag(source)))}</strong></div>
+      <div class="modal-actions"><button type="button" class="ghost" data-u3-close>Sluiten</button></div>`,'budget-editor');
+    modal.querySelector('[data-variable-add]').onclick=()=>edit();
+    modal.querySelectorAll('[data-budget-id]').forEach(button=>{
+      button.onclick=()=>{
+        const row=source.find(item=>item.id===button.dataset.budgetId);
+        if(row)edit(row);
+      };
+    });
+  }
+
+  function edit(row=null){
+    const id=row?.id||uid(),name=row?.post||row?.categorie||'';
+    const {modal}=u3AdminModal(`${header(row?'Budget bewerken':'Budget toevoegen')}
+      <p class="budget-context">${account}</p>
+      <div class="recurring-fields">
+        <label>Naam<input type="text" required data-variable-field="post" data-variable-id="${attrSafe(id)}" value="${attrSafe(name)}" placeholder="Bijv. boodschappen"></label>
+        <label>Maandbudget<span class="field-unit" data-unit="€"><input type="number" step="0.01" min="0" inputmode="decimal" data-variable-field="bedrag" data-variable-id="${attrSafe(id)}" value="${row?Number(row.bedrag)||0:''}" placeholder="0,00"></span></label>
+        <label>${row?'Wijziging vanaf':'Ingangsmaand'}<input type="month" required data-budget-from value="${month}"></label>
+        <label><input type="checkbox" data-variable-scope> Alleen deze maand</label>
+        ${row?`<div class="recurring-management"><button type="button" data-budget-end>${iconSvg('calendar')}Beëindigen</button></div>`:''}
+      </div>
+      <div class="modal-actions"><button type="button" class="ghost" data-budget-back>Annuleren</button><button type="button" class="primary" data-variable-save>Opslaan</button></div>`,'budget-editor');
+    modal.querySelectorAll('[data-budget-back]').forEach(button=>button.onclick=overview);
+    const field=modal.querySelector('[data-variable-field=post]'),amount=modal.querySelector('[data-variable-field=bedrag]');
+    const once=modal.querySelector('[data-variable-scope]');
+    const from=modal.querySelector('[data-budget-from]');
+    once.onchange=()=>{from.closest('label').hidden=once.checked;};
+    async function apply(button,item,range,date,end=false){
+      if(!current()||!button.isConnected||button.disabled)return;
+      if(row&&!resolveVariableBudgetsForMonth(state,date,owner).some(entry=>entry.id===id)){
+        showQuickToast('Dit budget is niet actief in '+monthLabel(date)+'.');
+        return;
+      }
+      button.disabled=true;
+      const saved=await commitChange(()=>{
+        setBudgetItemForMonth(state,owner,date,item,{scope:range,end,add:!row});
+      },{render:false});
+      button.disabled=false;
+      if(!saved)return alert('Het budget kon niet worden opgeslagen. Probeer het opnieuw.');
+      if(!current()||!button.isConnected)return;
+      overview();
+      showQuickToast((end?'Budget beëindigd vanaf ':range==='once'?'Budget opgeslagen voor ':'Budget opgeslagen vanaf ')+monthLabel(date));
+    }
+    const end=modal.querySelector('[data-budget-end]');
+    if(end)end.onclick=async()=>{
+      const date=await confirmRemoval('Budget “'+name+'” beëindigen? Eerdere maanden en bestaande transacties blijven behouden.',month);
+      if(date)await apply(end,row,'from',date,true);
+    };
+    const save=modal.querySelector('[data-variable-save]');
+    save.onclick=async()=>{
+      if(!field.value.trim())return reportFieldError(field,'Vul een naam in.');
+      if(!amount.reportValidity()||(!once.checked&&!from.reportValidity()))return;
+      const updated={...row,id,categorie:'Variabel',post:field.value.trim(),bedrag:round2(amount.valueAsNumber||0)};
+      await apply(save,updated,once.checked?'once':'from',once.checked?month:from.value);
+    };
+  }
+  overview();
+}
+
+
 function openJointVariableCostsModal(focusLast=false, owner='gezamenlijk'){
   if(dashboardPreview)return withFinancialBook(()=>openJointVariableCostsModal(focusLast,owner));
+  if(window.innerWidth<768)return openMobileBudgets(owner);
   const modal = document.getElementById('incomeEditModal');
   const month = getSelectedMonth();
   const sourceRows = resolveVariableBudgetsForMonth(state,month,owner);

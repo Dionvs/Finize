@@ -52,3 +52,26 @@ test('Onbekende recurring-containergegevens en bestaande referentiemetadata beho
 test('Oude meerdere dagversies in één maand worden behouden; wijzigen/undo raakt de laatste',()=>{const item=fixed();item.amountHistory.push({id:'later-day',effectiveFrom:'2026-05-20',amount:1810});const adjustment={month:'2026-05',mode:'from',amount:1850};timeline.applyFixedPlanningAdjustment(item,adjustment);assert.equal(amount(item,'2026-05'),1850);assert.equal(item.amountHistory.length,2);timeline.undoFixedPlanningAdjustment(item,adjustment);assert.equal(amount(item,'2026-05'),1810);assert.equal(item.amountHistory.length,2);});
 test('Legacy inclusieve einddatum en nieuwe toekomstige begindatum worden gerespecteerd',()=>{const input=copy(old);input.recurringFixedExpenses.voor[0].actief=false;input.recurringFixedExpenses.voor[0].einddatum='2026-10-15';const item=timeline.migratePlanningTimeline(input).recurringFixedExpenses[0];assert.ok(config(item,'2026-09'));assert.ok(config(item,'2026-10'));assert.equal(config(item,'2026-11'),null);timeline.setRecurringFromMonth(item,'2026-09',{begindatum:'2027-01-01',actief:true,einddatum:''});assert.equal(config(item,'2026-09'),null);});
 test('Een CSV-regel zonder betrouwbare datum blijft als originele bankregel bewaard',()=>{const u4=require('../src/import/update4-runtime.cjs');const text=fs.readFileSync('tests/fixtures/ing-dion.csv','utf8').replace(/202607\d\d/g,'niet-een-datum');const draft=u4.createImportDraft({text,id:'bad-date',fixedExpenses:[fixed()]});assert.ok(draft.rows.length);assert.equal(draft.rows.some(row=>row.certainty==='goedgekeurd'),false);assert.equal(draft.rows.length,2);assert.ok(draft.rows.every(row=>row.bankOriginal.rawCells[0]==="niet-een-datum"));});
+
+test('Eén budget wijzigt door gekopieerde lijsten heen tot de volgende eigen wijziging',()=>{
+  const state=budgetState();
+  const rows=(bedrag,other)=>[{id:'groceries',post:'Boodschappen',bedrag},{id:'other',post:'Overig',bedrag:other}];
+  const set=(month,a,b,scope='from')=>timeline.setBudgetForMonth(state,'gezamenlijk',month,rows(a,b),{scope});
+  set('2026-10',500,10);
+  set('2026-11',500,20);
+  set('2027-02',750,30);
+  set('2026-10',500,45,'once');
+  set('2026-11',500,60,'once');
+  set('2026-12',300,50,'once');
+  state.monthlyBudgets['2026-10'].dionVariabel=rows(70,80);
+  const old=structuredClone(state);
+  timeline.setBudgetItemForMonth(state,'gezamenlijk','2026-10',rows(550,0)[0]);
+  assert.deepEqual(budgets(state,'2026-09'),budgets(old,'2026-09'));
+  assert.deepEqual(budgets(state,'2026-10'),rows(550,45));
+  assert.deepEqual(budgets(state,'2026-11'),rows(550,60));
+  assert.deepEqual(budgets(state,'2026-12'),rows(300,50));
+  assert.deepEqual(budgets(state,'2027-01'),rows(550,20));
+  assert.deepEqual(budgets(state,'2027-02'),rows(750,30));
+  assert.deepEqual(state.monthlyBudgets['2026-10'].dionVariabel,rows(70,80));
+  assert.deepEqual(state.transactions,old.transactions);
+});

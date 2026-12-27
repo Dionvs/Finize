@@ -1326,6 +1326,33 @@
       if (state2.monthlyBudgets[month]) delete state2.monthlyBudgets[month][`${owner}Variabel`];
     }
   }
+  function setBudgetItemForMonth(state2, owner, month, item, { scope = "from", end = false, add = false } = {}) {
+    var _a2, _b2;
+    const active2 = resolveVariableBudgetsForMonth(state2, month, owner);
+    const find = (rows) => rows.find((row) => row.id === item.id);
+    if (!add && !find(active2)) throw new Error("Dit budget is niet actief in deze maand.");
+    const patch = (rows) => {
+      if (end) return rows.filter((row) => row.id !== item.id);
+      if (!find(rows)) return [...rows, clone(item)];
+      return rows.map((row) => row.id === item.id ? { ...row, post: item.post, bedrag: item.bedrag } : row);
+    };
+    if (scope === "once") return setBudgetForMonth(state2, owner, month, patch(active2), { scope });
+    const defaults = resolveVariableBudgetsForMonth(state2, month, owner, { defaultsOnly: true });
+    const original2 = find(defaults);
+    const unchanged = (rows) => {
+      const row = find(rows);
+      return !row || !original2 ? row === original2 : row.post === original2.post && row.categorie === original2.categorie && Number(row.bedrag) === Number(original2.bedrag);
+    };
+    const future = (((_a2 = state2.budgetDefaultsHistory) == null ? void 0 : _a2[owner]) || []).filter((entry) => entry.effectiveFrom.slice(0, 7) > month).sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+    const stop = (_b2 = future.find((entry) => !unchanged(entry.rows))) == null ? void 0 : _b2.effectiveFrom.slice(0, 7);
+    const overrides = Object.entries(state2.monthlyBudgets || []).map(([date2, values]) => [date2, values == null ? void 0 : values[owner + "Variabel"]]).filter(([date2, rows]) => Array.isArray(rows) && (date2 === month || date2 > month && (!stop || date2 < stop) && unchanged(rows)));
+    setBudgetForMonth(state2, owner, month, patch(defaults), { scope });
+    for (const entry of future) {
+      if (stop && entry.effectiveFrom.slice(0, 7) >= stop) break;
+      entry.rows = patch(entry.rows);
+    }
+    for (const [date2, rows] of overrides) setBudgetForMonth(state2, owner, date2, patch(rows), { scope: "once" });
+  }
   function setPlannedIncomeFromMonth(state2, owner, month, salary, refund) {
     assertPlanningMonth(month);
     if (!["dion", "dara"].includes(owner) || ![salary, refund].every((value) => Number.isFinite(Number(value)) && Number(value) >= 0)) throw new Error("Ongeldige inkomensplanning.");
@@ -6560,14 +6587,14 @@
     <button type="button" class="ghost" data-edit-favorite>${deps.iconSvg("edit")} Bewerken</button>`;
   }
   var budgetPercent = new Intl.NumberFormat("nl-NL", { style: "percent", maximumFractionDigits: 1 });
-  function budgetRowsHtml(usage, deps) {
+  function budgetRowsHtml(usage, deps, editing = false) {
     if (!usage) return "";
     const row = ({ id, label, amount, budget }) => {
       const ratio2 = deps.budgetStatus(amount, budget).ratio;
       const value = budget > 0 ? budgetPercent.format(ratio2) : "";
       const width = Math.min(100, Math.max(0, ratio2 * 100));
       const amounts = budget > 0 ? `${deps.eur(amount)} / ${deps.eur(budget)}` : deps.eur(amount);
-      return `<button type="button" class="p3-budget-row${ratio2 > 1 ? " is-over" : ""}" data-p3-action="budget" data-budget-id="${escape3(id)}" data-category="${escape3(label)}">
+      return `<button type="button" class="p3-budget-row${ratio2 > 1 ? " is-over" : ""}" ${editing ? "data-variable-edit" : 'data-p3-action="budget"'} data-budget-id="${escape3(id)}" data-category="${escape3(label)}">
       <span class="p3-budget-icon" aria-hidden="true">${deps.iconSvg(budget == null ? "more" : deps.categoryIconName(label))}</span>
       <span class="p3-budget-copy">
         <span class="p3-budget-line"><span>${escape3(label)}</span><strong>${amounts}</strong></span>
@@ -6578,7 +6605,7 @@
     };
     const rows = usage.rows.map(row);
     if (usage.unassignedAmount != null) rows.push(row({ label: "Ongecategoriseerd", amount: usage.unassignedAmount }));
-    return dashboardRows(rows, 4) || '<p class="p3-empty">Nog geen budgetten voor deze maand.</p>';
+    return (editing ? rows.join("") : dashboardRows(rows, 4)) || '<p class="p3-empty">Nog geen budgetten voor deze maand.</p>';
   }
   function paymentsHead(iconSvg2, mobile) {
     return mobile ? head(`<button type="button" class="p3-all-payments" data-p3-action="payments">${iconSvg2("calendar")}Komende betalingen</button>`, action("fixed", "Vaste lasten")) : head("Komende betalingen", action("payments", "Bekijk alles"));
@@ -18464,7 +18491,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   function showUndoToast(message, undo) {
     showQuickToast(message, "success", undo);
   }
-  function confirmRemoval(message) {
+  function confirmRemoval(message, endMonth = "") {
     if (document.querySelector(".remove-confirm")) return Promise.resolve(false);
     return new Promise((resolve) => {
       var _a2;
@@ -18473,6 +18500,18 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       dialog.setAttribute("aria-labelledby", "removeTitle");
       dialog.setAttribute("aria-describedby", "removeQuestion removeHelp");
       dialog.innerHTML = '<header><h2 id="removeTitle">Verwijderen</h2><button class="icon-button" aria-label="Sluiten">' + iconSvg("close") + '</button></header><p id="removeQuestion"></p><p id="removeHelp">Houd Verwijderen 3 seconden ingedrukt. Gebruik de spatiebalk of Enter op je toetsenbord. Laat eerder los om te stoppen.</p><div><button class="ghost" autofocus>Annuleren</button><button class="danger-ghost" aria-describedby="removeHelp"><span>Verwijderen</span><progress max="3000" value="0" aria-label="Voortgang verwijderen"></progress></button></div>';
+      let monthField;
+      if (endMonth) {
+        dialog.querySelector("h2").textContent = "Beëindigen";
+        dialog.querySelector(".danger-ghost span").textContent = "Beëindigen";
+        dialog.querySelector("progress").setAttribute("aria-label", "Voortgang beëindigen");
+        const help = dialog.querySelector("#removeHelp");
+        help.textContent = help.textContent.replace("Verwijderen", "Beëindigen");
+        help.insertAdjacentHTML("beforebegin", '<label>Beëindigen vanaf<input type="month" required></label>');
+        monthField = dialog.querySelector("input");
+        monthField.value = endMonth;
+        monthField.oninput = reset;
+      }
       dialog.querySelector("#removeQuestion").textContent = message;
       const button = dialog.querySelector(".danger-ghost");
       const progress = button.querySelector("progress");
@@ -18485,7 +18524,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         progress.value = 0;
       }
       function start(source) {
-        if (input || !dialog.open) return;
+        if (input || !dialog.open || monthField && !monthField.reportValidity()) return;
         input = source;
         const startTime = performance.now();
         function tick() {
@@ -18529,11 +18568,12 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       window.addEventListener("blur", reset);
       document.addEventListener("visibilitychange", reset);
       dialog.onclose = () => {
+        var _a3;
         reset();
         window.removeEventListener("blur", reset);
         document.removeEventListener("visibilitychange", reset);
         dialog.remove();
-        resolve(dialog.returnValue === "confirmed");
+        resolve(dialog.returnValue === "confirmed" && ((_a3 = monthField == null ? void 0 : monthField.value) != null ? _a3 : true));
       };
       document.body.append(dialog);
       dialog.showModal();
@@ -18597,8 +18637,87 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     </div>`;
     }).join("");
   }
+  function openMobileBudgets(owner) {
+    const month = getSelectedMonth(), scope = financialScope();
+    const current = () => month === getSelectedMonth() && scope === financialScope();
+    const account = `${textSafe(ownerLabel(owner))} · ${monthLabel(month)}`;
+    const header = (title) => `<div class="recurring-head">
+    ${title === "Budgetten" ? "" : `<button type="button" class="icon-button" data-budget-back aria-label="Terug naar budgetten">${iconSvg("previous")}</button>`}
+    <h2>${title}</h2><button type="button" class="icon-button" data-u3-close aria-label="Sluiten">${iconSvg("close")}</button>
+  </div>`;
+    function overview() {
+      if (!current()) return;
+      const source = resolveVariableBudgetsForMonth(state, month, owner);
+      const rows = mobileBudgetRows(state, month, owner, source);
+      const { modal } = u3AdminModal(`${header("Budgetten")}
+      <p class="budget-context">${account}</p>
+      <div class="budget-list-head"><h3>Maandbudgetten</h3>
+        <button type="button" class="primary small" data-variable-add>${iconSvg("plus")}Toevoegen</button>
+      </div>
+      <div class="p3-budgets-section">${budgetRowsHtml({ rows }, { eur, budgetStatus, iconSvg, categoryIconName }, true)}</div>
+      <div class="budget-list-total"><span>Totaal maandbudget</span><strong>${eur(round23(sumBedrag(source)))}</strong></div>
+      <div class="modal-actions"><button type="button" class="ghost" data-u3-close>Sluiten</button></div>`, "budget-editor");
+      modal.querySelector("[data-variable-add]").onclick = () => edit();
+      modal.querySelectorAll("[data-budget-id]").forEach((button) => {
+        button.onclick = () => {
+          const row = source.find((item) => item.id === button.dataset.budgetId);
+          if (row) edit(row);
+        };
+      });
+    }
+    function edit(row = null) {
+      const id = (row == null ? void 0 : row.id) || uid(), name = (row == null ? void 0 : row.post) || (row == null ? void 0 : row.categorie) || "";
+      const { modal } = u3AdminModal(`${header(row ? "Budget bewerken" : "Budget toevoegen")}
+      <p class="budget-context">${account}</p>
+      <div class="recurring-fields">
+        <label>Naam<input type="text" required data-variable-field="post" data-variable-id="${attrSafe(id)}" value="${attrSafe(name)}" placeholder="Bijv. boodschappen"></label>
+        <label>Maandbudget<span class="field-unit" data-unit="€"><input type="number" step="0.01" min="0" inputmode="decimal" data-variable-field="bedrag" data-variable-id="${attrSafe(id)}" value="${row ? Number(row.bedrag) || 0 : ""}" placeholder="0,00"></span></label>
+        <label>${row ? "Wijziging vanaf" : "Ingangsmaand"}<input type="month" required data-budget-from value="${month}"></label>
+        <label><input type="checkbox" data-variable-scope> Alleen deze maand</label>
+        ${row ? `<div class="recurring-management"><button type="button" data-budget-end>${iconSvg("calendar")}Beëindigen</button></div>` : ""}
+      </div>
+      <div class="modal-actions"><button type="button" class="ghost" data-budget-back>Annuleren</button><button type="button" class="primary" data-variable-save>Opslaan</button></div>`, "budget-editor");
+      modal.querySelectorAll("[data-budget-back]").forEach((button) => button.onclick = overview);
+      const field = modal.querySelector("[data-variable-field=post]"), amount = modal.querySelector("[data-variable-field=bedrag]");
+      const once = modal.querySelector("[data-variable-scope]");
+      const from = modal.querySelector("[data-budget-from]");
+      once.onchange = () => {
+        from.closest("label").hidden = once.checked;
+      };
+      async function apply(button, item, range, date2, end2 = false) {
+        if (!current() || !button.isConnected || button.disabled) return;
+        if (row && !resolveVariableBudgetsForMonth(state, date2, owner).some((entry) => entry.id === id)) {
+          showQuickToast("Dit budget is niet actief in " + monthLabel(date2) + ".");
+          return;
+        }
+        button.disabled = true;
+        const saved = await commitChange(() => {
+          setBudgetItemForMonth(state, owner, date2, item, { scope: range, end: end2, add: !row });
+        }, { render: false });
+        button.disabled = false;
+        if (!saved) return alert("Het budget kon niet worden opgeslagen. Probeer het opnieuw.");
+        if (!current() || !button.isConnected) return;
+        overview();
+        showQuickToast((end2 ? "Budget beëindigd vanaf " : range === "once" ? "Budget opgeslagen voor " : "Budget opgeslagen vanaf ") + monthLabel(date2));
+      }
+      const end = modal.querySelector("[data-budget-end]");
+      if (end) end.onclick = async () => {
+        const date2 = await confirmRemoval("Budget “" + name + "” beëindigen? Eerdere maanden en bestaande transacties blijven behouden.", month);
+        if (date2) await apply(end, row, "from", date2, true);
+      };
+      const save = modal.querySelector("[data-variable-save]");
+      save.onclick = async () => {
+        if (!field.value.trim()) return reportFieldError(field, "Vul een naam in.");
+        if (!amount.reportValidity() || !once.checked && !from.reportValidity()) return;
+        const updated = { ...row, id, categorie: "Variabel", post: field.value.trim(), bedrag: round23(amount.valueAsNumber || 0) };
+        await apply(save, updated, once.checked ? "once" : "from", once.checked ? month : from.value);
+      };
+    }
+    overview();
+  }
   function openJointVariableCostsModal(focusLast = false, owner = "gezamenlijk") {
     if (dashboardPreview) return withFinancialBook(() => openJointVariableCostsModal(focusLast, owner));
+    if (window.innerWidth < 768) return openMobileBudgets(owner);
     const modal = document.getElementById("incomeEditModal");
     const month = getSelectedMonth();
     const sourceRows = resolveVariableBudgetsForMonth(state, month, owner);
@@ -28152,7 +28271,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
   document.addEventListener("click", (event2) => {
     if (!active || event2.target.closest(".remove-confirm")) return;
     const button = event2.target.closest("button");
-    const isClose = button && active.contains(button) && (button.hasAttribute("data-u3-back-planning") || /^(sluiten|annuleren)$/i.test(button.textContent.trim()) || button.getAttribute("aria-label") === "Sluiten");
+    const isClose = button && active.contains(button) && (button.matches("[data-u3-back-planning],[data-budget-back]") || /^(sluiten|annuleren)$/i.test(button.textContent.trim()) || button.getAttribute("aria-label") === "Sluiten");
     const isBackdrop = event2.target === active.parentElement;
     if ((isClose || isBackdrop) && !allowClose(active)) {
       event2.preventDefault();

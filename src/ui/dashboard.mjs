@@ -125,14 +125,14 @@ function goalDetailsHtml(item,deps){
     <button type="button" class="ghost" data-edit-favorite>${deps.iconSvg('edit')} Bewerken</button>`;
 }
 const budgetPercent=new Intl.NumberFormat('nl-NL',{style:'percent',maximumFractionDigits:1});
-function budgetRowsHtml(usage,deps){
+export function budgetRowsHtml(usage,deps,editing=false){
   if(!usage)return '';
   const row=({id,label,amount,budget})=>{
     const ratio=deps.budgetStatus(amount,budget).ratio;
     const value=budget>0?budgetPercent.format(ratio):'';
     const width=Math.min(100,Math.max(0,ratio*100));
     const amounts=budget>0?`${deps.eur(amount)} / ${deps.eur(budget)}`:deps.eur(amount);
-    return `<button type="button" class="p3-budget-row${ratio>1?' is-over':''}" data-p3-action="budget" data-budget-id="${escape(id)}" data-category="${escape(label)}">
+    return `<button type="button" class="p3-budget-row${ratio>1?' is-over':''}" ${editing?'data-variable-edit':'data-p3-action="budget"'} data-budget-id="${escape(id)}" data-category="${escape(label)}">
       <span class="p3-budget-icon" aria-hidden="true">${deps.iconSvg(budget==null?'more':deps.categoryIconName(label))}</span>
       <span class="p3-budget-copy">
         <span class="p3-budget-line"><span>${escape(label)}</span><strong>${amounts}</strong></span>
@@ -143,7 +143,7 @@ function budgetRowsHtml(usage,deps){
   };
   const rows=usage.rows.map(row);
   if(usage.unassignedAmount!=null)rows.push(row({label:'Ongecategoriseerd',amount:usage.unassignedAmount}));
-  return dashboardRows(rows,4)||'<p class="p3-empty">Nog geen budgetten voor deze maand.</p>';
+  return (editing?rows.join(''):dashboardRows(rows,4))||'<p class="p3-empty">Nog geen budgetten voor deze maand.</p>';
 }
 function paymentsHead(iconSvg,mobile){
   return mobile?head(`<button type="button" class="p3-all-payments" data-p3-action="payments">${iconSvg('calendar')}Komende betalingen</button>`,action('fixed','Vaste lasten')):

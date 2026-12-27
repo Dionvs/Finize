@@ -190,6 +190,39 @@ export function setBudgetForMonth(state,owner,month,rows,{scope='from'}={}) {
     if(state.monthlyBudgets[month])delete state.monthlyBudgets[month][`${owner}Variabel`];
   }
 }
+// Lists are snapshots. Carry one edit through copies, stopping at the next change to this ID.
+export function setBudgetItemForMonth(state,owner,month,item,{scope='from',end=false,add=false}={}) {
+  const active=resolveVariableBudgetsForMonth(state,month,owner);
+  const find=rows=>rows.find(row=>row.id===item.id);
+  if(!add&&!find(active))throw new Error('Dit budget is niet actief in deze maand.');
+  const patch=rows=>{
+    if(end)return rows.filter(row=>row.id!==item.id);
+    if(!find(rows))return [...rows,clone(item)];
+    return rows.map(row=>row.id===item.id?{...row,post:item.post,bedrag:item.bedrag}:row);
+  };
+  if(scope==='once')return setBudgetForMonth(state,owner,month,patch(active),{scope});
+  const defaults=resolveVariableBudgetsForMonth(state,month,owner,{defaultsOnly:true});
+  const original=find(defaults);
+  const unchanged=rows=>{
+    const row=find(rows);
+    return !row||!original ? row===original :
+      row.post===original.post&&row.categorie===original.categorie&&Number(row.bedrag)===Number(original.bedrag);
+  };
+  const future=(state.budgetDefaultsHistory?.[owner]||[])
+    .filter(entry=>entry.effectiveFrom.slice(0,7)>month)
+    .sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom));
+  const stop=future.find(entry=>!unchanged(entry.rows))?.effectiveFrom.slice(0,7);
+  const overrides=Object.entries(state.monthlyBudgets||[])
+    .map(([date,values])=>[date,values?.[owner+'Variabel']])
+    .filter(([date,rows])=>Array.isArray(rows)&&(date===month||
+      (date>month&&(!stop||date<stop)&&unchanged(rows))));
+  setBudgetForMonth(state,owner,month,patch(defaults),{scope});
+  for(const entry of future){
+    if(stop&&entry.effectiveFrom.slice(0,7)>=stop)break;
+    entry.rows=patch(entry.rows);
+  }
+  for(const [date,rows] of overrides)setBudgetForMonth(state,owner,date,patch(rows),{scope:'once'});
+}
 export function setPlannedIncomeFromMonth(state,owner,month,salary,refund) {
   assertPlanningMonth(month);
   if(!['dion','dara'].includes(owner)||![salary,refund].every(value=>Number.isFinite(Number(value))&&Number(value)>=0))throw new Error('Ongeldige inkomensplanning.');

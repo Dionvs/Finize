@@ -422,7 +422,7 @@ document.addEventListener('click', event => {
   if (!active || event.target.closest('.remove-confirm')) return;
   const button = event.target.closest('button');
   const isClose = button && active.contains(button) &&
-    (button.hasAttribute('data-u3-back-planning') || /^(sluiten|annuleren)$/i.test(button.textContent.trim()) || button.getAttribute('aria-label') === 'Sluiten');
+    (button.matches('[data-u3-back-planning],[data-budget-back]') || /^(sluiten|annuleren)$/i.test(button.textContent.trim()) || button.getAttribute('aria-label') === 'Sluiten');
   const isBackdrop = event.target === active.parentElement;
   if ((isClose || isBackdrop) && !allowClose(active)) { event.preventDefault(); event.stopImmediatePropagation(); }
 }, true);

@@ -21,7 +21,7 @@ async function month(page,value){
   await page.locator('#monthPickerButton').click();
   await page.locator(`[data-month-year="${value.slice(0,4)}"]`).click();
   await page.locator(`[data-month-value="${value}"]`).click();
-  await expect(page.locator('#monthPickerButton')).toContainText(value.slice(0,4));
+  await expect.poll(()=>page.evaluate(()=>getSelectedMonth())).toBe(value);
 }
 async function nav(page,tab){await page.evaluate(tab=>document.querySelector(`#tabs [data-tab="${tab}"]`).click(),tab);}
 async function fixedValue(page,selected){return page.evaluate(month=>FinizePlanning.fixed(month).find(item=>item.id==='history-hyp')?.bedrag,selected);}
@@ -34,14 +34,19 @@ for(const width of [390,1440])test(`Historische/future editors en herladen op ${
   const initial=await page.evaluate(()=>({writes:window.__writes,revision:state.meta.revision}));
   for(const tab of ['dashboard','gezamenlijk','dion','dara','spaardoelen','data']){await nav(page,tab);await expect(page.locator(`#tab-${tab}`)).not.toBeEmpty();}
   expect(await page.evaluate(()=>({writes:window.__writes,revision:state.meta.revision}))).toEqual(initial);
-  await month(page,'2027-01');await nav(page,'gezamenlijk');
+  await month(page,'2027-01');
+  if(width<768)await require('./helpers/v118-ux-fixture.cjs').openAccount(page,'gezamenlijk');
+  else await nav(page,'gezamenlijk');
+
   await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').first().click();
   await page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Historische hypotheek'}).click();
   await page.locator('#u3RecAmount').fill('1900');await page.locator('#u3RecName').fill('Hypotheek januari');await page.locator('#u3RecSave').click();
   await expect(page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Hypotheek januari'})).toContainText('1.900,00');
   await page.getByRole('dialog').getByRole('button',{name:'Sluiten'}).click();
   await page.locator('#tab-gezamenlijk [data-open-owner-variable="gezamenlijk"]').first().click();
+  if(width<768)await page.locator('[data-variable-edit]').first().click();
   await page.locator('[data-variable-field="bedrag"]').first().fill('600');await page.locator('[data-variable-save]').click();
+  if(width<768)await page.locator('.budget-editor .modal-actions [data-u3-close]').click();
   await expect.poll(()=>page.evaluate(()=>FinizePlanning.budgets('2027-01','gezamenlijk')[0].bedrag)).toBe(600);
   expect(await fixedValue(page,'2027-01')).toBe(1900);
   expect(await page.evaluate(()=>FinizePlanning.budgets('2027-01','gezamenlijk')[0].bedrag)).toBe(600);
