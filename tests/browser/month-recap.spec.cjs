@@ -284,3 +284,33 @@ test('mobiele budgetregels tonen de maand, Figma-kleuren en uitsluitend bijbehor
   await page.locator('[data-p3-action="edit-budgets"]').click();
   await expect(page.locator('#incomeEditModal .joint-variable-editor-row')).toHaveCount(5);
 });
+
+test('favoriete spaardoelen openen eerst alleen-lezen details en daarna het gekozen doel',async({page})=>{
+  const book=seed(),goals=book.spaardoelen.gezamenlijk;
+  goals.forEach(goal=>goal.favoriet=true);
+  goals[0].doeldatum='';
+  goals[1].subdoelen=[{id:'hotel',naam:'Hotel',gespaard:1800,doelbedrag:4600}];
+  goals.push({...goals[0],id:'vier',naam:'Extra favoriet'},{...goals[0],id:'vijf',naam:'Geen favoriet',favoriet:false});
+  await boot(page,{book,width:320});
+  const list=page.locator('.p3-goal-list'),trip=list.locator('[data-goal-id="trip"]');
+  await expect(list.locator('button')).toHaveCount(4);
+  await expect(list).not.toContainText('Geen favoriet');
+  await expect(list.locator('[data-goal-id="buffer"] time')).toHaveCount(0);
+  await expect(trip).toContainText('1 december 2027');
+  await expect(trip).toContainText('Nodig per maand');
+  const before=await page.evaluate(()=>JSON.stringify(state.spaardoelen));
+  expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight&&el.scrollWidth===el.clientWidth)).toBe(true);
+  await list.getByRole('button',{name:/Extra favoriet/}).click();
+  const panel=page.getByRole('dialog',{name:'Extra favoriet'});
+  await expect(panel).toBeVisible();
+  await panel.getByRole('button',{name:'Sluiten'}).click();
+  await trip.click();
+  const details=page.getByRole('dialog',{name:'Vakantie'});
+  await expect(details.locator('input,textarea,select')).toHaveCount(0);
+  await expect(details).toContainText('Hotel');
+  await expect(details).toContainText('Nog te sparen');
+  await details.getByRole('button',{name:'Bewerken'}).click();
+  await expect(page.locator('#goalEditName')).toHaveValue('Vakantie');
+  await page.locator('[data-close-goal-editor]').click();
+  expect(await page.evaluate(()=>JSON.stringify(state.spaardoelen))).toBe(before);
+});

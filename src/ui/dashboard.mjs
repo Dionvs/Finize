@@ -73,6 +73,57 @@ export function yearView(year,getMonth){
 const head=(title,action='')=>`<div class="p3-head"><h2>${title}</h2>${action}</div>`;
 const action=(name,label='Bekijk alles')=>`<button type="button" class="p3-link" data-p3-action="${name}">${label}<span aria-hidden="true"> ›</span></button>`;
 const meter=(value,label)=>`<progress max="100" value="${Math.max(0,Math.min(100,value))}" aria-label="${escape(label)}"></progress>`;
+const goalDateFormat=new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+function goalDate(value){
+  const day=new Date(value+'T12:00:00Z');
+  return Number.isFinite(day.getTime())?goalDateFormat.format(day):'';
+}
+function goalProgress(item){
+  const percentage=Math.max(0,Math.min(100,item.voortgang*100));
+  return `<span class="progress-track" aria-hidden="true"><span class="progress-fill" style="width:${percentage}%"></span></span>`;
+}
+function mobileFavorite(item,deps){
+  const goal=item.doel,end=goalDate(goal.doeldatum);
+  return `<button type="button" class="p3-favorite" data-p3-action="favorite" data-goal-id="${escape(goal.id)}">
+    ${deps.goalIcon(goal)}
+    <span class="p3-favorite-copy">
+      <span class="p3-favorite-line"><strong>${escape(goal.naam||'Spaardoel')} <span aria-hidden="true">›</span></strong><span>Inleg deze maand</span></span>
+      <span class="p3-favorite-line"><span>${deps.eur(goal.algespaard)} / ${deps.eur(goal.doelbedrag)}</span><b class="${item.werkelijkeInleg>0?'':'is-zero'}">${deps.eur(item.werkelijkeInleg)}</b></span>
+      ${goalProgress(item)}
+      ${end?`<span class="p3-favorite-meta"><time datetime="${escape(goal.doeldatum)}">${end}</time>${item.benodigdPerMaand==null?'':`<span>Nodig per maand ${deps.eur(item.benodigdPerMaand)}</span>`}</span>`:''}
+    </span>
+  </button>`;
+}
+// Alleen de zichtbare rijen bepalen de lijsthoogte, ook bij meerregelige tekst.
+function dashboardRows(rows,limit){
+  if(rows.length<=limit)return rows.join('');
+  return rows.slice(0,limit).join('')+'<div class="p3-more-rows">'+rows.slice(limit).join('')+'</div>';
+}
+function favoritesHtml(items,deps,mobile){
+  const actionLink=action('goals',mobile?'Bekijk alles':'Bekijk alle spaardoelen');
+  const title=(mobile?deps.iconSvg('piggy'):'')+'Favoriete spaardoelen';
+  const rows=mobile?items.map(item=>mobileFavorite(item,deps)):items.slice(0,2).map(({doel,voortgang})=>
+    `<div class="p3-goal">${deps.goalIcon(doel)}<div><strong>${escape(doel.naam)}</strong><span>${deps.eur(doel.algespaard)} van ${deps.eur(doel.doelbedrag)}</span>${meter(voortgang*100,doel.naam)}</div><span aria-hidden="true">›</span></div>`);
+  const list=dashboardRows(rows,3);
+  return `<section class="p3-goals">${head(title,mobile?actionLink:'')}<div class="p3-goal-list">${list||'<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${mobile?'':actionLink}</section>`;
+}
+function goalDetailsHtml(item,deps){
+  const goal=item.doel,eur=deps.eur,end=goalDate(goal.doeldatum);
+  const line=(label,value)=>`<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`;
+  const children=(goal.subdoelen||[]).map(child=>line(child.naam||'Subdoel',eur(child.gespaard)+' / '+eur(child.doelbedrag))).join('');
+  return `<div class="u3-admin-head"><h2 id="favoriteTitle">${escape(goal.naam||'Spaardoel')}</h2><button type="button" class="text-button" data-u3-close>Sluiten</button></div>
+    <div class="p3-favorite-total">${deps.goalIcon(goal)}<strong>${eur(goal.algespaard)}</strong><span>van ${eur(goal.doelbedrag)}</span>${goalProgress(item)}</div>
+    ${item.onvoldoendeVasteInleg?'<p class="u2-warning">Er is deze maand onvoldoende spaargeld voor alle vaste inleggen.</p>':''}
+    <dl>
+      ${line('Inleg deze maand',eur(item.werkelijkeInleg))}
+      ${line('Vaste inleg',eur(Number(goal.vasteInleg)||0))}
+      ${line('Einddatum',end||'Geen einddatum')}
+      ${item.benodigdPerMaand==null?'':line('Nodig per maand',eur(item.benodigdPerMaand))}
+      ${line('Nog te sparen',eur(item.nogTeGaan))}
+    </dl>
+    ${children?`<h3>Subdoelen</h3><dl>${children}</dl>`:''}
+    <button type="button" class="ghost" data-edit-favorite>${deps.iconSvg('edit')} Bewerken</button>`;
+}
 const budgetPercent=new Intl.NumberFormat('nl-NL',{style:'percent',maximumFractionDigits:1});
 function budgetRowsHtml(usage,deps){
   if(!usage)return '';
@@ -92,7 +143,7 @@ function budgetRowsHtml(usage,deps){
   };
   const rows=usage.rows.map(row);
   if(usage.unassignedAmount!=null)rows.push(row({label:'Ongecategoriseerd',amount:usage.unassignedAmount}));
-  return rows.join('')||'<p class="p3-empty">Nog geen budgetten voor deze maand.</p>';
+  return dashboardRows(rows,4)||'<p class="p3-empty">Nog geen budgetten voor deze maand.</p>';
 }
 function paymentsHead(iconSvg,mobile){
   return mobile?head(`<button type="button" class="p3-all-payments" data-p3-action="payments">${iconSvg('calendar')}Komende betalingen</button>`,action('fixed','Vaste lasten')):
@@ -197,6 +248,7 @@ export function createDashboard(deps){
   try{const pref=JSON.parse(localStorage.getItem('finize-dashboard-context')||'null');if(['month','7','14','custom','salary'].includes(pref?.filter))filter=pref.filter;if(pref?.month===deps.month())custom=pref.custom || '';else filter='month';if(filter==='custom'){try{dashboardPeriod({month:deps.month(),today:deps.today(),filter,custom});}catch{custom='';filter='month';}}}catch{}
   function owner(){return deps.navigationContext().owner;}
   function savePreference(){try{localStorage.setItem('finize-dashboard-context',JSON.stringify({context,person:localPerson,filter,custom,month:deps.month()}));}catch{}}
+  let lastSummary=null;
   function renderLower(root,data=deps.summary(owner())){
     const metrics=root.querySelector('[data-p3-metrics]');
     const showAllowance=deps.book?.()!=='personal'||deps.hasHousehold();
@@ -210,8 +262,9 @@ export function createDashboard(deps){
     const budgets=root.querySelector('[data-p3-budgets]');
     const budgetRows=budgetRowsHtml(data.mobileBudgets,deps);
     if(budgets.innerHTML!==budgetRows)budgets.innerHTML=budgetRows;
-    const favorites=data.goals.filter(g=>g.doel.favoriet).slice(0,2);
-    const markup=`<section class="p3-allowance">${head('Zakgeld')}${data.retainedJointIncome?`<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>`:''}<div class="p3-allowance-grid">${data.allowances.map(p=>{const share=allowanceShare(p.amount,data.allowanceDistribution);return `<div class="p3-allowance-row"><span>${escape(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share===null?'Verdeling niet beschikbaar':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(share)+'% van het zakgeld'}</small></div>`;}).join('')}</div>${action('allowance','Hoe is dit verdeeld?')}</section><section class="p3-goals">${head('Favoriete spaardoelen')}<div class="p3-goal-list">${favorites.map(g=>{const target=Number(g.doel.doelbedrag)||0,saved=Number(g.doel.algespaard)||0,progress=target>0?saved/target*100:0;return `<div class="p3-goal">${deps.goalIcon(g.doel)}<div><strong>${escape(g.doel.naam)}</strong><span>${deps.eur(saved)} van ${deps.eur(target)}</span>${meter(progress,g.doel.naam)}</div><span aria-hidden="true">›</span></div>`;}).join('')||'<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${action('goals','Bekijk alle spaardoelen')}</section>`;
+    lastSummary=data;
+    const favorites=data.goals.filter(g=>g.doel.favoriet);
+    const markup=`<section class="p3-allowance">${head('Zakgeld')}${data.retainedJointIncome?`<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>`:''}<div class="p3-allowance-grid">${data.allowances.map(p=>{const share=allowanceShare(p.amount,data.allowanceDistribution);return `<div class="p3-allowance-row"><span>${escape(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share===null?'Verdeling niet beschikbaar':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(share)+'% van het zakgeld'}</small></div>`;}).join('')}</div>${action('allowance','Hoe is dit verdeeld?')}</section>${favoritesHtml(favorites,deps,matchMedia('(max-width:767px)').matches)}`;
     if(lowerMarkup===markup)return;
     const target=root.querySelector('[data-p3-summary]');
     target.innerHTML=markup;
@@ -240,7 +293,7 @@ export function createDashboard(deps){
     return chartDays(projection)[index]?.date;
   }
   function unmount(){
-    ++generation;controller?.abort();clearTimeout(recapTimer);chartObserver?.disconnect();chartObserver=null;
+    ++generation;controller?.abort();clearTimeout(recapTimer);chartObserver?.disconnect();chartObserver=null;lastSummary=null;
     if(chartFrame)cancelAnimationFrame(chartFrame);chartFrame=0;lastChartWidth=0;projection=null;outlookBasis=null;chartMarkup='';lowerMarkup='';
   }
   function drawChart(root,force=false){
@@ -546,6 +599,7 @@ export function createDashboard(deps){
     const mobile=matchMedia('(max-width:767px)');
     if(mobile.matches){filter='month';custom='';}
     mobile.addEventListener('change',event=>{
+      if(lastSummary)renderLower(root,lastSummary);
       const list=root.querySelector('[data-p3-payments]');
       list.previousElementSibling.outerHTML=paymentsHead(deps.iconSvg,event.matches);
       if(projection)list.innerHTML=paymentsHtml(projection,deps);
@@ -602,6 +656,11 @@ export function createDashboard(deps){
     root.addEventListener('keydown',e=>{if(e.key==='Escape'){const detail=root.querySelector('[data-p3-point-detail]');if(detail)detail.hidden=true;}const point=e.target.closest('g[data-p3-point]');if(point&&['Enter',' '].includes(e.key)){e.preventDefault();showDay(root,point.dataset.p3Point);}},{signal});
     root.addEventListener('click',e=>{const day=chartDay(root,e);if(day)showDay(root,day);if(e.target.closest('[data-p3-close-detail]')){root.querySelector('[data-p3-point-detail]').hidden=true;selectedDay=null;root.querySelectorAll('[data-p3-point]').forEach(p=>p.setAttribute('aria-pressed','false'));}const button=e.target.closest('button');if(!button)return;if(button.hasAttribute('data-p3-details')){button.setAttribute('aria-expanded',String(button.getAttribute('aria-expanded')!=='true'));return;}if(button.dataset.p3Context){if(deps.book?.() && context!==button.dataset.p3Context){deps.changeBook(button.dataset.p3Context);return;}context=button.dataset.p3Context;deps.rememberOwner(context==='persoonlijk'?localPerson:'gezamenlijk');deps.updateMobileBank();savePreference();root.querySelectorAll('[data-p3-context]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.p3Context===context)));const person=root.querySelector('.p3-person');if(person)person.hidden=context==='gezamenlijk';renderLower(root);load(root);}if(button.dataset.p3Event){const event=paymentEvents(projection).find(e=>e.id===button.dataset.p3Event);if(event)deps.openEvent(event);}if(button.dataset.p3Point)showDay(root,button.dataset.p3Point);if(button.dataset.p3Action){const profile=primaryAccount(deps.profiles(),owner());switch(button.dataset.p3Action){case 'recap':{const month=deps.month(),now=new Date();if(profile&&deps.recap&&recapAvailable(month,now))void openMonthRecap({profile,month,now,trigger:button,deps,escape,money});break;}case 'income':deps.income(owner(),button);break;
       case 'expenses':deps.expenses(owner());break;
+      case 'favorite':{
+        const item=lastSummary?.goals.find(g=>g.doel.id===button.dataset.goalId&&g.doel.favoriet);
+        if(item)deps.goalDetails(owner(),item.doel.id,goalDetailsHtml(item,deps),button);
+        break;
+      }
       case 'edit-budgets':deps.editBudgets(owner());break;
       case 'budget':deps.budgetTransactions(button.dataset.category,owner(),button.dataset.budgetId);break;
       case 'distribution':{

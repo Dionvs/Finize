@@ -3758,6 +3758,20 @@ function renderDashboard(){
     bindBank:(panel,profile)=>window.FinizeBank?.bind(panel,profile),
     settings:id=>withFinancialBook(()=>window.FinizeLiquidity.openSettings(id)),getMonth:getMonthFinancialResult,
     goalIcon:goalImageIcon,iconSvg,
+    goalDetails:(owner,id,html,trigger)=>{
+      const {modal}=u3AdminModal(html,'p3-favorite-detail',()=>trigger.focus({preventScroll:true}));
+      const panel=modal.firstElementChild,edit=panel.querySelector('[data-edit-favorite]');
+      panel.setAttribute('aria-labelledby','favoriteTitle');
+      edit.hidden=!manageableGoalOwnerKeys().includes(owner);
+      edit.onclick=()=>{
+        modal.classList.remove('open','u3-admin-open');
+        modal.innerHTML='';
+        openMobileGoalEditor(owner,id);
+      };
+      const close=panel.querySelector('[data-u3-close]');
+      panel.addEventListener('keydown',event=>{if(event.key==='Escape')close.click();});
+      close.focus();
+    },
     canOpenEvent:event=>dashboardPreview?.result.display?.[event.id]?.canOpen??(event.type==='bank'?Boolean(dashboardBankSource(event.sourceId)):!!event.planningSourceId&&event.month===getSelectedMonth()),
     openEvent:event=>withFinancialBook(()=>{
       document.getElementById('incomeEditModal')?.classList.remove('open','u3-admin-open');
@@ -7013,11 +7027,11 @@ function u3PendingReviews(month=getSelectedMonth()){
   return (state.transactionReviewQueue||[]).filter(row=>(row.reviewStatus||'te-controleren')==='te-controleren'&&String(row.date||'').slice(0,7)===month);
 }
 function u3AccountLabel(value){return ownerLabel(value||'gezamenlijk');}
-function u3AdminModal(html,extraClass=''){
+function u3AdminModal(html,extraClass='',onClose=renderActiveTab){
   const modal=document.getElementById('incomeEditModal');
   modal.innerHTML=`<div class="modal u3-admin-modal ${extraClass}" role="dialog" aria-modal="true">${html}</div>`;
   modal.classList.add('open','u3-admin-open');
-  const close=()=>{modal.classList.remove('open','u3-admin-open');modal.innerHTML='';renderActiveTab();};
+  const close=()=>{modal.classList.remove('open','u3-admin-open');modal.innerHTML='';onClose();};
   modal.querySelectorAll('[data-u3-close]').forEach(button=>button.addEventListener('click',close));
   return {modal,close};
 }

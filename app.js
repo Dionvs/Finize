@@ -6510,6 +6510,55 @@
   var head = (title, action2 = "") => `<div class="p3-head"><h2>${title}</h2>${action2}</div>`;
   var action = (name, label = "Bekijk alles") => `<button type="button" class="p3-link" data-p3-action="${name}">${label}<span aria-hidden="true"> ›</span></button>`;
   var meter = (value, label) => `<progress max="100" value="${Math.max(0, Math.min(100, value))}" aria-label="${escape3(label)}"></progress>`;
+  var goalDateFormat = new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  function goalDate(value) {
+    const day = /* @__PURE__ */ new Date(value + "T12:00:00Z");
+    return Number.isFinite(day.getTime()) ? goalDateFormat.format(day) : "";
+  }
+  function goalProgress(item) {
+    const percentage = Math.max(0, Math.min(100, item.voortgang * 100));
+    return `<span class="progress-track" aria-hidden="true"><span class="progress-fill" style="width:${percentage}%"></span></span>`;
+  }
+  function mobileFavorite(item, deps) {
+    const goal = item.doel, end = goalDate(goal.doeldatum);
+    return `<button type="button" class="p3-favorite" data-p3-action="favorite" data-goal-id="${escape3(goal.id)}">
+    ${deps.goalIcon(goal)}
+    <span class="p3-favorite-copy">
+      <span class="p3-favorite-line"><strong>${escape3(goal.naam || "Spaardoel")} <span aria-hidden="true">›</span></strong><span>Inleg deze maand</span></span>
+      <span class="p3-favorite-line"><span>${deps.eur(goal.algespaard)} / ${deps.eur(goal.doelbedrag)}</span><b class="${item.werkelijkeInleg > 0 ? "" : "is-zero"}">${deps.eur(item.werkelijkeInleg)}</b></span>
+      ${goalProgress(item)}
+      ${end ? `<span class="p3-favorite-meta"><time datetime="${escape3(goal.doeldatum)}">${end}</time>${item.benodigdPerMaand == null ? "" : `<span>Nodig per maand ${deps.eur(item.benodigdPerMaand)}</span>`}</span>` : ""}
+    </span>
+  </button>`;
+  }
+  function dashboardRows(rows, limit) {
+    if (rows.length <= limit) return rows.join("");
+    return rows.slice(0, limit).join("") + '<div class="p3-more-rows">' + rows.slice(limit).join("") + "</div>";
+  }
+  function favoritesHtml(items, deps, mobile) {
+    const actionLink = action("goals", mobile ? "Bekijk alles" : "Bekijk alle spaardoelen");
+    const title = (mobile ? deps.iconSvg("piggy") : "") + "Favoriete spaardoelen";
+    const rows = mobile ? items.map((item) => mobileFavorite(item, deps)) : items.slice(0, 2).map(({ doel, voortgang }) => `<div class="p3-goal">${deps.goalIcon(doel)}<div><strong>${escape3(doel.naam)}</strong><span>${deps.eur(doel.algespaard)} van ${deps.eur(doel.doelbedrag)}</span>${meter(voortgang * 100, doel.naam)}</div><span aria-hidden="true">›</span></div>`);
+    const list2 = dashboardRows(rows, 3);
+    return `<section class="p3-goals">${head(title, mobile ? actionLink : "")}<div class="p3-goal-list">${list2 || '<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${mobile ? "" : actionLink}</section>`;
+  }
+  function goalDetailsHtml(item, deps) {
+    const goal = item.doel, eur2 = deps.eur, end = goalDate(goal.doeldatum);
+    const line = (label, value) => `<div><dt>${escape3(label)}</dt><dd>${escape3(value)}</dd></div>`;
+    const children = (goal.subdoelen || []).map((child) => line(child.naam || "Subdoel", eur2(child.gespaard) + " / " + eur2(child.doelbedrag))).join("");
+    return `<div class="u3-admin-head"><h2 id="favoriteTitle">${escape3(goal.naam || "Spaardoel")}</h2><button type="button" class="text-button" data-u3-close>Sluiten</button></div>
+    <div class="p3-favorite-total">${deps.goalIcon(goal)}<strong>${eur2(goal.algespaard)}</strong><span>van ${eur2(goal.doelbedrag)}</span>${goalProgress(item)}</div>
+    ${item.onvoldoendeVasteInleg ? '<p class="u2-warning">Er is deze maand onvoldoende spaargeld voor alle vaste inleggen.</p>' : ""}
+    <dl>
+      ${line("Inleg deze maand", eur2(item.werkelijkeInleg))}
+      ${line("Vaste inleg", eur2(Number(goal.vasteInleg) || 0))}
+      ${line("Einddatum", end || "Geen einddatum")}
+      ${item.benodigdPerMaand == null ? "" : line("Nodig per maand", eur2(item.benodigdPerMaand))}
+      ${line("Nog te sparen", eur2(item.nogTeGaan))}
+    </dl>
+    ${children ? `<h3>Subdoelen</h3><dl>${children}</dl>` : ""}
+    <button type="button" class="ghost" data-edit-favorite>${deps.iconSvg("edit")} Bewerken</button>`;
+  }
   var budgetPercent = new Intl.NumberFormat("nl-NL", { style: "percent", maximumFractionDigits: 1 });
   function budgetRowsHtml(usage, deps) {
     if (!usage) return "";
@@ -6529,7 +6578,7 @@
     };
     const rows = usage.rows.map(row);
     if (usage.unassignedAmount != null) rows.push(row({ label: "Ongecategoriseerd", amount: usage.unassignedAmount }));
-    return rows.join("") || '<p class="p3-empty">Nog geen budgetten voor deze maand.</p>';
+    return dashboardRows(rows, 4) || '<p class="p3-empty">Nog geen budgetten voor deze maand.</p>';
   }
   function paymentsHead(iconSvg2, mobile) {
     return mobile ? head(`<button type="button" class="p3-all-payments" data-p3-action="payments">${iconSvg2("calendar")}Komende betalingen</button>`, action("fixed", "Vaste lasten")) : head("Komende betalingen", action("payments", "Bekijk alles"));
@@ -6668,6 +6717,7 @@
       } catch (e) {
       }
     }
+    let lastSummary = null;
     function renderLower(root2, data = deps.summary(owner())) {
       var _a2, _b2, _c2;
       const metrics = root2.querySelector("[data-p3-metrics]");
@@ -6682,14 +6732,12 @@
       const budgets = root2.querySelector("[data-p3-budgets]");
       const budgetRows = budgetRowsHtml(data.mobileBudgets, deps);
       if (budgets.innerHTML !== budgetRows) budgets.innerHTML = budgetRows;
-      const favorites = data.goals.filter((g) => g.doel.favoriet).slice(0, 2);
+      lastSummary = data;
+      const favorites = data.goals.filter((g) => g.doel.favoriet);
       const markup = `<section class="p3-allowance">${head("Zakgeld")}${data.retainedJointIncome ? `<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>` : ""}<div class="p3-allowance-grid">${data.allowances.map((p) => {
         const share = allowanceShare(p.amount, data.allowanceDistribution);
         return `<div class="p3-allowance-row"><span>${escape3(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share === null ? "Verdeling niet beschikbaar" : new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(share) + "% van het zakgeld"}</small></div>`;
-      }).join("")}</div>${action("allowance", "Hoe is dit verdeeld?")}</section><section class="p3-goals">${head("Favoriete spaardoelen")}<div class="p3-goal-list">${favorites.map((g) => {
-        const target2 = Number(g.doel.doelbedrag) || 0, saved = Number(g.doel.algespaard) || 0, progress = target2 > 0 ? saved / target2 * 100 : 0;
-        return `<div class="p3-goal">${deps.goalIcon(g.doel)}<div><strong>${escape3(g.doel.naam)}</strong><span>${deps.eur(saved)} van ${deps.eur(target2)}</span>${meter(progress, g.doel.naam)}</div><span aria-hidden="true">›</span></div>`;
-      }).join("") || '<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${action("goals", "Bekijk alle spaardoelen")}</section>`;
+      }).join("")}</div>${action("allowance", "Hoe is dit verdeeld?")}</section>${favoritesHtml(favorites, deps, matchMedia("(max-width:767px)").matches)}`;
       if (lowerMarkup === markup) return;
       const target = root2.querySelector("[data-p3-summary]");
       target.innerHTML = markup;
@@ -6738,6 +6786,7 @@
       clearTimeout(recapTimer);
       chartObserver == null ? void 0 : chartObserver.disconnect();
       chartObserver = null;
+      lastSummary = null;
       if (chartFrame) cancelAnimationFrame(chartFrame);
       chartFrame = 0;
       lastChartWidth = 0;
@@ -7083,6 +7132,7 @@
         custom = "";
       }
       mobile.addEventListener("change", (event2) => {
+        if (lastSummary) renderLower(root2, lastSummary);
         const list2 = root2.querySelector("[data-p3-payments]");
         list2.previousElementSibling.outerHTML = paymentsHead(deps.iconSvg, event2.matches);
         if (projection) list2.innerHTML = paymentsHtml(projection, deps);
@@ -7267,6 +7317,11 @@
             case "expenses":
               deps.expenses(owner());
               break;
+            case "favorite": {
+              const item = lastSummary == null ? void 0 : lastSummary.goals.find((g) => g.doel.id === button.dataset.goalId && g.doel.favoriet);
+              if (item) deps.goalDetails(owner(), item.doel.id, goalDetailsHtml(item, deps), button);
+              break;
+            }
             case "edit-budgets":
               deps.editBudgets(owner());
               break;
@@ -16948,6 +17003,22 @@
       getMonth: getMonthFinancialResult,
       goalIcon: goalImageIcon,
       iconSvg,
+      goalDetails: (owner, id, html, trigger) => {
+        const { modal } = u3AdminModal(html, "p3-favorite-detail", () => trigger.focus({ preventScroll: true }));
+        const panel = modal.firstElementChild, edit = panel.querySelector("[data-edit-favorite]");
+        panel.setAttribute("aria-labelledby", "favoriteTitle");
+        edit.hidden = !manageableGoalOwnerKeys().includes(owner);
+        edit.onclick = () => {
+          modal.classList.remove("open", "u3-admin-open");
+          modal.innerHTML = "";
+          openMobileGoalEditor(owner, id);
+        };
+        const close = panel.querySelector("[data-u3-close]");
+        panel.addEventListener("keydown", (event2) => {
+          if (event2.key === "Escape") close.click();
+        });
+        close.focus();
+      },
       canOpenEvent: (event2) => {
         var _a2, _b2, _c2;
         return (_c2 = (_b2 = (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.result.display) == null ? void 0 : _a2[event2.id]) == null ? void 0 : _b2.canOpen) != null ? _c2 : event2.type === "bank" ? Boolean(dashboardBankSource(event2.sourceId)) : !!event2.planningSourceId && event2.month === getSelectedMonth();
@@ -20605,14 +20676,14 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   function u3AccountLabel(value) {
     return ownerLabel(value || "gezamenlijk");
   }
-  function u3AdminModal(html, extraClass = "") {
+  function u3AdminModal(html, extraClass = "", onClose = renderActiveTab) {
     const modal = document.getElementById("incomeEditModal");
     modal.innerHTML = `<div class="modal u3-admin-modal ${extraClass}" role="dialog" aria-modal="true">${html}</div>`;
     modal.classList.add("open", "u3-admin-open");
     const close = () => {
       modal.classList.remove("open", "u3-admin-open");
       modal.innerHTML = "";
-      renderActiveTab();
+      onClose();
     };
     modal.querySelectorAll("[data-u3-close]").forEach((button) => button.addEventListener("click", close));
     return { modal, close };
