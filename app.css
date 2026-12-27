@@ -992,6 +992,7 @@ button.sheet-handle{display:none}
 .transaction-entry-option > span:last-child{ color:var(--text-faint); font-size:24px; }
 .modal-actions,.joint-variable-editor-actions{ display:flex; justify-content:flex-end; gap:10px; margin-top:16px; flex-wrap:wrap; }
 .income-sheet{ width:min(440px,100%); }
+@media(min-width:768px){.income-settings .income-month-check{justify-content:flex-start;gap:10px}}
 .income-sheet-meta{ display:flex; justify-content:space-between; color:var(--text-faint); font-size:12.5px; margin:2px 0 12px; }
 .income-sheet-total{ display:flex; justify-content:space-between; align-items:baseline; padding:10px 0; border-bottom:1px solid var(--border); margin-bottom:14px; }
 .income-sheet-total strong{ font-size:20px; }
@@ -4896,6 +4897,24 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 .u3-empty{padding:16px;text-align:center;color:var(--text-dim);font-size:11px}
 
 /* Aanpassen van een vaste last, met bestaande formulierfuncties. */
+@media(max-width:767px){
+  .recurring-head h2,.income-settings .card-head h2{flex:1;font-size:var(--type-h2)}
+  .income-settings .income-sheet-meta{margin:0 0 12px;font-size:var(--type-small);color:var(--text-secondary)}
+  .income-settings .income-sheet-field{margin:0 0 16px}
+  .income-settings .income-sheet-total{margin:0 0 16px;padding:8px 0}
+  .income-settings .income-sheet-readonly{font-size:var(--type-body);flex-wrap:wrap;gap:8px}
+  .income-settings .income-month-check{justify-content:flex-start;border:0}
+  .income-settings .income-sheet-total,.income-settings .income-sheet-meta{flex-wrap:wrap;gap:4px 12px}
+  .recurring-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+  .recurring-fields label{min-width:0;margin:0}
+  .recurring-fields label[hidden]{display:none}
+  .recurring-fields small{font-size:var(--type-small);color:var(--text-secondary)}
+  .recurring-custom:not([hidden]){display:grid;grid-template-columns:1fr 2fr;gap:12px}
+  .recurring-management{border-top:1px solid var(--border-default)}
+  .recurring-management button{display:flex;align-items:center;gap:8px;min-height:44px;width:100%;text-align:left;padding:8px 0;border:0;background:transparent;font-weight:500}
+  .recurring-management .ui-svg{width:20px;height:20px}
+  .recurring-management #u3RecDelete{color:var(--danger-text)}
+}
 .u3-admin-modal.fixed-editor{width:min(680px,100%);background:var(--bg)}
 .fixed-editor-head{display:flex;align-items:center;gap:12px;margin-bottom:22px}
 .fixed-editor-head h2{flex:1;margin:0;font-size:clamp(21px,4vw,28px);line-height:1.2}

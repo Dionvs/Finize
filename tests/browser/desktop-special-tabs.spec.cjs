@@ -230,7 +230,7 @@ test('mobiel en desktop beheren vaste lasten via dezelfde canonieke editor',asyn
   await page.getByRole('dialog').getByRole('button',{name:'Sluiten'}).click();
 
   await page.setViewportSize({width:390,height:844});
-  await page.evaluate(()=>renderActiveTab());
+  await openAccount(page,'gezamenlijk');
   await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').click();
   expect(await page.evaluate(()=>FinizePlanning.fixed(getSelectedMonth()).find(x=>x.id==='parity-joint').distributionMode)).toBe('income-ratio');
   await page.getByRole('dialog').getByRole('button',{name:'Sluiten'}).click();

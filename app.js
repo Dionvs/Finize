@@ -18867,7 +18867,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const month = getSelectedMonth(), planned = resolvePlannedIncomeForMonth(state, month, person);
     const basis = planned.salary, teruggaven = planned.refund, totaal = round23(basis + teruggaven);
     modal.innerHTML = `
-    <div class="modal income-sheet">
+    <div class="modal income-sheet income-settings">
       <div class="card-head"><h2>Inkomen instellen</h2><button class="icon-button" id="btnCloseIncomeEdit" aria-label="Sluiten">${iconSvg("close")}</button></div>
       <div class="income-sheet-meta">
         <span>${label}</span>
@@ -18924,7 +18924,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const dara = resolvePlannedIncomeForMonth(state, month, "dara");
     const actualIncomePresent = selectTransactionProjections(state, { month }).some((p) => p.effects.incomeImpact > 0);
     modal.innerHTML = `
-    <div class="modal income-sheet">
+    <div class="modal income-sheet income-settings">
       <div class="card-head"><h2>Inkomen instellen</h2><button class="icon-button" id="btnCloseTotalIncomeEdit" aria-label="Sluiten">${iconSvg("close")}</button></div>
       <div class="income-sheet-meta"><span>${textSafe((currentBook() ? globalThis.FinizeAuth.householdMembers.map((m) => m.displayName) : ["Dion", "Dara"]).join(" en "))}</span><span>${monthLabel(month)}</span></div>
       <p class="hint">Standaardbedragen gelden vanaf deze maand voor alle volgende maanden. CSV-inkomsten wijzigen deze standaard niet en worden alleen gekoppeld aan de rekeninghouder van het gebruikte rekeningprofiel.</p>
@@ -18933,7 +18933,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       <label class="income-sheet-field">Standaardteruggave ${textSafe(ownerLabel("dion"))}<span class="field-unit" data-unit="€"><input id="totalRefundDion" type="number" step="0.01" inputmode="decimal" value="${dion.refund}"></span></label>
       <label class="income-sheet-field">Standaardsalaris ${textSafe(ownerLabel("dara"))}<span class="field-unit" data-unit="€"><input id="totalIncomeDara" type="number" step="0.01" inputmode="decimal" value="${dara.salary}"></span></label>
       <label class="income-sheet-field">Standaardteruggave ${textSafe(ownerLabel("dara"))}<span class="field-unit" data-unit="€"><input id="totalRefundDara" type="number" step="0.01" inputmode="decimal" value="${dara.refund}"></span></label>
-      <label class="income-sheet-readonly" style="justify-content:flex-start;gap:10px"><input id="incomeOnlyThisMonth" type="checkbox"><span>Alleen voor ${monthLabel(month)} aanpassen</span></label>
+      <label class="income-sheet-readonly income-month-check"><input id="incomeOnlyThisMonth" type="checkbox"><span>Alleen voor ${monthLabel(month)} aanpassen</span></label>
       <div class="income-sheet-total"><span>Verdeelbasis</span><strong id="totalIncomePreview">${eur(round23(dion.salary + dion.refund + dara.salary + dara.refund))}</strong></div>
       <div class="modal-actions"><button class="ghost" id="btnCancelTotalIncomeEdit">Annuleren</button><button class="primary" id="btnSaveTotalIncomeEdit">Opslaan</button></div>
     </div>`;
@@ -21095,8 +21095,71 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       u3OpenRecurringEditor(kind, id, { planningOwner });
     }));
   }
+  var recurringIntervals = [
+    ["monthly", "Maandelijks", 1, "maanden"],
+    ["four-weeks", "Iedere vier weken", 4, "weken"],
+    ["quarterly", "Per kwartaal", 3, "maanden"],
+    ["yearly", "Jaarlijks", 1, "jaren"]
+  ];
+  function mobileRecurringForm({ income, existing, fields: fields2 }) {
+    const title = income ? "Inkomen" : "Vaste last";
+    const preset = recurringIntervals.find(([, , count, unit]) => count === Number((existing == null ? void 0 : existing.frequentieAantal) || 1) && unit === ((existing == null ? void 0 : existing.frequentieEenheid) || "maanden"));
+    const options = recurringIntervals.map(([key, label]) => `<option value="${key}" ${key === (preset == null ? void 0 : preset[0]) ? "selected" : ""}>${label}</option>`).join("");
+    return `<div class="recurring-head">
+    <button type="button" class="icon-button" data-u3-back-planning aria-label="Terug naar ${income ? "inkomsten" : "vaste lasten"}">${iconSvg("previous")}</button>
+    <h2>${title} ${existing ? "bewerken" : "toevoegen"}</h2>
+    <button type="button" class="icon-button" data-u3-close aria-label="Sluiten">${iconSvg("close")}</button>
+  </div>
+  <div class="recurring-fields">
+    ${fields2.name}
+    ${fields2.amount}
+    ${income ? fields2.owner : fields2.category}
+    ${fields2.account}
+    ${fields2.accountNote}
+    <label>Frequentie<select id="u3RecPreset">${options}<option value="custom" ${preset ? "" : "selected"}>Anders</option></select></label>
+    <div class="recurring-custom" ${preset ? "hidden" : ""}>${fields2.count}${fields2.unit}</div>
+    ${fields2.debit}
+    ${fields2.start}
+    ${fields2.scope}
+    <label><input id="u3RecHasEnd" type="checkbox" ${(existing == null ? void 0 : existing.einddatum) ? "checked" : ""}> Heeft een einddatum</label>
+    ${fields2.end}
+    <details class="fixed-editor-extra">
+      <summary>Extra instellingen</summary>
+      <div class="recurring-fields fixed-editor-extra-fields">
+        ${income ? fields2.category + fields2.financialFor : ""}
+        ${fields2.distribution}
+        ${fields2.active}
+      </div>
+    </details>
+    ${existing ? `<div class="recurring-management">
+      ${existing.actief !== false ? `<button type="button" id="u3RecStop">${iconSvg("calendar")}Stoppen na deze maand</button>` : ""}
+      <button type="button" id="u3RecDelete">${iconSvg("trash")}${title} verwijderen</button>
+    </div>` : ""}
+  </div>
+  <div class="modal-actions"><button type="button" class="ghost" data-u3-back-planning>Annuleren</button><button type="button" class="primary" id="u3RecSave">Opslaan</button></div>`;
+  }
+  function bindRecurringTiming(modal) {
+    const preset = modal.querySelector("#u3RecPreset"), custom = modal.querySelector(".recurring-custom");
+    const unit = modal.querySelector("#u3RecUnit"), count = modal.querySelector("#u3RecFrequency");
+    const end = modal.querySelector("#u3RecEnd"), hasEnd = modal.querySelector("#u3RecHasEnd");
+    let own = [count.value, unit.value];
+    function updatePreset() {
+      const match = recurringIntervals.find(([key]) => key === preset.value);
+      if (!custom.hidden) own = [count.value, unit.value];
+      custom.hidden = !!match;
+      [count.value, unit.value] = match ? match.slice(2) : own;
+    }
+    function updateEnd() {
+      end.disabled = !hasEnd.checked;
+      end.closest("label").hidden = end.disabled;
+    }
+    updatePreset();
+    updateEnd();
+    preset.addEventListener("change", updatePreset);
+    hasEnd.addEventListener("change", updateEnd);
+  }
   function u3OpenRecurringEditor(kind, id = "", defaults = {}) {
-    var _a2, _b2, _c2;
+    var _a2, _b2, _c2, _d;
     if (dashboardPreview) return withFinancialBook(() => u3OpenRecurringEditor(kind, id, defaults));
     const record = u3RecurringRows(kind).find((item) => item.id === id);
     const income = kind === "income";
@@ -21105,69 +21168,77 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const value = existing ? u3AmountAt2(existing, current) : 0;
     const defaultOwner = U3_ACCOUNTS.includes(defaults.owner) ? defaults.owner : "gezamenlijk";
     const planningOwner = U3_ACCOUNTS.includes(defaults.planningOwner) ? defaults.planningOwner : "";
-    const fixedEditor = `<div class="fixed-editor-head"><button type="button" class="icon-button fixed-editor-back" data-u3-back-planning aria-label="Terug naar vaste lasten">${iconSvg("undo")}</button><h2>Vaste last ${existing ? "aanpassen" : "toevoegen"}</h2><button type="button" class="icon-button fixed-editor-close" data-u3-close aria-label="Sluiten">${iconSvg("close")}</button></div>
+    const mobile = window.innerWidth < 768;
+    const accounts = income ? currentBook() === "personal" ? financialPeople() : U3_ACCOUNTS : currentBook() ? manageableGoalOwnerKeys() : U3_ACCOUNTS;
+    const accountField = (label, key, selected, hint = "") => `<label>${label}<select id="u3Rec${key}">${accounts.map((owner) => `<option value="${owner}" ${owner === selected ? "selected" : ""}>${textSafe(u3AccountLabel(owner))}</option>`).join("")}</select>${hint}</label>`;
+    const financialFor = (existing == null ? void 0 : existing.financialFor) || (existing == null ? void 0 : existing.rekening) || defaultOwner;
+    const limitedToMonth = mobile && (existing == null ? void 0 : existing.validFrom) === current && existing.validUntil === nextPlanningMonth(current);
+    const fields2 = {
+      name: `<label class="full">Naam<input id="u3RecName" required value="${attrSafe((existing == null ? void 0 : existing.naam) || "")}" ${mobile ? `placeholder="Bijv. ${income ? "salaris" : "hypotheek"}"` : ""}></label>`,
+      amount: `<label>${income || mobile ? "Bedrag" : "Bedrag per afschrijving"}<span class="field-unit" data-unit="€"><input id="u3RecAmount" required type="number" step="0.01" inputmode="decimal" value="${existing && mobile ? value : Number(value) || ""}" ${mobile ? 'placeholder="0,00"' : ""}></span></label>`,
+      category: income ? `<label>Type<select id="u3RecCategory">${["loon", "toeslag", "vergoeding/teruggave", "overig"].map((type) => `<option ${(existing == null ? void 0 : existing.type) === type ? "selected" : ""}>${type}</option>`).join("")}</select></label>` : `<label>Categorie<input id="u3RecCategory" value="${attrSafe((existing == null ? void 0 : existing.categorie) || "Overig")}"></label>`,
+      owner: income ? accountField(mobile ? "Ontvanger" : "Eigenaar", "Owner", (existing == null ? void 0 : existing.eigenaar) || defaultOwner) : "",
+      account: income ? accountField(mobile ? "Bankrekening" : "Fysieke rekening", "Account", (existing == null ? void 0 : existing.rekening) || defaultOwner) : accountField(mobile ? "Bankrekening" : "Voor wie", "For", financialFor, mobile ? "" : "<small>De geplande afschrijving gebruikt na opslaan dezelfde rekening.</small>"),
+      accountNote: !income && (existing == null ? void 0 : existing.rekening) && financialFor !== existing.rekening ? `<p class="fixed-editor-note">Huidige afschrijfrekening: ${textSafe(u3AccountLabel(existing.rekening))}. Na opslaan wordt dit de rekening van de gekozen persoon of Gezamenlijk.</p>` : "",
+      financialFor: income ? accountField("Financieel voor", "For", financialFor) : "",
+      count: `<label>Elke<input id="u3RecFrequency" type="number" min="1" step="1" value="${attrSafe((existing == null ? void 0 : existing.frequentieAantal) || 1)}"></label>`,
+      unit: `<label>${mobile ? "Eenheid" : "Frequentie"}<select id="u3RecUnit">${U3_FREQUENCY_UNITS2.map((unit) => `<option value="${unit}" ${((existing == null ? void 0 : existing.frequentieEenheid) || (income && !mobile ? "weken" : "maanden")) === unit ? "selected" : ""}>${unit}</option>`).join("")}</select></label>`,
+      debit: income ? "" : `<label>${mobile ? "Betaaldag" : "Afschrijfdag"}<select id="u3RecDebitDay">${paymentDayOptions(fixedPaymentDay(existing || {}))}</select><small id="u3RecDebitHint"></small></label>`,
+      scope: `<label>Geldigheid<select id="u3RecScope">${limitedToMonth ? "" : `<option value="from">Vanaf ${monthLabel(current)}</option>`}<option value="once">Alleen ${monthLabel(current)}</option></select></label>`,
+      start: `<label>${mobile && income ? "Eerste ontvangstdatum" : "Ingangsdatum"}<input id="u3RecStart" required type="date" value="${attrSafe((existing == null ? void 0 : existing.begindatum) || current + "-01")}"></label>`,
+      end: `<label>Einddatum<input id="u3RecEnd" type="date" value="${attrSafe((existing == null ? void 0 : existing.einddatum) || "")}"></label>`,
+      distribution: income ? `<label class="u2-checkbox"><input id="u3RecDistribution" type="checkbox" ${(existing == null ? void 0 : existing.meetellenVoorVerdeling) !== false ? "checked" : ""}> Meetellen voor verdeling</label>` : `<label id="u3RecDistributionField">Verdeling<select id="u3RecDistribution"><option value="income-ratio" ${u3FixedDistributionMode(existing || {}, financialFor) === "income-ratio" ? "selected" : ""}>${textSafe(incomeRatioLabel())}</option><option value="equal" ${u3FixedDistributionMode(existing || {}, financialFor) === "equal" ? "selected" : ""}>50/50</option></select><small id="u3RecDistributionHint"></small></label>`,
+      active: `<label class="u2-checkbox"><input id="u3RecActive" type="checkbox" ${(existing == null ? void 0 : existing.actief) !== false ? "checked" : ""}> Actief</label>`
+    };
+    const editor = mobile ? mobileRecurringForm({ income, existing, fields: fields2 }) : !income ? `<div class="fixed-editor-head"><button type="button" class="icon-button fixed-editor-back" data-u3-back-planning aria-label="Terug naar vaste lasten">${iconSvg("undo")}</button><h2>Vaste last ${existing ? "aanpassen" : "toevoegen"}</h2><button type="button" class="icon-button fixed-editor-close" data-u3-close aria-label="Sluiten">${iconSvg("close")}</button></div>
     ${existing ? `<div class="fixed-editor-identity"><span class="joint-fixed-icon">${iconSvg(categoryIconName(`${existing.naam || ""} ${existing.categorie || ""}`))}</span><div><strong>${textSafe(existing.naam || "Zonder naam")}</strong><span>${textSafe(u3AccountLabel(existing.financialFor || existing.rekening || defaultOwner))}</span></div></div>` : ""}
     <div class="fixed-editor-fields">
-      <label>Naam<input id="u3RecName" required value="${textSafe((existing == null ? void 0 : existing.naam) || "")}"></label>
-      <label>Categorie<input id="u3RecCategory" value="${textSafe((existing == null ? void 0 : existing.categorie) || "Overig")}"></label>
-      <label>Bedrag per afschrijving<span class="field-unit" data-unit="€"><input id="u3RecAmount" required type="number" step="0.01" inputmode="decimal" value="${Number(value) || ""}"></span></label>
-      <fieldset class="fixed-editor-repeat"><legend>Herhaling</legend><div><label>Elke<input id="u3RecFrequency" type="number" min="1" step="1" value="${attrSafe((existing == null ? void 0 : existing.frequentieAantal) || 1)}"></label><label>Frequentie<select id="u3RecUnit">${U3_FREQUENCY_UNITS2.map((unit) => `<option value="${unit}" ${((existing == null ? void 0 : existing.frequentieEenheid) || "maanden") === unit ? "selected" : ""}>${unit}</option>`).join("")}</select></label></div></fieldset>
-      <label>Afschrijfdag<select id="u3RecDebitDay">${paymentDayOptions(fixedPaymentDay(existing || {}))}</select><small id="u3RecDebitHint"></small></label>
-      <label>Geldigheid<select id="u3RecScope"><option value="from">Vanaf ${monthLabel(current)}</option><option value="once">Alleen ${monthLabel(current)}</option></select></label>
+      ${fields2.name}${fields2.category}${fields2.amount}
+      <fieldset class="fixed-editor-repeat"><legend>Herhaling</legend><div>${fields2.count}${fields2.unit}</div></fieldset>
+      ${fields2.debit}${fields2.scope}
       <p class="fixed-editor-note">De gekozen geldigheid bepaalt vanaf wanneer de wijziging geldt. Eerdere maanden blijven ongewijzigd.</p>
-      <label>Voor wie<select id="u3RecFor">${(currentBook() ? manageableGoalOwnerKeys() : U3_ACCOUNTS).map((owner) => `<option value="${owner}" ${((existing == null ? void 0 : existing.financialFor) || (existing == null ? void 0 : existing.rekening) || defaultOwner) === owner ? "selected" : ""}>${textSafe(u3AccountLabel(owner))}</option>`).join("")}</select><small>De geplande afschrijving gebruikt na opslaan dezelfde rekening.</small></label>
-      ${existing && existing.rekening && (existing.financialFor || existing.rekening) !== existing.rekening ? `<p class="fixed-editor-note">Huidige afschrijfrekening: ${textSafe(u3AccountLabel(existing.rekening))}. Na opslaan wordt dit de rekening van de gekozen persoon of Gezamenlijk.</p>` : ""}
+      ${fields2.account}
+      ${fields2.accountNote}
       <details class="fixed-editor-extra"><summary>Extra instellingen</summary><div class="fixed-editor-extra-fields">
-        <label>Ingangsdatum<input id="u3RecStart" required type="date" value="${textSafe((existing == null ? void 0 : existing.begindatum) || `${current}-01`)}"></label>
-        <label>Einddatum<input id="u3RecEnd" type="date" value="${textSafe((existing == null ? void 0 : existing.einddatum) || "")}"></label>
-        <label id="u3RecDistributionField">Verdeling<select id="u3RecDistribution"><option value="income-ratio" ${u3FixedDistributionMode(existing || {}, (existing == null ? void 0 : existing.financialFor) || defaultOwner) === "income-ratio" ? "selected" : ""}>${textSafe(incomeRatioLabel())}</option><option value="equal" ${u3FixedDistributionMode(existing || {}, (existing == null ? void 0 : existing.financialFor) || defaultOwner) === "equal" ? "selected" : ""}>50/50</option></select><small id="u3RecDistributionHint"></small></label>
-        <label class="u2-checkbox"><input id="u3RecActive" type="checkbox" ${(existing == null ? void 0 : existing.actief) !== false ? "checked" : ""}> Actief</label>
+        ${fields2.start}${fields2.end}${fields2.distribution}${fields2.active}
         ${existing && existing.actief !== false ? '<button type="button" class="ghost" id="u3RecStop">Stoppen na deze maand</button>' : ""}
       </div></details>
-    </div><div class="fixed-editor-actions"><button type="button" class="primary" id="u3RecSave">${existing ? "Wijzigingen opslaan" : "Vaste last toevoegen"}</button><button type="button" class="ghost" data-u3-back-planning>Annuleren</button>${existing ? '<button type="button" class="danger-ghost" id="u3RecDelete">Vaste last verwijderen</button>' : ""}</div>`;
-    const incomeEditor = `<div class="u3-admin-head"><div><div class="section-kicker">${income ? "Inkomstenbron" : "Vaste last"}</div><h2>${existing ? "Bewerken" : "Toevoegen"}</h2></div><button class="text-button" data-u3-close>Sluiten</button></div>
+    </div><div class="fixed-editor-actions"><button type="button" class="primary" id="u3RecSave">${existing ? "Wijzigingen opslaan" : "Vaste last toevoegen"}</button><button type="button" class="ghost" data-u3-back-planning>Annuleren</button>${existing ? '<button type="button" class="danger-ghost" id="u3RecDelete">Vaste last verwijderen</button>' : ""}</div>` : `<div class="u3-admin-head"><div><div class="section-kicker">${income ? "Inkomstenbron" : "Vaste last"}</div><h2>${existing ? "Bewerken" : "Toevoegen"}</h2></div><button class="text-button" data-u3-close>Sluiten</button></div>
     <div class="u3-grid">
-      <label class="full">Naam<input id="u3RecName" required value="${textSafe((existing == null ? void 0 : existing.naam) || "")}"></label>
-      <label>Bedrag<span class="field-unit" data-unit="€"><input id="u3RecAmount" required type="number" step="0.01" inputmode="decimal" value="${Number(value) || ""}"></span></label>
-      ${income ? `<label>Type<select id="u3RecCategory">${["loon", "toeslag", "vergoeding/teruggave", "overig"].map((value2) => `<option ${(existing == null ? void 0 : existing.type) === value2 ? "selected" : ""}>${value2}</option>`).join("")}</select></label>` : `<label>Categorie<input id="u3RecCategory" value="${textSafe((existing == null ? void 0 : existing.categorie) || "Overig")}"></label>`}
-      <label>Fysieke rekening<select id="u3RecAccount">${(currentBook() === "personal" ? financialPeople() : U3_ACCOUNTS).map((value2) => `<option value="${value2}" ${((existing == null ? void 0 : existing.rekening) || defaultOwner) === value2 ? "selected" : ""}>${textSafe(u3AccountLabel(value2))}</option>`).join("")}</select></label>
-      <label>Financieel voor<select id="u3RecFor">${(currentBook() === "personal" ? financialPeople() : U3_ACCOUNTS).map((value2) => `<option value="${value2}" ${((existing == null ? void 0 : existing.financialFor) || (existing == null ? void 0 : existing.rekening) || defaultOwner) === value2 ? "selected" : ""}>${textSafe(u3AccountLabel(value2))}</option>`).join("")}</select></label>
-      ${income ? `<label>Eigenaar<select id="u3RecOwner">${(currentBook() === "personal" ? financialPeople() : U3_ACCOUNTS).map((value2) => `<option value="${value2}" ${((existing == null ? void 0 : existing.eigenaar) || defaultOwner) === value2 ? "selected" : ""}>${textSafe(u3AccountLabel(value2))}</option>`).join("")}</select></label><label class="u2-checkbox"><input id="u3RecDistribution" type="checkbox" ${(existing == null ? void 0 : existing.meetellenVoorVerdeling) !== false ? "checked" : ""}> Meetellen voor verdeling</label>` : ""}
-      <label>Elke<input id="u3RecFrequency" type="number" min="1" step="1" value="${attrSafe((existing == null ? void 0 : existing.frequentieAantal) || 1)}"></label>
-      <label>Frequentie<select id="u3RecUnit">${U3_FREQUENCY_UNITS2.map((value2) => `<option value="${value2}" ${(existing == null ? void 0 : existing.frequentieEenheid) === value2 ? "selected" : ""}>${value2}</option>`).join("")}</select></label>
-      <label>Ingangsdatum<input id="u3RecStart" required type="date" value="${textSafe((existing == null ? void 0 : existing.begindatum) || `${current}-01`)}"></label>
-      <label>Einddatum<input id="u3RecEnd" type="date" value="${textSafe((existing == null ? void 0 : existing.einddatum) || "")}"></label>
-      ${income ? "" : `<label>Afschrijfdag<select id="u3RecDebitDay">${paymentDayOptions(fixedPaymentDay(existing || {}))}</select><small id="u3RecDebitHint">Elke actieve maand; een te hoge dag wordt de laatste kalenderdag.</small></label><label id="u3RecDistributionField">Verdeling<select id="u3RecDistribution"><option value="income-ratio" ${u3FixedDistributionMode(existing || {}, (existing == null ? void 0 : existing.financialFor) || defaultOwner) === "income-ratio" ? "selected" : ""}>${textSafe(incomeRatioLabel())}</option><option value="equal" ${u3FixedDistributionMode(existing || {}, (existing == null ? void 0 : existing.financialFor) || defaultOwner) === "equal" ? "selected" : ""}>50/50</option></select><small id="u3RecDistributionHint">Kies hoe de huishoudleden deze gezamenlijke vaste last verdelen.</small></label>`}
-      <label>Geldigheid<select id="u3RecScope"><option value="from">Vanaf ${monthLabel(current)}</option><option value="once">Alleen ${monthLabel(current)}</option></select></label>
-      <label class="u2-checkbox"><input id="u3RecActive" type="checkbox" ${(existing == null ? void 0 : existing.actief) !== false ? "checked" : ""}> Actief</label>
+      ${fields2.name}${fields2.amount}${fields2.category}${fields2.account}${fields2.financialFor}
+      ${fields2.owner}${fields2.distribution}${fields2.count}${fields2.unit}
+      ${fields2.start}${fields2.end}${fields2.scope}${fields2.active}
     </div>
     <div class="modal-actions">${existing ? `${existing.actief !== false ? '<button class="ghost" id="u3RecStop">Stoppen na deze maand</button>' : ""}<button class="danger-ghost" id="u3RecDelete">Verwijderen</button>` : ""}<button class="ghost" data-u3-back-planning>Terug</button><button class="primary" id="u3RecSave">Opslaan</button></div>`;
-    const { modal } = u3AdminModal(income ? incomeEditor : fixedEditor, income ? "" : "fixed-editor");
+    const { modal } = u3AdminModal(editor, mobile ? "recurring-editor" : income ? "" : "fixed-editor");
+    if (mobile) bindRecurringTiming(modal);
     modal.querySelectorAll("[data-u3-back-planning]").forEach((button) => button.addEventListener("click", () => u3OpenPlanning(planningOwner, { includeIncome: income })));
     const updateDebitDay = () => {
       const day = modal.querySelector("#u3RecDebitDay");
       if (!day) return;
       const weekly = modal.querySelector("#u3RecUnit").value === "weken";
       day.disabled = weekly;
-      modal.querySelector("#u3RecDebitHint").textContent = weekly ? "Bij een weekfrequentie volgen betaalmomenten de bestaande ingangsdatum en weekplanning." : "Elke actieve maand; een te hoge dag wordt de laatste kalenderdag.";
+      if (mobile) day.closest("label").hidden = weekly;
+      modal.querySelector("#u3RecDebitHint").textContent = weekly ? "Bij een weekfrequentie volgen betaalmomenten de bestaande ingangsdatum en weekplanning." : mobile ? "Bij een kortere maand geldt de laatste dag." : "Elke actieve maand; een te hoge dag wordt de laatste kalenderdag.";
     };
     modal.querySelector("#u3RecUnit").addEventListener("change", updateDebitDay);
+    (_a2 = modal.querySelector("#u3RecPreset")) == null ? void 0 : _a2.addEventListener("change", updateDebitDay);
     updateDebitDay();
     const updateDistributionField = () => {
       var _a3;
-      const financialFor = ((_a3 = modal.querySelector("#u3RecFor")) == null ? void 0 : _a3.value) || defaultOwner;
+      const financialFor2 = ((_a3 = modal.querySelector("#u3RecFor")) == null ? void 0 : _a3.value) || defaultOwner;
       const field = modal.querySelector("#u3RecDistributionField");
       const select = modal.querySelector("#u3RecDistribution");
       const hint = modal.querySelector("#u3RecDistributionHint");
       if (!select) return;
-      const isJoint = financialFor === "gezamenlijk";
+      const isJoint = financialFor2 === "gezamenlijk";
       if (field) field.hidden = !isJoint;
       select.disabled = !isJoint;
       if (hint) hint.textContent = "Kies hoe de huishoudleden deze gezamenlijke vaste last verdelen.";
     };
-    (_a2 = modal.querySelector("#u3RecFor")) == null ? void 0 : _a2.addEventListener("change", updateDistributionField);
+    (_b2 = modal.querySelector("#u3RecFor")) == null ? void 0 : _b2.addEventListener("change", updateDistributionField);
     updateDistributionField();
-    (_b2 = modal.querySelector("#u3RecStop")) == null ? void 0 : _b2.addEventListener("click", async () => {
+    (_c2 = modal.querySelector("#u3RecStop")) == null ? void 0 : _c2.addEventListener("click", async () => {
       try {
         if (!await commitChange(() => income ? endIncomeSourceFromMonth(state, record, nextPlanningMonth(current)) : endRecurringFromMonth(record, nextPlanningMonth(current)), { render: false })) return;
         u3OpenPlanning(planningOwner, { includeIncome: income });
@@ -21175,7 +21246,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         alert(error2.message);
       }
     });
-    (_c2 = modal.querySelector("#u3RecDelete")) == null ? void 0 : _c2.addEventListener("click", async () => {
+    (_d = modal.querySelector("#u3RecDelete")) == null ? void 0 : _d.addEventListener("click", async () => {
       const label = (existing == null ? void 0 : existing.naam) || `${income ? "inkomstenbron" : "vaste last"}`;
       if (!await confirmRemoval(`“${label}” verwijderen vanaf ${monthLabel(current)}? Eerdere maanden en bestaande transacties blijven bewaard.`)) return;
       try {
@@ -21191,6 +21262,12 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       try {
         const nameField = modal.querySelector("#u3RecName"), amountField = modal.querySelector("#u3RecAmount"), startField = modal.querySelector("#u3RecStart");
         const name = nameField.value.trim(), amount = round23(bankAmount(amountField.value));
+        const scope = modal.querySelector("#u3RecScope").value;
+        const singleMonth = mobile && !record && scope === "once";
+        if ((singleMonth || limitedToMonth) && startField.value && startField.value.slice(0, 7) !== current)
+          return reportFieldError(startField, `Kies een datum in ${monthLabel(current)}.`);
+        const endField = modal.querySelector("#u3RecEnd");
+        if (mobile && !endField.disabled && !u3ParseDate2(endField.value)) return reportFieldError(endField, "Vul een geldige einddatum in.");
         const validAmount = Number.isFinite(amount) && amount >= 0, validDate = u3ParseDate2(startField.value);
         if (!name) reportFieldError(nameField, "Vul een naam in.");
         if (!validAmount) reportFieldError(amountField, "Vul een bedrag van 0 of hoger in.");
@@ -21199,21 +21276,21 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         setButtonBusy(button, true);
         if (!await commitChange(() => {
           const item = record || { id: uid(), amountHistory: [], monthOverrides: {}, recognition: { text: "", counterparty: "", amountTolerance: 5 } };
-          const financialFor = modal.querySelector("#u3RecFor").value;
+          const financialFor2 = modal.querySelector("#u3RecFor").value;
           const changes = {
             naam: name,
-            rekening: income ? modal.querySelector("#u3RecAccount").value : financialFor,
-            financialFor,
+            rekening: income ? modal.querySelector("#u3RecAccount").value : financialFor2,
+            financialFor: financialFor2,
             frequentieAantal: Math.max(1, Math.floor(Number(modal.querySelector("#u3RecFrequency").value) || 1)),
             frequentieEenheid: modal.querySelector("#u3RecUnit").value,
             begindatum: modal.querySelector("#u3RecStart").value,
-            einddatum: modal.querySelector("#u3RecEnd").value,
+            einddatum: modal.querySelector("#u3RecEnd").disabled ? "" : modal.querySelector("#u3RecEnd").value,
             actief: modal.querySelector("#u3RecActive").checked
           };
           if (income) Object.assign(changes, { type: modal.querySelector("#u3RecCategory").value, eigenaar: modal.querySelector("#u3RecOwner").value, meetellenVoorVerdeling: modal.querySelector("#u3RecDistribution").checked, verwachtBedrag: amount });
           else Object.assign(changes, { categorie: modal.querySelector("#u3RecCategory").value.trim() || "Overig", bedrag: amount, afschrijfdag: modal.querySelector("#u3RecDebitDay").value === "last" ? "last" : Number(modal.querySelector("#u3RecDebitDay").value) || "", distributionMode: changes.financialFor === "gezamenlijk" ? modal.querySelector("#u3RecDistribution").value : "" });
           if (!income && changes.frequentieEenheid === "weken") delete changes.afschrijfdag;
-          const scope = modal.querySelector("#u3RecScope").value;
+          if (singleMonth) endRecurringFromMonth(item, nextPlanningMonth(current));
           if (income) setIncomeSourceForMonth(state, item, current, changes, { scope, isNew: !record });
           else {
             setRecurringFromMonth(item, current, changes, { scope, isNew: !record });

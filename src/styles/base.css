@@ -870,6 +870,7 @@ button.sheet-handle{display:none}
 .transaction-entry-option > span:last-child{ color:var(--text-faint); font-size:24px; }
 .modal-actions,.joint-variable-editor-actions{ display:flex; justify-content:flex-end; gap:10px; margin-top:16px; flex-wrap:wrap; }
 .income-sheet{ width:min(440px,100%); }
+@media(min-width:768px){.income-settings .income-month-check{justify-content:flex-start;gap:10px}}
 .income-sheet-meta{ display:flex; justify-content:space-between; color:var(--text-faint); font-size:12.5px; margin:2px 0 12px; }
 .income-sheet-total{ display:flex; justify-content:space-between; align-items:baseline; padding:10px 0; border-bottom:1px solid var(--border); margin-bottom:14px; }
 .income-sheet-total strong{ font-size:20px; }
