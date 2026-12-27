@@ -3,7 +3,6 @@
 .month-picker-compact-label{display:none}
 
 @media (max-width:767px){
-  .quick-toast{bottom:calc(var(--mobile-nav-height) + 24px)}
   html body.v4-app[data-active-tab] .mobile-header-top{
     display:grid !important;
     grid-template-columns:50.5px minmax(0,1fr) auto;
@@ -203,7 +202,6 @@
 }
 
 @media(prefers-reduced-motion:reduce){
-  .quick-toast,.quick-toast.show{transform:translateX(-50%);transition:opacity 100ms ease-out}
   .u4-import-row.u4-validation-target{animation:none}
 }
 

@@ -26,12 +26,12 @@ body.v4-app :is(.metric-sub,.income-source-link,.status-card p,.page-heading p,.
 body.v4-app[data-active-tab="dashboard"] .mobile-status-pill{color:var(--text-dim)!important}
 body.v4-app[data-real-active-tab] .wrap .mobile-kpi-card .mobile-kpi-value.value.pos{color:#526632!important}
 body.v4-app :is(.savings-month-button strong,.joint-variable-editor-summary strong,.section-kicker,.u5-goal-detail-hero>div>strong){color:#526632!important}
-body.v4-app :is(.goal-table th,.scroll-area th,.joint-transactions-empty,.empty-state p,.u5-goal-owner-label small){color:var(--text-dim)!important}
+body.v4-app :is(.goal-table th,.scroll-area th,.u5-goal-owner-label small){color:var(--text-dim)!important}
 body.v4-app .u5-joint-goals-preview td[colspan]{color:var(--text-dim)!important}
 .p3-income{fill:var(--info-text)}
 .p3-chart-legend .p3-income-key{color:var(--info-text)}
 #authRoot .auth-kicker{color:var(--info-text)}
-#authRoot :is(.auth-intro p:not(.auth-kicker),.auth-state-card>p:not(.auth-kicker),.auth-assurances,.auth-panel-head p,.auth-divider,.auth-stay small,.auth-feedback){color:var(--text-dim)}
+#authRoot :is(.auth-intro p:not(.auth-kicker),.auth-state-card>p:not(.auth-kicker),.auth-assurances,.auth-panel-head p,.auth-divider,.auth-stay small){color:var(--text-dim)}
 
 .p3-kpi{position:relative}
 .p3-kpi-title{display:flex;align-items:flex-start;gap:4px}

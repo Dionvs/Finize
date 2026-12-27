@@ -194,7 +194,7 @@
     const target = root == null ? void 0 : root.querySelector("[data-auth-feedback]");
     if (!target) return;
     target.textContent = message;
-    target.dataset.tone = tone;
+    target.dataset.tone = tone === "error" ? "danger" : tone === "neutral" ? "info" : tone;
     target.hidden = !message;
   }
   function setBusy(nextBusy) {
@@ -243,7 +243,7 @@
             <input data-auth-stay name="staySignedIn" type="checkbox" checked>
             <span><strong>Ingelogd blijven</strong><small>Handig op je eigen telefoon of computer.</small></span>
           </label>
-          <div class="auth-feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
+          <div class="feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
           <button type="submit" class="primary auth-submit">${creating ? "Account aanmaken" : "Inloggen"}</button>
         </form>
         <div class="auth-secondary-actions">
@@ -260,7 +260,7 @@
       <p class="auth-kicker">Nog één stap</p>
       <h1 id="authTitle">Bevestig je e-mailadres</h1>
       <p>We hebben een bevestigingslink gestuurd naar <strong>${escapeHtml(currentUser == null ? void 0 : currentUser.email)}</strong>. Open de link en controleer daarna opnieuw.</p>
-      <div class="auth-feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
+      <div class="feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
       <div class="auth-state-actions">
         <button type="button" class="primary" data-auth-check>Ik heb mijn e-mail bevestigd</button>
         <button type="button" class="ghost" data-auth-resend>Link opnieuw sturen</button>
@@ -275,7 +275,7 @@
       <p class="auth-kicker">Account bevestigd</p>
       <h1 id="authTitle">Je administratie kon niet worden geopend</h1>
       <p><strong>${escapeHtml(currentUser == null ? void 0 : currentUser.email)}</strong> is ingelogd. Controleer je verbinding en probeer het opnieuw.</p>
-      <div class="auth-feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
+      <div class="feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
       <div class="auth-state-actions">
         <button type="button" class="ghost" data-auth-check>Opnieuw controleren</button>
         <button type="button" class="text-button auth-text-button" data-auth-signout>Uitloggen</button>
@@ -6172,7 +6172,7 @@
     <button type="button" data-recap-close autofocus aria-label="Sluiten">${deps.iconSvg("close")}</button></div>
     <div class="recap-steps" role="status"></div></header>
     <section class="recap-stage" tabindex="0" aria-label="Tik of druk op Enter om verder te gaan">
-      <p role="status">Maandrecap laden…</p></section>
+      <p class="loading-skeleton" role="status">Maandrecap laden…</p></section>
     <footer class="recap-footer" hidden><button type="button" data-recap-back aria-label="Vorige scène">Terug${arrow("back")}</button>
       <span class="recap-hint"></span><button type="button" data-recap-skip>Overslaan${arrow("forward")}</button></footer>`;
     document.body.append(dialog);
@@ -6922,7 +6922,7 @@
       if (!keepView) {
         error2.textContent = "";
         chartMarkup = "";
-        chart.innerHTML = '<p class="p3-empty">Saldo-ontwikkeling laden…</p>';
+        chart.innerHTML = '<p class="p3-empty loading-skeleton" role="status">Saldo-ontwikkeling laden…</p>';
         payments.innerHTML = "";
         periodLabel.textContent = "Prognoseperiode laden…";
         lastChartWidth = 0;
@@ -7040,7 +7040,7 @@
       selectedMonth = month;
       const bounds = dashboardPeriod({ month, today: deps.today() });
       root2.classList.add("p3-dashboard");
-      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface"><div class="p3-toolbar"><div class="p3-context segmented" role="group" aria-label="Dashboardcontext">${(((_b2 = deps.book) == null ? void 0 : _b2.call(deps)) && !deps.hasHousehold() ? [] : ["gezamenlijk", "persoonlijk"]).map((c) => `<button type="button" data-p3-context="${c}" aria-pressed="${context === c}">${deps.iconSvg(c === "gezamenlijk" ? "users" : "person")}${c === "gezamenlijk" ? "Gezamenlijk" : "Persoonlijk"}</button>`).join("")}</div>${!deps.personalRole() ? `<label class="p3-person">Persoon <select data-p3-person><option value="dion" ${localPerson === "dion" ? "selected" : ""}>Dion</option><option value="dara" ${localPerson === "dara" ? "selected" : ""}>Dara</option></select></label>` : ""}</div><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div data-p3-projection-error role="status"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", "<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>"))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head("Komende betalingen", action("payments", "Bekijk alles"))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
+      root2.insertAdjacentHTML("beforeend", `<div class="p3-surface"><div class="p3-toolbar"><div class="p3-context segmented" role="group" aria-label="Dashboardcontext">${(((_b2 = deps.book) == null ? void 0 : _b2.call(deps)) && !deps.hasHousehold() ? [] : ["gezamenlijk", "persoonlijk"]).map((c) => `<button type="button" data-p3-context="${c}" aria-pressed="${context === c}">${deps.iconSvg(c === "gezamenlijk" ? "users" : "person")}${c === "gezamenlijk" ? "Gezamenlijk" : "Persoonlijk"}</button>`).join("")}</div>${!deps.personalRole() ? `<label class="p3-person">Persoon <select data-p3-person><option value="dion" ${localPerson === "dion" ? "selected" : ""}>Dion</option><option value="dara" ${localPerson === "dara" ? "selected" : ""}>Dara</option></select></label>` : ""}</div><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div class="feedback" data-tone="danger" data-p3-projection-error role="alert"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head("Saldo-ontwikkeling", info("chart", "Saldo-ontwikkeling", "<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>"))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[["month", "Deze maand"], ["7", "7 dagen"], ["14", "14 dagen"], ["custom", "Eigen datum"], ["salary", "Volgend salaris"]].map(([value, title]) => `<option value="${value}" ${filter === value ? "selected" : ""}>${title}</option>`).join("")}</select></label><label class="p3-custom" ${filter === "custom" ? "" : "hidden"}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head("Komende betalingen", action("payments", "Bekijk alles"))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
       (_c2 = root2.querySelector(".p3-person")) == null ? void 0 : _c2.toggleAttribute("hidden", context === "gezamenlijk");
       const isInfoOpen = (panel) => typeof panel.showPopover === "function" ? panel.matches(":popover-open") : panel.dataset.open === "true";
       const closeInfo = (panel) => {
@@ -7311,7 +7311,7 @@
       }
     });
     function explanation(current, projection) {
-      if (!projection) return '<p role="status">Rekeningcontrole laden…</p>';
+      if (!projection) return '<p class="loading-skeleton" role="status">Rekeningcontrole laden…</p>';
       return `${current.source === "external" ? "<p>Onderstaande controle betreft de afzonderlijke reconstructie. Deze mutaties worden niet op het externe banksaldo toegepast.</p>" : ""}<p>Bankbronnen: ${statusLabels[projection.quality.bankSources] || "Onzeker"}. Dekking: ${{ complete: "bekend compleet", partial: "gedeeltelijk", unknown: "onbekend" }[projection.quality.coverage]}. Opslag: ${projection.quality.storage === "verified" ? "gegevens beschikbaar" : "afhankelijkheden ontbreken"}.</p><ul>${reasonMarkup(projection.reasons)}</ul><p>Bevestigde mutaties: ${euro2(projection.confirmedCents)} · Voorlopige mutaties: ${euro2(projection.provisionalCents)}.</p>`;
     }
     const render2 = () => '<section class="balance-panel" data-balance-panel aria-label="Rekeningstanden"><h3>Rekeningstanden</h3><p role="status">Rekeningstanden laden…</p></section>';
@@ -13571,6 +13571,8 @@
       download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
       sync: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M4.6 9a8 8 0 0 1 13-4L20 12M4 12l2.4 7a8 8 0 0 0 13-4"/>',
       undo: '<path d="M9 7L5 11l4 4"/><path d="M5 11h8a6 6 0 0 1 6 6"/>',
+      circleCheck: '<circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/>',
+      circleAlert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/>',
       check: '<path d="m5 12 4 4L19 6"/>',
       close: '<path d="m6 6 12 12M18 6 6 18"/>',
       filter: '<path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-5 0v6"/>',
@@ -13846,7 +13848,7 @@
   }
   function renderJointTransactionsCard({ transactions, expenses }) {
     const rowsHtml = transactions.slice(0, transactionPageSize).map((tx) => renderOverviewTransactionRow(tx, "gezamenlijk")).join("");
-    return `<div class="card joint-two-column-card joint-transactions-card">${renderJointTransactionsCardHead()}<div class="joint-transactions-list">${rowsHtml || '<p class="joint-transactions-empty">Nog geen uitgaven deze maand.</p>'}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(expenses)}</strong></div></div>`;
+    return `<div class="card joint-two-column-card joint-transactions-card">${renderJointTransactionsCardHead()}<div class="joint-transactions-list">${rowsHtml || renderEmptyState(iconSvg("receipt"), "Nog geen uitgaven deze maand.", "")}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(expenses)}</strong></div></div>`;
   }
   function legacyIconName(icon) {
     const map = { "▤": "receipt", "◈": "wallet", "↗": "trend", "◔": "budgetmeter", "▥": "dashboard", "◎": "target", "€": "euro", "⌘": "list", "☁": "cloud", "✈": "plane", "⌂": "house" };
@@ -13876,7 +13878,7 @@
   </div>`;
   }
   function renderEmptyState(icon, title, text2, action2 = "") {
-    return `<div class="empty-state"><span class="icon-circle">${renderIconContent(icon)}</span><h4>${title}</h4><p>${text2}</p>${action2}</div>`;
+    return `<div class="empty-state"><span class="icon-circle">${renderIconContent(icon)}</span><h4>${title}</h4>${text2 ? "<p>" + text2 + "</p>" : ""}${action2}</div>`;
   }
   function renderPageHeading(title, subtitle) {
     return `<div class="page-heading"><h2>${textSafe(title)}</h2>${subtitle ? `<p>${textSafe(subtitle)}</p>` : ""}</div>`;
@@ -16205,7 +16207,7 @@
       btn.addEventListener("click", async () => {
         const path = btn.dataset.removePath;
         const label = path.includes("spaardoelen") ? "Spaardoel verwijderd" : path.includes("variabel") ? "Variabel budget verwijderd" : path.toLowerCase().includes("teruggaven") ? "Teruggave verwijderd" : "Vaste last verwijderd";
-        await removeWithUndo(path, btn.dataset.removeId, label);
+        if (await confirmRemoval(label.replace(" verwijderd", " verwijderen?"))) await removeWithUndo(path, btn.dataset.removeId, label);
       });
     });
     root2.querySelectorAll("[data-move-row-id][data-source-path]").forEach((select) => {
@@ -16230,7 +16232,7 @@
         const id = btn.dataset.removeTransaction;
         const tx = state && ((state.transactions || []).find((item) => item.id === id) || currentBankTransactions().find((item) => item.id === id));
         if (routeImportedTransactionEdit(tx)) return;
-        await removeWithUndo("transactions", id, "Transactie verwijderd");
+        if (await confirmRemoval("Deze handmatige transactie verwijderen?")) await removeWithUndo("transactions", id, "Transactie verwijderd");
       });
     });
   }
@@ -16426,7 +16428,7 @@
       }
       const url = normalizeProductUrl(value);
       if (!url) {
-        showQuickToast("Link kon niet worden gelezen. Vul naam en bedrag handmatig in.");
+        showQuickToast("Link kon niet worden gelezen. Vul naam en bedrag handmatig in.", "warning");
         return;
       }
       const latest2 = (_c2 = (_b2 = findItemById(path, goalId)) == null ? void 0 : _b2.subdoelen) == null ? void 0 : _c2.find((item) => item.id === subgoalId);
@@ -16441,10 +16443,10 @@
           if (target) applyProductSnapshot(target, snapshot2);
         });
         reopenSubgoals(path, goalId);
-        if (snapshot2.price === null) showQuickToast("Product gevonden, maar geen prijs. Vul het bedrag handmatig in.");
+        if (snapshot2.price === null) showQuickToast("Product gevonden, maar geen prijs. Vul het bedrag handmatig in.", "warning");
       } catch (error2) {
         console.info("Productinformatie bij subdoel niet automatisch aangevuld.", (error2 == null ? void 0 : error2.message) || error2);
-        showQuickToast("Link kon niet worden gelezen. Vul naam en bedrag handmatig in.");
+        showQuickToast("Link kon niet worden gelezen. Vul naam en bedrag handmatig in.", "warning");
       }
     }));
     root2.querySelectorAll("[data-add-table-subgoal]").forEach((btn) => btn.addEventListener("click", async () => {
@@ -16454,6 +16456,7 @@
     }));
     root2.querySelectorAll("[data-remove-table-subgoal]").forEach((btn) => btn.addEventListener("click", async () => {
       const [path, goalId, subgoalId] = btn.dataset.removeTableSubgoal.split("|");
+      if (!await confirmRemoval("Dit subdoel verwijderen?")) return;
       await updateChildren(path, goalId, (goal) => {
         goal.subdoelen = goal.subdoelen.filter((item) => item.id !== subgoalId);
       });
@@ -17180,7 +17183,7 @@
     section.className = "card";
     section.setAttribute("aria-live", "polite");
     root2.replaceChildren(section);
-    section.textContent = "Gedeeld overzicht laden…";
+    section.innerHTML = '<p class="loading-skeleton">Gedeeld overzicht laden…</p>';
     try {
       const { view } = await globalThis.FinizeAuth.household("sharedMonth", { month });
       if (!section.isConnected) return;
@@ -17193,6 +17196,9 @@
       const detail = (title, rows) => (rows == null ? void 0 : rows.length) ? "<h3>" + title + '</h3><dl class="u6-settings-list">' + rows.map(([label, value]) => "<div><dt>" + textSafe(label) + "</dt><dd>" + textSafe(value) + "</dd></div>").join("") + "</dl>" : "";
       section.innerHTML = "<h2>" + textSafe(context.otherProfile.displayName) + "</h2><p>Gedeeld overzicht · alleen-lezen · " + textSafe(monthLabel(month)) + "</p>" + detail("Maandoverzicht", numberRows) + detail("Budgetten", (_a2 = view.budgets) == null ? void 0 : _a2.map((r) => [r.name, eur(r.amount)])) + detail("Uitgaven", (_b2 = view.expenses) == null ? void 0 : _b2.map((r) => [r.name, eur(r.amount)])) + detail("Spaardoelen", view.goals.map((r) => [r.name, eur(r.saved) + " / " + eur(r.target)]));
     } catch (error2) {
+      section.classList.add("feedback");
+      section.dataset.tone = "danger";
+      section.setAttribute("role", "alert");
       section.textContent = error2.message;
     }
   }
@@ -17351,7 +17357,7 @@
     const processed = u2IsProcessed(group.key);
     const pot = Math.max(0, Number(group.pot) || 0);
     const rows = group.items.map((item) => useMobileDesign ? renderMobileVisualGoal(item, group.key) : renderMobileGoalRow(item, group.key)).join("");
-    return `<section class="mobile-goal-section" data-goal-owner="${group.key}"><h2>${group.label}</h2><div class="u2-inline-actions"><span>Spaarpot ${monthLabel(getSelectedMonth())}: ${eur(pot)}</span><button type="button" class="ghost small" data-u2-process-owner="${group.key}" ${processed ? "disabled" : ""}>${processed ? "Maand verwerkt" : "Spaarpot verwerken"}</button></div><div class="card mobile-goal-list">${rows || '<p class="hint">Nog geen spaardoelen.</p>'}</div></section>`;
+    return `<section class="mobile-goal-section" data-goal-owner="${group.key}"><h2>${group.label}</h2><div class="u2-inline-actions"><span>Spaarpot ${monthLabel(getSelectedMonth())}: ${eur(pot)}</span><button type="button" class="ghost small" data-u2-process-owner="${group.key}" ${processed ? "disabled" : ""}>${processed ? "Maand verwerkt" : "Spaarpot verwerken"}</button></div><div class="card mobile-goal-list">${rows || renderEmptyState(iconSvg("target"), "Nog geen spaardoelen.", "")}</div></section>`;
   }
   function goalEditorGroup(owner) {
     if ((dashboardPreview == null ? void 0 : dashboardPreview.result.goalView) && dashboardPreview.month === getSelectedMonth() && (!dashboardPreview.accountChangeHash || dashboardPreview.goalViewVerified))
@@ -17497,6 +17503,7 @@
       }
     });
     modal.querySelector("#goalEditDelete").addEventListener("click", async () => {
+      if (!await confirmRemoval("Spaardoel “" + goal.naam + "” verwijderen?")) return;
       try {
         await verifyGoalEdit();
       } catch (error2) {
@@ -17521,7 +17528,7 @@
       const imageStyle = goalImage ? ` style="background-image:url('${goalImage}')"` : "";
       return `<div class="goal-manager-row" data-open-manager-goal="${attrSafe(goal.id)}" role="button" tabindex="0"><span class="goal-manager-goal-icon${goalImage ? " has-image" : ""}"${imageStyle}>${goalImage ? "" : goalIcon(goal)}</span><span class="goal-manager-copy"><strong>${textSafe(goal.naam || "Spaardoel")}</strong><small>${eur(Number(goal.algespaard) || 0)} / ${eur(Number(goal.doelbedrag) || 0)}</small></span><span class="goal-manager-metric"><span>Nodig p/m</span><b>${item.benodigdPerMaand === null ? "—" : eur(item.benodigdPerMaand)}</b></span><span class="goal-manager-metric"><span>Deze maand</span><b>${eur(item.werkelijkeInleg)}</b></span><span class="goal-manager-moves"><button type="button" data-move-manager-goal="${attrSafe(goal.id)}:-1" ${index === 0 ? "disabled" : ""} aria-label="Doel omhoog">▲</button><button type="button" data-move-manager-goal="${attrSafe(goal.id)}:1" ${index === items.length - 1 ? "disabled" : ""} aria-label="Doel omlaag">▼</button></span><button type="button" class="joint-fixed-row-delete-compact" data-remove-manager-goal="${attrSafe(goal.id)}" aria-label="Doel verwijderen">×</button></div>`;
     }).join("");
-    modal.innerHTML = `<div class="modal goal-manager-editor"><div class="joint-variable-editor-header"><div><div class="section-kicker">${name} · ${monthLabel(getSelectedMonth())}</div><h2>Spaardoelen beheren</h2><p>Tik op een doel voor alle instellingen en de berekening.</p></div><button type="button" class="ghost" data-close-goal-manager>Sluiten</button></div><div class="goal-manager-list">${rows || '<p class="hint">Nog geen spaardoelen.</p>'}</div><div class="joint-variable-editor-actions"><button type="button" class="primary" data-close-goal-manager>Klaar</button><button type="button" class="ghost" data-add-manager-goal>+ Spaardoel</button></div></div>`;
+    modal.innerHTML = `<div class="modal goal-manager-editor"><div class="joint-variable-editor-header"><div><div class="section-kicker">${name} · ${monthLabel(getSelectedMonth())}</div><h2>Spaardoelen beheren</h2><p>Tik op een doel voor alle instellingen en de berekening.</p></div><button type="button" class="ghost" data-close-goal-manager>Sluiten</button></div><div class="goal-manager-list">${rows || renderEmptyState(iconSvg("target"), "Nog geen spaardoelen.", "")}</div><div class="joint-variable-editor-actions"><button type="button" class="primary" data-close-goal-manager>Klaar</button><button type="button" class="ghost" data-add-manager-goal>+ Spaardoel</button></div></div>`;
     modal.classList.add("open", "goal-manager-editor-open");
     const close = () => {
       modal.classList.remove("open", "goal-manager-editor-open");
@@ -17553,6 +17560,7 @@
     }));
     modal.querySelectorAll("[data-remove-manager-goal]").forEach((btn) => btn.addEventListener("click", async (event2) => {
       event2.stopPropagation();
+      if (!await confirmRemoval("Dit spaardoel verwijderen?")) return;
       modal.classList.remove("open", "goal-manager-editor-open");
       await removeWithUndo(`spaardoelen.${owner}`, btn.dataset.removeManagerGoal, "Spaardoel verwijderd");
     }));
@@ -17728,7 +17736,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       }
     });
     document.getElementById("btnReset").addEventListener("click", async () => {
-      if (confirm("Weet je zeker dat je alle gegevens wilt wissen en opnieuw wilt beginnen? De huidige stand wordt eerst als lokale nood-back-up bewaard.")) {
+      if (await confirmRemoval("Weet je zeker dat je alle gegevens wilt wissen en opnieuw wilt beginnen? De huidige stand wordt eerst als lokale nood-back-up bewaard.")) {
         if (!await DataAdapter.backup(state, "voor alles wissen")) {
           alert("Noodback-up niet bevestigd; gegevens behouden.");
           return;
@@ -17878,7 +17886,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
   }
   function openTransactionModal() {
     if (U3_ACCOUNTS.includes(activeTab)) openContextTransactionModal(activeTab);
-    else showQuickToast("Open de rekening waarvoor je een transactie wilt toevoegen.");
+    else showQuickToast("Open de rekening waarvoor je een transactie wilt toevoegen.", "info");
   }
   function routeImportedTransactionEdit(tx, returnToList) {
     var _a2, _b2, _c2;
@@ -17976,13 +17984,13 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const modal = document.getElementById("transactionModal"), joint = owner === "gezamenlijk", prefix = joint ? "jointTx" : "personalTx", suffix = joint ? "JointTransaction" : "PersonalTransaction", month = getSelectedMonth();
     const existing = workset ? workset.existing : (state.transactions || []).find((tx) => tx.id === transactionId) || (transactionId ? currentBankTransactions().find((tx) => tx.id === transactionId) : null);
     if (transactionId && !existing) {
-      showQuickToast("De transactie bestaat niet meer.");
+      showQuickToast("De transactie bestaat niet meer.", "warning");
       return;
     }
     if (routeImportedTransactionEdit(existing, returnToList)) return;
     const today = localTransactionToday();
     if (!existing && month > today.slice(0, 7)) {
-      showQuickToast("Toekomstige maanden zijn voor planning. Kies de huidige of een eerdere maand voor een transactie.");
+      showQuickToast("Toekomstige maanden zijn voor planning. Kies de huidige of een eerdere maand voor een transactie.", "info");
       return;
     }
     const account = existing ? getTransactionAccountContext(existing, { accountProfiles: formState.accountProfiles || [] }) : owner, destination = existing ? getTransactionFinancialDestination(existing) : owner;
@@ -18092,6 +18100,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         render2();
       });
       modal.querySelectorAll("[data-p4-remove]").forEach((button) => button.onclick = async () => {
+        if (!await confirmRemoval("Deze spaardekking verwijderen?")) return;
         try {
           const audit = { updatedAt: (/* @__PURE__ */ new Date()).toISOString(), updatedBy: getDeviceId() };
           removeSavingsCoverageAllocation(cloneState(state), button.dataset.p4Remove, audit);
@@ -18137,37 +18146,122 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       else alert("Bankimport is nog niet beschikbaar. Vernieuw de app en probeer opnieuw.");
     }));
   }
-  function showQuickToast(message) {
-    let toast = document.getElementById("quickToast");
-    if (!toast) {
-      toast = document.createElement("div");
-      toast.id = "quickToast";
-      toast.className = "quick-toast";
-      document.body.appendChild(toast);
+  function showQuickToast(message, tone = "success", undo = null) {
+    var _a2;
+    (_a2 = document.getElementById("quickToast")) == null ? void 0 : _a2.remove();
+    const toast = document.createElement("div");
+    toast.id = "quickToast";
+    toast.className = "quick-toast feedback";
+    toast.dataset.tone = tone;
+    const icon = { success: "circleCheck", info: "info", warning: "warning", danger: "circleAlert" }[tone];
+    toast.innerHTML = iconSvg(icon) + '<span role="status"></span>' + (undo ? '<button type="button" class="quick-toast-undo">Ongedaan maken</button>' : "") + '<button type="button" class="icon-button" aria-label="Melding sluiten">' + iconSvg("close") + "</button>";
+    const host = document.querySelector(".modal-backdrop.open > .modal, #u4ImportModalRoot.open > .u4-import-modal") || document.body;
+    host.append(toast);
+    const label = toast.querySelector("span");
+    if (tone === "danger") label.setAttribute("role", "alert");
+    label.textContent = message;
+    let timer;
+    function dismiss() {
+      clearTimeout(timer);
+      toast.classList.remove("show");
+      toast.inert = true;
+      setTimeout(() => toast.remove(), 300);
     }
-    toast.textContent = message;
-    toast.classList.add("show");
-    clearTimeout(showQuickToast._t);
-    showQuickToast._t = setTimeout(() => toast.classList.remove("show"), 1800);
+    function schedule() {
+      clearTimeout(timer);
+      if (tone !== "danger" && !toast.inert) timer = setTimeout(dismiss, undo ? 6e3 : 4e3);
+    }
+    toast.querySelector(".icon-button").onclick = dismiss;
+    if (undo) toast.querySelector(".quick-toast-undo").onclick = () => {
+      dismiss();
+      undo();
+    };
+    toast.onfocusin = () => clearTimeout(timer);
+    toast.onfocusout = (event2) => {
+      if (!toast.contains(event2.relatedTarget)) schedule();
+    };
+    requestAnimationFrame(() => {
+      if (!toast.inert) toast.classList.add("show");
+    });
+    schedule();
   }
   function showUndoToast(message, undo) {
-    let toast = document.getElementById("quickToast");
-    if (!toast) {
-      toast = document.createElement("div");
-      toast.id = "quickToast";
-      toast.className = "quick-toast";
-      document.body.appendChild(toast);
-    }
-    toast.innerHTML = `<span>${textSafe(message)}</span> <button type="button" class="quick-toast-undo">Ongedaan maken</button>`;
-    toast.classList.add("show");
-    clearTimeout(showQuickToast._t);
-    const button = toast.querySelector(".quick-toast-undo");
-    button.addEventListener("click", () => {
-      clearTimeout(showQuickToast._t);
-      toast.classList.remove("show");
-      undo();
-    }, { once: true });
-    showQuickToast._t = setTimeout(() => toast.classList.remove("show"), 6e3);
+    showQuickToast(message, "success", undo);
+  }
+  function confirmRemoval(message) {
+    if (document.querySelector(".remove-confirm")) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      var _a2;
+      const dialog = document.createElement("dialog");
+      dialog.className = "remove-confirm";
+      dialog.setAttribute("aria-labelledby", "removeTitle");
+      dialog.setAttribute("aria-describedby", "removeQuestion removeHelp");
+      dialog.innerHTML = '<header><h2 id="removeTitle">Verwijderen</h2><button class="icon-button" aria-label="Sluiten">' + iconSvg("close") + '</button></header><p id="removeQuestion"></p><p id="removeHelp">Houd Verwijderen 3 seconden ingedrukt. Gebruik de spatiebalk of Enter op je toetsenbord. Laat eerder los om te stoppen.</p><div><button class="ghost" autofocus>Annuleren</button><button class="danger-ghost" aria-describedby="removeHelp"><span>Verwijderen</span><progress max="3000" value="0" aria-label="Voortgang verwijderen"></progress></button></div>';
+      dialog.querySelector("#removeQuestion").textContent = message;
+      const button = dialog.querySelector(".danger-ghost");
+      const progress = button.querySelector("progress");
+      const trigger = document.activeElement;
+      const scope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state;
+      let input, frame;
+      function reset() {
+        cancelAnimationFrame(frame);
+        input = null;
+        progress.value = 0;
+      }
+      function start(source) {
+        if (input || !dialog.open) return;
+        input = source;
+        const startTime = performance.now();
+        function tick() {
+          var _a3;
+          if (!input) return;
+          if (!dialog.open || document.hidden || !(trigger == null ? void 0 : trigger.isConnected) || ((_a3 = activeStorageKeys()) == null ? void 0 : _a3.state) !== scope) {
+            dialog.close();
+            return;
+          }
+          progress.value = Math.min(progress.max, performance.now() - startTime);
+          if (progress.value >= progress.max) dialog.close("confirmed");
+          else frame = requestAnimationFrame(tick);
+        }
+        frame = requestAnimationFrame(tick);
+      }
+      button.onpointerdown = (event2) => {
+        if (!event2.isPrimary || event2.button !== 0 || input) return;
+        button.focus({ preventScroll: true });
+        button.setPointerCapture(event2.pointerId);
+        start(event2.pointerId);
+      };
+      button.onpointermove = (event2) => {
+        if (input !== event2.pointerId) return;
+        const box = button.getBoundingClientRect();
+        if (event2.clientX < box.left || event2.clientX > box.right || event2.clientY < box.top || event2.clientY > box.bottom) reset();
+      };
+      button.onpointerup = button.onpointercancel = button.onlostpointercapture = (event2) => {
+        if (input === event2.pointerId) reset();
+      };
+      button.oncontextmenu = (event2) => event2.preventDefault();
+      button.onkeydown = (event2) => {
+        if (event2.key !== " " && event2.key !== "Enter") return;
+        event2.preventDefault();
+        if (!event2.repeat) start(event2.key);
+      };
+      button.onkeyup = (event2) => {
+        if (input === event2.key) reset();
+      };
+      button.onblur = reset;
+      dialog.querySelector(".ghost").onclick = dialog.querySelector(".icon-button").onclick = () => dialog.close();
+      window.addEventListener("blur", reset);
+      document.addEventListener("visibilitychange", reset);
+      dialog.onclose = () => {
+        reset();
+        window.removeEventListener("blur", reset);
+        document.removeEventListener("visibilitychange", reset);
+        dialog.remove();
+        resolve(dialog.returnValue === "confirmed");
+      };
+      document.body.append(dialog);
+      dialog.showModal();
+    });
   }
   async function removeWithUndo(path, id, message, rerender = true) {
     if (path === "transactions" && routeImportedTransactionEdit(((state == null ? void 0 : state.transactions) || []).find((tx) => tx.id === id))) return;
@@ -18648,7 +18742,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const rows = transactions.slice(0, transactionPageSize);
     const rowsHtml = rows.map((tx) => renderOverviewTransactionRow(tx, owner)).join("");
     const total2 = expenses;
-    return `<div class="card joint-two-column-card joint-transactions-card"><div class="card-head joint-transactions-card-head"><div class="card-head-title"><h2>${name} transacties <span>— ${monthLabel(getSelectedMonth())}</span></h2><button type="button" class="joint-transaction-add-btn" data-open-personal-transaction="${owner}" aria-label="Uitgave toevoegen">${iconSvg("receipt")}</button></div><button type="button" class="ghost small" data-all-transactions="${attrSafe(owner)}">Alle transacties bekijken</button></div><div class="joint-transactions-list">${rowsHtml || '<p class="joint-transactions-empty">Nog geen uitgaven deze maand.</p>'}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(total2)}</strong></div></div>`;
+    return `<div class="card joint-two-column-card joint-transactions-card"><div class="card-head joint-transactions-card-head"><div class="card-head-title"><h2>${name} transacties <span>— ${monthLabel(getSelectedMonth())}</span></h2><button type="button" class="joint-transaction-add-btn" data-open-personal-transaction="${owner}" aria-label="Uitgave toevoegen">${iconSvg("receipt")}</button></div><button type="button" class="ghost small" data-all-transactions="${attrSafe(owner)}">Alle transacties bekijken</button></div><div class="joint-transactions-list">${rowsHtml || renderEmptyState(iconSvg("receipt"), "Nog geen uitgaven deze maand.", "")}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(total2)}</strong></div></div>`;
   }
   function openPersonalTransactionModal(owner, transactionId = "") {
     if (["dion", "dara"].includes(owner) && !isReadOnlyPersonalTab(owner)) openContextTransactionModal(owner, transactionId);
@@ -18693,7 +18787,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     <section class="mt-section mt-fixed"><div class="mt-heading"><h2>Vaste lasten</h2><button type="button" class="mt-link" data-u3-open="planning" data-u3-planning-owner="${owner}">Verdeling bekijken →</button><button type="button" class="mt-add" data-mt-add-fixed="${owner}" aria-label="Vaste last toevoegen">+</button></div><div class="mt-fixed-list">${renderMobileFixedRows(owner, view.fixedRows)}</div><details class="mt-extra"><summary>Lasten per categorie</summary>${fixedDetails}</details></section>
     <section class="mt-section"><div class="mt-heading"><h2>Variabele lasten</h2><button type="button" class="mt-link" data-open-owner-variable="${owner}">Wijzig →</button></div><div class="joint-variable-overview-list">${variableList}</div></section>
     <section class="mt-section mt-transactions">${joint ? renderJointTransactionsCard(view) : renderPersonalTransactionsCard(owner, view)}</section>
-    <section class="mt-section u5-joint-goals-preview"><div class="mt-heading"><h2>Spaardoelen preview</h2><button type="button" class="mt-pot" ${savingsAction} aria-label="Spaargeld van ${attrSafe(ownerLabel(owner))} voor deze maand aanpassen">Spaarpot <strong>${eur(pot)}</strong></button></div>${goals.slice(0, 2).map((item) => renderMobileVisualGoal(item, owner, true)).join("") || '<p class="hint">Nog geen spaardoelen.</p>'}<button type="button" class="mt-link" data-tab-shortcut="spaardoelen">Bekijk alle doelen →</button><details class="mt-extra"><summary>Alle doelbedragen en maandinleg</summary>${renderGoalOverviewTable(view.goals, pot, owner)}</details></section>
+    <section class="mt-section u5-joint-goals-preview"><div class="mt-heading"><h2>Spaardoelen preview</h2><button type="button" class="mt-pot" ${savingsAction} aria-label="Spaargeld van ${attrSafe(ownerLabel(owner))} voor deze maand aanpassen">Spaarpot <strong>${eur(pot)}</strong></button></div>${goals.slice(0, 2).map((item) => renderMobileVisualGoal(item, owner, true)).join("") || renderEmptyState(iconSvg("target"), "Nog geen spaardoelen.", "")}<button type="button" class="mt-link" data-tab-shortcut="spaardoelen">Bekijk alle doelen →</button><details class="mt-extra"><summary>Alle doelbedragen en maandinleg</summary>${renderGoalOverviewTable(view.goals, pot, owner)}</details></section>
   </div>`;
   }
   function bindMobileTabDesign(root2) {
@@ -19866,10 +19960,10 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           if (nameInput) nameInput.value = current.naam || "";
           if (target) target.value = Number(current.doelbedrag) || 0;
           if (drafts.length) targetInput.value = round23(drafts.reduce((sum2, item) => sum2 + (Number(item.doelbedrag) || 0), 0));
-          if (snapshot2.price === null) showQuickToast("Product gevonden, maar geen prijs. Vul het bedrag handmatig in.");
+          if (snapshot2.price === null) showQuickToast("Product gevonden, maar geen prijs. Vul het bedrag handmatig in.", "warning");
         }).catch((error2) => {
           console.info("Productinformatie bij subdoel niet automatisch aangevuld.", (error2 == null ? void 0 : error2.message) || error2);
-          showQuickToast("Link kon niet worden gelezen. Vul naam en bedrag handmatig in.");
+          showQuickToast("Link kon niet worden gelezen. Vul naam en bedrag handmatig in.", "warning");
         }).finally(() => productLookups.delete(lookupKey));
         productLookups.set(lookupKey, promise);
         return promise;
@@ -20230,7 +20324,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       else if (view === "actual-income") {
         const month = getSelectedMonth();
         if (month > localTransactionToday().slice(0, 7)) {
-          showQuickToast("Een toekomstige maand bevat alleen planning, geen werkelijke inkomenscorrectie.");
+          showQuickToast("Een toekomstige maand bevat alleen planning, geen werkelijke inkomenscorrectie.", "info");
           return;
         }
         const current = (_b2 = (_a2 = state.actualIncomeOverrides) == null ? void 0 : _a2[month]) == null ? void 0 : _b2.total;
@@ -20415,7 +20509,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     });
     (_c2 = modal.querySelector("#u3RecDelete")) == null ? void 0 : _c2.addEventListener("click", async () => {
       const label = (existing == null ? void 0 : existing.naam) || `${income ? "inkomstenbron" : "vaste last"}`;
-      if (!confirm(`“${label}” verwijderen vanaf ${monthLabel(current)}? Eerdere maanden en bestaande transacties blijven bewaard.`)) return;
+      if (!await confirmRemoval(`“${label}” verwijderen vanaf ${monthLabel(current)}? Eerdere maanden en bestaande transacties blijven bewaard.`)) return;
       try {
         if (!await commitChange(() => income ? endIncomeSourceFromMonth(state, record, current) : endRecurringFromMonth(record, current), { render: false })) return;
         u3OpenPlanning(planningOwner, { includeIncome: income });
@@ -21678,6 +21772,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   initializeApp();
   Object.assign(window, {
     bankOwnerCategories,
+    confirmRemoval,
+    iconSvg,
     commitChange,
     coordinateImportCommit: (operation) => {
       var _a2;
@@ -24914,7 +25010,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       }
       const modal = ensureModalRoot();
       modal.innerHTML = `<div class="u4-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport controleren">
-      <header class="u4-modal-head"><div><h2>${isConcept ? "Bankimport controleren" : "Importdetails"}</h2><p>${esc(draft.fileName)} · ${esc(draft.bank)} · ${esc(displayDate(draft.periodFrom) || "—")} t/m ${esc(displayDate(draft.periodTo) || "—")} · ${esc(draft.status)}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header>
+      <header class="u4-modal-head"><div><h2>${isConcept ? "Bankimport controleren" : "Importdetails"}</h2><p>${esc(draft.fileName)} · ${esc(draft.bank)} · ${esc(displayDate(draft.periodFrom) || "—")} t/m ${esc(displayDate(draft.periodTo) || "—")} · ${esc(draft.status)}</p></div><button type="button" class="icon-button" aria-label="Sluiten" data-u4-close>${root2.iconSvg("close")}</button></header>
       <main class="u4-modal-body"><label>Transacties bekijken<select data-u4-view-month>${option("", "Alle maanden", month)}${[.../* @__PURE__ */ new Set([selectedImportMonth(root2), ...draft.rows.map((row) => {
         var _a2;
         return String(((_a2 = row.bankOriginal) == null ? void 0 : _a2.bankDate) || "").slice(0, 7);
@@ -24951,14 +25047,15 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       (_a2 = modal.querySelector("[data-u4-close]")) == null ? void 0 : _a2.addEventListener("click", closeDraft);
       (_b2 = modal.querySelector("[data-u4-cloud-retry]")) == null ? void 0 : _b2.addEventListener("click", () => openDraft(root2, id, { month }));
       (_c2 = modal.querySelector("[data-u4-discard-concept]")) == null ? void 0 : _c2.addEventListener("click", async (event2) => {
-        if (!confirm("Dit onverwerkte importconcept verwijderen? De financiële administratie en verwerkte imports blijven behouden.")) return;
-        event2.currentTarget.disabled = true;
+        const button = event2.currentTarget;
+        if (!await root2.confirmRemoval("Dit onverwerkte importconcept verwijderen? De financiële administratie en verwerkte imports blijven behouden.")) return;
+        button.disabled = true;
         try {
           await discardImportConcept(root2, id);
           closeDraft();
           alert("Het vastgelopen importconcept is verwijderd. Je kunt nu een nieuw CSV-bestand kiezen.");
         } catch (discardError) {
-          event2.currentTarget.disabled = false;
+          button.disabled = false;
           alert(discardError.message);
         }
       });
@@ -25544,6 +25641,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         }
         const remove = event2.target.closest("[data-u4-remove-split]");
         if (remove && row) {
+          if (!await root2.confirmRemoval("Deze opgeslagen splitsregel verwijderen?")) return;
           if (isExplicitlyApproved(row) || sourceIsActive(root2, draft, row)) markEditorRowChanged(row);
           removeProcessingSplit(row.processing, Number(remove.dataset.u4RemoveSplit));
           renderDraftModalPreservingView(root2, draft, modal, row.id);
@@ -25584,7 +25682,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         }
         if (event2.target.closest("[data-u4-withdraw],[data-u4-restore],[data-u4-delete-batch]")) {
           const type = event2.target.closest("[data-u4-delete-batch]") ? "delete" : event2.target.closest("[data-u4-restore]") ? "restore" : "withdraw";
-          if (type === "delete" && !confirm("Deze batch permanent verwijderen? Alleen technisch verwijderbewijs blijft bewaard.")) return;
+          if (type === "delete" && !await root2.confirmRemoval("Deze batch permanent verwijderen? Alleen technisch verwijderbewijs blijft bewaard.")) return;
           try {
             await sessionWrite(draft);
             const stored = await ImportStore.getImport(draft.id);
@@ -25723,7 +25821,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       });
       modal.addEventListener("click", async (event2) => {
         const button = event2.target.closest("[data-u4-delete-rule]");
-        if (!button) return;
+        if (!button || !await root2.confirmRemoval("Deze herkenningsregel verwijderen?")) return;
         if (!await root2.commitChange(() => {
           root2.state.recognitionRules = root2.state.recognitionRules.filter((rule) => rule.id !== button.dataset.u4DeleteRule);
         }, { render: false })) return;
@@ -27296,7 +27394,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
     }
   }
   document.addEventListener("focusin", (event2) => {
-    if (picker == null ? void 0 : picker.open) return;
+    if ((picker == null ? void 0 : picker.open) || event2.target.closest(".remove-confirm")) return;
     if (!active && !event2.target.closest(modalSelector)) lastOutside = event2.target;
     else if (active && !active.contains(event2.target)) (focusable(active)[0] || active).focus({ preventScroll: true });
   });
@@ -27307,7 +27405,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
     if (active == null ? void 0 : active.contains(event2.target)) sessions.get(active).edited = true;
   }, true);
   document.addEventListener("click", (event2) => {
-    if (!active) return;
+    if (!active || event2.target.closest(".remove-confirm")) return;
     const button = event2.target.closest("button");
     const isClose = button && active.contains(button) && (button.hasAttribute("data-u3-back-planning") || /^(sluiten|annuleren)$/i.test(button.textContent.trim()) || button.getAttribute("aria-label") === "Sluiten");
     const isBackdrop = event2.target === active.parentElement;
@@ -27317,7 +27415,8 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
     }
   }, true);
   document.addEventListener("keydown", (event2) => {
-    if ((picker == null ? void 0 : picker.open) || !active || event2.defaultPrevented) return;
+    var _a2, _b2;
+    if ((picker == null ? void 0 : picker.open) || ((_b2 = (_a2 = event2.target).closest) == null ? void 0 : _b2.call(_a2, ".remove-confirm")) || !active || event2.defaultPrevented) return;
     if (event2.key === "Escape") {
       const button = closeButton(active);
       if (button) {

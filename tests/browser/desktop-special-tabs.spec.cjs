@@ -326,8 +326,8 @@ test('een vaste last kan naast stoppen vanaf de gekozen maand worden verwijderd'
   await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').click();
   await page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Te verwijderen last'}).click();await page.getByRole('dialog').locator('summary',{hasText:'Extra instellingen'}).click();
   await expect(page.getByRole('dialog').getByRole('button',{name:'Stoppen na deze maand'})).toBeVisible();
-  page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('dialog').locator('#u3RecDelete').click();
+  await page.locator('.remove-confirm .danger-ghost').press('Space',{delay:3200});
   await expect(page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Te verwijderen last'})).toHaveCount(0);
   await expect(page.getByRole('dialog').locator('[data-u3-add-recurring="fixed"]')).toBeVisible();
   const result=await page.evaluate(async()=>{

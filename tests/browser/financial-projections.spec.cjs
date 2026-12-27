@@ -319,6 +319,7 @@ test('a standalone expense recalculates the verified account view without loadin
   expect(money(edited[3])-money(original[3])).toBeCloseTo(20.93, 2);
   expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);
   await row.locator('[data-remove-transaction]').click();
+  await page.locator('.remove-confirm .danger-ghost').press('Space',{delay:3200});
   await expect(row).toHaveCount(0);
   expect(await result()).toEqual(original);
   expect(await page.evaluate(()=>Boolean(window.state))).toBe(false);

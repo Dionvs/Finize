@@ -67,7 +67,7 @@ function setFeedback(message='', tone='neutral'){
   const target = root?.querySelector('[data-auth-feedback]');
   if (!target) return;
   target.textContent = message;
-  target.dataset.tone = tone;
+  target.dataset.tone = tone==='error'?'danger':tone==='neutral'?'info':tone;
   target.hidden = !message;
 }
 
@@ -118,7 +118,7 @@ function signInMarkup(){
             <input data-auth-stay name="staySignedIn" type="checkbox" checked>
             <span><strong>Ingelogd blijven</strong><small>Handig op je eigen telefoon of computer.</small></span>
           </label>
-          <div class="auth-feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
+          <div class="feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
           <button type="submit" class="primary auth-submit">${creating ? 'Account aanmaken' : 'Inloggen'}</button>
         </form>
         <div class="auth-secondary-actions">
@@ -136,7 +136,7 @@ function verificationMarkup(){
       <p class="auth-kicker">Nog één stap</p>
       <h1 id="authTitle">Bevestig je e-mailadres</h1>
       <p>We hebben een bevestigingslink gestuurd naar <strong>${escapeHtml(currentUser?.email)}</strong>. Open de link en controleer daarna opnieuw.</p>
-      <div class="auth-feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
+      <div class="feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
       <div class="auth-state-actions">
         <button type="button" class="primary" data-auth-check>Ik heb mijn e-mail bevestigd</button>
         <button type="button" class="ghost" data-auth-resend>Link opnieuw sturen</button>
@@ -152,7 +152,7 @@ function unassignedMarkup(){
       <p class="auth-kicker">Account bevestigd</p>
       <h1 id="authTitle">Je administratie kon niet worden geopend</h1>
       <p><strong>${escapeHtml(currentUser?.email)}</strong> is ingelogd. Controleer je verbinding en probeer het opnieuw.</p>
-      <div class="auth-feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
+      <div class="feedback" data-auth-feedback role="status" aria-live="polite" hidden></div>
       <div class="auth-state-actions">
         <button type="button" class="ghost" data-auth-check>Opnieuw controleren</button>
         <button type="button" class="text-button auth-text-button" data-auth-signout>Uitloggen</button>

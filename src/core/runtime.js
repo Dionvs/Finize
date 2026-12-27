@@ -793,6 +793,8 @@ function iconSvg(name){
     download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
     sync:'<path d="M20 7v5h-5M4 17v-5h5"/><path d="M4.6 9a8 8 0 0 1 13-4L20 12M4 12l2.4 7a8 8 0 0 0 13-4"/>',
     undo:'<path d="M9 7L5 11l4 4"/><path d="M5 11h8a6 6 0 0 1 6 6"/>',
+    circleCheck:'<circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/>',
+    circleAlert:'<circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/>',
     check:'<path d="m5 12 4 4L19 6"/>',
     close:'<path d="m6 6 12 12M18 6 6 18"/>',
     filter:'<path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-5 0v6"/>',
@@ -1050,7 +1052,7 @@ function renderOverviewTransactionRow(tx,owner){
 
 function renderJointTransactionsCard({transactions,expenses}) {
     const rowsHtml = transactions.slice(0,transactionPageSize).map(tx=>renderOverviewTransactionRow(tx,'gezamenlijk')).join('');
-    return `<div class="card joint-two-column-card joint-transactions-card">${renderJointTransactionsCardHead()}<div class="joint-transactions-list">${rowsHtml || '<p class="joint-transactions-empty">Nog geen uitgaven deze maand.</p>'}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(expenses)}</strong></div></div>`;
+    return `<div class="card joint-two-column-card joint-transactions-card">${renderJointTransactionsCardHead()}<div class="joint-transactions-list">${rowsHtml || renderEmptyState(iconSvg('receipt'),'Nog geen uitgaven deze maand.','')}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(expenses)}</strong></div></div>`;
   }
 
 function legacyIconName(icon){
@@ -1085,7 +1087,7 @@ function renderStatusCard(icon, color, title, desc, extra=''){
   </div>`;
 }
 function renderEmptyState(icon, title, text, action=''){
-  return `<div class="empty-state"><span class="icon-circle">${renderIconContent(icon)}</span><h4>${title}</h4><p>${text}</p>${action}</div>`;
+  return `<div class="empty-state"><span class="icon-circle">${renderIconContent(icon)}</span><h4>${title}</h4>${text?'<p>'+text+'</p>':''}${action}</div>`;
 }
 function renderPageHeading(title, subtitle){
   return `<div class="page-heading"><h2>${textSafe(title)}</h2>${subtitle ? `<p>${textSafe(subtitle)}</p>` : ''}</div>`;
@@ -3175,7 +3177,7 @@ function handleTableClicks(root){
         : path.includes('variabel') ? 'Variabel budget verwijderd'
         : path.toLowerCase().includes('teruggaven') ? 'Teruggave verwijderd'
         : 'Vaste last verwijderd';
-      await removeWithUndo(path, btn.dataset.removeId, label);
+      if(await confirmRemoval(label.replace(' verwijderd',' verwijderen?')))await removeWithUndo(path, btn.dataset.removeId, label);
     });
   });
   root.querySelectorAll('[data-move-row-id][data-source-path]').forEach(select=>{
@@ -3199,7 +3201,7 @@ function handleTableClicks(root){
       const tx=state&&((state.transactions||[]).find(item=>item.id===id)||currentBankTransactions().find(item=>item.id===id));
       if(routeImportedTransactionEdit(tx))return;
 
-      await removeWithUndo('transactions', id, 'Transactie verwijderd');
+      if(await confirmRemoval('Deze handmatige transactie verwijderen?'))await removeWithUndo('transactions', id, 'Transactie verwijderd');
     });
   });
 }
@@ -3386,17 +3388,17 @@ function handleGoalClicks(root){
     if(JSON.stringify(child[field])!==JSON.stringify(value))await updateChildren(path,goalId,current=>{const target=current.subdoelen.find(item=>item.id===subgoalId);if(target)target[field]=value;});
     if(field!=='link'){reopenSubgoals(path,goalId);return;}
     const url=normalizeProductUrl(value);
-    if(!url){showQuickToast('Link kon niet worden gelezen. Vul naam en bedrag handmatig in.');return;}
+    if(!url){showQuickToast('Link kon niet worden gelezen. Vul naam en bedrag handmatig in.','warning');return;}
     const latest=findItemById(path,goalId)?.subdoelen?.find(item=>item.id===subgoalId);
     if(!shouldFetchProductSnapshot(latest,url)){reopenSubgoals(path,goalId);return;}
     try{
       const snapshot=await fetchProductSnapshot(url);
       await updateChildren(path,goalId,current=>{const target=current.subdoelen.find(item=>item.id===subgoalId);if(target)applyProductSnapshot(target,snapshot);});
       reopenSubgoals(path,goalId);
-      if(snapshot.price===null)showQuickToast('Product gevonden, maar geen prijs. Vul het bedrag handmatig in.');
+      if(snapshot.price===null)showQuickToast('Product gevonden, maar geen prijs. Vul het bedrag handmatig in.','warning');
     }catch(error){
       console.info('Productinformatie bij subdoel niet automatisch aangevuld.',error?.message||error);
-      showQuickToast('Link kon niet worden gelezen. Vul naam en bedrag handmatig in.');
+      showQuickToast('Link kon niet worden gelezen. Vul naam en bedrag handmatig in.','warning');
     }
   }));
   root.querySelectorAll('[data-add-table-subgoal]').forEach(btn=>btn.addEventListener('click',async ()=>{
@@ -3406,6 +3408,7 @@ function handleGoalClicks(root){
   }));
   root.querySelectorAll('[data-remove-table-subgoal]').forEach(btn=>btn.addEventListener('click',async ()=>{
     const [path,goalId,subgoalId]=btn.dataset.removeTableSubgoal.split('|');
+    if(!await confirmRemoval('Dit subdoel verwijderen?'))return;
     await updateChildren(path,goalId,goal=>{goal.subdoelen=goal.subdoelen.filter(item=>item.id!==subgoalId);});
     reopenSubgoals(path,goalId);
   }));
@@ -4066,7 +4069,7 @@ async function renderSharedPersonalTab(tab){
   const section=document.createElement('section');
   section.className='card';section.setAttribute('aria-live','polite');
   root.replaceChildren(section);
-  section.textContent='Gedeeld overzicht laden…';
+  section.innerHTML='<p class="loading-skeleton">Gedeeld overzicht laden…</p>';
   try{
     const {view}=await globalThis.FinizeAuth.household('sharedMonth',{month});
     if(!section.isConnected)return;
@@ -4077,7 +4080,7 @@ async function renderSharedPersonalTab(tab){
     section.innerHTML='<h2>'+textSafe(context.otherProfile.displayName)+'</h2><p>Gedeeld overzicht · alleen-lezen · '+textSafe(monthLabel(month))+'</p>'
       +detail('Maandoverzicht',numberRows)+detail('Budgetten',view.budgets?.map(r=>[r.name,eur(r.amount)]))
       +detail('Uitgaven',view.expenses?.map(r=>[r.name,eur(r.amount)]))+detail('Spaardoelen',view.goals.map(r=>[r.name,eur(r.saved)+' / '+eur(r.target)]));
-  }catch(error){section.textContent=error.message;}
+  }catch(error){section.classList.add('feedback');section.dataset.tone='danger';section.setAttribute('role','alert');section.textContent=error.message;}
 }
 
 function applyReadOnlyPersonalTab(root,owner){
@@ -4239,7 +4242,7 @@ function renderMobileGoalGroup(group,useMobileDesign){
   const processed=u2IsProcessed(group.key);
   const pot=Math.max(0,Number(group.pot)||0);
   const rows=group.items.map(item=>useMobileDesign?renderMobileVisualGoal(item,group.key):renderMobileGoalRow(item,group.key)).join('');
-  return `<section class="mobile-goal-section" data-goal-owner="${group.key}"><h2>${group.label}</h2><div class="u2-inline-actions"><span>Spaarpot ${monthLabel(getSelectedMonth())}: ${eur(pot)}</span><button type="button" class="ghost small" data-u2-process-owner="${group.key}" ${processed?'disabled':''}>${processed?'Maand verwerkt':'Spaarpot verwerken'}</button></div><div class="card mobile-goal-list">${rows||'<p class="hint">Nog geen spaardoelen.</p>'}</div></section>`;
+  return `<section class="mobile-goal-section" data-goal-owner="${group.key}"><h2>${group.label}</h2><div class="u2-inline-actions"><span>Spaarpot ${monthLabel(getSelectedMonth())}: ${eur(pot)}</span><button type="button" class="ghost small" data-u2-process-owner="${group.key}" ${processed?'disabled':''}>${processed?'Maand verwerkt':'Spaarpot verwerken'}</button></div><div class="card mobile-goal-list">${rows||renderEmptyState(iconSvg('target'),'Nog geen spaardoelen.','')}</div></section>`;
 }
 function goalEditorGroup(owner){
   if(dashboardPreview?.result.goalView&&dashboardPreview.month===getSelectedMonth()&&
@@ -4346,6 +4349,7 @@ function openMobileGoalEditor(owner,id){
     }
   });
   modal.querySelector('#goalEditDelete').addEventListener('click',async ()=>{
+    if(!await confirmRemoval('Spaardoel “'+goal.naam+'” verwijderen?'))return;
     try{await verifyGoalEdit();}
     catch(error){alert(error.message);return;}
     close();
@@ -4361,13 +4365,13 @@ function openMobileGoalManager(owner){
   const name = ownerLabel(owner);
   const items=calcGroep(goals,group.pot,TODAY);
   const rows = items.map((item,index)=>{const goal=item.doel;const goalImage=safeImageUrl(goalImageSource(goal));const imageStyle=goalImage?` style="background-image:url('${goalImage}')"`:'';return `<div class="goal-manager-row" data-open-manager-goal="${attrSafe(goal.id)}" role="button" tabindex="0"><span class="goal-manager-goal-icon${goalImage?' has-image':''}"${imageStyle}>${goalImage?'':goalIcon(goal)}</span><span class="goal-manager-copy"><strong>${textSafe(goal.naam || 'Spaardoel')}</strong><small>${eur(Number(goal.algespaard)||0)} / ${eur(Number(goal.doelbedrag)||0)}</small></span><span class="goal-manager-metric"><span>Nodig p/m</span><b>${item.benodigdPerMaand === null ? '—' : eur(item.benodigdPerMaand)}</b></span><span class="goal-manager-metric"><span>Deze maand</span><b>${eur(item.werkelijkeInleg)}</b></span><span class="goal-manager-moves"><button type="button" data-move-manager-goal="${attrSafe(goal.id)}:-1" ${index===0?'disabled':''} aria-label="Doel omhoog">▲</button><button type="button" data-move-manager-goal="${attrSafe(goal.id)}:1" ${index===items.length-1?'disabled':''} aria-label="Doel omlaag">▼</button></span><button type="button" class="joint-fixed-row-delete-compact" data-remove-manager-goal="${attrSafe(goal.id)}" aria-label="Doel verwijderen">×</button></div>`;}).join('');
-  modal.innerHTML=`<div class="modal goal-manager-editor"><div class="joint-variable-editor-header"><div><div class="section-kicker">${name} · ${monthLabel(getSelectedMonth())}</div><h2>Spaardoelen beheren</h2><p>Tik op een doel voor alle instellingen en de berekening.</p></div><button type="button" class="ghost" data-close-goal-manager>Sluiten</button></div><div class="goal-manager-list">${rows || '<p class="hint">Nog geen spaardoelen.</p>'}</div><div class="joint-variable-editor-actions"><button type="button" class="primary" data-close-goal-manager>Klaar</button><button type="button" class="ghost" data-add-manager-goal>+ Spaardoel</button></div></div>`;
+  modal.innerHTML=`<div class="modal goal-manager-editor"><div class="joint-variable-editor-header"><div><div class="section-kicker">${name} · ${monthLabel(getSelectedMonth())}</div><h2>Spaardoelen beheren</h2><p>Tik op een doel voor alle instellingen en de berekening.</p></div><button type="button" class="ghost" data-close-goal-manager>Sluiten</button></div><div class="goal-manager-list">${rows || renderEmptyState(iconSvg('target'),'Nog geen spaardoelen.','')}</div><div class="joint-variable-editor-actions"><button type="button" class="primary" data-close-goal-manager>Klaar</button><button type="button" class="ghost" data-add-manager-goal>+ Spaardoel</button></div></div>`;
   modal.classList.add('open','goal-manager-editor-open');
   const close=()=>{modal.classList.remove('open','goal-manager-editor-open');modal.innerHTML='';renderActiveTab();};
   modal.querySelectorAll('[data-close-goal-manager]').forEach(btn=>btn.addEventListener('click',close));
   modal.querySelectorAll('[data-open-manager-goal]').forEach(btn=>{const open=()=>{modal.classList.remove('open','goal-manager-editor-open');openMobileGoalEditor(owner,btn.dataset.openManagerGoal);};btn.addEventListener('click',open);btn.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();open();}});});
   modal.querySelectorAll('[data-move-manager-goal]').forEach(btn=>btn.addEventListener('click',async event=>{event.stopPropagation();const [id,deltaText]=btn.dataset.moveManagerGoal.split(':');const index=goals.findIndex(goal=>goal.id===id);const target=index+Number(deltaText);if(index<0||target<0||target>=goals.length)return;if(!await commitChange(()=>moveItemById(`spaardoelen.${owner}`,`spaardoelen.${owner}`,id,target),{render:false}))return;openMobileGoalManager(owner);}));
-  modal.querySelectorAll('[data-remove-manager-goal]').forEach(btn=>btn.addEventListener('click',async event=>{event.stopPropagation();modal.classList.remove('open','goal-manager-editor-open');await removeWithUndo(`spaardoelen.${owner}`,btn.dataset.removeManagerGoal,'Spaardoel verwijderd');}));
+  modal.querySelectorAll('[data-remove-manager-goal]').forEach(btn=>btn.addEventListener('click',async event=>{event.stopPropagation();if(!await confirmRemoval('Dit spaardoel verwijderen?'))return;modal.classList.remove('open','goal-manager-editor-open');await removeWithUndo(`spaardoelen.${owner}`,btn.dataset.removeManagerGoal,'Spaardoel verwijderd');}));
   modal.querySelector('[data-add-manager-goal]').addEventListener('click',async ()=>{
     modal.classList.remove('open','goal-manager-editor-open');
     modal.innerHTML='';
@@ -4526,7 +4530,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     }
   });
   document.getElementById('btnReset').addEventListener('click', async ()=>{
-    if (confirm('Weet je zeker dat je alle gegevens wilt wissen en opnieuw wilt beginnen? De huidige stand wordt eerst als lokale nood-back-up bewaard.')){
+    if (await confirmRemoval('Weet je zeker dat je alle gegevens wilt wissen en opnieuw wilt beginnen? De huidige stand wordt eerst als lokale nood-back-up bewaard.')){
       if(!await DataAdapter.backup(state, 'voor alles wissen')){alert('Noodback-up niet bevestigd; gegevens behouden.');return;}
       const stateBeforeReset = clone(state);
       state = normalizeBudgetState(defaultState()); window.state = state; committedStateSnapshot = stateBeforeReset;
@@ -4658,7 +4662,7 @@ function bindModalBackdrop(modal,close){
 }
 function openTransactionModal(){
   if(U3_ACCOUNTS.includes(activeTab))openContextTransactionModal(activeTab);
-  else showQuickToast('Open de rekening waarvoor je een transactie wilt toevoegen.');
+  else showQuickToast('Open de rekening waarvoor je een transactie wilt toevoegen.','info');
 }
 
 function routeImportedTransactionEdit(tx,returnToList){
@@ -4738,10 +4742,10 @@ async function openContextTransactionModal(owner,transactionId='',returnToList){
   const modal=document.getElementById('transactionModal'),joint=owner==='gezamenlijk',prefix=joint?'jointTx':'personalTx',suffix=joint?'JointTransaction':'PersonalTransaction',month=getSelectedMonth();
   const existing=workset?workset.existing:(state.transactions||[]).find(tx=>tx.id===transactionId)||
     (transactionId?currentBankTransactions().find(tx=>tx.id===transactionId):null);
-  if(transactionId&&!existing){showQuickToast('De transactie bestaat niet meer.');return;}
+  if(transactionId&&!existing){showQuickToast('De transactie bestaat niet meer.','warning');return;}
   if(routeImportedTransactionEdit(existing,returnToList))return;
   const today=localTransactionToday();
-  if(!existing&&month>today.slice(0,7)){showQuickToast('Toekomstige maanden zijn voor planning. Kies de huidige of een eerdere maand voor een transactie.');return;}
+  if(!existing&&month>today.slice(0,7)){showQuickToast('Toekomstige maanden zijn voor planning. Kies de huidige of een eerdere maand voor een transactie.','info');return;}
   const account=existing?getTransactionAccountContext(existing,{accountProfiles:formState.accountProfiles||[]}):owner,destination=existing?getTransactionFinancialDestination(existing):owner;
   if(!account){alert('Deze legacy transactie heeft geen betrouwbare fysieke rekeningcontext. Bewerken is geblokkeerd; bestaande gegevens blijven behouden.');return;}
   const date=existing?getTransactionDate(existing):manualDefaultDate(month,today),categories=jointVariableCategoryOptions(existing?.category||'',destination,date.slice(0,7),formState),name=ownerLabel(account);
@@ -4818,7 +4822,7 @@ function openSavingsCoverageModal(transactionId){
       if(!await commitChange(()=>setSavingsCoverageAllocation(state,allocation,audit),{render:false}))throw new Error('Dekking opslaan is afgebroken.');renderActiveTab();openSavingsCoverageModal(transactionId);
     }catch(error){modal.querySelector('[data-p4-error]').textContent=error.message;}};
     modal.querySelectorAll('[data-p4-edit]').forEach(button=>button.onclick=()=>{editing=button.dataset.p4Edit;render();});
-    modal.querySelectorAll('[data-p4-remove]').forEach(button=>button.onclick=async ()=>{try{const audit={updatedAt:new Date().toISOString(),updatedBy:getDeviceId()};removeSavingsCoverageAllocation(clone(state),button.dataset.p4Remove,audit);if(!await commitChange(()=>removeSavingsCoverageAllocation(state,button.dataset.p4Remove,audit),{render:false}))throw new Error('Verwijderen is afgebroken.');renderActiveTab();openSavingsCoverageModal(transactionId);}catch(error){modal.querySelector('[data-p4-error]').textContent=error.message;}});
+    modal.querySelectorAll('[data-p4-remove]').forEach(button=>button.onclick=async ()=>{if(!await confirmRemoval('Deze spaardekking verwijderen?'))return;try{const audit={updatedAt:new Date().toISOString(),updatedBy:getDeviceId()};removeSavingsCoverageAllocation(clone(state),button.dataset.p4Remove,audit);if(!await commitChange(()=>removeSavingsCoverageAllocation(state,button.dataset.p4Remove,audit),{render:false}))throw new Error('Verwijderen is afgebroken.');renderActiveTab();openSavingsCoverageModal(transactionId);}catch(error){modal.querySelector('[data-p4-error]').textContent=error.message;}});
   };render();
 }
 
@@ -4848,38 +4852,116 @@ function openTransactionEntryMenu(owner){
   }));
 }
 
-function showQuickToast(message){
-  let toast = document.getElementById('quickToast');
-  if (!toast){
-    toast = document.createElement('div');
-    toast.id = 'quickToast';
-    toast.className = 'quick-toast';
-    document.body.appendChild(toast);
+function showQuickToast(message, tone='success', undo=null){
+  document.getElementById('quickToast')?.remove();
+  const toast = document.createElement('div');
+  toast.id = 'quickToast';
+  toast.className = 'quick-toast feedback';
+  toast.dataset.tone = tone;
+  const icon = {success:'circleCheck',info:'info',warning:'warning',danger:'circleAlert'}[tone];
+  toast.innerHTML = iconSvg(icon) + '<span role="status"></span>' +
+    (undo ? '<button type="button" class="quick-toast-undo">Ongedaan maken</button>' : '') +
+    '<button type="button" class="icon-button" aria-label="Melding sluiten">'+iconSvg('close')+'</button>';
+  const host = document.querySelector('.modal-backdrop.open > .modal, #u4ImportModalRoot.open > .u4-import-modal') || document.body;
+  host.append(toast);
+  const label = toast.querySelector('span');
+  if(tone==='danger')label.setAttribute('role','alert');
+  label.textContent = message;
+  let timer;
+  function dismiss(){
+    clearTimeout(timer);
+    toast.classList.remove('show');
+    toast.inert = true;
+    setTimeout(()=>toast.remove(),300);
   }
-  toast.textContent = message;
-  toast.classList.add('show');
-  clearTimeout(showQuickToast._t);
-  showQuickToast._t = setTimeout(()=> toast.classList.remove('show'), 1800);
+  function schedule(){
+    clearTimeout(timer);
+    if(tone!=='danger' && !toast.inert)timer=setTimeout(dismiss,undo?6000:4000);
+  }
+  toast.querySelector('.icon-button').onclick = dismiss;
+  if(undo)toast.querySelector('.quick-toast-undo').onclick = ()=>{dismiss();undo();};
+  toast.onfocusin = ()=>clearTimeout(timer);
+  toast.onfocusout = event=>{if(!toast.contains(event.relatedTarget))schedule();};
+  requestAnimationFrame(()=>{if(!toast.inert)toast.classList.add('show');});
+  schedule();
 }
 
 function showUndoToast(message, undo){
-  let toast = document.getElementById('quickToast');
-  if (!toast){
-    toast = document.createElement('div');
-    toast.id = 'quickToast';
-    toast.className = 'quick-toast';
-    document.body.appendChild(toast);
-  }
-  toast.innerHTML = `<span>${textSafe(message)}</span> <button type="button" class="quick-toast-undo">Ongedaan maken</button>`;
-  toast.classList.add('show');
-  clearTimeout(showQuickToast._t);
-  const button = toast.querySelector('.quick-toast-undo');
-  button.addEventListener('click', ()=>{
-    clearTimeout(showQuickToast._t);
-    toast.classList.remove('show');
-    undo();
-  }, {once:true});
-  showQuickToast._t = setTimeout(()=>toast.classList.remove('show'), 6000);
+  showQuickToast(message,'success',undo);
+}
+
+function confirmRemoval(message){
+  if(document.querySelector('.remove-confirm'))return Promise.resolve(false);
+  return new Promise(resolve=>{
+    const dialog = document.createElement('dialog');
+    dialog.className = 'remove-confirm';
+    dialog.setAttribute('aria-labelledby','removeTitle');
+    dialog.setAttribute('aria-describedby','removeQuestion removeHelp');
+    dialog.innerHTML = '<header><h2 id="removeTitle">Verwijderen</h2><button class="icon-button" aria-label="Sluiten">'+iconSvg('close')+'</button></header>'+
+      '<p id="removeQuestion"></p><p id="removeHelp">Houd Verwijderen 3 seconden ingedrukt. Gebruik de spatiebalk of Enter op je toetsenbord. Laat eerder los om te stoppen.</p>'+
+      '<div><button class="ghost" autofocus>Annuleren</button><button class="danger-ghost" aria-describedby="removeHelp"><span>Verwijderen</span><progress max="3000" value="0" aria-label="Voortgang verwijderen"></progress></button></div>';
+    dialog.querySelector('#removeQuestion').textContent = message;
+    const button = dialog.querySelector('.danger-ghost');
+    const progress = button.querySelector('progress');
+    const trigger = document.activeElement;
+    const scope = activeStorageKeys()?.state;
+    let input, frame;
+    function reset(){
+      cancelAnimationFrame(frame);
+      input = null;
+      progress.value = 0;
+    }
+    function start(source){
+      if(input || !dialog.open)return;
+      input = source;
+      const startTime = performance.now();
+      function tick(){
+        if(!input)return;
+        if(!dialog.open || document.hidden || !trigger?.isConnected || activeStorageKeys()?.state!==scope){
+          dialog.close();
+          return;
+        }
+        progress.value = Math.min(progress.max,performance.now()-startTime);
+        if(progress.value>=progress.max)dialog.close('confirmed');
+        else frame=requestAnimationFrame(tick);
+      }
+      frame=requestAnimationFrame(tick);
+    }
+    button.onpointerdown = event=>{
+      if(!event.isPrimary || event.button!==0 || input)return;
+      button.focus({preventScroll:true});
+      button.setPointerCapture(event.pointerId);
+      start(event.pointerId);
+    };
+    button.onpointermove = event=>{
+      if(input!==event.pointerId)return;
+      const box = button.getBoundingClientRect();
+      if(event.clientX<box.left || event.clientX>box.right || event.clientY<box.top || event.clientY>box.bottom)reset();
+    };
+    button.onpointerup = button.onpointercancel = button.onlostpointercapture = event=>{
+      if(input===event.pointerId)reset();
+    };
+    button.oncontextmenu = event=>event.preventDefault();
+    button.onkeydown = event=>{
+      if(event.key!==' ' && event.key!=='Enter')return;
+      event.preventDefault();
+      if(!event.repeat)start(event.key);
+    };
+    button.onkeyup = event=>{if(input===event.key)reset();};
+    button.onblur = reset;
+    dialog.querySelector('.ghost').onclick = dialog.querySelector('.icon-button').onclick = ()=>dialog.close();
+    window.addEventListener('blur',reset);
+    document.addEventListener('visibilitychange',reset);
+    dialog.onclose = ()=>{
+      reset();
+      window.removeEventListener('blur',reset);
+      document.removeEventListener('visibilitychange',reset);
+      dialog.remove();
+      resolve(dialog.returnValue==='confirmed');
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  });
 }
 
 async function removeWithUndo(path, id, message, rerender=true){
@@ -5335,7 +5417,7 @@ function renderPersonalTransactionsCard(owner,{transactions,expenses}) {
     const rows=transactions.slice(0,transactionPageSize);
     const rowsHtml = rows.map(tx=>renderOverviewTransactionRow(tx,owner)).join('');
     const total=expenses;
-    return `<div class="card joint-two-column-card joint-transactions-card"><div class="card-head joint-transactions-card-head"><div class="card-head-title"><h2>${name} transacties <span>— ${monthLabel(getSelectedMonth())}</span></h2><button type="button" class="joint-transaction-add-btn" data-open-personal-transaction="${owner}" aria-label="Uitgave toevoegen">${iconSvg("receipt")}</button></div><button type="button" class="ghost small" data-all-transactions="${attrSafe(owner)}">Alle transacties bekijken</button></div><div class="joint-transactions-list">${rowsHtml || '<p class="joint-transactions-empty">Nog geen uitgaven deze maand.</p>'}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(total)}</strong></div></div>`;
+    return `<div class="card joint-two-column-card joint-transactions-card"><div class="card-head joint-transactions-card-head"><div class="card-head-title"><h2>${name} transacties <span>— ${monthLabel(getSelectedMonth())}</span></h2><button type="button" class="joint-transaction-add-btn" data-open-personal-transaction="${owner}" aria-label="Uitgave toevoegen">${iconSvg("receipt")}</button></div><button type="button" class="ghost small" data-all-transactions="${attrSafe(owner)}">Alle transacties bekijken</button></div><div class="joint-transactions-list">${rowsHtml || renderEmptyState(iconSvg('receipt'),'Nog geen uitgaven deze maand.','')}</div><div class="joint-transactions-total"><span>Totaal uitgaven</span><strong>${eur(total)}</strong></div></div>`;
   }
 
 function openPersonalTransactionModal(owner,transactionId=''){if(['dion','dara'].includes(owner)&&!isReadOnlyPersonalTab(owner))openContextTransactionModal(owner,transactionId);}
@@ -5385,7 +5467,7 @@ function renderMobileAccountOverview(owner){
     <section class="mt-section mt-fixed"><div class="mt-heading"><h2>Vaste lasten</h2><button type="button" class="mt-link" data-u3-open="planning" data-u3-planning-owner="${owner}">Verdeling bekijken →</button><button type="button" class="mt-add" data-mt-add-fixed="${owner}" aria-label="Vaste last toevoegen">+</button></div><div class="mt-fixed-list">${renderMobileFixedRows(owner,view.fixedRows)}</div><details class="mt-extra"><summary>Lasten per categorie</summary>${fixedDetails}</details></section>
     <section class="mt-section"><div class="mt-heading"><h2>Variabele lasten</h2><button type="button" class="mt-link" data-open-owner-variable="${owner}">Wijzig →</button></div><div class="joint-variable-overview-list">${variableList}</div></section>
     <section class="mt-section mt-transactions">${joint?renderJointTransactionsCard(view):renderPersonalTransactionsCard(owner,view)}</section>
-    <section class="mt-section u5-joint-goals-preview"><div class="mt-heading"><h2>Spaardoelen preview</h2><button type="button" class="mt-pot" ${savingsAction} aria-label="Spaargeld van ${attrSafe(ownerLabel(owner))} voor deze maand aanpassen">Spaarpot <strong>${eur(pot)}</strong></button></div>${goals.slice(0,2).map(item=>renderMobileVisualGoal(item,owner,true)).join('')||'<p class="hint">Nog geen spaardoelen.</p>'}<button type="button" class="mt-link" data-tab-shortcut="spaardoelen">Bekijk alle doelen →</button><details class="mt-extra"><summary>Alle doelbedragen en maandinleg</summary>${renderGoalOverviewTable(view.goals,pot,owner)}</details></section>
+    <section class="mt-section u5-joint-goals-preview"><div class="mt-heading"><h2>Spaardoelen preview</h2><button type="button" class="mt-pot" ${savingsAction} aria-label="Spaargeld van ${attrSafe(ownerLabel(owner))} voor deze maand aanpassen">Spaarpot <strong>${eur(pot)}</strong></button></div>${goals.slice(0,2).map(item=>renderMobileVisualGoal(item,owner,true)).join('')||renderEmptyState(iconSvg('target'),'Nog geen spaardoelen.','')}<button type="button" class="mt-link" data-tab-shortcut="spaardoelen">Bekijk alle doelen →</button><details class="mt-extra"><summary>Alle doelbedragen en maandinleg</summary>${renderGoalOverviewTable(view.goals,pot,owner)}</details></section>
   </div>`;
 }
 
@@ -6443,10 +6525,10 @@ openMobileGoalEditor=function(owner,id){
         if(nameInput)nameInput.value=current.naam||'';
         if(target)target.value=Number(current.doelbedrag)||0;
         if(drafts.length)targetInput.value=round2(drafts.reduce((sum,item)=>sum+(Number(item.doelbedrag)||0),0));
-        if(snapshot.price===null)showQuickToast('Product gevonden, maar geen prijs. Vul het bedrag handmatig in.');
+        if(snapshot.price===null)showQuickToast('Product gevonden, maar geen prijs. Vul het bedrag handmatig in.','warning');
       }).catch(error=>{
         console.info('Productinformatie bij subdoel niet automatisch aangevuld.',error?.message||error);
-        showQuickToast('Link kon niet worden gelezen. Vul naam en bedrag handmatig in.');
+        showQuickToast('Link kon niet worden gelezen. Vul naam en bedrag handmatig in.','warning');
       }).finally(()=>productLookups.delete(lookupKey));
       productLookups.set(lookupKey,promise);
       return promise;
@@ -6744,7 +6826,7 @@ function bindU3Admin(root){
     else if(view==='review')u3OpenReview();
     else if(view==='actual-income'){
       const month=getSelectedMonth();
-      if(month>localTransactionToday().slice(0,7)){showQuickToast('Een toekomstige maand bevat alleen planning, geen werkelijke inkomenscorrectie.');return;}
+      if(month>localTransactionToday().slice(0,7)){showQuickToast('Een toekomstige maand bevat alleen planning, geen werkelijke inkomenscorrectie.','info');return;}
       const current=state.actualIncomeOverrides?.[month]?.total;
       const value=prompt(`Werkelijk inkomen voor ${month}. Laat leeg om de handmatige correctie te verwijderen.`,Number.isFinite(Number(current))?String(current):String(u3ActualIncome(month)));
       if(value===null)return;
@@ -6906,7 +6988,7 @@ function u3OpenRecurringEditor(kind,id='',defaults={}){
   });
   modal.querySelector('#u3RecDelete')?.addEventListener('click',async ()=>{
     const label=existing?.naam||`${income?'inkomstenbron':'vaste last'}`;
-    if(!confirm(`“${label}” verwijderen vanaf ${monthLabel(current)}? Eerdere maanden en bestaande transacties blijven bewaard.`))return;
+    if(!await confirmRemoval(`“${label}” verwijderen vanaf ${monthLabel(current)}? Eerdere maanden en bestaande transacties blijven bewaard.`))return;
     try{
 
       if(!await commitChange(()=>income?endIncomeSourceFromMonth(state,record,current):endRecurringFromMonth(record,current),{render:false}))return;
@@ -7955,6 +8037,8 @@ initializeApp();
 
 Object.assign(window,{
   bankOwnerCategories,
+  confirmRemoval,
+  iconSvg,
   commitChange,
   coordinateImportCommit:operation=>{
     const scope=activeStorageKeys()?.state;

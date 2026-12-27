@@ -195,6 +195,7 @@ for(const width of [390,1280])test(`splitsen behoudt Meer, scrollpositie en bedr
   await expect(more).toHaveAttribute('open','');
   const remove=row.locator('[data-u4-remove-split]').last();
   await remove.click();
+  await page.locator('.remove-confirm .danger-ghost').press('Space',{delay:3200});
   await expect(row.locator('[data-u4-split]')).toHaveCount(2);
   await expect(more).toHaveAttribute('open','');
   expect(await page.evaluate(()=>window.__reviewDraft.rows[0].processing.splits.length)).toBe(2);

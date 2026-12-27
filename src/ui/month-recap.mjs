@@ -144,7 +144,7 @@ export async function openMonthRecap({profile, month, now, trigger, deps, escape
     <button type="button" data-recap-close autofocus aria-label="Sluiten">${deps.iconSvg('close')}</button></div>
     <div class="recap-steps" role="status"></div></header>
     <section class="recap-stage" tabindex="0" aria-label="Tik of druk op Enter om verder te gaan">
-      <p role="status">Maandrecap laden…</p></section>
+      <p class="loading-skeleton" role="status">Maandrecap laden…</p></section>
     <footer class="recap-footer" hidden><button type="button" data-recap-back aria-label="Vorige scène">Terug${arrow('back')}</button>
       <span class="recap-hint"></span><button type="button" data-recap-skip>Overslaan${arrow('forward')}</button></footer>`;
   document.body.append(dialog);

@@ -68,7 +68,7 @@ export function createAccountBalanceUI({ getState, getScope, getImports, commit,
     }
   });
   function explanation(current,projection){
-    if(!projection)return '<p role="status">Rekeningcontrole laden…</p>';
+    if(!projection)return '<p class="loading-skeleton" role="status">Rekeningcontrole laden…</p>';
     return `${current.source==='external'?'<p>Onderstaande controle betreft de afzonderlijke reconstructie. Deze mutaties worden niet op het externe banksaldo toegepast.</p>':''}<p>Bankbronnen: ${statusLabels[projection.quality.bankSources] || 'Onzeker'}. Dekking: ${{complete:'bekend compleet',partial:'gedeeltelijk',unknown:'onbekend'}[projection.quality.coverage]}. Opslag: ${projection.quality.storage === 'verified' ? 'gegevens beschikbaar' : 'afhankelijkheden ontbreken'}.</p><ul>${reasonMarkup(projection.reasons)}</ul><p>Bevestigde mutaties: ${euro(projection.confirmedCents)} · Voorlopige mutaties: ${euro(projection.provisionalCents)}.</p>`;
   }
   const render = () => '<section class="balance-panel" data-balance-panel aria-label="Rekeningstanden"><h3>Rekeningstanden</h3><p role="status">Rekeningstanden laden…</p></section>';

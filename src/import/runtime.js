@@ -1941,7 +1941,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     if(focused){const status=importReviewState(focused),group=status==='onbekend'?unknown:status==='nakijken'?review:approved;if(!group.some(row=>row.id===focused.id))group.push(focused);}
     const modal=ensureModalRoot();
     modal.innerHTML=`<div class="u4-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport controleren">
-      <header class="u4-modal-head"><div><h2>${isConcept?'Bankimport controleren':'Importdetails'}</h2><p>${esc(draft.fileName)} · ${esc(draft.bank)} · ${esc(displayDate(draft.periodFrom)||'—')} t/m ${esc(displayDate(draft.periodTo)||'—')} · ${esc(draft.status)}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header>
+      <header class="u4-modal-head"><div><h2>${isConcept?'Bankimport controleren':'Importdetails'}</h2><p>${esc(draft.fileName)} · ${esc(draft.bank)} · ${esc(displayDate(draft.periodFrom)||'—')} t/m ${esc(displayDate(draft.periodTo)||'—')} · ${esc(draft.status)}</p></div><button type="button" class="icon-button" aria-label="Sluiten" data-u4-close>${root.iconSvg('close')}</button></header>
       <main class="u4-modal-body"><label>Transacties bekijken<select data-u4-view-month>${option('','Alle maanden',month)}${[...new Set([selectedImportMonth(root),...draft.rows.map(row=>String(row.bankOriginal?.bankDate||'').slice(0,7))])].filter(value=>/^\d{4}-\d{2}$/.test(value)).sort().map(value=>option(value,importMonthLabel(value),month)).join('')}</select></label><p class="u4-muted" data-u4-month-context>${month?esc(importMonthLabel(month)):'Alle maanden · selectie over de volledige import'}</p>${month&&undated?`<p class="u4-error" role="status" data-u4-undated>${undated} bronregel(s) zonder geldige bankdatum. Bekijk deze via Alle maanden; controleer eerst de datum.</p>`:''}<p class="u4-muted" data-u4-local-notice>Wijzigingen blijven een lokaal concept. Alleen Opslaan en verwerken vervangt de goedgekeurde verwerking. Sluiten bewaart je concept; Annuleren verwijdert het concept.</p><button type="button" class="ghost small" data-u4-approve-selection ${batchLifecycle(draft)!=='active'?'disabled':''}>Geselecteerde regels goedkeuren</button>${draft.syncConflict?`<div class="u4-original">Synchronisatieconflict: de cloudstand blijft behouden. De lokale keuze is veilig bewaard.<button class="ghost small" data-u4-conflict-cloud>Cloudstand behouden</button><button class="ghost small" data-u4-conflict-local>Lokale verwerking opnieuw nakijken</button></div>`:''}${isConcept?profileEditor(root,draft)+bulkEditor(root,draft):''}
         <div class="u4-import-summary"><div><span>Nieuw</span><strong>${summary.newCount}</strong></div><div><span>Duplicaten</span><strong>${summary.duplicateCount}</strong></div><div><span>Inkomsten</span><strong>${euro(summary.totalIncome)}</strong></div><div><span>Uitgaven</span><strong>${euro(summary.totalExpenses)}</strong></div></div>
         <details class="u4-section u4-section-unknown" ${summary.unknownCount?'open':''}><summary><span>Onbekend</span><span>${summary.unknownCount}</span></summary><div class="u4-section-list">${unknown.map(row=>rowHtml(root,row)).join('')||'<div class="u4-empty">Alle transacties zijn herkend.</div>'}</div></details>
@@ -1974,14 +1974,15 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     modal.querySelector('[data-u4-close]')?.addEventListener('click',closeDraft);
     modal.querySelector('[data-u4-cloud-retry]')?.addEventListener('click',()=>openDraft(root,id,{month}));
     modal.querySelector('[data-u4-discard-concept]')?.addEventListener('click',async event=>{
-      if(!confirm('Dit onverwerkte importconcept verwijderen? De financiële administratie en verwerkte imports blijven behouden.'))return;
-      event.currentTarget.disabled=true;
+      const button=event.currentTarget;
+      if(!await root.confirmRemoval('Dit onverwerkte importconcept verwijderen? De financiële administratie en verwerkte imports blijven behouden.'))return;
+      button.disabled=true;
       try{
         await discardImportConcept(root,id);
         closeDraft();
         alert('Het vastgelopen importconcept is verwijderd. Je kunt nu een nieuw CSV-bestand kiezen.');
       }catch(discardError){
-        event.currentTarget.disabled=false;
+        button.disabled=false;
         alert(discardError.message);
       }
     });
@@ -2296,7 +2297,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
         renderDraftModalPreservingView(root,draft,modal,row.id);persistLocalImportEditor(root,draft).catch(error=>console.warn('Splitsregel opslaan mislukt.',error));return;
       }
       const remove=event.target.closest('[data-u4-remove-split]');
-      if(remove&&row){if(isExplicitlyApproved(row)||sourceIsActive(root,draft,row))markEditorRowChanged(row);removeProcessingSplit(row.processing,Number(remove.dataset.u4RemoveSplit));renderDraftModalPreservingView(root,draft,modal,row.id);persistLocalImportEditor(root,draft).catch(error=>console.warn('Splitsregel verwijderen opslaan mislukt.',error));return;}
+      if(remove&&row){if(!await root.confirmRemoval('Deze opgeslagen splitsregel verwijderen?'))return;if(isExplicitlyApproved(row)||sourceIsActive(root,draft,row))markEditorRowChanged(row);removeProcessingSplit(row.processing,Number(remove.dataset.u4RemoveSplit));renderDraftModalPreservingView(root,draft,modal,row.id);persistLocalImportEditor(root,draft).catch(error=>console.warn('Splitsregel verwijderen opslaan mislukt.',error));return;}
       const saveButton=event.target.closest('[data-u4-save-concept]');
       if(saveButton){
         const status=modal.querySelector('[data-u4-save-status]');
@@ -2321,7 +2322,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
         return;
       }
       if(event.target.closest('[data-u4-conflict-cloud],[data-u4-conflict-local]')){try{await resolveImportConflict(root,draft.id,event.target.closest('[data-u4-conflict-local]')?'local':'cloud');await openDraft(root,draft.id,{month:importViewMonths.get(draft)??selectedImportMonth(root)});}catch(error){alert(error.message);}return;}
-      if(event.target.closest('[data-u4-withdraw],[data-u4-restore],[data-u4-delete-batch]')){const type=event.target.closest('[data-u4-delete-batch]')?'delete':event.target.closest('[data-u4-restore]')?'restore':'withdraw';if(type==='delete'&&!confirm('Deze batch permanent verwijderen? Alleen technisch verwijderbewijs blijft bewaard.'))return;try{await sessionWrite(draft);const stored=await ImportStore.getImport(draft.id);const result=await commitImportCommand(root,stored||draft,{type});applyFinancialCandidate(draft,clone(result.batch));ImportEditors.delete(String(draft.id));if(type==='delete')closeDraft();else renderDraftModal(root,draft);root.renderActiveTab();}catch(error){alert(error.message);}return;}
+      if(event.target.closest('[data-u4-withdraw],[data-u4-restore],[data-u4-delete-batch]')){const type=event.target.closest('[data-u4-delete-batch]')?'delete':event.target.closest('[data-u4-restore]')?'restore':'withdraw';if(type==='delete'&&!await root.confirmRemoval('Deze batch permanent verwijderen? Alleen technisch verwijderbewijs blijft bewaard.'))return;try{await sessionWrite(draft);const stored=await ImportStore.getImport(draft.id);const result=await commitImportCommand(root,stored||draft,{type});applyFinancialCandidate(draft,clone(result.batch));ImportEditors.delete(String(draft.id));if(type==='delete')closeDraft();else renderDraftModal(root,draft);root.renderActiveTab();}catch(error){alert(error.message);}return;}
       if(event.target.closest('[data-u4-process]')){
         if(typeof root.FinizeUpdate4Process!=='function'){alert('De verwerkingslaag wordt in de volgende fase geactiveerd. Het concept blijft bewaard.');return;}
         await root.FinizeUpdate4Process(draft);
@@ -2409,7 +2410,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       const field=event.target.dataset.ruleField,value=event.target.type==='checkbox'?event.target.checked:event.target.value;
       if(!await root.commitChange(()=>{const rule=root.state.recognitionRules.find(item=>item.id===card.dataset.u4Rule);if(rule){rule[field]=value;if(['level','value','category'].includes(field))delete rule.provenance;}},{render:false}))return;
     });
-    modal.addEventListener('click',async event=>{const button=event.target.closest('[data-u4-delete-rule]');if(!button)return;if(!await root.commitChange(()=>{root.state.recognitionRules=root.state.recognitionRules.filter(rule=>rule.id!==button.dataset.u4DeleteRule);},{render:false}))return;renderRules(root);});
+    modal.addEventListener('click',async event=>{const button=event.target.closest('[data-u4-delete-rule]');if(!button||!await root.confirmRemoval('Deze herkenningsregel verwijderen?'))return;if(!await root.commitChange(()=>{root.state.recognitionRules=root.state.recognitionRules.filter(rule=>rule.id!==button.dataset.u4DeleteRule);},{render:false}))return;renderRules(root);});
   }
   function installUI(root){
     root.renderBankImportSection=()=>renderImportPanel(root);
