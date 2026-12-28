@@ -55,7 +55,8 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
     if(retries.has(key))return;
     const timer=setTimeout(()=>{
       retries.delete(key);
-      if(root.CloudAdapter.importScope()===scope)void catchUp(profile);
+      if(root.CloudAdapter.importScope()===scope&&accountKey(profile.id)===key)void catchUp(profile);
+      if(!automaticReads.has(key))notifySync();
     },15000);
     timer.unref?.();
     retries.set(key,timer);
@@ -309,15 +310,15 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
     if (!element || element.dataset.bound) return;
     element.dataset.bound = 'true';
     const householdId = root.CloudAdapter.importScope(), status = element.querySelector('[data-bank-status]');
-    const actionKey = JSON.stringify([householdId, profile.id]);
+    const actionKey = accountKey(profile.id);
     if(panels.has(element))return;
     const compact = element.hasAttribute('data-bank-compact');
     let connected = false, checking = false, activationBlocked = false, bootstrapAvailable = false, bootstrapCandidate = false;
     const eligible = enabled && profile.status !== 'archived';
-    const sameScope = () => { if (root.CloudAdapter.importScope() !== householdId) throw Object.assign(new Error('scope-changed'), { code: 'scope-changed' }); };
+    const sameScope = () => { if (accountKey(profile.id) !== actionKey) throw Object.assign(new Error('scope-changed'), { code: 'scope-changed' }); };
     const controls = () => element.querySelectorAll('button').forEach(item => {
       item.disabled = busyAccounts.has(actionKey) || (checking && !item.hasAttribute('data-bank-review')) || (!eligible && !item.hasAttribute('data-bank-review')) ||
-        (activationBlocked && (item.hasAttribute('data-bank-authorize') || item.hasAttribute('data-bank-sync'))) || (item.hasAttribute('data-bank-sync') && !connected);
+        (activationBlocked && (item.hasAttribute('data-bank-authorize') || item.hasAttribute('data-bank-sync'))) || (item.hasAttribute('data-bank-sync') && (!connected || automaticReads.has(actionKey) || retries.has(actionKey)));
     });
     panels.set(element, controls);
     const failureMessage = error => {

@@ -160,11 +160,24 @@ test('mobiel Profiel opent de bestaande instellingen en bewaart deelvoorkeuren',
   await expect(profile.getByRole('navigation',{name:'Profiel'}).locator('button')).toHaveText([
     'Account','Huishouden','Bankrekeningen','Deelinstellingen','Cloudverbinding','Synchronisatie','Data & back-up'
   ]);
+  await expect(page.locator('#monthPickerButton')).toBeHidden();
+  const sizes=await profile.locator('.profile-link > svg').evaluateAll(nodes=>nodes.map(node=>{
+    const {width,height}=node.getBoundingClientRect();
+    return [width,height,node.viewBox.baseVal.width,node.viewBox.baseVal.height];
+  }));
+  expect(sizes).toEqual(Array.from({length:7},()=>[[20,20,24,24],[16,16,24,24]]).flat());
   await open('Account');
   await expect(profile.locator('[data-profile-section=account]')).toContainText('dion@example.test');
   await back();
   await open('Huishouden');
   await expect(profile.locator('[data-house-panel]')).toBeVisible();
+  const month=await page.evaluate(()=>getSelectedMonth());
+  const housePicker=profile.locator('[data-house-panel] .settings-month-picker');
+  await housePicker.locator('summary').click();
+  await housePicker.locator('[data-month-year]').filter({hasText:String(Number(month.slice(0,4))-1)}).click();
+  await housePicker.locator('[data-month-value]').first().click();
+  await expect(housePicker.locator('summary')).toContainText('januari '+(Number(month.slice(0,4))-1));
+  expect(await page.evaluate(()=>getSelectedMonth())).toBe(month);
   await back();
   await open('Deelinstellingen');
   await profile.locator('[data-u6-share-master]').check();
@@ -184,6 +197,12 @@ test('mobiel Profiel opent de bestaande instellingen en bewaart deelvoorkeuren',
   await back();
   await open('Data & back-up');
   await expect(page.locator('#btnExport')).toBeVisible();
+  await expect(page.locator('#monthPickerButton')).toBeHidden();
+  const offline=page.locator('#tab-data .settings-month-picker');
+  await offline.locator('summary').click();
+  await offline.locator('[data-month-value]').last().click();
+  await expect(page.locator('#offlinePeriodMonth')).toHaveValue(month.slice(0,4)+'-12');
+  expect(await page.evaluate(()=>getSelectedMonth())).toBe(month);
   await back();
   await expect(profile.locator('.profile-menu')).toBeVisible();
   await expect(profile.locator('[data-u6-signout]')).toBeVisible();

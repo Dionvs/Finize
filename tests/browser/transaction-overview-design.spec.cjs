@@ -62,8 +62,21 @@ for(const source of ['csv','bank-api'])test(`banktransactie tikken opent de bron
  await page.evaluate(()=>{window.__openedBank=[];window.FinizeUpdate4={...window.FinizeUpdate4,openTransactionSource:async id=>{window.__openedBank.push(id);}};});await page.locator('#bottomNav [data-tab=transactions]').click();
  await page.locator('.wrap.active [data-p3-context=persoonlijk]').click();
  const account=page.locator('#tab-dion.active');
+ const search=account.getByRole('searchbox');
+ await search.fill('andere beschrijving');
+ await account.locator('[data-ledger-filter]').click();
+ await page.locator('.ledger-filter-dialog [name=order]').selectOption('oldest');
+ await page.locator('.ledger-filter-dialog [type=submit]').click();
+ await expect(account.locator('.ledger-row')).toHaveCount(0);
  await account.locator('[data-ledger-review]').click();
+ await expect(account.getByRole('heading',{name:'Onverwerkte transacties'})).toBeFocused();
+ await expect(page.locator('#bottomNav')).toBeHidden();
  await expect(account.locator('.ledger-row')).toHaveCount(1);
+ await account.getByRole('button',{name:'Terug naar transacties'}).click();
+ await expect(search).toHaveValue('andere beschrijving');
+ await expect(account.locator('[data-ledger-clear=order]')).toContainText('Oudste eerst');
+ await expect(account.locator('[data-ledger-review]')).toBeFocused();
+ await account.locator('[data-ledger-review]').click();
  await account.locator('.ledger-row').click();await expect.poll(()=>page.evaluate(()=>window.__openedBank)).toEqual(['example-dion']);await expect(page.locator('#transactionModal')).not.toHaveClass(/open/);
 });
 

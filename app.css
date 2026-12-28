@@ -1190,6 +1190,16 @@ button.sheet-handle{display:none}
   .ledger-actions button.text-button{font-size:var(--type-small);text-decoration:underline;text-underline-offset:2px}
   .ledger-actions button.primary{font-size:var(--type-body)}
   .ledger-tools>.text-button{display:flex}
+  .ledger-chips{display:flex;flex-wrap:wrap;gap:4px 8px}
+  .ledger-chips .ghost{max-inline-size:100%;min-block-size:44px;padding:4px 12px;border-radius:999px;white-space:normal;overflow-wrap:anywhere}
+  .ledger-chips .ghost>.ui-svg{inline-size:16px;block-size:16px}
+  .ledger-review-header{
+    position:sticky;inset-block-start:0;z-index:20;display:flex;align-items:center;gap:8px;
+    padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--surface-card);
+    border-block-end:1px solid var(--border-default)
+  }
+  .ledger-review-header h1{margin:0;font-size:var(--type-h2)}
+  body:has(.wrap.active .ledger-review-header) :is(#bottomNav,#monthControl){display:none}
   .ledger-list h2{margin:16px 0 4px;color:var(--text-secondary);font-size:var(--type-body);font-weight:400}
   .ledger-row{
     display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:center;
@@ -1228,6 +1238,11 @@ button.sheet-handle{display:none}
   .account-bank .p3-bank-detail summary{color:inherit;list-style:none;cursor:pointer;min-height:44px}
   .account-bank summary::-webkit-details-marker{display:none}
   .account-bank .ui-svg{flex:none;width:16px;height:16px}
+  .account-bank [data-bank-sync][aria-busy=true]::after{content:none}
+  .account-bank [data-bank-sync][aria-busy=true]>.ui-svg{animation:u4-cloud-spin 1s linear infinite}
+  @media (prefers-reduced-motion:reduce){
+    .account-bank [data-bank-sync][aria-busy=true]>.ui-svg{animation:none}
+  }
   .account-bank summary.complete .ui-svg{color:var(--action-primary)}
   .account-bank button.icon-button{color:inherit;margin-inline-start:auto;justify-content:flex-end;padding-right:2px}
   .account-bank [data-bank-status]{display:block;margin-bottom:8px}
@@ -4732,8 +4747,20 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
   .profile-menu .profile-link:first-child{border-radius:16px 16px 0 0}
   .profile-menu .profile-link:last-child{border-radius:0 0 16px 16px}
   .profile-link + .profile-link{border-top:1px solid var(--border-default)}
-  .profile-link .ui-svg{width:20px;height:20px}
-  .profile-link .ui-svg:last-child{width:16px;height:16px;color:var(--text-secondary)}
+  .profile-link>.ui-svg{
+    display:block;place-self:center;inline-size:20px;block-size:20px;max-inline-size:none;stroke-width:1.75;
+  }
+  .profile-link>.ui-svg:last-child{inline-size:16px;block-size:16px;color:var(--text-secondary)}
+  body[data-real-active-tab="settings"] #monthControl,body[data-real-active-tab="data"] #monthControl{display:none}
+  .settings-month-picker{position:relative;inline-size:fit-content;max-inline-size:100%;margin-block:0 8px}
+  .settings-month-picker>summary{display:flex;align-items:center;gap:8px;cursor:pointer;min-block-size:44px;list-style:none;padding-inline:12px}
+  .settings-month-picker>summary::-webkit-details-marker{display:none}
+  .settings-month-picker>summary .ui-svg{flex:none;inline-size:16px;block-size:16px;transform:rotate(90deg)}
+  .settings-month-options{
+    position:absolute;z-index:25;inset-block-start:100%;inset-inline-start:0;
+    inline-size:min(288px,calc(100vw - 64px));max-block-size:50dvh;overflow:auto;
+    padding:12px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card);box-shadow:var(--shadow-floating)
+  }
   #tab-settings>[data-u6-signout]{margin-top:16px;width:100%}
   .profile-back,.mobile-profile-return{margin-bottom:12px}
   #tab-settings :is([data-profile-section],.u6-sharing-card)>.card-head{display:none}

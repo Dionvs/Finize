@@ -44,4 +44,20 @@ for(const width of [390,1440])test('groepsgoedkeuring behoudt zichtbare kaart, t
  }
  expect(await inspect()).toEqual(stored);
  await page.evaluate(id=>FinizeUpdate4.openImportDetails(id),id);await expect(page.locator('[data-u4-view-month]')).toBeVisible();
+ if(width<768){
+  await page.locator('#u4ImportModalRoot [data-u4-close]').click();
+  await expect(page.locator('#u4ImportModalRoot')).toBeHidden();
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  const ledger=page.locator('.wrap.active');
+  await ledger.locator('[data-ledger-review]').click();
+  await expect(ledger.locator('.ledger-row')).toHaveCount(1);
+  await ledger.locator('.ledger-row').click();
+  await expect(page.locator('.u4-focus-row .u4-focus-head')).toContainText('Transactie aanpassen');
+  await page.locator('.u4-focus-row [data-u4-approve]').click();
+  await expect(page.locator('#u4ImportModalRoot')).toBeHidden();
+  await expect(ledger.getByRole('heading',{name:'Onverwerkte transacties'})).toBeVisible();
+  await expect(ledger.locator('.ledger-list [role=status]')).toContainText('Geen onverwerkte transacties meer');
+  await ledger.getByRole('button',{name:'Terug naar transacties'}).click();
+  await expect(ledger.locator('[data-ledger-review]')).toHaveCount(0);
+ }
 });

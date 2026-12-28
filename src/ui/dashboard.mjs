@@ -254,7 +254,7 @@ export function createDashboard(deps){
     const showAllowance=deps.book?.()!=='personal'||deps.hasHousehold();
     const metric=(action,title,amount)=>`<button type="button" data-p3-action="${action}"><span>${title} <span aria-hidden="true">›</span></span><strong>${Number.isFinite(amount)?deps.eur(amount):'—'}</strong></button>`;
     const figures=[
-      data.income===null?'':metric('income','Inkomsten',data.income),
+      data.income===null?'':metric('income','Inkomsten',data.mobileIncome),
       metric('expenses','Uitgaven',data.expenses),
       showAllowance?metric('distribution','Zakgeld',data.allowances.reduce((sum,row)=>sum+row.amount,0)):''
     ].join('');
@@ -393,7 +393,7 @@ export function createDashboard(deps){
       next.innerHTML=balanceHtml(latest,deps.iconSvg,deps.bankMarkup?.(profile)||'',!!deps.recap);
       patchBalance(host,next.content.firstElementChild);
     }
-    const status=profile&&deps.bankSyncStatus?.(profile.id);
+    const status=root.querySelector('.account-bank')?null:profile&&deps.bankSyncStatus?.(profile.id);
     const savingStatus = root.querySelector('.p3-savings-date');
     if(savingStatus){
       const message = status === 'refreshing' ? ' · Bankgegevens worden bijgewerkt' :

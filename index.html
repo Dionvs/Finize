@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finize</title>
-<meta name="finize-inline-release" content="119.8">
+<meta name="finize-inline-release" content="119.9">
 <link rel="manifest" href="./manifest.json">
 <meta name="theme-color" content="#6f8a55">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1206,6 +1206,16 @@ button.sheet-handle{display:none}
   .ledger-actions button.text-button{font-size:var(--type-small);text-decoration:underline;text-underline-offset:2px}
   .ledger-actions button.primary{font-size:var(--type-body)}
   .ledger-tools>.text-button{display:flex}
+  .ledger-chips{display:flex;flex-wrap:wrap;gap:4px 8px}
+  .ledger-chips .ghost{max-inline-size:100%;min-block-size:44px;padding:4px 12px;border-radius:999px;white-space:normal;overflow-wrap:anywhere}
+  .ledger-chips .ghost>.ui-svg{inline-size:16px;block-size:16px}
+  .ledger-review-header{
+    position:sticky;inset-block-start:0;z-index:20;display:flex;align-items:center;gap:8px;
+    padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--surface-card);
+    border-block-end:1px solid var(--border-default)
+  }
+  .ledger-review-header h1{margin:0;font-size:var(--type-h2)}
+  body:has(.wrap.active .ledger-review-header) :is(#bottomNav,#monthControl){display:none}
   .ledger-list h2{margin:16px 0 4px;color:var(--text-secondary);font-size:var(--type-body);font-weight:400}
   .ledger-row{
     display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:center;
@@ -1244,6 +1254,11 @@ button.sheet-handle{display:none}
   .account-bank .p3-bank-detail summary{color:inherit;list-style:none;cursor:pointer;min-height:44px}
   .account-bank summary::-webkit-details-marker{display:none}
   .account-bank .ui-svg{flex:none;width:16px;height:16px}
+  .account-bank [data-bank-sync][aria-busy=true]::after{content:none}
+  .account-bank [data-bank-sync][aria-busy=true]>.ui-svg{animation:u4-cloud-spin 1s linear infinite}
+  @media (prefers-reduced-motion:reduce){
+    .account-bank [data-bank-sync][aria-busy=true]>.ui-svg{animation:none}
+  }
   .account-bank summary.complete .ui-svg{color:var(--action-primary)}
   .account-bank button.icon-button{color:inherit;margin-inline-start:auto;justify-content:flex-end;padding-right:2px}
   .account-bank [data-bank-status]{display:block;margin-bottom:8px}
@@ -4748,8 +4763,20 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
   .profile-menu .profile-link:first-child{border-radius:16px 16px 0 0}
   .profile-menu .profile-link:last-child{border-radius:0 0 16px 16px}
   .profile-link + .profile-link{border-top:1px solid var(--border-default)}
-  .profile-link .ui-svg{width:20px;height:20px}
-  .profile-link .ui-svg:last-child{width:16px;height:16px;color:var(--text-secondary)}
+  .profile-link>.ui-svg{
+    display:block;place-self:center;inline-size:20px;block-size:20px;max-inline-size:none;stroke-width:1.75;
+  }
+  .profile-link>.ui-svg:last-child{inline-size:16px;block-size:16px;color:var(--text-secondary)}
+  body[data-real-active-tab="settings"] #monthControl,body[data-real-active-tab="data"] #monthControl{display:none}
+  .settings-month-picker{position:relative;inline-size:fit-content;max-inline-size:100%;margin-block:0 8px}
+  .settings-month-picker>summary{display:flex;align-items:center;gap:8px;cursor:pointer;min-block-size:44px;list-style:none;padding-inline:12px}
+  .settings-month-picker>summary::-webkit-details-marker{display:none}
+  .settings-month-picker>summary .ui-svg{flex:none;inline-size:16px;block-size:16px;transform:rotate(90deg)}
+  .settings-month-options{
+    position:absolute;z-index:25;inset-block-start:100%;inset-inline-start:0;
+    inline-size:min(288px,calc(100vw - 64px));max-block-size:50dvh;overflow:auto;
+    padding:12px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-card);box-shadow:var(--shadow-floating)
+  }
   #tab-settings>[data-u6-signout]{margin-top:16px;width:100%}
   .profile-back,.mobile-profile-return{margin-bottom:12px}
   #tab-settings :is([data-profile-section],.u6-sharing-card)>.card-head{display:none}
@@ -9622,7 +9649,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       budgetRows = preparation.budgets.get(key2);
     }
     const budgetRow = calendarMonth2 && financialFor && !fixed && !special && !income ? resolveBudgetAssignment(state2, calendarMonth2, financialFor, { category: tx.category || processing.category, budgetItemId }, budgetRows) : null;
-    const result2 = { id: tx.id, sourceKey: key, source: getTransactionSource(tx), accountContext, financialFor, status: status2, active: active2, transactionType: type, category: (budgetRow == null ? void 0 : budgetRow.post) || (budgetRow == null ? void 0 : budgetRow.categorie) || tx.category || processing.category || "Overig", budgetItemId: (budgetRow == null ? void 0 : budgetRow.id) || budgetItemId, amount, calendarMonth: calendarMonth2, financialMonth: fixedMonth || calendarMonth2, fixedMonth, fixedOccurrenceId: fixedId, fixedExpenseId: tx.fixedExpenseId || processing.fixedExpenseId || "", incomeSourceId: tx.incomeSourceId || processing.incomeSourceId || "", incomeOccurrenceId: tx.incomeOccurrenceId || processing.incomeOccurrenceId || "", splitId: tx.splitId || "", effects, diagnostics, transaction: tx };
+    const result2 = { id: tx.id, sourceKey: key, source: getTransactionSource(tx), accountContext, financialFor, status: status2, active: active2, internalTransfer: internal, transactionType: type, category: (budgetRow == null ? void 0 : budgetRow.post) || (budgetRow == null ? void 0 : budgetRow.categorie) || tx.category || processing.category || "Overig", budgetItemId: (budgetRow == null ? void 0 : budgetRow.id) || budgetItemId, amount, calendarMonth: calendarMonth2, financialMonth: fixedMonth || calendarMonth2, fixedMonth, fixedOccurrenceId: fixedId, fixedExpenseId: tx.fixedExpenseId || processing.fixedExpenseId || "", incomeSourceId: tx.incomeSourceId || processing.incomeSourceId || "", incomeOccurrenceId: tx.incomeOccurrenceId || processing.incomeOccurrenceId || "", splitId: tx.splitId || "", effects, diagnostics, transaction: tx };
     if (!materialized && !tx.splitId && Array.isArray(rawSplits) && rawSplits.length) {
       const cashIndex = rawSplits.findIndex((split) => split.include !== false && split.transactionType !== "niet-meetellen");
       result2.lines = rawSplits.map((split, index) => projectBaseTransaction({ ...tx, ...split, source: tx.source, bankOriginal: tx.bankOriginal, rawData: tx.rawData, accountContext: tx.accountContext, accountContextEvidence: tx.accountContextEvidence, account: tx.account, accountOwner: tx.accountOwner, accountProfileId: tx.accountProfileId, transactionDate: tx.transactionDate, date: tx.date, bookingDate: tx.bookingDate, importBatchId: tx.importBatchId, importTransactionId: tx.importTransactionId, processingStatus: tx.processingStatus, certainty: tx.certainty, reviewStatus: tx.reviewStatus, approvalSource: tx.approvalSource, approvedAt: tx.approvedAt, id: `${tx.id}:split:${split.id || index}`, splitId: split.id || String(index), sourceTransactionId: tx.id, expenseImpact: split.expenseImpact, amount: split.amount, transactionType: split.transactionType || (type === "vaste-last" ? "uitgave" : type), fixedExpenseId: split.fixedExpenseId || "", fixedOccurrenceId: split.fixedOccurrenceId || "", fixedOccurrenceMonth: split.fixedOccurrenceMonth || "", budgetOwner: split.budgetOwner || financialFor, financialFor: split.financialFor || split.budgetOwner || financialFor, category: split.category, budgetItemId: split.budgetItemId || "", processing: { ...processing, ...split, fixedExpenseId: split.fixedExpenseId || "", fixedOccurrenceId: split.fixedOccurrenceId || "", fixedOccurrenceMonth: split.fixedOccurrenceMonth || "", splits: [] } }, { state: state2, materialized: true, sourceApproved: active2, sourceCashflow: index === cashIndex ? cash : 0, preparation }));
@@ -11208,7 +11235,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       if (retries.has(key)) return;
       const timer = setTimeout(() => {
         retries.delete(key);
-        if (root2.CloudAdapter.importScope() === scope) void catchUp(profile);
+        if (root2.CloudAdapter.importScope() === scope && accountKey3(profile.id) === key) void catchUp(profile);
+        if (!automaticReads.has(key)) notifySync();
       }, 15e3);
       (_a3 = timer.unref) == null ? void 0 : _a3.call(timer);
       retries.set(key, timer);
@@ -11486,16 +11514,16 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       if (!element || element.dataset.bound) return;
       element.dataset.bound = "true";
       const householdId = root2.CloudAdapter.importScope(), status2 = element.querySelector("[data-bank-status]");
-      const actionKey = JSON.stringify([householdId, profile.id]);
+      const actionKey = accountKey3(profile.id);
       if (panels.has(element)) return;
       const compact = element.hasAttribute("data-bank-compact");
       let connected = false, checking = false, activationBlocked = false, bootstrapAvailable = false, bootstrapCandidate = false;
       const eligible = enabled2 && profile.status !== "archived";
       const sameScope = () => {
-        if (root2.CloudAdapter.importScope() !== householdId) throw Object.assign(new Error("scope-changed"), { code: "scope-changed" });
+        if (accountKey3(profile.id) !== actionKey) throw Object.assign(new Error("scope-changed"), { code: "scope-changed" });
       };
       const controls = () => element.querySelectorAll("button").forEach((item) => {
-        item.disabled = busyAccounts.has(actionKey) || checking && !item.hasAttribute("data-bank-review") || !eligible && !item.hasAttribute("data-bank-review") || activationBlocked && (item.hasAttribute("data-bank-authorize") || item.hasAttribute("data-bank-sync")) || item.hasAttribute("data-bank-sync") && !connected;
+        item.disabled = busyAccounts.has(actionKey) || checking && !item.hasAttribute("data-bank-review") || !eligible && !item.hasAttribute("data-bank-review") || activationBlocked && (item.hasAttribute("data-bank-authorize") || item.hasAttribute("data-bank-sync")) || item.hasAttribute("data-bank-sync") && (!connected || automaticReads.has(actionKey) || retries.has(actionKey));
       });
       panels.set(element, controls);
       const failureMessage = (error2) => {
@@ -14041,7 +14069,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const showAllowance = ((_a2 = deps.book) == null ? void 0 : _a2.call(deps)) !== "personal" || deps.hasHousehold();
       const metric = (action2, title, amount) => `<button type="button" data-p3-action="${action2}"><span>${title} <span aria-hidden="true">›</span></span><strong>${Number.isFinite(amount) ? deps.eur(amount) : "—"}</strong></button>`;
       const figures = [
-        data.income === null ? "" : metric("income", "Inkomsten", data.income),
+        data.income === null ? "" : metric("income", "Inkomsten", data.mobileIncome),
         metric("expenses", "Uitgaven", data.expenses),
         showAllowance ? metric("distribution", "Zakgeld", data.allowances.reduce((sum2, row) => sum2 + row.amount, 0)) : ""
       ].join("");
@@ -14227,7 +14255,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         next.innerHTML = balanceHtml(latest2, deps.iconSvg, ((_b2 = deps.bankMarkup) == null ? void 0 : _b2.call(deps, profile)) || "", !!deps.recap);
         patchBalance(host, next.content.firstElementChild);
       }
-      const status2 = profile && ((_c2 = deps.bankSyncStatus) == null ? void 0 : _c2.call(deps, profile.id));
+      const status2 = root2.querySelector(".account-bank") ? null : profile && ((_c2 = deps.bankSyncStatus) == null ? void 0 : _c2.call(deps, profile.id));
       const savingStatus = root2.querySelector(".p3-savings-date");
       if (savingStatus) {
         const message2 = status2 === "refreshing" ? " · Bankgegevens worden bijgewerkt" : status2 === "failed" ? " · Bankgegevens konden niet volledig worden bijgewerkt" : "";
@@ -14988,11 +15016,12 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     backdrop.append(form);
     panel.append(backdrop);
   }
-  function createBankAccountsUI({ iconSvg: iconSvg2, getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, readOverview, readBudgetProposal: readBudgetProposal2, balances, save, ownerLabel: ownerLabel2, activeOwner, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
-    let selected = "", showArchived = false, editing = false;
+  function createBankAccountsUI({ iconSvg: iconSvg2, bindSettingsMonthPicker: bindSettingsMonthPicker2, ensureMonthAvailable: ensureMonthAvailable2, getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, readOverview, readBudgetProposal: readBudgetProposal2, balances, save, ownerLabel: ownerLabel2, activeOwner, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
+    let selected = "", settingsMonth = null, showArchived = false, editing = false;
     const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
     function open(id = "") {
       selected = id;
+      settingsMonth = null;
       editing = false;
       onOpen();
     }
@@ -15022,14 +15051,15 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         return;
       }
       if (profile) {
-        const month = getSelectedMonth2();
+        const mobile = window.innerWidth < 768;
+        const month = mobile && (settingsMonth == null ? void 0 : settingsMonth.household) === household ? settingsMonth.month : getSelectedMonth2();
         panel.innerHTML = `${overviewButton()}<div class="bank-accounts-heading"><h2>${escape5(profile.name)}</h2><span>${accountIsArchived(profile) ? "Gearchiveerd" : "Actief"}</span></div>
         <section class="card bank-account-details"><div class="card-head"><h3>Rekeninggegevens</h3></div><dl class="u6-settings-list">
         <div><dt>Bank</dt><dd>${escape5(profile.bank || "Onbekend")}</dd></div><div><dt>IBAN / kenmerk</dt><dd>${escape5(readableIban(profile.identifier))}</dd></div>
         <div><dt>Eigenaar</dt><dd>${escape5(ownerLabel2(profile.accountOwner))}</dd></div><div><dt>Type</dt><dd>${labels[profile.accountType] || "Nog niet ingesteld"}</dd></div></dl>
         <div class="bank-account-actions"><button type="button" class="ghost" data-account-edit>Rekening bewerken</button><button type="button" class="ghost" data-account-status>${accountIsArchived(profile) ? "Rekening heractiveren" : "Rekening archiveren"}</button></div>
         <p role="alert" data-account-error></p><div data-account-archive-confirm hidden><p>De rekening blijft met alle historie bewaard. Voor nieuwe imports en banksaldo’s moet je haar eerst heractiveren.</p><button type="button" class="ghost" data-account-archive>Bevestig archiveren</button><button type="button" class="ghost" data-account-archive-cancel>Annuleren</button></div></section>
-        ${window.innerWidth < 768 ? '<button type="button" class="ghost" data-open-liquidity>Bankrekeninginstellingen</button>' : renderLiquiditySettings(profile, month)}${((_a2 = globalThis.FinizeBank) == null ? void 0 : _a2.render(profile)) || ""}${balances.render()}`;
+        ${mobile ? '<div class="bank-account-actions"><div data-liquidity-month></div><button type="button" class="ghost" data-open-liquidity>Bankrekeninginstellingen</button></div>' : renderLiquiditySettings(profile, month)}${((_a2 = globalThis.FinizeBank) == null ? void 0 : _a2.render(profile)) || ""}${balances.render()}`;
         (_b2 = globalThis.FinizeBank) == null ? void 0 : _b2.bind(panel, profile);
         panel.querySelector("[data-accounts-back]").onclick = () => open();
         panel.querySelector("[data-account-edit]").onclick = () => {
@@ -15062,16 +15092,32 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           if (stillOpen()) onOpen();
         }, month, readBudgetProposal: readBudgetProposal2, scope: household };
         const launcher = panel.querySelector("[data-open-liquidity]");
-        if (launcher) launcher.onclick = () => {
-          if (!stillOpen() || panel.querySelector("[data-liquidity-form]")) return;
-          const template = document.createElement("template");
-          template.innerHTML = renderLiquiditySettings(profile, month);
-          const form = template.content.querySelector("form");
-          prepareMobileSettings(form, profile, month);
-          openAccountForm(panel, form, "Bankrekeninginstellingen", () => form.parentElement.remove());
-          bindLiquiditySettings(panel, profile, settings);
-        };
-        else bindLiquiditySettings(panel, profile, settings);
+        if (launcher) {
+          bindSettingsMonthPicker2(panel.querySelector("[data-liquidity-month]"), "Planningsmaand", month, async (selectedMonth) => {
+            const previous = settingsMonth;
+            launcher.disabled = true;
+            settingsMonth = { household, month: selectedMonth };
+            try {
+              await ensureMonthAvailable2(selectedMonth, true);
+              ensureScope();
+            } catch (error2) {
+              settingsMonth = previous;
+              throw error2;
+            } finally {
+              launcher.disabled = false;
+            }
+          });
+          launcher.onclick = () => {
+            if (!stillOpen() || panel.querySelector("[data-liquidity-form]")) return;
+            const formMonth = (settingsMonth == null ? void 0 : settingsMonth.household) === household ? settingsMonth.month : month;
+            const template = document.createElement("template");
+            template.innerHTML = renderLiquiditySettings(profile, formMonth);
+            const form = template.content.querySelector("form");
+            prepareMobileSettings(form, profile, formMonth);
+            openAccountForm(panel, form, "Bankrekeninginstellingen", () => form.parentElement.remove());
+            bindLiquiditySettings(panel, profile, { ...settings, month: formMonth });
+          };
+        } else bindLiquiditySettings(panel, profile, settings);
         bindConflicts();
         await balances.bind(panel, null, profile.id, projection);
         return;
@@ -20944,8 +20990,22 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       salary: personal && !usesLegacyPersonalPlanning(state, month) ? monthlyFinancialForecast(month).owners[owner].salary : void 0
     });
   }
+  function dashboardIncomeDisplay(overview, owner, month) {
+    const rows = selectTransactionProjections(state, { month, account: owner }).filter((row) => row.internalTransfer && row.effects.accountCashflow > 0);
+    if (!rows.length) return overview;
+    const incoming = round23(rows.reduce((sum2, row) => sum2 + row.effects.accountCashflow, 0));
+    const allowance = overview.items.find((item) => item.label === "Zakgeld");
+    const receivedAllowance = rows.filter((row) => row.transactionType === "maandelijkse-bijdrage" && row.financialFor === owner).reduce((sum2, row) => sum2 + row.effects.accountCashflow, 0);
+    const covered = allowance ? Math.min(allowance.amount, round23(receivedAllowance)) : 0;
+    const items = overview.items.filter((item) => item !== allowance || item.amount > covered).map((item) => item === allowance ? { ...item, amount: round23(item.amount - covered) } : item);
+    return {
+      ...overview,
+      total: round23(overview.total + incoming - covered),
+      items: [...items, { label: "Interne bijschrijvingen", amount: incoming, detailOnly: true }]
+    };
+  }
   function renderIncomeSources(overview, owner = "gezamenlijk") {
-    return `<div class="personal-income-sources">${overview.items.map((item) => `<div><span><button type="button" class="income-source-link" data-income-source="${attrSafe(item.label)}" data-income-owner="${attrSafe(owner)}" data-income-month="${attrSafe(getSelectedMonth())}" aria-label="Transacties bij ${attrSafe(item.label)} bekijken">${textSafe(item.label)}</button></span><strong>${eur(item.amount)}</strong></div>`).join("")}</div>`;
+    return `<div class="personal-income-sources">${overview.items.map((item) => `<div><span>${item.detailOnly ? textSafe(item.label) : `<button type="button" class="income-source-link" data-income-source="${attrSafe(item.label)}" data-income-owner="${attrSafe(owner)}" data-income-month="${attrSafe(getSelectedMonth())}" aria-label="Transacties bij ${attrSafe(item.label)} bekijken">${textSafe(item.label)}</button>`}</span><strong>${eur(item.amount)}</strong></div>`).join("")}</div>`;
   }
   function renderPersonalIncomeSources(overview, owner = "gezamenlijk") {
     return renderIncomeSources(overview, owner);
@@ -21054,8 +21114,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       incomecard: '<rect x="3.5" y="6" width="17" height="11.5" rx="2.4"/><circle cx="12" cy="11.75" r="2.5"/><path d="M10.7 11.75h2.7"/><path d="M12 10.4v2.7"/><path d="M6.2 9.1h1.2M16.6 14.3h1.2"/>',
       jointfund: '<rect x="3.5" y="7" width="17" height="10.5" rx="2.3"/><path d="M7 7V5.8a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2V7"/><path d="M8 12h8"/><path d="M12 9.7v4.6"/>',
       budgetmeter: '<path d="M5 17a7 7 0 0 1 14 0"/><path d="M12 10v4.5"/><path d="M17.5 10.5l-3.2 2.2"/><circle cx="12" cy="17" r="1.4" fill="currentColor" stroke="none"/><path d="M6.4 17H5"/><path d="M19 17h-1.4"/>',
-      users: '<path d="M18 21a8 8 0 0 0-16 0"/><circle cx="10" cy="8" r="5"/><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"/>',
-      wallet: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M16 10h5v5h-5a2.5 2.5 0 0 1 0-5Z"/>',
+      users: '<circle cx="9" cy="7" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 3.2a4 4 0 0 1 0 7.6M17.5 14.5a6 6 0 0 1 4.5 5.8v.7"/>',
+      wallet: '<path d="M21 10V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2"/><path d="M21 10h-5a2.5 2.5 0 0 0 0 5h5z"/>',
       allowance: '<circle cx="17.5" cy="7.5" r="2.5"/><path d="M3.5 13.5h3v5.5h-3Z"/><path d="M6.5 16h3.2c.7 0 1.3-.6 1.3-1.3 0-.7-.6-1.2-1.3-1.2H8.8"/><path d="M6.5 17.9h7.1c.6 0 1.1-.2 1.5-.6l1.9-1.8c.3-.3.7-.5 1.1-.5H20"/><path d="M15.2 10.7h4.6"/>',
       split: '<path d="M12 21V10M12 10l-6-6m0 0v5m0-5h5m1 6 6-6m0 0v5m0-5h-5"/>',
       target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
@@ -21083,7 +21143,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       receipt: '<path d="M13 16H8"/><path d="M14 8H8"/><path d="M16 12H8"/><path d="M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"/>',
       more: '<circle cx="7" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="17" cy="12" r="1.3" fill="currentColor" stroke="none"/>',
       dashboard: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
-      cloud: '<path d="M7.5 18H18a3 3 0 0 0 .4-6A5.5 5.5 0 0 0 8 10.2A4 4 0 0 0 7.5 18Z"/><path d="M9.5 14.5l2 2l3.5-4"/>',
+      cloud: '<path d="M7 18a4.5 4.5 0 1 1 .8-8.93A6 6 0 0 1 19 10.5a3.75 3.75 0 0 1-.75 7.5Z"/><path d="m9 13 2 2 4-4"/>',
       handCoins: '<path d="M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17"/><path d="m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9"/><path d="m2 16 6 6"/><circle cx="16" cy="9" r="2.9"/><circle cx="6" cy="5" r="3"/>',
       calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
       plus: '<path d="M12 5v14M5 12h14"/>',
@@ -24245,7 +24305,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       hasPreview: () => dashboardPreview !== null,
       loadBook: async () => ensureFinancialBook(),
       readProjection: async (key) => {
-        var _a2, _b2, _c2, _d, _e;
+        var _a2, _b2, _c2, _d;
         const store = DataAdapter.store(), verified = DataAdapter.verifiedBase;
         if (dashboardPreview) {
           if (dashboardPreview.firstPaint && JSON.stringify(dashboardPreview.key) === JSON.stringify(key)) {
@@ -24257,10 +24317,11 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         const attempted = !!(verified == null ? void 0 : verified.manualExpense);
         result2 != null ? result2 : result2 = await store.projections.readProjection(key);
         if (!attempted && result2.status === "stale" && result2.key) result2 = (_a2 = await reuseDashboardWorkset(store, result2.key)) != null ? _a2 : result2;
-        if (window.innerWidth < 768 && !((_c2 = (_b2 = result2.result) == null ? void 0 : _b2.summary) == null ? void 0 : _c2.mobileBudgets)) return null;
+        if (!((_b2 = result2.result) == null ? void 0 : _b2.summary) || !Object.hasOwn(result2.result.summary, "mobileIncome")) return null;
+        if (window.innerWidth < 768 && !result2.result.summary.mobileBudgets) return null;
         const hasHouseholdBasis = await matchesDashboardHouseholdBasis(result2.result);
-        const sourceHash = (_d = previewHeadHash()) != null ? _d : DataAdapter.verifiedBase === verified ? verified == null ? void 0 : verified.sha256 : null;
-        if (!hasHouseholdBasis || !sourceHash || ((_e = result2.basis) == null ? void 0 : _e.sha256) !== sourceHash) return null;
+        const sourceHash = (_c2 = previewHeadHash()) != null ? _c2 : DataAdapter.verifiedBase === verified ? verified == null ? void 0 : verified.sha256 : null;
+        if (!hasHouseholdBasis || !sourceHash || ((_d = result2.basis) == null ? void 0 : _d.sha256) !== sourceHash) return null;
         if (!dashboardPreview && verified && !verified.manualExpense && result2.status === "verified") {
           setTimeout(() => void store.rememberWriteBasis(verified.state, sourceHash).catch((error2) => console.warn("De schrijfwerkset kon niet lokaal worden voorbereid.", error2)), 0);
         }
@@ -24404,6 +24465,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         opened.modal.querySelectorAll("[data-p3-event]").forEach((button) => button.onclick = () => onEvent(button.dataset.p3Event));
       },
       summary: (owner) => withConfirmedFinancialView(() => {
+        var _a2;
         if (dashboardPreview) return dashboardPreview.result.summary;
         const r = calcScenario(state), month = getSelectedMonth();
         const budgets = resolveVariableBudgetsForMonth(state, month, owner);
@@ -24411,10 +24473,12 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         const used = round23(budgets.reduce((sum2, b) => sum2 + sumTransactions(owner, b.post || b.categorie, month, b.id), 0));
         const allowances = (owner === "gezamenlijk" ? ["dion", "dara"] : [owner]).map((person) => ({ name: ownerLabel(person), amount: r[person].zakgeld }));
         const goals = calcGroep(state.spaardoelen[owner] || [], owner === "gezamenlijk" ? r.spaarpotDezeMaand : r[owner].beschikbaarVoorSparen, TODAY).sort((a, b) => Number(!!b.doel.favoriet) - Number(!!a.doel.favoriet));
-        const income = owner === "gezamenlijk" ? dashboardIncomeBreakdown(month).total : canViewPersonalTab(owner) && personalKpiVisible(owner, "income") ? personalIncomeOverview(owner, r[owner].zakgeld, month).total : null;
+        const incomeOverview = owner === "gezamenlijk" ? dashboardIncomeBreakdown(month) : canViewPersonalTab(owner) && personalKpiVisible(owner, "income") ? personalIncomeOverview(owner, r[owner].zakgeld, month) : null;
+        const income = (_a2 = incomeOverview == null ? void 0 : incomeOverview.total) != null ? _a2 : null;
+        const mobileIncome = incomeOverview ? dashboardIncomeDisplay(incomeOverview, owner, month).total : null;
         const expenses = sumTransactionEffects(state, "realExpense", { month, account: owner });
         const mobileBudgets = dashboardBudgetUsage(state, month, owner, budgets);
-        return { income, expenses, budget, used, mobileBudgets, allowances, retainedJointIncome: r.forecast.allowanceBasis.retainedJointIncome || 0, allowanceDistribution: [r.dion.zakgeld, r.dara.zakgeld], goals };
+        return { income, mobileIncome, expenses, budget, used, mobileBudgets, allowances, retainedJointIncome: r.forecast.allowanceBasis.retainedJointIncome || 0, allowanceDistribution: [r.dion.zakgeld, r.dara.zakgeld], goals };
       }),
       eventLabel: (event2) => {
         var _a2, _b2, _c2;
@@ -25503,9 +25567,94 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       });
     }
     const heading = root2.querySelector(".page-heading");
-    if (heading) heading.outerHTML = renderSharedEmptyTabHeader("Data & back-up") + '<p class="mobile-data-intro">Beheer je data, maak back-ups en synchroniseer optioneel met de cloud.</p>';
+    const monthInput = root2.querySelector("#offlinePeriodMonth");
+    const monthLabel2 = monthInput.closest("label");
+    monthInput.type = "hidden";
+    monthLabel2.replaceWith(monthInput);
+    const monthSlot = document.createElement("div");
+    monthInput.before(monthSlot);
+    bindSettingsMonthPicker(monthSlot, "Offline maand", monthInput.value, (month) => {
+      monthInput.value = month;
+    });
+    if (heading) heading.outerHTML = renderPageHeading("Data & back-up") + '<p class="mobile-data-intro">Beheer je data, maak back-ups en synchroniseer optioneel met de cloud.</p>';
     const infoParagraphs = root2.querySelectorAll(".info-callout p");
     if (infoParagraphs[1]) infoParagraphs[1].textContent = "Cloud synchronisatie via Firebase is optioneel. De toegang wordt bepaald door je ingestelde Firestore-beveiligingsregels.";
+  }
+  function monthPickerOptions(selected, selectedYear = Number(selected.slice(0, 4))) {
+    const years = [.../* @__PURE__ */ new Set([...yearsWithMonthData(selected), selectedYear - 1, selectedYear, selectedYear + 1])].sort((a, b) => a - b);
+    const current = monthKey();
+    const names = ["Jan", "Feb", "Mrt", "Apr", "Mei", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"];
+    return `<div class="year-picker">
+    ${years.map((year) => `<button type="button" data-month-year="${year}" aria-pressed="${year === selectedYear}" class="${year === selectedYear ? "active" : ""}">${year}</button>`).join("")}
+    </div><div class="month-grid">
+    ${names.map((name, index) => {
+      const key = selectedYear + "-" + String(index + 1).padStart(2, "0");
+      const classes = [key === selected ? "active" : "", key === current ? "current" : ""].filter(Boolean).join(" ");
+      return `<button type="button" data-month-value="${key}" aria-pressed="${key === selected}" class="${classes}">${name}</button>`;
+    }).join("")}</div>`;
+  }
+  async function ensureMonthAvailable(month, keepCurrent = false) {
+    if (!(state == null ? void 0 : state.__finizePartialHistory) || state.verifiedPeriods.includes(month)) return;
+    if (!CloudAdapter.recordSession) throw new Error("Deze maand is niet offline beschikbaar. Maak verbinding om de vereiste financiële gegevens te laden.");
+    const current = getSelectedMonth();
+    const result2 = await (keepCurrent ? CloudAdapter.recordSession.openMonth(current, { additionalMonths: [month] }) : CloudAdapter.recordSession.openMonth(month));
+    if (result2.outcome !== "committed") throw new Error("De financiële maand kan nog niet veilig worden geopend.");
+  }
+  function bindSettingsMonthPicker(slot, label, month, onSelect) {
+    slot.innerHTML = `<details class="settings-month-picker">
+    <summary class="ghost"><span data-settings-month-label></span>${iconSvg("next")}</summary>
+    <div class="settings-month-options"></div></details><p class="hint" role="alert" data-settings-month-error hidden></p>`;
+    const picker2 = slot.querySelector("details"), trigger = picker2.querySelector("summary");
+    const caption = trigger.querySelector("span"), options = picker2.querySelector(".settings-month-options");
+    const error2 = slot.querySelector("[data-settings-month-error]");
+    const draw = (year) => {
+      options.innerHTML = monthPickerOptions(month, year);
+    };
+    const updateLabel = () => {
+      caption.textContent = label + " · " + monthLabel(month);
+    };
+    updateLabel();
+    picker2.ontoggle = () => {
+      if (picker2.open) draw();
+    };
+    picker2.onkeydown = (event2) => {
+      if (event2.key === "Escape" && picker2.open) {
+        event2.stopPropagation();
+        picker2.open = false;
+        trigger.focus();
+      }
+    };
+    picker2.onfocusout = (event2) => {
+      if (event2.relatedTarget && !picker2.contains(event2.relatedTarget)) picker2.open = false;
+    };
+    let busy2 = false;
+    options.onclick = async (event2) => {
+      const button = event2.target.closest("button");
+      if (!button || busy2) return;
+      if (button.dataset.monthYear) {
+        draw(Number(button.dataset.monthYear));
+        options.querySelector("[data-month-year].active").focus();
+        return;
+      }
+      const selected = button.dataset.monthValue;
+      if (!selected) return;
+      busy2 = true;
+      options.setAttribute("aria-busy", "true");
+      error2.hidden = true;
+      try {
+        await onSelect(selected);
+        month = selected;
+        updateLabel();
+        picker2.open = false;
+        trigger.focus({ preventScroll: true });
+      } catch (failure2) {
+        error2.textContent = failure2.message;
+        error2.hidden = false;
+      } finally {
+        busy2 = false;
+        options.removeAttribute("aria-busy");
+      }
+    };
   }
   function renderMonthSelect() {
     var _a2;
@@ -25513,28 +25662,13 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
     const panel = document.getElementById("monthPickerPanel");
     if (!button || !panel) return;
     const selected = getSelectedMonth();
-    const selectedYear = Number(selected.split("-")[0]);
-    const yearOptions = [.../* @__PURE__ */ new Set([...yearsWithMonthData(selected), selectedYear - 1, selectedYear + 1])].sort((a, b) => a - b);
-    const currentMonthKey = monthKey();
-    const monthNames = ["Jan", "Feb", "Mrt", "Apr", "Mei", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dec"];
     const label = monthLabel(selected);
     const compact = new Intl.DateTimeFormat("nl-NL", { month: "short", year: "2-digit", timeZone: "UTC" }).format(/* @__PURE__ */ new Date(selected + "-01T12:00:00Z"));
     button.setAttribute("aria-label", label);
     const displayLabel = window.innerWidth < 768 && !["settings", "data"].includes(activeTab) && !isReadOnlyPersonalTab(activeTab) ? label.slice(0, -4) + selected.slice(2, 4) : label;
     button.innerHTML = `<span class="month-picker-label">${textSafe(displayLabel)}</span><span class="month-picker-compact-label" aria-hidden="true">${textSafe(compact)}</span>`;
     button.setAttribute("aria-expanded", ((_a2 = document.getElementById("monthControl")) == null ? void 0 : _a2.classList.contains("open")) ? "true" : "false");
-    panel.innerHTML = `
-    <div class="year-picker">
-      ${yearOptions.map((year) => `<button type="button" data-month-year="${year}" aria-pressed="${year === selectedYear}" class="${year === selectedYear ? "active" : ""}">${year}</button>`).join("")}
-    </div>
-    <div class="month-grid">
-      ${monthNames.map((name, i) => {
-      const month = i + 1;
-      const key = selectedYear + "-" + String(month).padStart(2, "0");
-      const classes = [key === selected ? "active" : "", key === currentMonthKey ? "current" : ""].filter(Boolean).join(" ");
-      return `<button type="button" data-month-value="${key}" aria-pressed="${key === selected}" class="${classes}">${name}</button>`;
-    }).join("")}
-    </div>`;
+    panel.innerHTML = monthPickerOptions(selected);
     panel.querySelectorAll("button").forEach((item) => item.disabled = panel.dataset.saving === "true");
   }
   function closeMonthPicker() {
@@ -26435,7 +26569,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (personal && (!canViewPersonalTab(origin) || !personalKpiVisible(origin, "income"))) return;
     const modal = document.getElementById("incomeEditModal");
     const month = getSelectedMonth(), owner = personal ? origin : "gezamenlijk";
-    const overview = personal ? personalIncomeOverview(owner, calcScenario(state)[owner].zakgeld, month) : dashboardIncomeBreakdown(month);
+    let overview = personal ? personalIncomeOverview(owner, calcScenario(state)[owner].zakgeld, month) : dashboardIncomeBreakdown(month);
+    if (trigger == null ? void 0 : trigger.matches('[data-p3-action="income"]')) overview = dashboardIncomeDisplay(overview, owner, month);
     const title = personal ? `Totaal inkomen ${ownerLabel(owner)}` : origin === "dashboard" ? "Totaal gezamenlijke rekening" : "Totaal gezamenlijk inkomen";
     modal.innerHTML = `<div class="modal income-sheet" role="dialog" aria-modal="true" aria-labelledby="incomeOverviewTitle">
     <div class="card-head"><h2 id="incomeOverviewTitle">${textSafe(title)}</h2><button type="button" class="ghost" data-close-income-overview>Sluiten</button></div>
@@ -26608,23 +26743,26 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       slot.dataset.profile = profile.id;
       slot.innerHTML = markup;
       const connection = slot.querySelector("[data-bank-connection]");
-      const sync = connection.querySelector("[data-bank-sync]");
-      sync.className = "icon-button";
-      sync.setAttribute("aria-label", "Bank bijwerken");
-      sync.innerHTML = iconSvg("refresh-cw");
+      const sync2 = connection.querySelector("[data-bank-sync]");
+      sync2.className = "icon-button";
+      sync2.setAttribute("aria-label", "Bank bijwerken");
+      sync2.innerHTML = iconSvg("refresh-cw");
       const details = document.createElement("details");
       details.className = "p3-bank-detail";
       details.innerHTML = "<summary></summary>";
       const review = connection.querySelector("[data-bank-review]");
       if (slot.parentElement.querySelector(".ledger-tools")) review.hidden = true;
       details.append(connection.querySelector("[data-bank-status]"), review);
-      connection.replaceChildren(details, sync);
+      connection.replaceChildren(details, sync2);
       window.FinizeBank.bind(slot, profile);
     }
     const record = (_b2 = state == null ? void 0 : state.bankSyncStatus) == null ? void 0 : _b2[profile.id];
     const date2 = new Date(record == null ? void 0 : record.fetchedAt);
     const status2 = window.FinizeBank.syncStatus(profile.id);
     const summary = slot.querySelector("summary");
+    const sync = slot.querySelector("[data-bank-sync]");
+    const refreshing = status2 === "refreshing";
+    sync.setAttribute("aria-busy", String(refreshing));
     const valid = !!(record == null ? void 0 : record.fetchedAt) && Number.isFinite(date2.getTime());
     const ok = valid && record.complete && status2 === "idle";
     const options = { timeZone: "Europe/Amsterdam" };
@@ -26632,7 +26770,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const stamp = valid ? (day(date2) === day(/* @__PURE__ */ new Date()) ? "vandaag" : day(date2)) + " om " + date2.toLocaleTimeString("nl-NL", { ...options, hour: "2-digit", minute: "2-digit" }) : "";
     const label = status2 === "refreshing" ? "Bankgegevens bijwerken…" : status2 === "failed" ? "Bankgegevens bijwerken mislukt" : !valid ? "Bankgegevens nog niet opgehaald" : (ok ? "Bankgegevens van " : "Onvolledige bankgegevens van ") + stamp;
     summary.classList.toggle("complete", Boolean(ok));
-    summary.innerHTML = iconSvg(ok ? "circleCheck" : status2 === "refreshing" ? "refresh-cw" : "info") + textSafe(label);
+    summary.innerHTML = iconSvg(ok ? "circleCheck" : "info") + textSafe(label);
   }
   window.addEventListener("finize:bank-sync-status", updateMobileBank);
   var mobileDestination = null;
@@ -26877,6 +27015,11 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const day = /* @__PURE__ */ new Date(value + "T12:00:00Z");
     return Number.isNaN(day.getTime()) ? "Datum onbekend" : ledgerDate.format(day);
   }
+  var ledgerKinds = [["", "Alle transacties"], ["expense", "Uitgaven"], ["income", "Inkomsten"], ["transfer", "Overboekingen"]];
+  var ledgerOrders = [["newest", "Nieuwste eerst"], ["oldest", "Oudste eerst"], ["high", "Hoogste bedrag"], ["low", "Laagste bedrag"]];
+  function ledgerPeriodLabel(filters) {
+    return filters.period === "all" ? state.__finizePartialHistory ? "Geladen maanden" : "Alle maanden" : monthLabel(filters.from) + " – " + monthLabel(filters.to);
+  }
   function ledgerFiltersActive(filters) {
     return filters.period !== "month" || filters.kind || filters.account || filters.budget || filters.order !== "newest";
   }
@@ -26915,37 +27058,50 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     return [row.label, row.category, row.date, formatDateNL(row.date), eur(row.amount), String(row.amount).replace(".", ",")].some((value) => String(value || "").toLocaleLowerCase("nl-NL").includes(query));
   }
   function renderMobileLedger(el, owner, view, screen) {
-    const rows = ledgerRows(owner, view, screen.filters);
-    const pending = rows.some((row) => row.pending);
-    const filters = screen.filters;
-    if (!pending) screen.review = false;
-    el.innerHTML = mobileHeader("Transacties") + '<section class="ledger-list" aria-label="Transacties"></section>';
-    const header = el.querySelector(".account-header");
-    header.insertAdjacentHTML("beforeend", `<div class="ledger-tools">
+    var _a2, _b2, _c2;
+    const reviewMode = screen.review;
+    const filters = reviewMode ? { ...screen.filters, kind: "", account: "", budget: "" } : screen.filters;
+    const rows = ledgerRows(owner, view, filters);
+    const reviewRows = !reviewMode && (filters.kind || filters.account || filters.budget) ? ledgerRows(owner, view, { ...filters, kind: "", account: "", budget: "" }) : rows;
+    const pending = reviewRows.some((row) => row.pending);
+    const title = reviewMode ? "Onverwerkte transacties" : "Transacties";
+    const reviewHeader = `<header class="ledger-review-header"><button type="button" class="icon-button" data-ledger-review-back aria-label="Terug naar transacties">${iconSvg("previous")}</button><h1 tabindex="-1">${title}</h1></header>`;
+    el.innerHTML = (reviewMode ? reviewHeader : mobileHeader(title)) + `<section class="ledger-list" aria-label="${title}"></section>`;
+    const header = el.querySelector("header");
+    const defaults = ledgerDefaults();
+    const chips = reviewMode ? [] : [
+      ["period", filters.period !== defaults.period && ledgerPeriodLabel(filters)],
+      ["kind", filters.kind && ((_a2 = ledgerKinds.find(([value]) => value === filters.kind)) == null ? void 0 : _a2[1])],
+      ["account", filters.account && ((_b2 = (state.accountProfiles || []).find((row) => row.id === filters.account)) == null ? void 0 : _b2.name) || filters.account],
+      ["budget", filters.budget && (screen.budgetLabel || filters.budget)],
+      ["order", filters.order !== defaults.order && ((_c2 = ledgerOrders.find(([value]) => value === filters.order)) == null ? void 0 : _c2[1])]
+    ].filter(([, label]) => label);
+    if (!reviewMode) header.insertAdjacentHTML("beforeend", `<div class="ledger-tools">
     <div class="ledger-search">
       <label>${iconSvg("search")}<input type="search" aria-label="Zoek transactie" placeholder="Zoek transactie" autocomplete="off" value="${attrSafe(screen.query)}"></label>
       <button type="button" class="icon-button" aria-label="Filters" data-ledger-filter aria-pressed="${!!ledgerFiltersActive(filters)}">${iconSvg("filter")}</button>
     </div>
+    ${chips.length ? `<div class="ledger-chips" aria-label="Actieve filters">${chips.map(([key, label]) => `<button type="button" class="ghost" data-ledger-clear="${key}" ${key === "period" ? "data-ledger-period" : ""} aria-label="Wis filter: ${attrSafe(label)}">${textSafe(label)}${iconSvg("close")}</button>`).join("")}</div>` : ""}
     <div class="ledger-actions">
       <button type="button" class="text-button" data-ledger-import>${iconSvg("download")}CSV importeren</button>
       <button type="button" class="primary small" data-ledger-add>${iconSvg("plus")}Toevoegen</button>
     </div>
-    ${filters.period !== "month" ? `<button type="button" class="text-button" data-ledger-period>${filters.period === "all" ? state.__finizePartialHistory ? "Geladen maanden" : "Alle maanden" : monthLabel(filters.from) + " – " + monthLabel(filters.to)} ${iconSvg("close")}</button>` : ""}
-    ${pending ? `<button type="button" class="text-button" data-ledger-review aria-pressed="${screen.review}">${screen.review ? "Alle transacties" : "Transacties nakijken"}</button>` : ""}
+    ${pending ? `<button type="button" class="text-button" data-ledger-review>Transacties nakijken</button>` : ""}
   </div>`);
     const list2 = el.querySelector(".ledger-list"), search = header.querySelector("input[type=search]");
     const current = () => mobileLedger === screen && list2.isConnected && activeTab === owner && screen.month === getSelectedMonth() && screen.scope === financialScope();
     function draw() {
-      const query = screen.query.trim().toLocaleLowerCase("nl-NL");
-      const matches = rows.filter((row) => (!screen.review || row.pending) && ledgerMatches(row, filters, query));
+      const limitKey = reviewMode ? "reviewLimit" : "limit";
+      const query = reviewMode ? "" : screen.query.trim().toLocaleLowerCase("nl-NL");
+      const matches = rows.filter((row) => (!reviewMode || row.pending) && ledgerMatches(row, filters, query));
       if (filters.order === "oldest") matches.sort((a, b) => a.date.localeCompare(b.date));
       const flat = ["high", "low"].includes(filters.order);
       if (flat) matches.sort((a, b) => Number(a.amount >= 0) - Number(b.amount >= 0) || (filters.order === "high" ? -1 : 1) * (Math.abs(a.amount) - Math.abs(b.amount)));
       ledgerObserver == null ? void 0 : ledgerObserver.disconnect();
-      list2.innerHTML = matches.length ? "" : '<p class="hint" role="status">Geen transacties gevonden.</p>';
+      list2.innerHTML = matches.length ? "" : `<p class="hint" role="status">${reviewMode ? "Geen onverwerkte transacties meer." : "Geen transacties gevonden."}</p>`;
       let lastDate = "", start = 0;
       function append() {
-        const batch = matches.slice(start, screen.limit);
+        const batch = matches.slice(start, screen[limitKey]);
         list2.insertAdjacentHTML("beforeend", batch.map((row) => {
           const heading = !flat && row.date !== lastDate ? `<h2>${ledgerDay(row.date)}</h2>` : "";
           lastDate = row.date;
@@ -26959,7 +27115,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           if (!current() || !more.isConnected) return;
           ledgerObserver == null ? void 0 : ledgerObserver.disconnect();
           more.remove();
-          screen.limit += transactionPageSize;
+          screen[limitKey] += transactionPageSize;
           append();
         };
         if (window.IntersectionObserver) {
@@ -26976,40 +27132,64 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       window.scrollTo(0, 0);
       draw();
     }
-    search.oninput = () => {
-      screen.query = search.value;
-      resetList();
-    };
-    header.querySelector("[data-ledger-add]").onclick = () => openContextTransactionModal(owner);
-    header.querySelector("[data-ledger-import]").onclick = () => withFinancialBook(() => {
-      if (current()) window.openBankImportForOwner(owner);
-    });
-    const filter = header.querySelector("[data-ledger-filter]");
-    filter.onclick = () => withFinancialBook(() => {
-      if (current()) openLedgerFilters(owner, screen, filter);
-    });
-    const period = header.querySelector("[data-ledger-period]");
-    if (period) period.onclick = () => {
-      filters.period = "month";
-      screen.limit = transactionPageSize;
-      renderActiveTab();
-      window.scrollTo(0, 0);
-    };
-    const review = header.querySelector("[data-ledger-review]");
-    if (review) review.onclick = () => {
-      screen.review = !screen.review;
-      if (screen.review) {
-        screen.query = search.value = "";
-        filters.kind = filters.budget = filters.account = "";
-        filter.setAttribute("aria-pressed", String(!!ledgerFiltersActive(filters)));
-      }
-      review.textContent = screen.review ? "Alle transacties" : "Transacties nakijken";
-      review.setAttribute("aria-pressed", String(screen.review));
-      resetList();
-    };
+    if (reviewMode) {
+      const close = () => {
+        var _a3;
+        if (!current()) return;
+        screen.review = false;
+        renderActiveTab();
+        window.scrollTo(0, screen.returnScroll);
+        (_a3 = el.querySelector("[data-ledger-review]") || el.querySelector("input[type=search]")) == null ? void 0 : _a3.focus({ preventScroll: true });
+      };
+      header.querySelector("[data-ledger-review-back]").onclick = close;
+      el.onkeydown = (event2) => {
+        if (event2.key === "Escape" && !financialRefreshBlocker()) close();
+      };
+    } else {
+      el.onkeydown = null;
+      search.oninput = () => {
+        screen.query = search.value;
+        resetList();
+      };
+      header.querySelector("[data-ledger-add]").onclick = () => openContextTransactionModal(owner);
+      header.querySelector("[data-ledger-import]").onclick = () => withFinancialBook(() => {
+        if (current()) window.openBankImportForOwner(owner);
+      });
+      const filter = header.querySelector("[data-ledger-filter]");
+      filter.onclick = () => withFinancialBook(() => {
+        if (current()) openLedgerFilters(owner, screen, filter);
+      });
+      header.querySelectorAll("[data-ledger-clear]").forEach((button) => {
+        button.onclick = () => {
+          filters[button.dataset.ledgerClear] = defaults[button.dataset.ledgerClear];
+          screen.limit = transactionPageSize;
+          renderActiveTab();
+          (el.querySelector("[data-ledger-clear]") || el.querySelector("[data-ledger-filter]")).focus({ preventScroll: true });
+          window.scrollTo(0, 0);
+        };
+      });
+      const review = header.querySelector("[data-ledger-review]");
+      if (review) review.onclick = () => {
+        var _a3;
+        screen.returnScroll = window.scrollY;
+        screen.reviewLimit = transactionPageSize;
+        screen.review = true;
+        renderActiveTab();
+        window.scrollTo(0, 0);
+        (_a3 = el.querySelector(".ledger-review-header h1")) == null ? void 0 : _a3.focus({ preventScroll: true });
+      };
+    }
     list2.onclick = (event2) => {
       const button = event2.target.closest("[data-ledger-id]");
-      if (button && current()) openContextTransactionModal(owner, button.dataset.ledgerId);
+      if (!button || !current()) return;
+      const id = button.dataset.ledgerId;
+      const returnToReview = reviewMode ? () => requestAnimationFrame(() => {
+        var _a3;
+        if (mobileLedger !== screen || !screen.review || activeTab !== owner) return;
+        const row = el.querySelector(`[data-ledger-id="${CSS.escape(id)}"]`);
+        (_a3 = row || el.querySelector(".ledger-review-header h1")) == null ? void 0 : _a3.focus({ preventScroll: true });
+      }) : void 0;
+      openContextTransactionModal(owner, id, returnToReview);
     };
     draw();
   }
@@ -27033,10 +27213,10 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         <label>Van maand<input type="month" name="from" required value="${filters.from}"></label>
         <label>Tot en met maand<input type="month" name="to" required value="${filters.to}"></label>
       </div>
-      ${select("kind", "Transactietype", [["", "Alle transacties"], ["expense", "Uitgaven"], ["income", "Inkomsten"], ["transfer", "Overboekingen"]])}
+      ${select("kind", "Transactietype", ledgerKinds)}
       ${select("account", "Bankrekening", [["", "Alle rekeningen"], ...accounts.map((row) => [row.id, row.name || row.id])])}
       ${select("budget", "Budget", [["", "Alle budgetten"], ...budgets, ["-", "Geen budget"]])}
-      ${select("order", "Sorteren", [["newest", "Nieuwste eerst"], ["oldest", "Oudste eerst"], ["high", "Hoogste bedrag"], ["low", "Laagste bedrag"]])}
+      ${select("order", "Sorteren", ledgerOrders)}
       <button type="button" class="ghost" data-ledger-overview>Rekeningoverzicht</button>
       <div class="modal-actions"><button type="button" class="ghost" data-ledger-reset>Resetten</button><button type="submit" class="primary">Toepassen</button></div>
     </form>`, "ledger-filter-dialog", () => trigger.focus({ preventScroll: true }));
@@ -27052,7 +27232,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     function apply(next, overview = false) {
       close();
       if (screen !== mobileLedger || activeTab !== owner || screen.scope !== financialScope()) return;
-      Object.assign(screen, { filters: next, overview, limit: transactionPageSize, review: overview && screen.review });
+      Object.assign(screen, { filters: next, overview, limit: transactionPageSize, budgetLabel: next.budget === "-" ? "Geen budget" : budgets.get(next.budget) });
       renderActiveTab();
       window.scrollTo(0, 0);
     }
@@ -27079,7 +27259,10 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if ((mobileLedger == null ? void 0 : mobileLedger.scope) !== scope || mobileLedger.owner !== owner || mobileLedger.month !== month) {
       mobileLedger = { scope, owner, month, filters: ledgerDefaults(), query: "", review: false, limit: transactionPageSize, overview: (mobileLedger == null ? void 0 : mobileLedger.overview) && mobileLedger.scope === scope && mobileLedger.owner === owner };
     }
-    if (mobileDestination) mobileLedger.overview = mobileDestination === "expenses";
+    if (mobileDestination) {
+      mobileLedger.overview = mobileDestination === "expenses";
+      mobileLedger.review = false;
+    }
     if (!mobileLedger.overview) renderMobileLedger(el, owner, accountMonthView(owner), mobileLedger);
     else {
       el.innerHTML = renderSharedEmptyTabHeader(title || "") + '<button type="button" class="text-button" data-ledger-back>' + iconSvg("previous") + "Terug naar transacties</button>" + renderMobileAccountOverview(owner);
@@ -27298,9 +27481,11 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     window.FinizeAccounts.open(id);
   }
   var mobileProfilePage = "";
+  var householdSettingsMonth = null;
   var mobileDataTarget = "";
   function showMobileProfile() {
     mobileProfilePage = "";
+    householdSettingsMonth = null;
     bankAccountsSettingsOpen = false;
     activeTab = "settings";
     mobileDestination = "settings";
@@ -27320,7 +27505,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const back = '<button type="button" class="ghost" data-profile-back>Terug naar Profiel</button>';
     const items = pages.map(([action2, label, icon]) => row(action2, label, icon));
     items.splice(2, 0, row("banks", "Bankrekeningen", "wallet"));
-    items.push(row("cloud", "Cloudverbinding", "cloud"), row("sync", "Synchronisatie", "sync"), row("backup", "Data & back-up", "download"));
+    items.push(row("cloud", "Cloudverbinding", "cloud"), row("sync", "Synchronisatie", "refresh-cw"), row("backup", "Data & back-up", "download"));
     root2.querySelector(".page-heading").outerHTML = renderPageHeading("Profiel");
     root2.insertAdjacentHTML("beforeend", `<nav class="profile-menu" aria-label="Profiel">${items.join("")}</nav><div class="profile-back" hidden>${back}</div>`);
     const heading = root2.querySelector(".page-heading h2");
@@ -27474,17 +27659,40 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         panel.before(configure);
       }
     }
-    panel.innerHTML = householdControls({ linked, full: !currentBook() || members.length >= 2, editable, division: allowanceDivision(state, getSelectedMonth()) });
-    bindHouseholdControls(panel, {
-      auth,
-      month: getSelectedMonth(),
-      names: ["dion", "dara"].map(ownerLabel),
-      saveDivision: (month, method, first) => commitChange((target) => setAllowanceDivision(target, month, method, first), { render: false, throwOnError: true }),
-      onJoined: () => {
-        history.replaceState(null, "", location.pathname + location.search);
-        openBook("household", "gezamenlijk");
-      }
-    });
+    function renderDivisionControls(host, month) {
+      const controls = document.createElement("div");
+      controls.innerHTML = householdControls({ linked, full: !currentBook() || members.length >= 2, editable, division: allowanceDivision(state, month) });
+      host.replaceChildren(controls);
+      bindHouseholdControls(controls, {
+        auth,
+        month,
+        names: ["dion", "dara"].map(ownerLabel),
+        saveDivision: (month2, method, first) => commitChange((target) => setAllowanceDivision(target, month2, method, first), { render: false, throwOnError: true }),
+        onJoined: () => {
+          history.replaceState(null, "", location.pathname + location.search);
+          openBook("household", "gezamenlijk");
+        }
+      });
+    }
+    if (editable && window.innerWidth < 768) {
+      const scope = financialScope();
+      const month = (householdSettingsMonth == null ? void 0 : householdSettingsMonth.scope) === scope ? householdSettingsMonth.month : getSelectedMonth();
+      const slot = document.createElement("div"), fields2 = document.createElement("div");
+      panel.replaceChildren(slot, fields2);
+      bindSettingsMonthPicker(slot, "Ingangsmaand", month, async (selected) => {
+        if (!fields2.isConnected) return;
+        const previous = householdSettingsMonth;
+        householdSettingsMonth = { scope, month: selected };
+        try {
+          await ensureMonthAvailable(selected, true);
+        } catch (error2) {
+          householdSettingsMonth = previous;
+          throw error2;
+        }
+        if (fields2.isConnected && scope === financialScope()) renderDivisionControls(fields2, selected);
+      });
+      renderDivisionControls(fields2, month);
+    } else renderDivisionControls(panel, getSelectedMonth());
     if (currentBook() && (!linked || !context.otherProfile)) root2.querySelector(".u6-sharing-card").remove();
     const master = root2.querySelector("[data-u6-share-master]");
     const fieldset = root2.querySelector(".u6-kpi-sharing");
@@ -27924,15 +28132,11 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     try {
       const [year, month] = getSelectedMonth().split("-").map(Number);
       const selected = step ? monthKey(new Date(year, month - 1 + Number(step.dataset.monthStep), 1)) : yearBtn ? yearBtn.dataset.monthYear + "-" + getSelectedMonth().slice(5, 7) : monthBtn.dataset.monthValue;
-      if ((state == null ? void 0 : state.__finizePartialHistory) && !state.verifiedPeriods.includes(selected)) {
-        try {
-          if (!CloudAdapter.recordSession) throw new Error("Deze maand is niet offline beschikbaar. Maak verbinding om de vereiste financiële gegevens te laden.");
-          const result2 = await CloudAdapter.recordSession.openMonth(selected);
-          if (result2.outcome !== "committed") throw new Error("De financiële maand kan nog niet veilig worden geopend.");
-        } catch (error2) {
-          alert(error2.message);
-          return;
-        }
+      try {
+        await ensureMonthAvailable(selected);
+      } catch (error2) {
+        alert(error2.message);
+        return;
       }
       bookView.month = selected;
       if (!yearBtn) closeMonthPicker();
@@ -29704,16 +29908,16 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
   }
   async function readBudgetProposal(profile, month) {
-    const scope = CloudAdapter.importScope(), book = currentBook();
-    const valid = () => scope === CloudAdapter.importScope() && book === currentBook() && month === getSelectedMonth();
+    const scope = CloudAdapter.importScope(), book = currentBook(), viewMonth = getSelectedMonth();
+    const valid = () => scope === CloudAdapter.importScope() && book === currentBook() && viewMonth === getSelectedMonth();
     await ensureFinancialBook();
     if (!valid()) return null;
-    const months = [...budgetProposalMonths(month, localTransactionToday()), nextPlanningMonth(month)];
+    const months = [month, ...budgetProposalMonths(month, localTransactionToday()), nextPlanningMonth(month)];
     if (state.__finizePartialHistory && CloudAdapter.recordSession && months.some((m) => {
       var _a2;
       return !((_a2 = state.verifiedPeriods) == null ? void 0 : _a2.includes(m));
     })) {
-      const result2 = await CloudAdapter.recordSession.openMonth(month, { additionalMonths: months });
+      const result2 = await CloudAdapter.recordSession.openMonth(viewMonth, { additionalMonths: months });
       if (result2.outcome !== "committed" || !valid()) return null;
     }
     const current = state.accountProfiles.find((p) => p.id === profile.id);
@@ -29721,6 +29925,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   }
   window.FinizeAccounts = createBankAccountsUI({
     iconSvg,
+    bindSettingsMonthPicker,
+    ensureMonthAvailable,
     getState: () => state,
     getProjection: projectedBankAccount,
     readOverview: readBankAccountOverview,
@@ -29744,15 +29950,22 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     openConflicts: () => window.FinizeUpdate4.openConflicts()
   });
   async function saveBankAccount(command) {
-    var _a2, _b2, _c2;
+    var _a2, _b2;
     await ensureFinancialBook();
     if (currentBook() && ((_a2 = command.values) == null ? void 0 : _a2.accountOwner) && !manageableGoalOwnerKeys().includes(command.values.accountOwner)) throw new Error("Kies een eigenaar uit de geopende administratie.");
     const scope = CloudAdapter.importScope();
     if (command.type === "liquidity-settings" && command.values.budgetBeforeIncomeCents > 0 && state.__finizePartialHistory && CloudAdapter.recordSession) {
       const nextMonth = nextPlanningMonth(command.month);
-      if (!((_b2 = state.verifiedPeriods) == null ? void 0 : _b2.includes(nextMonth))) await CloudAdapter.recordSession.openMonth(getSelectedMonth(), { additionalMonths: [nextMonth] });
+      const needed = [command.month, nextMonth].filter((month) => {
+        var _a3;
+        return !((_a3 = state.verifiedPeriods) == null ? void 0 : _a3.includes(month));
+      });
+      if (needed.length) {
+        const result2 = await CloudAdapter.recordSession.openMonth(getSelectedMonth(), { additionalMonths: needed });
+        if (result2.outcome !== "committed") throw new Error("De benodigde planningsmaanden konden niet veilig worden geopend.");
+      }
     }
-    if (command.type === "update" && state.__finizePartialHistory && !((_c2 = state.__finizePeriodContext) == null ? void 0 : _c2.explicitFullHistory)) {
+    if (command.type === "update" && state.__finizePartialHistory && !((_b2 = state.__finizePeriodContext) == null ? void 0 : _b2.explicitFullHistory)) {
       const old = state.accountProfiles.find((row) => row.id === command.id);
       if (old && (command.values.identifier !== old.identifier || command.values.accountOwner !== old.accountOwner)) {
         const session = CloudAdapter.recordSession;
@@ -30193,7 +30406,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     return { ...recorded, key, result: result2, status: "verified" };
   }
   async function readWarmDashboard(session, selectedMonth = null) {
-    var _a2, _b2, _c2, _d;
+    var _a2, _b2, _c2;
     const view = requestedBookView(session);
     const tab = selectedMonth ? "dashboard" : view.tab;
     if (selectedMonth) view.month = selectedMonth;
@@ -30220,7 +30433,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         profileCount("startup.dashboardProjection." + recorded.status);
         return null;
       }
-      if (tab === "dashboard" && window.innerWidth < 768 && !((_d = recorded.result.summary) == null ? void 0 : _d.mobileBudgets)) return null;
+      if (tab === "dashboard" && (!recorded.result.summary || !Object.hasOwn(recorded.result.summary, "mobileIncome"))) return null;
+      if (tab === "dashboard" && window.innerWidth < 768 && !recorded.result.summary.mobileBudgets) return null;
       if (tab === "dashboard" && view.month === localTransactionToday().slice(0, 7) && !Object.hasOwn(recorded.result, "budgetProposal")) return null;
       if (tab === "spaardoelen") {
         if (!recorded.result.goalView) return null;
