@@ -1116,6 +1116,7 @@ button.sheet-handle{display:none}
   .account-bank .p3-bank-detail summary{color:inherit;list-style:none;cursor:pointer;min-height:44px}
   .account-bank summary::-webkit-details-marker{display:none}
   .account-bank .ui-svg{flex:none;width:16px;height:16px}
+  .account-bank [data-bank-sync][aria-busy=true]::after{content:none}
   .account-bank [data-bank-sync][aria-busy=true]>.ui-svg{animation:u4-cloud-spin 1s linear infinite}
   @media (prefers-reduced-motion:reduce){
     .account-bank [data-bank-sync][aria-busy=true]>.ui-svg{animation:none}

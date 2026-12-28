@@ -81,6 +81,7 @@ for(const width of [320,390])test('de mobiele vernieuwknop toont het laden en va
   await expect(refresh).toBeDisabled();
   await expect(refresh).toHaveAttribute('aria-busy','true');
   await expect(refresh.locator('svg')).toHaveCSS('animation-name','u4-cloud-spin');
+  expect(await refresh.evaluate(button=>getComputedStyle(button,'::after').content)).toBe('none');
   await expect(page.locator('#tab-dashboard [data-p3-balance-sync]')).toBeHidden();
   await expect(balance).toHaveText(previous);
   resolveSync();
