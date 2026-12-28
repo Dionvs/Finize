@@ -13859,8 +13859,8 @@
       incomecard: '<rect x="3.5" y="6" width="17" height="11.5" rx="2.4"/><circle cx="12" cy="11.75" r="2.5"/><path d="M10.7 11.75h2.7"/><path d="M12 10.4v2.7"/><path d="M6.2 9.1h1.2M16.6 14.3h1.2"/>',
       jointfund: '<rect x="3.5" y="7" width="17" height="10.5" rx="2.3"/><path d="M7 7V5.8a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2V7"/><path d="M8 12h8"/><path d="M12 9.7v4.6"/>',
       budgetmeter: '<path d="M5 17a7 7 0 0 1 14 0"/><path d="M12 10v4.5"/><path d="M17.5 10.5l-3.2 2.2"/><circle cx="12" cy="17" r="1.4" fill="currentColor" stroke="none"/><path d="M6.4 17H5"/><path d="M19 17h-1.4"/>',
-      users: '<path d="M18 21a8 8 0 0 0-16 0"/><circle cx="10" cy="8" r="5"/><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"/>',
-      wallet: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M16 10h5v5h-5a2.5 2.5 0 0 1 0-5Z"/>',
+      users: '<circle cx="9" cy="7" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 3.2a4 4 0 0 1 0 7.6M17.5 14.5a6 6 0 0 1 4.5 5.8v.7"/>',
+      wallet: '<path d="M21 10V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2"/><path d="M21 10h-5a2.5 2.5 0 0 0 0 5h5z"/>',
       allowance: '<circle cx="17.5" cy="7.5" r="2.5"/><path d="M3.5 13.5h3v5.5h-3Z"/><path d="M6.5 16h3.2c.7 0 1.3-.6 1.3-1.3 0-.7-.6-1.2-1.3-1.2H8.8"/><path d="M6.5 17.9h7.1c.6 0 1.1-.2 1.5-.6l1.9-1.8c.3-.3.7-.5 1.1-.5H20"/><path d="M15.2 10.7h4.6"/>',
       split: '<path d="M12 21V10M12 10l-6-6m0 0v5m0-5h5m1 6 6-6m0 0v5m0-5h-5"/>',
       target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
@@ -13888,7 +13888,7 @@
       receipt: '<path d="M13 16H8"/><path d="M14 8H8"/><path d="M16 12H8"/><path d="M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"/>',
       more: '<circle cx="7" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="17" cy="12" r="1.3" fill="currentColor" stroke="none"/>',
       dashboard: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
-      cloud: '<path d="M7.5 18H18a3 3 0 0 0 .4-6A5.5 5.5 0 0 0 8 10.2A4 4 0 0 0 7.5 18Z"/><path d="M9.5 14.5l2 2l3.5-4"/>',
+      cloud: '<path d="M7 18a4.5 4.5 0 1 1 .8-8.93A6 6 0 0 1 19 10.5a3.75 3.75 0 0 1-.75 7.5Z"/><path d="m9 13 2 2 4-4"/>',
       handCoins: '<path d="M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17"/><path d="m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9"/><path d="m2 16 6 6"/><circle cx="16" cy="9" r="2.9"/><circle cx="6" cy="5" r="3"/>',
       calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
       plus: '<path d="M12 5v14M5 12h14"/>',
@@ -20250,7 +20250,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const back = '<button type="button" class="ghost" data-profile-back>Terug naar Profiel</button>';
     const items = pages.map(([action2, label, icon]) => row(action2, label, icon));
     items.splice(2, 0, row("banks", "Bankrekeningen", "wallet"));
-    items.push(row("cloud", "Cloudverbinding", "cloud"), row("sync", "Synchronisatie", "sync"), row("backup", "Data & back-up", "download"));
+    items.push(row("cloud", "Cloudverbinding", "cloud"), row("sync", "Synchronisatie", "refresh-cw"), row("backup", "Data & back-up", "download"));
     root2.querySelector(".page-heading").outerHTML = renderPageHeading("Profiel");
     root2.insertAdjacentHTML("beforeend", `<nav class="profile-menu" aria-label="Profiel">${items.join("")}</nav><div class="profile-back" hidden>${back}</div>`);
     const heading = root2.querySelector(".page-heading h2");
