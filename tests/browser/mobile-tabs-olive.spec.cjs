@@ -15,8 +15,13 @@ for(const width of [320,390,430])for(const owner of ['dion','dara'])test(`mobiel
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await boot(page,width,owner);const before=await page.evaluate(()=>JSON.stringify(state));
   for(const name of ['gezamenlijk',owner,'spaardoelen']){
-    await tab(page,name);const root=page.locator('#tab-'+name);
-    await expect(root.locator('.mt-surface')).toBeVisible();
+    await tab(page,name);
+    if(name!=='spaardoelen'){
+      await page.locator('.wrap.active [data-ledger-filter]').click();
+      await page.locator('[data-ledger-overview]').click();
+    }
+    const root=page.locator('#tab-'+name);
+    await expect(root.locator(name==='spaardoelen'?'.savings-total':'.mt-surface')).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
     if(name===owner){
       await expect(root.locator('.mt-amount')).toContainText('395,00');
@@ -32,12 +37,11 @@ for(const width of [320,390,430])for(const owner of ['dion','dara'])test(`mobiel
       await expect(root.locator('.goal-table-wrap')).toBeVisible();
     }
     if(name==='spaardoelen'){
-      await expect(root.locator('.mt-monthly')).toContainText('Inleg deze maand');
-      for(const section of await root.locator('.mobile-goal-section').all())await expect(section.locator('[data-add-goal]')).toHaveCount(1);
-      for(const label of ['Verdeling van spaardoelen','Inleg per rekening','Doelen beheren','Spaargeschiedenis']){
-        const summary=root.locator('summary').filter({hasText:label}).first();await summary.click();
-        await expect(summary.locator('..')).toHaveAttribute('open','');await summary.click();
-      }
+      await expect(root.locator('.savings-plan')).toContainText('Inleg deze maand');
+      await expect(root.locator('[data-add-goal]')).toHaveCount(1);
+      await root.locator('.savings-history summary').click();
+      await expect(root.locator('.savings-history')).toHaveAttribute('open','');
+      await root.locator('.savings-history summary').click();
     }
     await page.screenshot({path:info.outputPath(`${name}-${width}.png`),fullPage:true});
   }
@@ -45,28 +49,31 @@ for(const width of [320,390,430])for(const owner of ['dion','dara'])test(`mobiel
 });
 
 test('bestaande acties openen zonder financiële state te wijzigen',async({page})=>{
-  await boot(page);await tab(page,'dion');const before=await page.evaluate(()=>JSON.stringify(state));
+  await boot(page);await tab(page,'dion');await page.locator('.wrap.active [data-ledger-filter]').click();await page.locator('[data-ledger-overview]').click();const before=await page.evaluate(()=>JSON.stringify(state));
   await page.locator('[data-open-income-overview="dion"]').click();await expect(page.locator('#incomeEditModal')).toHaveClass(/open/);
   await page.keyboard.press('Escape');
   await page.locator('[data-mt-fixed]').click();await expect(page.locator('#u3RecName')).toHaveValue('Synthetische vaste last');await page.keyboard.press('Escape');
   await page.locator('[data-mt-add-fixed]').click();await expect(page.locator('#u3RecName')).toHaveValue('');await page.keyboard.press('Escape');
-  await page.locator('[data-open-owner-variable="dion"]').click();await expect(page.locator('.joint-variable-editor-list')).toBeVisible();await page.keyboard.press('Escape');
+  await page.locator('[data-open-owner-variable="dion"]').click();await expect(page.locator('.budget-editor')).toBeVisible();await page.keyboard.press('Escape');
   await page.locator('.mt-goal-open').click();await expect(page.locator('#goalEditFavorite')).toBeVisible();await page.keyboard.press('Escape');
   await page.locator('[data-personal-saving-edit="dion"]').click();await expect(page.locator('#personalSavingInput')).toHaveValue('42.5');await page.locator('#btnCancelPersonalSaving').click();
   await page.locator('.joint-transaction-add-btn').click();await expect(page.locator('#transactionModal')).toHaveClass(/open/);await page.keyboard.press('Escape');
-  await tab(page,'spaardoelen');await page.locator('[data-u2-process-owner="dion"]').click();await expect(page.locator('[data-u2-confirm]')).toBeVisible();await page.locator('[data-u2-close]').first().click();
+  await tab(page,'spaardoelen');await page.locator('.savings-link').click();
+  await expect(page.locator('.savings-allocation')).toBeVisible();
+  await expect(page.locator('[data-u2-confirm]')).toHaveCount(0);
+  await page.locator('.savings-allocation .ghost').click();
   expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
 });
 
 test('tekort en lege doelen blijven leesbaar',async({page})=>{
-  await boot(page,320,'dion',{expense:800,refund:0,withdrawal:0});await tab(page,'dion');
+  await boot(page,320,'dion',{expense:800,refund:0,withdrawal:0});await tab(page,'dion');await page.locator('.wrap.active [data-ledger-filter]').click();await page.locator('[data-ledger-overview]').click();
   await expect(page.locator('.mt-amount')).toContainText('250,00');await expect(page.locator('.mt-amount')).toHaveClass(/mt-negative/);
   await page.evaluate(async()=>{
     await commitChange(()=>{state.spaardoelen={gezamenlijk:[],dion:[],dara:[]};},{throwOnError:true,render:false});
     renderActiveTab();
   });
   await expect(page.locator('.mt-surface')).toContainText('Nog geen spaardoelen');
-  await tab(page,'spaardoelen');await expect(page.locator('.mt-savings-hero')).toContainText('0,00');
+  await tab(page,'spaardoelen');await expect(page.locator('.savings-total')).toContainText('0,00');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
 

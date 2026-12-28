@@ -16,7 +16,6 @@
 .goal-direct-order-arrow:hover:not(:disabled){background:var(--surface-2);transform:none}
 }
 .goal-direct-order-arrow:focus-visible{outline:2px solid var(--green);outline-offset:1px}
-.goal-direct-order-arrow:disabled{opacity:.22;cursor:default}
 .u2-goal-card>.goal-direct-order-controls{position:absolute;z-index:2;left:5px;top:17px}
 .mobile-goal-row[data-reorder-goal]{position:relative;padding-left:28px}
 .mobile-goal-row[data-reorder-goal]>.goal-direct-order-controls{position:absolute;z-index:2;left:0;top:50%;transform:translateY(-50%)}
@@ -54,9 +53,7 @@
 .u5-goal-processing-actions span{display:grid;gap:2px}
 .u5-goal-processing-actions small{color:var(--text-dim)}
 .u5-goal-processing>.u2-history{border:1px solid var(--border);border-radius:12px}
-.u2-process-modal{width:min(620px,100%);max-height:90vh;overflow:auto}
-.goal-detail-editor{max-height:92vh;overflow:auto}
-.goal-detail-editor>.joint-variable-editor-header{position:sticky;top:-22px;z-index:4;margin:-22px -22px 12px;padding:18px 22px 10px;background:rgba(255,250,244,.98);border-bottom:1px solid var(--border)}
+.u2-process-modal{width:min(620px,100%)}
 .u2-modal-head,.u2-subgoal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .u2-modal-head h2,.u2-subgoal-head h3{margin:0}
 .u2-warning{display:grid;gap:6px;padding:10px;border-radius:10px;background:#fff3d9;color:#76500b;margin:10px 0}
@@ -67,15 +64,13 @@
 .u2-process-row span{display:grid;gap:2px}
 .u2-process-row small{color:var(--text-dim)}
 .u2-process-total{display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid var(--border);font-size:14px}
-.u2-checkbox{display:flex!important;align-items:center;gap:7px}
-.u2-checkbox input{width:auto!important}
 .u2-subgoal-editor{border:1px solid var(--border);border-radius:12px;padding:10px}
 .u2-subgoal-head p{margin:3px 0 0;font-size:10px;color:var(--text-dim)}
 .u2-subgoal-list{display:grid;gap:5px;margin-top:8px}
 .u2-subgoal-row{display:grid;grid-template-columns:20px minmax(120px,1.3fr) 100px minmax(130px,1fr) 70px 30px 30px 30px;gap:5px;align-items:center;padding:5px;border:1px solid var(--border);border-radius:9px;background:var(--surface)}
 .u2-subgoal-row.dragging{opacity:.45}
 .u2-drag{cursor:grab;color:var(--text-faint);text-align:center}
-.progress-fill{transition:width .45s ease}
+.progress-fill{transition:width .5s ease-in-out}
 @media(prefers-reduced-motion:reduce){.progress-fill{transition:none}}
 .u2-inline-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-2px 0 6px}
 .u2-inline-actions span{font-size:10px;color:var(--text-dim)}
@@ -145,9 +140,6 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 .u2-accordion-child.active strong{color:var(--green)}
 .u2-accordion-child.done strong::after{content:" âœ“";color:var(--green)}
 .u2-accordion-edit{justify-self:end;margin-top:3px}
-.u2-editor-details{border:1px solid var(--border);border-radius:12px;overflow:hidden}
-.u2-editor-details>summary{padding:10px;cursor:pointer;font-size:11px;font-weight:850}
-.u2-editor-details>.manage-body{padding:0 10px 10px}
 .u2-editor-settings{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .goal-table-subgoal-toggle{width:100%;min-width:0;border:0;padding:0;background:transparent;color:inherit;font:inherit;font-weight:800;text-align:left;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer}
 .goal-table-subgoal-toggle span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -167,8 +159,6 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 .goal-table-subgoal-editor-head span{font-size:10px;color:var(--text-dim)}
 .goal-table-subgoal-edit-list{display:grid;gap:6px}
 .goal-table-subgoal-edit-row{display:grid;grid-template-columns:24px minmax(130px,1fr) minmax(95px,.55fr) minmax(170px,1.35fr) minmax(150px,.9fr) 92px;gap:7px;align-items:end;padding:8px;border:1px solid var(--border-soft);border-radius:10px;background:var(--surface)}
-.goal-table-subgoal-edit-row label{min-width:0;display:grid;gap:3px;font-size:9px;color:var(--text-dim)}
-.goal-table-subgoal-edit-row input{width:100%;min-width:0;height:34px;padding:5px 7px}
 .goal-table-subgoal-order{align-self:center;display:grid;place-items:center;width:22px;height:22px;border-radius:999px;background:var(--soft-green);color:var(--green);font-size:10px;font-weight:900}
 .goal-table-subgoal-progress{align-self:center;display:grid;gap:5px;min-width:0;font-size:10px;color:var(--text-dim)}
 .goal-table-subgoal-actions{align-self:center;display:flex;justify-content:flex-end;gap:3px}
@@ -176,6 +166,32 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
 @media(max-width:900px){.goal-table-subgoal-edit-row{grid-template-columns:24px minmax(140px,1fr) minmax(100px,.6fr);align-items:end}.goal-table-subgoal-edit-row label:nth-of-type(3),.goal-table-subgoal-progress{grid-column:2/-1}.goal-table-subgoal-actions{grid-column:3;grid-row:3}.goal-table-subgoal-editor{width:calc(100vw - 40px)}}
 @media(min-width:768px){
   #incomeEditModal .goal-detail-editor{width:min(960px,calc(100vw - 48px))}
-  .u2-subgoal-row{grid-template-columns:20px minmax(110px,1.2fr) minmax(90px,.65fr) minmax(130px,1.25fr) minmax(70px,.55fr) 30px 30px 30px}
-  .u2-subgoal-row input{width:100%;min-width:0}
+  .u2-subgoal-row{grid-template-columns:20px minmax(110px,1.2fr) minmax(116px,.8fr) minmax(130px,1.25fr) minmax(70px,.55fr) 30px 30px 30px}
+}
+
+@media(max-width:767px){
+  .goal-form{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+  .goal-form [hidden],.goal-detail-editor button[hidden]{display:none}
+  .goal-form:not(.goal-steps)>section+section{padding-top:16px;border-top:1px solid var(--border-default)}
+  .goal-form header,.goal-children{display:grid;gap:8px;min-width:0}
+  .goal-form header{outline:none;display:flex;flex-direction:column}
+  .goal-steps-actions>button{grid-column:1/-1}
+  .goal-form h3{margin:0}
+  .goal-form .goal-image-field{position:relative;cursor:pointer}
+  .goal-form #goalEditImage{position:absolute;width:1px;height:1px;opacity:0}
+  .goal-form .goal-image-field:focus-within .goal-image-preview{outline:2px solid var(--border-functional)}
+  .goal-form small{font-size:var(--type-small);color:var(--text-secondary)}
+  .goal-form .goal-image-preview{height:80px;background-color:var(--card)}
+  .goal-form .goal-image-preview svg{width:32px;height:32px}
+  .goal-form #goalEditImageRemove:disabled{display:none}
+  .goal-form .u2-editor-details>div{padding:12px}
+  .goal-form .goal-calculation-card,.goal-form dl{display:grid;gap:8px;background:var(--card);border:1px solid var(--border-default);border-radius:12px;padding:12px;margin:0}
+  .goal-form dl div,.goal-form #goalEditCalculation>div{font-size:var(--type-body);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .goal-form #goalEditCalculation>div:last-of-type{padding-top:8px;border-top:1px solid var(--border-default)}
+  .goal-form dd{margin:0;overflow-wrap:anywhere;font-weight:600}
+  .goal-child{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px;align-items:center;border-top:1px solid var(--border-default)}
+  .goal-child>div{display:grid;gap:4px}
+  .goal-child .icon-button svg{transform:rotate(90deg)}
+  .goal-child-edit{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:0;border:0;background:transparent;text-align:left;overflow-wrap:anywhere}
+  .goal-child-edit svg{flex:none}
 }

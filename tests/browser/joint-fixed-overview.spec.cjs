@@ -1,3 +1,4 @@
+const {openAccount}=require('./helpers/v118-ux-fixture.cjs');
 const {test,expect}=require('@playwright/test');
 const visual=require('../fixtures/v50-visual-state.json');
 const {state}=require('../helpers/package5-fixture.cjs');
@@ -13,7 +14,7 @@ for(const width of [320,390,1440])test(`gezamenlijk overzicht behoudt gegevens e
   await page.setViewportSize({width,height:900});await page.clock.setFixedTime(new Date('2026-10-26T12:00:00Z'));await page.route('https://**',r=>r.abort());
   await page.addInitScript(s=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s)),fixture());
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
-  await page.locator('[data-tab="gezamenlijk"]:visible').first().click();
+  await openAccount(page,'gezamenlijk');
   const before=await page.evaluate(()=>({state:JSON.stringify(state),actual:FinizeUpdate3.fixedActuals('2026-10')}));
   await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]:visible').first().click();
   const dialog=page.getByRole('dialog');await expect(dialog.getByRole('heading',{name:'Gezamenlijk vaste lasten'})).toBeVisible();

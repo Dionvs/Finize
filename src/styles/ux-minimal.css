@@ -19,29 +19,25 @@ body.v4-app .goal-direct-order-arrow{position:relative;overflow:visible}
 body.v4-app .goal-direct-order-arrow::after{content:"";position:absolute;inset:0 -4px}
 
 /* Darker incumbent hues only on text and controls that failed the audit. */
-body.v4-app button.primary{background:#5d7648;border-color:#5d7648;color:#fff}
-body.v4-app :is(.value.pos,.mobile-savings-month-total,.joint-variable-edit-label,.mobile-kpi-edit-hint,.u3-status.ok,.u3-status.closed){color:#526632!important}
-body.v4-app .v4-bottom-nav .bottom-nav-btn:not(.active)>span:last-child{color:var(--text-dim)!important}
+body.v4-app :is(.value.pos,.mobile-savings-month-total,.joint-variable-edit-label,.mobile-kpi-edit-hint){color:#526632!important}
 body.v4-app .v4-sidebar .tab-btn.active{color:#526632!important}
 body.v4-app :is(.metric-sub,.income-source-link,.status-card p,.page-heading p,.u6-inline-note,.mobile-status-pill,.mobile-goal-needed){color:var(--text-dim)!important}
 body.v4-app[data-active-tab="dashboard"] .mobile-status-pill{color:var(--text-dim)!important}
 body.v4-app[data-real-active-tab] .wrap .mobile-kpi-card .mobile-kpi-value.value.pos{color:#526632!important}
-body.v4-app :is(.savings-month-button strong,.joint-variable-editor-summary strong,.section-kicker,.u5-goal-detail-hero>div>strong,.status-badge:not(.danger)){color:#526632!important}
-body.v4-app :is(.goal-table th,.scroll-area th,.joint-transactions-empty,.empty-state p,.u5-goal-owner-label small){color:var(--text-dim)!important}
+body.v4-app :is(.savings-month-button strong,.joint-variable-editor-summary strong,.section-kicker,.u5-goal-detail-hero>div>strong){color:#526632!important}
+body.v4-app :is(.goal-table th,.scroll-area th,.u5-goal-owner-label small){color:var(--text-dim)!important}
 body.v4-app .u5-joint-goals-preview td[colspan]{color:var(--text-dim)!important}
-body.v4-app .u5-segmented button.active{background:#5d7648;border-color:#5d7648;color:#fff}
-body.v4-app #goalEditDelete{color:var(--text-dim)}
-.p3-income{fill:#36669e}
-.p3-chart-legend .p3-income-key{color:#36669e}
-#authRoot :is(.auth-kicker,.auth-text-button){color:#36669e}
-#authRoot :is(.auth-intro p:not(.auth-kicker),.auth-state-card>p:not(.auth-kicker),.auth-assurances,.auth-panel-head p,.auth-divider,.auth-stay small,.auth-feedback){color:var(--text-dim)}
+.p3-income{fill:var(--info-text)}
+.p3-chart-legend .p3-income-key{color:var(--info-text)}
+#authRoot .auth-kicker{color:var(--info-text)}
+#authRoot :is(.auth-intro p:not(.auth-kicker),.auth-state-card>p:not(.auth-kicker),.auth-assurances,.auth-panel-head p,.auth-divider,.auth-stay small){color:var(--text-dim)}
 
 .p3-kpi{position:relative}
 .p3-kpi-title{display:flex;align-items:flex-start;gap:4px}
 .p3-kpi-title>span{min-width:0}
 .p3-surface button.p3-info-button{position:relative;z-index:2;flex:0 0 16px;width:16px;height:16px;min-height:16px;padding:0;border:0;background:transparent;color:var(--text-dim);font-size:15px;line-height:16px;box-shadow:none;transform:none}
 .p3-info-button::after{content:"";position:absolute;inset:-8px}
-.p3-info-popover{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 24px));max-height:min(70vh,520px);overflow:auto;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--card);color:var(--text);box-shadow:var(--shadow);font-size:13px;line-height:1.5;text-align:left;z-index:1000}
+.p3-info-popover{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 24px));max-height:min(70vh,520px);overflow:auto;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--card);color:var(--text);box-shadow:var(--shadow-floating);font-size:13px;line-height:1.5;text-align:left;z-index:1000}
 .p3-info-popover::backdrop{background:transparent}
 .p3-info-popover p{margin:8px 0}
 .p3-info-popover strong{font-size:13px;line-height:1.5;font-weight:700}
@@ -64,7 +60,6 @@ body.v4-app #goalEditDelete{color:var(--text-dim)}
 body.v4-app .fixed-payment-kpi{display:block;min-width:0;font-weight:600}
 body.v4-app .fixed-payment-amounts{display:flex;flex-wrap:wrap;gap:2px 4px;font-size:14px;line-height:1.25}
 body.v4-app .fixed-payment-label{display:block;margin:3px 0 5px;font-size:10px;font-weight:400;line-height:1.2;color:var(--text-dim)}
-body.v4-app .fixed-payment-kpi .fixed-payment-track{position:relative;height:14px!important;min-width:0;margin:0}
 .fixed-payment-percent{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);min-width:28px;border-radius:6px;background:var(--card);color:var(--text);font-size:9px;font-weight:700;line-height:12px;text-align:center}
 @media(max-width:600px){body.v4-app .fixed-payment-amounts{font-size:12px}body.v4-app .fixed-payment-label{font-size:9px}}
 @media(max-width:700px){

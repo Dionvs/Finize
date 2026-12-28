@@ -41,4 +41,34 @@ async function navigate(page, tab) {
   await page.evaluate(tab => document.querySelector(`#tabs [data-tab="${tab}"]`).click(), tab);
   if (tab === 'dashboard') await page.waitForFunction(() => !document.querySelector('[data-p3-outlook]')?.innerText.includes('laden'));
 }
-module.exports = { boot, navigate };
+// Exercise the visible navigation on both sides of the mobile breakpoint.
+async function openAccount(page, owner) {
+  if (page.viewportSize().width >= 768) {
+    await page.locator(`#tabs [data-tab="${owner}"]`).click();
+    return;
+  }
+  await page.locator('#bottomNav [data-tab="transactions"]').click();
+  const context = owner === 'gezamenlijk' ? owner : 'persoonlijk';
+  const selector = page.locator(`.wrap.active [data-p3-context="${context}"]`);
+  if (await selector.count() && await selector.getAttribute('aria-pressed') !== 'true') await selector.click();
+  // Local fixtures have no sign-in. Seed the other personal context through the existing account tab.
+  if (context === 'persoonlijk' && await page.evaluate(id=>!window.FinizeAuth?.enabled && !document.getElementById('tab-'+id).classList.contains('active'),owner)) await navigate(page,owner);
+  const account=page.locator('#tab-' + owner + '.active');
+  await account.locator('[data-ledger-filter]').click();
+  await page.locator('[data-ledger-overview]').click();
+  await account.locator('[data-ledger-back]').waitFor();
+}
+async function chooseManualType(page,prefix,type){
+  const form=page.locator('#transactionModal');
+  if(page.viewportSize().width>=768)return form.locator('#'+prefix+'Type').selectOption(type);
+  const click=name=>form.getByRole('button',{name,exact:true}).click();
+  if(type==='uitgave'||type==='vaste-last'){
+    await click('Uitgave');
+    await click(type==='uitgave'?'Budget':'Vaste last');
+  }else if(type==='terugbetaling')await click('Meer');
+  else{
+    await click(['sparen','naar-spaarrekening','van-spaarrekening'].includes(type)?'Overboeking':'Inkomen');
+    await form.locator('.tx-choices select').selectOption(type);
+  }
+}
+module.exports = { boot, navigate, openAccount, chooseManualType };

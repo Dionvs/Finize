@@ -24,9 +24,10 @@ test('spaardoelweergave en subdoeleditor werken op mobiel, desktop en tablet',as
   await page.screenshot({path:info.outputPath(`goals-${width}.png`),fullPage:true});
  }
  await page.setViewportSize({width:390,height:900});await navigate(page,'spaardoelen');
- await page.locator('[data-open-goal-editor="dion:p3-goal"]:visible').click();
+ await page.locator('.wrap.active [data-p3-context="persoonlijk"]').click();
+ await page.locator('.savings-goals .p3-favorite[data-goal-id="p3-goal"]').click();
  await expect(page.getByRole('heading',{name:'Spaardoel bewerken'})).toBeVisible();
- await page.locator('#incomeEditModal details summary',{hasText:'Subdoelen'}).click();
+ await page.locator('[data-edit-child]').first().click();
  await expect(page.locator('[data-u2-child-name]')).toHaveValue('Eerste stap');
  const baseline='.cache/pakket3-goals-before.json';
  if(process.env.FINIZE_P3_BASELINE==='1')fs.writeFileSync(baseline,JSON.stringify(evidence,null,2));

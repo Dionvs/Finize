@@ -32,7 +32,7 @@ test('async ordinary backup does not allow late older cloud adoption',async({pag
 test('ordinary backup presentation and restore entry remain reachable at 390/1440px',async({page})=>{
  await boot(page);const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.evaluate(()=>DataAdapter.backup(state,'presentation-test'));
- for(const width of [390,1440]){await page.setViewportSize({width,height:900});await page.locator(width===390?'.mobile-status-pill':'#saveStatus').click();await expect(page.locator('#btnRestoreBackup')).toBeVisible();await expect(page.locator(width===390?'#tab-data.mobile-data-page':'#tab-data .u5-data-local')).toHaveCount(1);await expect(page.locator('#tab-data')).toContainText('Vandaag');}
+ for(const width of [390,1440]){await page.setViewportSize({width,height:900});if(width===390){await page.locator('#bottomNav [data-tab=settings]').click();await page.locator('#tab-settings [data-tab-shortcut=data]').first().click();}else await page.locator('#saveStatus').click();await expect(page.locator('#btnRestoreBackup')).toBeVisible();await expect(page.locator(width===390?'#tab-data.mobile-data-page':'#tab-data .u5-data-local')).toHaveCount(1);await expect(page.locator('#tab-data')).toContainText('Vandaag');}
  expect(errors).toEqual([]);
 });
 

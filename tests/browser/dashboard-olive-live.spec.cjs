@@ -22,7 +22,7 @@ async function boot(page,width){
   await page.locator('[data-balance-confirm]').click();
   await expect(page.locator('[data-balance-value]')).toContainText('3.100,00');
   await page.evaluate(()=>document.querySelector('#tabs [data-tab="dashboard"]').click());
-  await expect(page.locator('.p3-savings-card')).toBeVisible();
+  await expect(page.locator('.p3-savings-card .p3-savings-main')).toBeVisible();
   await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
 }
 
@@ -39,14 +39,14 @@ for(const width of [320,390,430,768,1280,1440])test(`nieuw dashboard ${width}px`
   await expect(page.locator('.p3-chart-stats')).toContainText(eur(expected.minimum));
   await expect(page.locator('.p3-chart-stats')).toContainText(eur(expected.buffer));
   await expect(page.locator('[data-p3-payments]')).toContainText('Waterschap');
-  await expect(page.locator('.p3-goal')).toHaveCount(2);
+  await expect(page.locator(width<768?'.p3-favorite':'.p3-goal')).toHaveCount(2);
   await expect(page.locator('.p3-budget,.p3-year')).toHaveCount(0);
   await expect(page.locator('[data-p3-filter]')).toHaveValue('month');
   await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   if(width<=430){
     const layout=await page.evaluate(()=>{
-      const last=document.querySelector('.p3-goals .p3-link').getBoundingClientRect();
+      const last=document.querySelector('.p3-goals .p3-goal-list').getBoundingClientRect();
       const calculation=document.querySelector('.p3-savings-copy .p3-info-button').getBoundingClientRect();
       return {bottomSpace:document.body.scrollHeight-(last.bottom+scrollY),calculationWidth:calculation.width};
     });
@@ -55,16 +55,22 @@ for(const width of [320,390,430,768,1280,1440])test(`nieuw dashboard ${width}px`
   }
   fs.mkdirSync('.cache/dashboard-olive-live',{recursive:true});
   await page.screenshot({path:`.cache/dashboard-olive-live/dashboard-${width}.png`,fullPage:true});
-  await page.locator('[data-p3-filter]').selectOption('7');
-  await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-20');
-  await page.locator('[data-p3-filter]').selectOption('custom');
-  await page.locator('[data-p3-custom]').fill('2026-10-30');
-  await page.locator('[data-p3-custom]').dispatchEvent('change');
-  await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-30');
+  if(width<768){
+    await expect(page.locator('[data-p3-filter]')).toBeHidden();
+    await page.locator('[data-p3-details]').click();
+  }else{
+    await page.locator('[data-p3-filter]').selectOption('7');
+    await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-20');
+    await page.locator('[data-p3-filter]').selectOption('custom');
+    await page.locator('[data-p3-custom]').fill('2026-10-30');
+    await page.locator('[data-p3-custom]').dispatchEvent('change');
+    await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-30');
+  }
   await page.locator('[data-p3-day]').selectOption('2026-10-16');
   await expect(page.locator('[data-p3-point-detail]')).toBeVisible();
   await page.locator('[data-p3-context="persoonlijk"]').click();
-  await expect(page.locator('[data-p3-person]')).toBeVisible();
+  if(width<768)await expect(page.locator('[data-p3-person]')).toHaveCount(0);
+  else await expect(page.locator('[data-p3-person]')).toBeVisible();
   await expect(page.locator('.p3-allowance-row')).toHaveCount(1);
   await page.locator('[data-p3-action="goals"]').click();
   expect(await page.evaluate(()=>document.querySelector('.wrap.active')?.id)).toBe('tab-spaardoelen');
@@ -72,7 +78,7 @@ for(const width of [320,390,430,768,1280,1440])test(`nieuw dashboard ${width}px`
 });
 
 test('Veilig te sparen blijft dezelfde berekening bij elke grafiekperiode',async({page})=>{
-  await page.setViewportSize({width:390,height:900});
+  await page.setViewportSize({width:768,height:900});
   await page.clock.setFixedTime(new Date('2026-10-26T12:00:00Z'));
   await page.route('https://**',route=>route.abort());
   await page.addInitScript(seed=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(seed)),{...fixture,...savingsFixture()});

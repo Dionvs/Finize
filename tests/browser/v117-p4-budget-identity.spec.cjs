@@ -41,8 +41,12 @@ for(const width of [1440,390])test(`P4 CSV budget identities survive rename rest
   // Edit a later month's planning through the existing UI. October stays unchanged.
   await page.locator('#monthPickerButton').click();await page.locator('[data-month-year="2026"]').click();await page.locator('[data-month-value="2026-11"]').click();
   await expect.poll(()=>page.evaluate(()=>getSelectedMonth())).toBe('2026-11');
-  await page.evaluate(()=>document.querySelector('#tabs [data-tab="gezamenlijk"]').click());await page.locator('#tab-gezamenlijk [data-open-owner-variable="gezamenlijk"]').first().click();
-  await page.locator('[data-variable-field="post"][data-variable-id="budget-ov"]').fill('Openbaar vervoer');await page.locator('[data-variable-field="bedrag"][data-variable-id="budget-ov"]').fill('125');await page.locator('[data-variable-save]').click();await expect(page.locator('[data-variable-save]')).toHaveCount(0);
+  if(width<768)await require('./helpers/v118-ux-fixture.cjs').openAccount(page,'gezamenlijk');
+  else await page.evaluate(()=>document.querySelector('#tabs [data-tab="gezamenlijk"]').click());
+  await page.locator('#tab-gezamenlijk [data-open-owner-variable="gezamenlijk"]').first().click();
+  if(width<768)await page.locator('[data-variable-edit][data-budget-id=budget-ov]').click();
+  await page.locator('[data-variable-field="post"][data-variable-id="budget-ov"]').fill('Openbaar vervoer');await page.locator('[data-variable-field="bedrag"][data-variable-id="budget-ov"]').fill('125');await page.locator('[data-variable-save]').click();
+  if(width<768)await page.locator('.budget-editor .modal-actions [data-u3-close]').click();await expect(page.locator('[data-variable-save]')).toHaveCount(0);
   expect(await page.evaluate(()=>({old:FinizePlanning.budgets('2026-10','gezamenlijk')[0],next:FinizePlanning.budgets('2026-11','gezamenlijk')[0]}))).toMatchObject({old:{id:'budget-ov',post:'OV',bedrag:100},next:{id:'budget-ov',post:'Openbaar vervoer',bedrag:125}});
   await page.locator('#monthPickerButton').click();await page.locator('[data-month-year="2026"]').click();await page.locator('[data-month-value="2026-10"]').click();
   await expect.poll(()=>page.evaluate(()=>getSelectedMonth())).toBe('2026-10');

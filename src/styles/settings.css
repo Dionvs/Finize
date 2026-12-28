@@ -12,14 +12,9 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
 @media (hover: hover) and (pointer: fine){
 .bank-account-row:hover{border-color:var(--green)}
 }
-.bank-account-archive-filter{display:flex;align-items:center;gap:10px;min-height:44px}
 .bank-account-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .bank-account-iban-field{grid-column:1/-1}
-.bank-account-form label{display:grid;gap:6px;min-width:0}
-.bank-account-form input,.bank-account-form select{box-sizing:border-box;width:100%;max-width:100%;min-width:0;font-size:16px}
-.bank-account-form .bank-account-archive-filter{display:flex;align-items:center;gap:10px}
 .liquidity-settings{display:grid;gap:12px;min-width:0}
-.bank-account-form input[type=checkbox]{width:20px;height:20px;flex:0 0 auto;accent-color:var(--green)}
 .bank-accounts button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
 .bank-accounts [role=alert]{color:var(--red);overflow-wrap:anywhere}
 .bank-accounts [hidden]{display:none!important}
@@ -45,17 +40,14 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
 .u6-sharing-card{grid-row:span 2}
 .u6-master-switch{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px;border:1px solid var(--border);border-radius:14px;background:var(--surface-2);cursor:pointer}
 .u6-master-switch>span{display:grid;gap:3px}
-.u6-master-switch input{width:22px;height:22px;accent-color:var(--green);flex:0 0 auto}
 .u6-kpi-sharing{display:grid;gap:8px;margin:0;padding:0;border:0}
 .u6-kpi-sharing legend{margin-bottom:8px;color:var(--text-dim);font-size:11px;font-weight:800}
-.u6-kpi-sharing label{display:flex;align-items:center;gap:10px;min-height:42px;padding:9px 12px;border:1px solid var(--border-soft);border-radius:12px;background:rgba(255,255,255,.36);font-weight:700;cursor:pointer}
-.u6-kpi-sharing input{width:18px;height:18px;accent-color:var(--green)}
-.u6-kpi-sharing:disabled{opacity:.5}
+.u6-kpi-sharing label{padding:var(--space-xs) var(--space-s);font-weight:600}
 .u6-readonly-banner{display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:12px 14px;border:1px solid rgba(95,130,168,.22);border-radius:14px;background:rgba(233,241,251,.72);color:var(--text)}
 .u6-readonly-banner>.ui-svg{width:20px;height:20px;color:var(--icon-blue);flex:0 0 auto}
 .u6-readonly-banner>span{display:grid;gap:2px}
 .u6-readonly-banner small{color:var(--text-dim)}
-.tab-btn[data-tab="settings"] .u5-nav-icon,.v4-bottom-nav .bottom-nav-btn[data-tab="settings"] .bn-icon{background:rgba(233,241,251,.82)!important;color:var(--icon-blue)}
+.tab-btn[data-tab="settings"] .u5-nav-icon{background:rgba(233,241,251,.82)!important;color:var(--icon-blue)}
 
 @media(max-width:767px){
   .u6-settings-grid{grid-template-columns:1fr;gap:12px}
@@ -68,4 +60,44 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
 
 @media(max-width:359px){
   .u6-household-members{grid-template-columns:1fr}
+}
+
+@media(max-width:767px){
+  .account-editor h2{font-size:var(--type-h2);overflow-wrap:anywhere}
+  .account-editor .hint,.bank-accounts .balance-form .hint{font-size:var(--type-small);line-height:1.5;color:var(--text-secondary)}
+  .account-editor :is([role=alert],[role=status]):empty{display:none}
+  .account-editor .bank-account-fields,.account-editor [data-income-receipts]{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
+  .account-editor [data-income-receipts]:empty{display:none}
+  .account-editor .u2-editor-details>.recurring-fields{padding:12px}
+  .account-editor fieldset.bank-account-fields{margin:0;padding:12px;border:1px solid var(--border-default);border-radius:12px}
+  .account-editor legend,.account-editor .bank-account-archive-filter{font-size:var(--type-body)}
+  .account-editor .p3-panel{display:grid;gap:8px;min-width:0}
+  .account-editor .p3-panel summary{display:flex;align-items:center;min-height:44px;font-size:var(--type-body);cursor:pointer}
+  .account-editor .p3-panel summary::after{content:'⌄';margin-left:auto}
+  .account-editor .p3-panel details[open] summary::after{transform:rotate(180deg)}
+  .account-editor .p3-panel ul{padding-left:16px;font-size:var(--type-small)}
+  .account-editor [data-budget-adjust]{width:100%}
+  .proposal-amount,.form-sheet header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .proposal-amount{flex-wrap:wrap;font-size:var(--type-body)}
+  .proposal-amount strong{font-variant-numeric:tabular-nums}
+}
+
+@media(max-width:767px){
+  #tab-settings .u6-settings-grid[hidden],#tab-settings .u6-settings-card[hidden],
+  #tab-settings .profile-menu[hidden],#tab-settings [data-u6-signout][hidden]{display:none}
+  .profile-menu{display:grid;border:1px solid var(--border-default);border-radius:16px;background:var(--card)}
+  .profile-menu .profile-link{
+    display:grid;grid-template-columns:20px minmax(0,1fr) 16px;align-items:center;gap:12px;
+    min-height:48px;padding:8px 12px;border:0;border-radius:0;background:transparent;
+    text-align:left;color:var(--text-primary);font-size:var(--type-body);font-weight:500;
+  }
+  .profile-menu .profile-link:first-child{border-radius:16px 16px 0 0}
+  .profile-menu .profile-link:last-child{border-radius:0 0 16px 16px}
+  .profile-link + .profile-link{border-top:1px solid var(--border-default)}
+  .profile-link .ui-svg{width:20px;height:20px}
+  .profile-link .ui-svg:last-child{width:16px;height:16px;color:var(--text-secondary)}
+  #tab-settings>[data-u6-signout]{margin-top:16px;width:100%}
+  .profile-back,.mobile-profile-return{margin-bottom:12px}
+  #tab-settings :is([data-profile-section],.u6-sharing-card)>.card-head{display:none}
+  #tab-data :is(.card,#btnReloadCloud){scroll-margin-top:12px}
 }

@@ -1,3 +1,4 @@
+const {openAccount}=require('./helpers/v118-ux-fixture.cjs');
 const {test,expect}=require('@playwright/test'),visual=require('../fixtures/v50-visual-state.json'),{state}=require('../helpers/package5-fixture.cjs');
 function fixture(){
  const s={...visual,...state()};s.meta.selectedMonth='2026-10';s.monthRecords={};s.recurringFixedExpenses=[];s.transactions=[];
@@ -27,7 +28,7 @@ test('overpayment caps the bar but retains actual amount; zero plan is not NaN',
   state.transactions[0].accountDelta=-125;
   state.recurringFixedExpenses.find(r=>r.id==='gezamenlijk-Entertainment').amountHistory[0].amount=0;
  },{throwOnError:true}));
- await page.locator('[data-tab="gezamenlijk"]:visible').first().click();
+ await openAccount(page,'gezamenlijk');
  const row=page.locator('#tab-gezamenlijk [data-fixed-payment-total="gezamenlijk"]:visible');
  await expect(row).toContainText('150,00');
  await expect(row.locator('.fixed-payment-percent')).toHaveText('150%');

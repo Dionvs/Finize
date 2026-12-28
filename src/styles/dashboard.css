@@ -3,20 +3,16 @@
 .u3-admin-head,.u3-admin-actions,.u3-row-head,.u3-step-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .u3-admin-head h2,.u3-admin-head p,.u3-step-head h3,.u3-step-head p{margin:0}
 .u3-admin-head p,.u3-step-head p{font-size:10px;color:var(--text-dim)}
-.u3-status{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 8px;font-size:9px;font-weight:850;background:var(--surface-2);color:var(--text-dim)}
-.u3-status.closed,.u3-status.ok{background:var(--soft-green);color:var(--green)}
-.u3-status.pending,.u3-status.warn{background:#fff3d9;color:#8b5f0c}
 .u3-admin-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .u3-admin-metric{display:grid;gap:2px;padding:9px;border:1px solid var(--border-soft);border-radius:11px;background:var(--surface-2)}
 .u3-admin-metric span{font-size:9px;color:var(--text-dim)}
 .u3-admin-metric strong{font-size:13px}
 .u3-admin-actions{justify-content:flex-start}
-.u3-admin-modal{width:min(820px,100%);max-height:92vh;overflow:auto}
+.u3-admin-modal{width:min(820px,100%)}
 .u3-admin-list{display:grid;gap:7px;margin:10px 0}
 .u3-admin-row{display:grid;gap:7px;padding:10px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 .u3-admin-row small{color:var(--text-dim)}
 .u3-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-.u3-grid label{display:grid;gap:5px;font-size:10px;color:var(--text-dim);font-weight:750}
 .u3-grid label[hidden]{display:none}
 .u3-grid label small{font-size:9px;font-weight:500;line-height:1.35;color:var(--text-dim)}
 .u3-grid .full{grid-column:1/-1}
@@ -31,30 +27,47 @@
 .u3-budget-row{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,90px);gap:8px;font-size:10px;padding:6px 0;border-bottom:1px solid var(--border-soft)}
 .u3-budget-row:last-child{border-bottom:0}
 .u3-review-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-.u3-review-fields label{display:grid;gap:4px;font-size:9px;color:var(--text-dim)}
 .u3-empty{padding:16px;text-align:center;color:var(--text-dim);font-size:11px}
 
 /* Aanpassen van een vaste last, met bestaande formulierfuncties. */
-.u3-admin-modal.fixed-editor{width:min(680px,100%);padding:24px;background:var(--bg)}
+@media(max-width:767px){
+  .budget-editor .budget-context{margin:0 0 16px;color:var(--text-secondary);font-size:var(--type-body)}
+  .budget-list-head,.budget-list-total{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .budget-list-head h3{margin:0;font-size:var(--type-h3)}
+  .budget-list-head button.small{gap:4px;font-size:var(--type-body);font-weight:500}
+  .budget-list-total{margin-top:8px;border-top:1px solid var(--border-default);padding:16px 0;font-size:var(--type-body)}
+  .budget-list-total strong{font-size:var(--type-h3);font-variant-numeric:tabular-nums}
+  .recurring-head h2,.income-settings .card-head h2{flex:1;font-size:var(--type-h2)}
+  .income-settings .income-sheet-meta{margin:0 0 12px;font-size:var(--type-small);color:var(--text-secondary)}
+  .income-settings .income-sheet-field{margin:0 0 16px}
+  .income-settings .income-sheet-total{margin:0 0 16px;padding:8px 0}
+  .income-settings .income-sheet-readonly{font-size:var(--type-body);flex-wrap:wrap;gap:8px}
+  .income-settings .income-month-check{justify-content:flex-start;border:0}
+  .income-settings .income-sheet-total,.income-settings .income-sheet-meta{flex-wrap:wrap;gap:4px 12px}
+  .recurring-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+  .recurring-fields label{min-width:0;margin:0}
+  .recurring-fields label[hidden]{display:none}
+  .recurring-fields small{font-size:var(--type-small);color:var(--text-secondary)}
+  .recurring-custom:not([hidden]){display:grid;grid-template-columns:1fr 2fr;gap:12px}
+  .recurring-management{border-top:1px solid var(--border-default)}
+  .recurring-management button{display:flex;align-items:center;gap:8px;min-height:44px;width:100%;text-align:left;padding:8px 0;border:0;background:transparent;font-weight:500}
+  .recurring-management .ui-svg{width:20px;height:20px}
+  .recurring-management #u3RecDelete{color:var(--danger-text)}
+}
+.u3-admin-modal.fixed-editor{width:min(680px,100%);background:var(--bg)}
 .fixed-editor-head{display:flex;align-items:center;gap:12px;margin-bottom:22px}
 .fixed-editor-head h2{flex:1;margin:0;font-size:clamp(21px,4vw,28px);line-height:1.2}
-.fixed-editor-head button{display:grid;place-items:center;min-width:40px;min-height:40px;padding:8px}
-.fixed-editor-head svg{width:20px;height:20px}
 .fixed-editor-identity{display:flex;align-items:center;gap:14px;margin:0 0 24px}
 .fixed-editor-identity>div{display:grid;gap:4px}.fixed-editor-identity strong{font-size:18px}.fixed-editor-identity span{color:var(--text-dim)}
 .fixed-editor-fields,.fixed-editor-extra-fields{display:grid;gap:18px}
-.fixed-editor-fields label,.fixed-editor-extra-fields label{display:grid;gap:7px;color:var(--text);font-size:14px;font-weight:700}
-.fixed-editor-fields input:not([type=checkbox]),.fixed-editor-fields select{width:100%;min-height:48px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font:inherit;font-size:16px}
 .fixed-editor-fields small{font-size:12px;font-weight:400;color:var(--text-dim);line-height:1.4}
 .fixed-editor-repeat{margin:0;padding:0;border:0}.fixed-editor-repeat legend{margin-bottom:7px;font-size:14px;font-weight:700}.fixed-editor-repeat>div{display:grid;grid-template-columns:1fr 2fr;gap:10px}
 .fixed-editor-note{margin:0;padding:14px;border-radius:10px;background:var(--green-bg);color:var(--text);line-height:1.45;font-size:13px}
-.fixed-editor-extra{border:1px solid var(--border);border-radius:10px;background:var(--card)}.fixed-editor-extra summary{padding:14px;font-weight:700;cursor:pointer}.fixed-editor-extra-fields{padding:0 14px 14px}
-.fixed-editor-extra-fields label[hidden]{display:none}.fixed-editor-extra-fields .u2-checkbox{display:flex;align-items:center;gap:8px}
-.fixed-editor-actions{display:grid;gap:8px;margin-top:22px}.fixed-editor-actions button{min-height:46px}
-@media(max-width:767px){#incomeEditModal .u3-admin-modal.fixed-editor{padding:16px 16px calc(20px + env(safe-area-inset-bottom))}}
+.fixed-editor-extra-fields label[hidden]{display:none}
+.fixed-editor-actions{display:grid;gap:8px;margin-top:22px}
 
 /* Gezamenlijke vaste lasten: dezelfde gegevens, rustiger gegroepeerd. */
-.u3-admin-modal.joint-fixed-overview{width:min(680px,100%);background:var(--bg);padding:24px}
+.u3-admin-modal.joint-fixed-overview{width:min(680px,100%);background:var(--bg)}
 .joint-fixed-head{align-items:flex-start;margin-bottom:20px}
 .joint-fixed-head h2{font-size:clamp(22px,4vw,30px);line-height:1.15}
 .joint-fixed-head p{margin-top:5px;font-size:14px}
@@ -86,7 +99,6 @@
 .joint-fixed-other p{margin:10px 0}
 .joint-fixed-add{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;margin-top:22px}
 @media(max-width:420px){
-  #incomeEditModal .u3-admin-modal.joint-fixed-overview{padding:18px 12px calc(18px + env(safe-area-inset-bottom))}
   .joint-fixed-row.u3-admin-row{grid-template-columns:38px 34px minmax(0,1fr) auto;gap:7px;padding:12px 8px}
   .joint-fixed-icon{width:34px;height:34px}
   .joint-fixed-date,.joint-fixed-main small{font-size:10px}
@@ -94,7 +106,6 @@
 }
 
 @media (max-width:767px){
-.goal-detail-editor>.joint-variable-editor-header{top:-12px;margin:-12px -12px 10px;padding:12px;background:rgba(255,250,244,.98)}
   .u2-owner-head{align-items:flex-start;flex-direction:column}
   .u2-owner-head>div:last-child{width:100%;justify-content:stretch}
   .u2-owner-head button{flex:1}
@@ -102,15 +113,14 @@
   .u2-goal-main{grid-template-columns:44px 1fr auto;padding:10px}
   .u2-goal-image{width:44px;height:44px}
   .u2-prognosis{grid-template-columns:1fr}
-  .u2-subgoal-row{grid-template-columns:18px 1fr 90px 62px 28px 28px 28px}
-  .u2-subgoal-row input[type=url]{grid-column:2/5}
+  .u2-subgoal-row{grid-template-columns:18px minmax(0,1fr) repeat(3,30px);row-gap:var(--space-xs)}
+  .u2-subgoal-row .u2-drag{grid-row:1/5}
+  .u2-subgoal-row label{grid-column:2/-1}
   .u2-process-row{grid-template-columns:1fr 105px}
 
 .u2-inline-actions button{min-height:30px}
   .u2-editor-settings{grid-template-columns:1fr}
 
-#incomeEditModal.u3-admin-open{align-items:stretch;padding:0}
-  #incomeEditModal .u3-admin-modal{width:100%;max-width:none;min-height:100dvh;max-height:none;border:0;border-radius:0;padding:12px 12px calc(12px + env(safe-area-inset-bottom))}
   .u3-admin-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
   .u3-grid,.u3-review-fields{grid-template-columns:1fr}
   .u3-grid .full{grid-column:auto}
@@ -121,11 +131,11 @@
 
 /* Finize icon system â€” Ã©Ã©n consistente professionele lijnstijl */
 :root{
-  --icon-line:#51483f;
-  --icon-sage:#6f8a55;
-  --icon-blue:#5f82a8;
-  --icon-terra:#bd7659;
-  --icon-amber:#c99655;
+  --icon-line:var(--text-primary);
+  --icon-sage:var(--action-primary);
+  --icon-blue:var(--info-text);
+  --icon-terra:var(--accent-terracotta);
+  --icon-amber:var(--warning-text);
 }
 .ui-svg,
 .u5-nav-icon svg,
@@ -136,13 +146,12 @@
   height:1em;
   fill:none;
   stroke:currentColor;
-  stroke-width:1.65;
+  stroke-width:1.75;
   stroke-linecap:round;
   stroke-linejoin:round;
   vector-effect:non-scaling-stroke;
 }
 .u5-nav-icon,
-.bn-icon,
 .icon-badge,
 .mobile-kpi-icon,
 .progress-item-icon,
@@ -170,10 +179,6 @@
 .tab-btn[data-tab="spaardoelen"] .u5-nav-icon{background:rgba(247,230,218,.82);color:var(--icon-terra)}
 .tab-btn[data-tab="data"] .u5-nav-icon{background:rgba(233,241,251,.82);color:var(--icon-blue)}
 .tab-btn.active .u5-nav-icon{background:rgba(255,255,255,.76);color:currentColor;box-shadow:none}
-.bn-icon svg{width:18px !important;height:18px !important}
-.v4-bottom-nav .bottom-nav-btn[data-tab="dion"] .bn-icon{background:rgba(233,241,251,.82) !important;color:var(--icon-blue)}
-.v4-bottom-nav .bottom-nav-btn[data-tab="dara"] .bn-icon{background:rgba(238,241,223,.88) !important;color:var(--icon-sage)}
-.v4-bottom-nav .bottom-nav-btn[data-tab="spaardoelen"] .bn-icon{background:rgba(247,230,218,.82) !important;color:var(--icon-terra)}
 .icon-badge,.mobile-kpi-icon,.progress-item-icon,.budget-preview-thumb,.dashboard-goal-preview-thumb,.goal-thumb{
   border:1px solid rgba(111,138,85,.10);
 }
@@ -191,6 +196,4 @@ button.icon-only-finize{width:34px;height:34px;padding:0!important;border-radius
 .month-picker-btn .finize-action-icon{color:var(--icon-sage)}
 @media(max-width:767px){
   .u5-nav-icon{width:30px!important;height:30px!important;min-width:30px}
-  .v4-bottom-nav .bottom-nav-btn .bn-icon{padding:6px!important}
-  .v4-bottom-nav .bottom-nav-btn.active .bn-icon{outline:none!important;box-shadow:inset 0 0 0 1px rgba(111,138,85,.16)!important}
 }

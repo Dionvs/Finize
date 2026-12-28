@@ -23,6 +23,7 @@ for(const width of [390,1280])test('Eigen administratie blijft behouden bij huis
   await expect(page.locator('#tabs [data-tab="gezamenlijk"]')).toBeHidden();
   await expect(page.locator('.p3-allowance')).toHaveCount(0);
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=dion]').click());
+  if(width<768)await require('./helpers/v118-ux-fixture.cjs').openAccount(page,'dion');
   const income=page.locator('#tab-dion [data-open-income-overview=dion]:visible').first();
   if(await income.count()){
     await income.click();
@@ -34,17 +35,23 @@ for(const width of [390,1280])test('Eigen administratie blijft behouden bij huis
   await page.locator('#btnSaveIncomeEdit').click();
   await expect(page.locator('#incomeEditInput')).toBeHidden();
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=settings]').click());
+  if(width<768)await page.locator('[data-profile-open=household]').click();
   await page.getByRole('button',{name:'Huishouden aanmaken'}).click();
   await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && state.meta.book==='household');
   expect(await page.evaluate(()=>window.FinizeTransactions.forecast(state.meta.selectedMonth).owners.dion.salary)).toBe(0);
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=settings]').click());
+  if(width<768)await page.locator('[data-profile-open=household]').click();
   await page.locator('[data-house-method]').selectOption('percent');
   await page.locator('[data-second]').fill('35');
   await expect(page.locator('[data-first]')).toHaveValue('65');
   await page.getByRole('button',{name:'Verdeling opslaan'}).click();
   await expect(page.locator('[data-house-status]')).toContainText('opgeslagen');
+  await page.locator('#monthPickerButton').click();
+  await page.locator('[data-month-value$="-03"]').click();
+  const selected=await page.locator('#monthPickerButton').getAttribute('aria-label');
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=dion]').click());
   await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && state.meta.book==='personal');
+  await expect(page.locator('#monthPickerButton')).toHaveAttribute('aria-label',selected);
   expect(await page.evaluate(()=>window.FinizeTransactions.forecast(state.meta.selectedMonth).owners.dion.salary)).toBe(1000);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 });
@@ -196,7 +203,7 @@ for(const unique of [false,true])test('Gemigreerd bestaand account opent met '+(
   await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
   await expect(page.locator('[data-p3-payments]')).not.toBeEmpty();
   await expect(page.locator('.p3-goals')).toContainText('Samen op reis');
-  await expect(page.locator('.mobile-status-pill')).toContainText('Cloud opgeslagen');
+  await expect(page.locator('#saveStatus')).toContainText('Cloud opgeslagen');
   await page.waitForFunction(()=>window.proofRequested);
   const review=page.locator('#finizeLegacyReview');
   if(unique){

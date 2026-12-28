@@ -1,3 +1,4 @@
+const {openAccount}=require('./helpers/v118-ux-fixture.cjs');
 const {test,expect} = require('@playwright/test');
 
 async function installAccount(page,role){
@@ -36,7 +37,8 @@ for(const role of ['dion','dara']){
     for(const width of [390,768,1024,1280]){
       await openGoals(page,width);
       if(width<768){
-        await page.locator(`.mobile-goal-section[data-goal-owner="${role}"] [data-add-goal="${role}"]`).click();
+        await page.locator('#tab-spaardoelen [data-p3-context=persoonlijk]').click();
+        await page.locator(`.savings-goals[data-goal-owner="${role}"] [data-add-goal="${role}"]`).click();
       }else{
         await page.locator(`[data-u5-goal-filter="${role}"]`).click();
         await page.locator(`.u5-goal-list [data-add-goal="${role}"]`).click();
@@ -62,11 +64,12 @@ for(const role of ['dion','dara']){
   });
 }
 
-test('spaarpot verwerken en geschiedenis zijn mobiel, tablet en desktop bereikbaar',async({page})=>{
+test('spaargeschiedenis blijft bereikbaar en handmatig verwerken staat alleen op tablet en desktop',async({page})=>{
   await installAccount(page,'dion');
   for(const width of [390,768,1024,1280]){
     await openGoals(page,width);
-    await expect(page.locator('[data-u2-process-owner="gezamenlijk"]')).toBeVisible();
+    if(width<768)await expect(page.locator('[data-u2-process-owner]')).toHaveCount(0);
+    else await expect(page.locator('[data-u2-process-owner="gezamenlijk"]')).toBeVisible();
     await expect(page.getByText('Spaargeschiedenis',{exact:true})).toBeVisible();
   }
 });
@@ -91,20 +94,19 @@ test('de gedeelde doelbewerker bewaart eigenaar, verdeling en subdoelen over vie
     renderActiveTab();
   });
   await openGoals(page,390);
-  await page.locator('[data-open-goal-editor="gezamenlijk:parity-goal"]').first().click();
+  await page.locator('.savings-goals .p3-favorite[data-goal-id="parity-goal"]').first().click();
   await page.locator('#goalEditName').fill('Nieuwe laptop');
   await page.locator('#goalEditMonthly').fill('35');
+  await page.locator('.goal-form details summary').click();
   await page.locator('#goalEditReturn').fill('2.5');
   await page.locator('#goalEditFavorite').check();
-  await page.locator('.u2-editor-details').filter({hasText:'Verdeling en eigenaar'}).locator('summary').click();
   await page.locator('#u2GoalOwner').selectOption('dion');
   await page.locator('#u2GoalRatio').uncheck();
-  const subgoals=page.locator('.u2-editor-details').filter({hasText:'Subdoelen'});
-  await subgoals.locator('summary').click();
-  await subgoals.locator('[data-u2-add-child]').click();
-  await subgoals.locator('[data-u2-child-name="0"]').fill('Laptop en accessoires');
-  await subgoals.locator('[data-u2-child-target="0"]').fill('1200');
-  await subgoals.locator('[data-u2-child-link="0"]').fill('https://example.test/laptop');
+  await page.locator('[data-u2-add-child]').click();
+  await page.locator('[data-u2-child-name]').fill('Laptop en accessoires');
+  await page.locator('[data-u2-child-target]').fill('1200');
+  await page.locator('[data-u2-child-link]').fill('https://example.test/laptop');
+  await page.locator('.goal-product .primary').click();
   const revisionBefore=await page.evaluate(()=>state.meta.revision);
   await page.locator('#goalEditSave').click();
   await expect(page.locator('#incomeEditModal')).not.toHaveClass(/open/);
@@ -123,7 +125,7 @@ test('de gedeelde doelbewerker bewaart eigenaar, verdeling en subdoelen over vie
 test('inkomen gebruikt op mobiel en desktop dezelfde historie zonder legacy-write',async({page})=>{
   await installAccount(page,'dion');
   await page.setViewportSize({width:390,height:900});
-  await page.locator('.v4-bottom-nav [data-tab="dion"]').click();
+  await openAccount(page,'dion');
   const legacyBefore=await page.evaluate(()=>JSON.stringify(state.personen.dion.vasteTeruggaven));
   await page.locator('#tab-dion [data-open-income-overview="dion"]').click();
   await page.getByRole('button',{name:'Inkomen van Dion aanpassen'}).click();
@@ -146,4 +148,48 @@ test('inkomen gebruikt op mobiel en desktop dezelfde historie zonder legacy-writ
   await expect(page.locator('#incomeRefundInput')).toHaveValue('89.1');
   expect(await page.evaluate(()=>state.incomeDefaultsHistory.dion)).toEqual(mobileState.history);
   expect(await page.evaluate(()=>JSON.stringify(state.personen.dion.vasteTeruggaven))).toBe(legacyBefore);
+});
+
+test('mobiel Profiel opent de bestaande instellingen en bewaart deelvoorkeuren',async({page})=>{
+  await page.setViewportSize({width:320,height:780});
+  await installAccount(page,'dion');
+  const profile=page.locator('#tab-settings');
+  const open=name=>profile.getByRole('button',{name,exact:true}).click();
+  const back=()=>page.getByRole('button',{name:'Terug naar Profiel',exact:true}).click();
+  await page.locator('#bottomNav [data-tab=settings]').click();
+  await expect(profile.getByRole('navigation',{name:'Profiel'}).locator('button')).toHaveText([
+    'Account','Huishouden','Bankrekeningen','Deelinstellingen','Cloudverbinding','Synchronisatie','Data & back-up'
+  ]);
+  await open('Account');
+  await expect(profile.locator('[data-profile-section=account]')).toContainText('dion@example.test');
+  await back();
+  await open('Huishouden');
+  await expect(profile.locator('[data-house-panel]')).toBeVisible();
+  await back();
+  await open('Deelinstellingen');
+  await profile.locator('[data-u6-share-master]').check();
+  await profile.locator('[data-u6-share-kpi=income]').uncheck();
+  await open('Deelvoorkeuren opslaan');
+  await expect(profile.locator('[data-u6-sharing-feedback]')).toContainText('opgeslagen');
+  expect(await page.evaluate(()=>FinizeAuth.profile.hiddenKpis)).toEqual(['income']);
+  await back();
+  await open('Bankrekeningen');
+  await expect(profile.locator('[data-account-add]')).toBeVisible();
+  await profile.locator('[data-accounts-settings]').click();
+  await open('Cloudverbinding');
+  await expect(page.locator('#firebaseConfigInput')).toBeVisible();
+  await back();
+  await open('Synchronisatie');
+  await expect(page.locator('#btnReloadCloud')).toBeFocused();
+  await back();
+  await open('Data & back-up');
+  await expect(page.locator('#btnExport')).toBeVisible();
+  await back();
+  await expect(profile.locator('.profile-menu')).toBeVisible();
+  await expect(profile.locator('[data-u6-signout]')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.setViewportSize({width:768,height:780});
+  await page.evaluate(()=>renderActiveTab());
+  await expect(profile.locator('.profile-menu')).toHaveCount(0);
+  await expect(profile.locator('[data-profile-section=account]')).toBeVisible();
 });

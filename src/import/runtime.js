@@ -1508,7 +1508,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     return `<div class="u4-import-panel">
       <button type="button" class="ghost small" data-u4-bank-accounts>Bankrekeningen en banksaldo’s beheren</button>
       <div class="u4-import-actions">
-        <label class="primary">Bank-CSV importeren<input type="file" accept=".csv,text/csv" data-u4-file></label>
+        <label class="ghost">Bank-CSV importeren<input type="file" accept=".csv,text/csv" data-u4-file></label>
         <button type="button" class="ghost small" data-u4-manage-rules>Herkenningsregels</button>
       </div>
       ${UI.conflicts.size?`<div class="u4-original">${UI.conflicts.size} synchronisatieconflict(en). Cloudstand behouden; lokale keuzes veilig bewaard.<button type="button" class="ghost small" data-u4-conflicts>Keuzes bekijken</button></div>`:''}
@@ -1695,7 +1695,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       destination=`<select data-u4-split-field="withdrawalBudgetCategory" aria-label="Optionele budgetcategorie split ${index+1}"><option value="">Zonder budgetcorrectie</option>${categoryOptions(root,owner,split.withdrawalBudgetCategory,getTransactionDate(row).slice(0,7))}</select>`;
     }else destination=`<span>${esc(family==='sparen'?'Naar hetzelfde spaardoel':split.category||'Verwerking')}</span>`;
     const errors=rowProcessingValidation(row,root.state).errors.filter(error=>error.splitIndex===index);
-    return `<div class="u4-split-line${family==='inkomen'?' u4-income-split':''}" data-u4-split="${index}" data-u4-split-id="${escAttr(split.id||'')}"><div class="u4-split-row"><label>${family==='inkomen'?'Bedrag (€)':`<span class="sr-only">Bedrag split ${index+1}</span>`}<input type="number" min="0" step="0.01" value="${Number(split.amount)||0}" data-u4-split-field="amount" aria-label="Bedrag split ${index+1}"></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index+1} verwijderen">×</button></div><div class="u4-context-grid">${!excluded&&!(family==='inkomen'&&(split.transactionType||p.transactionType)==='salaris')?`<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS.map(value=>option(value,ownerLabel(value),owner)).join('')}</select></label>`:''}${extra}</div>${errors.map(error=>`<p class="u4-error" role="status">${esc(error.message)}</p>`).join('')}</div>`;
+    return `<div class="u4-split-line${family==='inkomen'?' u4-income-split':''}" data-u4-split="${index}" data-u4-split-id="${escAttr(split.id||'')}"><div class="u4-split-row">${window.innerWidth<768?`<strong>Onderdeel ${index+1}</strong>`:''}<label>Bedrag<span class="field-unit" data-unit="€"><input type="number" min="0" step="0.01" value="${Number(split.amount)||0}" data-u4-split-field="amount" aria-label="Bedrag split ${index+1}"></span></label>${destination}<button type="button" class="danger-ghost small" data-u4-remove-split="${index}" aria-label="Split ${index+1} verwijderen">${window.innerWidth<768?root.iconSvg('trash'):'×'}</button></div><div class="u4-context-grid">${!excluded&&!(family==='inkomen'&&(split.transactionType||p.transactionType)==='salaris')?`<label>Budgeteigenaar<select data-u4-split-field="budgetOwner">${OWNERS.map(value=>option(value,ownerLabel(value),owner)).join('')}</select></label>`:''}${extra}</div>${errors.map(error=>`<p class="u4-error" role="status">${esc(error.message)}</p>`).join('')}</div>`;
   }
   function sourceConfirmationFields(root,draft,row){
     const candidates=(root.state.transactions||[]).filter(tx=>tx.source==='manual'&&getTransactionAccountContext(tx,{accountProfiles:root.state.accountProfiles})===row.accountOwner&&!(root.state.manualTransactionReplacements||[]).some(replacement=>replacement.active!==false&&replacement.manualTransaction?.id===tx.id));
@@ -1720,7 +1720,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     return `<div class="u4-repayment-list"><strong>${esc(ownerLabel(relation.debtor))} → ${esc(ownerLabel(relation.creditor))}</strong>${allocations.map((allocation,index)=>{
       const advance=(root.state.advanceLedger||[]).find(item=>item.id===allocation.advanceId);
       const tx=(root.state.transactions||[]).find(item=>item.id===advance?.transactionId);
-      return `<div class="u4-repayment-row" data-u4-allocation="${index}"><span>${esc(tx?.description||advance?.transactionId||'Voorschot')} · open ${euro(advance?.outstandingAmount)}</span><input type="number" step="0.01" value="${Number(allocation.amount)||0}" data-u4-allocation-field="amount"></div>`;
+      return `<div class="u4-repayment-row" data-u4-allocation="${index}"><span>${esc(tx?.description||advance?.transactionId||'Voorschot')} · open ${euro(advance?.outstandingAmount)}</span><label>Bedrag<span class="field-unit" data-unit="€"><input type="number" step="0.01" value="${Number(allocation.amount)||0}" data-u4-allocation-field="amount"></span></label></div>`;
     }).join('')||'<span class="u4-muted">Geen passend openstaand voorschot gevonden.</span>'}</div>`;
   }
   function transferFieldsHtml(root,row){
@@ -1748,7 +1748,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
   function incomingContributionFields(root,row){
     const p=row.processing;
     if(Number(row.bankOriginal.amount)<=0||!['interne-overboeking','extra-bijdrage'].includes(p.transactionType))return '';
-    return `<div class="u4-dependent-grid"><label>Inleg bestaand geld voor spaardoel (optioneel)<select data-u4-field="contributionGoalId">${goalOptions(root,p.contributionGoalId||'')}</select></label>${p.contributionGoalId?`<label>Inlegbedrag<input type="number" min="0.01" step="0.01" data-u4-field="contributionAmount" value="${Number(p.contributionAmount)||0}"></label><span class="u4-muted">Geen inkomen of extra zakgeld. Koppel na goedkeuring de daadwerkelijke spaarboeking aan deze inleg. Alleen die spaarboeking verhoogt het spaardoel.</span>`:''}</div>`;
+    return `<div class="u4-dependent-grid"><label>Inleg bestaand geld voor spaardoel (optioneel)<select data-u4-field="contributionGoalId">${goalOptions(root,p.contributionGoalId||'')}</select></label>${p.contributionGoalId?`<label>Inlegbedrag<span class="field-unit" data-unit="€"><input type="number" min="0.01" step="0.01" data-u4-field="contributionAmount" value="${Number(p.contributionAmount)||0}"></span></label><span class="u4-muted">Geen inkomen of extra zakgeld. Koppel na goedkeuring de daadwerkelijke spaarboeking aan deze inleg. Alleen die spaarboeking verhoogt het spaardoel.</span>`:''}</div>`;
   }
   const dismissedSavingsProposals=new WeakSet();
   function savingsProposalsFor(root,row,projections=selectTransactionProjections(root.state,{month:getTransactionDate(row).slice(0,7)})){
@@ -1764,7 +1764,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     const missing=p.savingsContributionId&&!selected;
     const proposals=dismissedSavingsProposals.has(row)?[]:savingsProposalsFor(root,row,projections);
     const proposalHtml=proposals.length?`<div class="u4-dependent-grid" data-u4-savings-proposals><strong>Hoort deze spaarstorting bij een ontvangst?</strong><span class="u4-muted">Het koppelbare bedrag komt overeen. Controleer de ontvangst en bevestig de koppeling; deze wordt pas bij goedkeuring verwerkt.</span>${proposals.map(({source:t,remainingCents})=>`<div><span>${esc(isSavingsIncomeSource(t)?'Inkomen':'Interne ontvangst')} · ${esc(t.transaction.bankOriginal?.bankDate||t.transaction.date)} · ${esc(t.transaction.description||'Ontvangst')} · ${euro(t.amount)}${Math.round(t.amount*100)!==remainingCents?' · nog koppelbaar '+euro(remainingCents/100):''}</span><button type="button" class="ghost small" data-u4-link-saving="${esc(t.id)}">Koppelen</button></div>`).join('')}<button type="button" class="ghost small" data-u4-dismiss-saving>Niet koppelen</button></div>`:'';
-    return `<label>Gekoppelde inleg of inkomen<select data-u4-field="savingsContributionId"><option value="">Geen koppeling</option>${missing?option(p.savingsContributionId,'Gekoppelde inleg niet beschikbaar',p.savingsContributionId):''}${sources.map(t=>option(t.id,`${t.transaction.description||(isSavingsIncomeSource(t)?'Inkomen':'Interne inleg')} · ${euro(savingsContributionCapacity(t)/100)}`,p.savingsContributionId||'')).join('')}</select></label>${p.savingsContributionId?`<label>Gekoppeld bedrag<input type="number" min="0.01" step="0.01" data-u4-field="savingsContributionAmount" value="${Number(p.savingsContributionAmount)||0}"></label><span class="u4-muted">${isSavingsIncomeSource(selected)?'Administratieve koppeling: inkomen, maandruimte en spaarbedrag veranderen hierdoor niet.':'Dit deel komt uit bestaand eigen geld en wordt niet van Over deze maand afgetrokken.'} De volledige spaarboeking blijft meetellen voor het spaardoel.</span>`:''}${proposalHtml}`;
+    return `<label>Gekoppelde inleg of inkomen<select data-u4-field="savingsContributionId"><option value="">Geen koppeling</option>${missing?option(p.savingsContributionId,'Gekoppelde inleg niet beschikbaar',p.savingsContributionId):''}${sources.map(t=>option(t.id,`${t.transaction.description||(isSavingsIncomeSource(t)?'Inkomen':'Interne inleg')} · ${euro(savingsContributionCapacity(t)/100)}`,p.savingsContributionId||'')).join('')}</select></label>${p.savingsContributionId?`<label>Gekoppeld bedrag<span class="field-unit" data-unit="€"><input type="number" min="0.01" step="0.01" data-u4-field="savingsContributionAmount" value="${Number(p.savingsContributionAmount)||0}"></span></label><span class="u4-muted">${isSavingsIncomeSource(selected)?'Administratieve koppeling: inkomen, maandruimte en spaarbedrag veranderen hierdoor niet.':'Dit deel komt uit bestaand eigen geld en wordt niet van Over deze maand afgetrokken.'} De volledige spaarboeking blijft meetellen voor het spaardoel.</span>`:''}${proposalHtml}`;
   }
   function dependentFieldsHtml(root,row){
     const p=row.processing;const family=transactionFamily(p);
@@ -1805,9 +1805,63 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       row.processing.category=category;row.processing.budgetItemId='';reopenForReview(row);
     }
   }
+  function allocationHtml({expectedCents,actualCents,differenceCents}){
+    const percent=expectedCents?Math.min(100,Math.max(0,100*actualCents/expectedCents)):0;
+    return `<div><strong>Verdeeld</strong><span>${euro(actualCents/100)} / ${euro(expectedCents/100)}</span></div>
+      <span class="progress-track"><span class="progress-fill${differenceCents<0?' amber':''}" style="width:${percent}%"></span></span>
+      ${differenceCents?'':'<small>Volledig verdeeld</small>'}`;
+  }
   function splitEditorHtml(root,row){
-    const p=row.processing;
-    return `<div class="u4-split-list">${(p.splits||[]).map((split,index)=>splitHtml(root,row,split,index)).join('')}</div><button type="button" class="ghost small" data-u4-add-split>${p.splits?.length?'+ Regel':'Splitsen'}</button>${(()=>{const d=splitDifference(p);return `<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents?'':'hidden'}>${d.differenceCents>0?'Nog '+euro(d.differenceCents/100)+' te verdelen':d.differenceCents<0?euro(-d.differenceCents/100)+' te veel verdeeld':''}</p>`;})()}`;
+    const p=row.processing,active=p.splits?.length,mobile=window.innerWidth<768;
+    const d=splitDifference(p);
+    const status=`<p class="u4-error" role="status" data-u4-split-total ${d.differenceCents?'':'hidden'}>${d.differenceCents>0?'Nog '+euro(d.differenceCents/100)+' te verdelen':d.differenceCents<0?euro(-d.differenceCents/100)+' te veel verdeeld':''}</p>`;
+    return `${mobile&&active?`<div class="u4-allocation" role="status">${allocationHtml(d)}</div>${status}`:''}
+      <div class="u4-split-list">${(p.splits||[]).map((split,index)=>splitHtml(root,row,split,index)).join('')}</div>
+      <button type="button" class="ghost small" data-u4-add-split>${mobile?(active?'+ Onderdeel toevoegen':'Transactie splitsen'):(active?'+ Regel':'Splitsen')}</button>
+      ${mobile&&active?'':status}`;
+  }
+  function mobileBankForm(card){
+    if(window.innerWidth>=768||!card.classList.contains('u4-focus-row'))return;
+    const family=card.querySelector('[data-u4-family]');
+    if(!family||family.dataset.choicesReady)return;
+    const source=UI.draft.rows.find(item=>String(item.id)===card.dataset.u4Row);
+    const original=source?.bankOriginal;
+    if(original){
+      const summary=card.querySelector('.u4-focus-open');
+      summary.querySelector('strong').textContent=original.rawDescription||original.description||'Onbekende transactie';
+      summary.querySelector('.u4-compact-date').textContent=displayDate(original.bankDate)+' · '+ownerLabel(source.accountOwner||UI.draft.accountOwner);
+    }
+    const field=key=>card.querySelector('[data-u4-field="'+key+'"]');
+    const advanced=card.querySelector('.u4-more-grid'),details=advanced.closest('details');
+    details.querySelector('summary').textContent='Geavanceerde opties';
+    const date=field('processingDate'),amount=field('processedAmount')||field('singleLineAmount');
+    date.closest('label').firstChild.textContent='Verwerkingsdatum';
+    amount.closest('label').firstChild.textContent='Verwerkt bedrag';
+    advanced.prepend(date.closest('label'),amount.closest('label'));
+    const note=field('note').closest('label');
+    note.firstChild.textContent='Extra omschrijving (optioneel)';
+    family.closest('label').before(note);
+    UI.root.mobileTransactionChoices(family,true);
+    const include=field('include');
+    include.closest('label').firstChild.textContent='Meetellen in berekeningen';
+    if(family.value==='niet-meetellen'){
+      include.closest('label').hidden=true;
+      family.closest('label').before(Object.assign(document.createElement('strong'),{textContent:'Niet meetellen'}));
+    }
+    const list=details.querySelector('.u4-split-list');
+    if(list)details.before(...[...details.children].filter(el=>!el.matches('summary,.u4-more-grid')));
+    for(const category of card.querySelectorAll('[data-u4-field="category"],[data-u4-split-field="destination"]')){
+      const fixed=category.value==='Vaste lasten';
+      const label=category.closest('label')||document.createElement('label');
+      if(!label.contains(category)){category.before(label);label.append('Budget',category);}
+      else label.firstChild.textContent='Budget';
+      label.before(UI.root.expenseChoices(fixed,next=>{
+        category.value=next?'Vaste lasten':'Ongecategoriseerd';
+        category.dispatchEvent(new Event('change',{bubbles:true}));
+      }));
+      label.hidden=fixed;
+      for(const option of category.options)if(option.value==='Vaste lasten')option.hidden=true;
+    }
   }
   function rowHtml(root,row){
     const p=row.processing;const original=row.bankOriginal;
@@ -1821,7 +1875,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       ${(root.state.transactions||[]).filter(tx=>!isBankSource(tx)&&tx.importTransactionId===row.id).map(tx=>`<button type="button" class="ghost small" data-u4-coverage="${escAttr(tx.id)}">Spaardekking · ${esc(tx.category)}${tx.splitId?' · split '+esc(tx.splitId):''}</button>`).join('')}
       <div class="u4-row-grid">
         <label>Betaaldatum<input type="date" data-u4-field="processingDate" value="${esc(getTransactionDate(row))}"></label>
-        <label>Bedrag<input type="number" step="0.01" data-u4-field="${p.singleLineAmount!==undefined?'singleLineAmount':'processedAmount'}" value="${Number(p.singleLineAmount??p.processedAmount)||0}"></label>
+        <label>Bedrag<span class="field-unit" data-unit="€"><input type="number" step="0.01" data-u4-field="${p.singleLineAmount!==undefined?'singleLineAmount':'processedAmount'}" value="${Number(p.singleLineAmount??p.processedAmount)||0}"></span></label>
         <label>Budgeteigenaar<select data-u4-field="budgetOwner">${ownerOptions(row)}</select></label>
         <label>Transactie<select data-u4-family>${familyOptions(family)}</select></label>
       </div>
@@ -1863,6 +1917,14 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     });}finally{session.approving=false;}
   }
   function showApprovalResult(root,draft,modal,result,focusId=''){
+    if(window.innerWidth<768&&focusId&&UI.focusRow===String(focusId)&&UI.draft===draft&&
+       result.total>0&&result.committed===result.total){
+      const hasList=typeof UI.returnToList==='function';
+      closeDraft();
+      if(hasList)root.renderActiveTab?.();
+      else document.querySelector('#bottomNav [data-tab="transactions"]').click();
+      return;
+    }
     renderDraftModalPreservingView(root,draft,modal,focusId);root.renderActiveTab?.();
     const body=modal.querySelector('.u4-modal-body');
     const feedback=document.createElement('div');feedback.setAttribute('data-u4-group-result','');feedback.setAttribute('role','status');
@@ -1941,8 +2003,8 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     if(focused){const status=importReviewState(focused),group=status==='onbekend'?unknown:status==='nakijken'?review:approved;if(!group.some(row=>row.id===focused.id))group.push(focused);}
     const modal=ensureModalRoot();
     modal.innerHTML=`<div class="u4-import-modal" role="dialog" aria-modal="true" aria-label="Bankimport controleren">
-      <header class="u4-modal-head"><div><h2>${isConcept?'Bankimport controleren':'Importdetails'}</h2><p>${esc(draft.fileName)} · ${esc(draft.bank)} · ${esc(displayDate(draft.periodFrom)||'—')} t/m ${esc(displayDate(draft.periodTo)||'—')} · ${esc(draft.status)}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header>
-      <main class="u4-modal-body"><label>Transacties bekijken<select data-u4-view-month>${option('','Alle maanden',month)}${[...new Set([selectedImportMonth(root),...draft.rows.map(row=>String(row.bankOriginal?.bankDate||'').slice(0,7))])].filter(value=>/^\d{4}-\d{2}$/.test(value)).sort().map(value=>option(value,importMonthLabel(value),month)).join('')}</select></label><p class="u4-muted" data-u4-month-context>${month?esc(importMonthLabel(month)):'Alle maanden · selectie over de volledige import'}</p>${month&&undated?`<p class="u4-error" role="status" data-u4-undated>${undated} bronregel(s) zonder geldige bankdatum. Bekijk deze via Alle maanden; controleer eerst de datum.</p>`:''}<p class="u4-muted" data-u4-local-notice>Wijzigingen blijven een lokaal concept. Alleen Opslaan en verwerken vervangt de goedgekeurde verwerking. Sluiten bewaart je concept; Annuleren verwijdert het concept.</p><button type="button" class="ghost small" data-u4-approve-selection ${batchLifecycle(draft)!=='active'?'disabled':''}>Geselecteerde regels goedkeuren</button>${draft.syncConflict?`<div class="u4-original">Synchronisatieconflict: de cloudstand blijft behouden. De lokale keuze is veilig bewaard.<button class="ghost small" data-u4-conflict-cloud>Cloudstand behouden</button><button class="primary small" data-u4-conflict-local>Lokale verwerking opnieuw nakijken</button></div>`:''}${isConcept?profileEditor(root,draft)+bulkEditor(root,draft):''}
+      <header class="u4-modal-head"><div><h2>${isConcept?'Bankimport controleren':'Importdetails'}</h2><p>${esc(draft.fileName)} · ${esc(draft.bank)} · ${esc(displayDate(draft.periodFrom)||'—')} t/m ${esc(displayDate(draft.periodTo)||'—')} · ${esc(draft.status)}</p></div><button type="button" class="icon-button" aria-label="Sluiten" data-u4-close>${root.iconSvg('close')}</button></header>
+      <main class="u4-modal-body"><label>Transacties bekijken<select data-u4-view-month>${option('','Alle maanden',month)}${[...new Set([selectedImportMonth(root),...draft.rows.map(row=>String(row.bankOriginal?.bankDate||'').slice(0,7))])].filter(value=>/^\d{4}-\d{2}$/.test(value)).sort().map(value=>option(value,importMonthLabel(value),month)).join('')}</select></label><p class="u4-muted" data-u4-month-context>${month?esc(importMonthLabel(month)):'Alle maanden · selectie over de volledige import'}</p>${month&&undated?`<p class="u4-error" role="status" data-u4-undated>${undated} bronregel(s) zonder geldige bankdatum. Bekijk deze via Alle maanden; controleer eerst de datum.</p>`:''}<p class="u4-muted" data-u4-local-notice>Wijzigingen blijven een lokaal concept. Alleen Opslaan en verwerken vervangt de goedgekeurde verwerking. Sluiten bewaart je concept; Annuleren verwijdert het concept.</p><button type="button" class="ghost small" data-u4-approve-selection ${batchLifecycle(draft)!=='active'?'disabled':''}>Geselecteerde regels goedkeuren</button>${draft.syncConflict?`<div class="u4-original">Synchronisatieconflict: de cloudstand blijft behouden. De lokale keuze is veilig bewaard.<button class="ghost small" data-u4-conflict-cloud>Cloudstand behouden</button><button class="ghost small" data-u4-conflict-local>Lokale verwerking opnieuw nakijken</button></div>`:''}${isConcept?profileEditor(root,draft)+bulkEditor(root,draft):''}
         <div class="u4-import-summary"><div><span>Nieuw</span><strong>${summary.newCount}</strong></div><div><span>Duplicaten</span><strong>${summary.duplicateCount}</strong></div><div><span>Inkomsten</span><strong>${euro(summary.totalIncome)}</strong></div><div><span>Uitgaven</span><strong>${euro(summary.totalExpenses)}</strong></div></div>
         <details class="u4-section u4-section-unknown" ${summary.unknownCount?'open':''}><summary><span>Onbekend</span><span>${summary.unknownCount}</span></summary><div class="u4-section-list">${unknown.map(row=>rowHtml(root,row)).join('')||'<div class="u4-empty">Alle transacties zijn herkend.</div>'}</div></details>
         <details class="u4-section u4-section-review" ${summary.unknownCount?'':'open'}><summary><span>Nakijken</span><span>${summary.reviewCount}</span></summary><div class="u4-section-list">${review.map(row=>rowHtml(root,row)).join('')||'<div class="u4-empty">Geen herkende transacties om na te kijken.</div>'}</div></details>
@@ -1968,20 +2030,21 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     const canDiscard=String(root.state.activeImportId||'')===String(id)&&summary?.status==='concept';
     modal.innerHTML=`<div class="u4-import-modal u4-cloud-import-state" role="dialog" aria-modal="true" aria-label="Import uit cloud ophalen">
       <header class="u4-modal-head"><div><h2>${error?'Import niet beschikbaar':'Import uit cloud ophalen…'}</h2><p>${error?'De lokale kopie ontbreekt. Finize probeert de veilig bewaarde importdetails te herstellen.':'De bankregels worden veilig op dit apparaat opgeslagen.'}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header>
-      <main class="u4-modal-body"><div class="u4-cloud-message">${error?`<strong>Ophalen mislukt</strong><p>${esc(cloudImportMessage(error))}</p><div class="u4-cloud-actions"><button type="button" class="primary" data-u4-cloud-retry>Opnieuw proberen</button>${canDiscard?'<button type="button" class="danger-ghost" data-u4-discard-concept>Concept verwijderen en nieuwe import toestaan</button>':''}</div>`:'<span class="u4-cloud-spinner" aria-hidden="true"></span><strong>Even geduld…</strong><p>Het oorspronkelijke CSV-bestand is niet nodig.</p>'}</div></main>
+      <main class="u4-modal-body"><div class="u4-cloud-message">${error?`<strong>Ophalen mislukt</strong><p>${esc(cloudImportMessage(error))}</p><div class="u4-cloud-actions"><button type="button" class="ghost" data-u4-cloud-retry>Opnieuw proberen</button>${canDiscard?'<button type="button" class="danger-ghost" data-u4-discard-concept>Concept verwijderen en nieuwe import toestaan</button>':''}</div>`:'<span class="u4-cloud-spinner" aria-hidden="true"></span><strong>Even geduld…</strong><p>Het oorspronkelijke CSV-bestand is niet nodig.</p>'}</div></main>
     </div>`;
     modal.classList.add('open');
     modal.querySelector('[data-u4-close]')?.addEventListener('click',closeDraft);
     modal.querySelector('[data-u4-cloud-retry]')?.addEventListener('click',()=>openDraft(root,id,{month}));
     modal.querySelector('[data-u4-discard-concept]')?.addEventListener('click',async event=>{
-      if(!confirm('Dit onverwerkte importconcept verwijderen? De financiële administratie en verwerkte imports blijven behouden.'))return;
-      event.currentTarget.disabled=true;
+      const button=event.currentTarget;
+      if(!await root.confirmRemoval('Dit onverwerkte importconcept verwijderen? De financiële administratie en verwerkte imports blijven behouden.'))return;
+      button.disabled=true;
       try{
         await discardImportConcept(root,id);
         closeDraft();
         alert('Het vastgelopen importconcept is verwijderd. Je kunt nu een nieuw CSV-bestand kiezen.');
       }catch(discardError){
-        event.currentTarget.disabled=false;
+        button.disabled=false;
         alert(discardError.message);
       }
     });
@@ -2036,7 +2099,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
   function applyImportFocus(modal){
     const panel=modal.querySelector('.u4-import-modal'),rows=[...modal.querySelectorAll('[data-u4-row]')];
     let active=false;
-    for(const row of rows){const selected=!!UI.focusRow&&row.dataset.u4Row===UI.focusRow;row.classList.toggle('u4-focus-row',selected);if(selected){row.closest('details.u4-section')?.setAttribute('open','');active=true;}}
+    for(const row of rows){const selected=!!UI.focusRow&&row.dataset.u4Row===UI.focusRow;row.classList.toggle('u4-focus-row',selected);if(selected){mobileBankForm(row);row.closest('details.u4-section')?.setAttribute('open','');active=true;}}
     panel?.classList.toggle('u4-focus-mode',active);
   }
   async function applyProfile(root,draft,modal){
@@ -2102,14 +2165,15 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     const row=draft.rows.find(item=>String(item.id)===String(rowId));
     const current=findDraftRowElement(modal,rowId);
     if(!row||!current)return false;
-    const detailsOpen=Boolean(current.querySelector('details[open]'));
+    const detailsOpen=Boolean(current.querySelector('.u4-more-grid')?.closest('details').open);
     const scroller=modal.querySelector('.u4-import-modal'),scrollTop=scroller?.scrollTop||0;
     const focus=splitFocus(current);
     const wrapper=document.createElement('div');
     wrapper.innerHTML=rowHtml(root,row);
     const replacement=wrapper.firstElementChild;
-    if(detailsOpen)replacement.querySelector('details')?.setAttribute('open','');
+    if(detailsOpen)replacement.querySelector('.u4-more-grid')?.closest('details').setAttribute('open','');
     current.replaceWith(replacement);
+    mobileBankForm(replacement);
     restoreSplitFocus(replacement,focus);
     if(scroller)scroller.scrollTop=scrollTop;
     return true;
@@ -2214,6 +2278,8 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
         // Replacing the card here loses the user's next amount or Save click.
         container.querySelectorAll('[data-u4-split]').forEach(node=>{const line=row.processing.splits[Number(node.dataset.u4Split)],input=node.querySelector('[data-u4-split-field="amount"]');if(line&&input&&input!==event.target)input.value=line.amount;});
         const difference=splitDifference(row.processing),status=container.querySelector('[data-u4-split-total]');
+        const allocation=container.querySelector('.u4-allocation');
+        if(allocation)allocation.innerHTML=allocationHtml(difference);
         if(status){status.textContent=difference.differenceCents>0?'Nog '+euro(difference.differenceCents/100)+' te verdelen':difference.differenceCents<0?euro(-difference.differenceCents/100)+' te veel verdeeld':'';status.hidden=!difference.differenceCents;}
         if(wasApproved){const button=container.querySelector('[data-u4-reopen]');if(button){button.removeAttribute('data-u4-reopen');button.setAttribute('data-u4-approve','');button.textContent='Opslaan en verwerken';button.className='primary small';}const badge=container.querySelector('.u4-status');if(badge){badge.className='u4-status nakijken';badge.textContent='Nakijken';}}
       }else if(rerender)renderDraftRowCard(root,draft,modal,row.id);
@@ -2296,7 +2362,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
         renderDraftModalPreservingView(root,draft,modal,row.id);persistLocalImportEditor(root,draft).catch(error=>console.warn('Splitsregel opslaan mislukt.',error));return;
       }
       const remove=event.target.closest('[data-u4-remove-split]');
-      if(remove&&row){if(isExplicitlyApproved(row)||sourceIsActive(root,draft,row))markEditorRowChanged(row);removeProcessingSplit(row.processing,Number(remove.dataset.u4RemoveSplit));renderDraftModalPreservingView(root,draft,modal,row.id);persistLocalImportEditor(root,draft).catch(error=>console.warn('Splitsregel verwijderen opslaan mislukt.',error));return;}
+      if(remove&&row){if(!await root.confirmRemoval('Deze opgeslagen splitsregel verwijderen?'))return;if(isExplicitlyApproved(row)||sourceIsActive(root,draft,row))markEditorRowChanged(row);removeProcessingSplit(row.processing,Number(remove.dataset.u4RemoveSplit));renderDraftModalPreservingView(root,draft,modal,row.id);persistLocalImportEditor(root,draft).catch(error=>console.warn('Splitsregel verwijderen opslaan mislukt.',error));return;}
       const saveButton=event.target.closest('[data-u4-save-concept]');
       if(saveButton){
         const status=modal.querySelector('[data-u4-save-status]');
@@ -2321,7 +2387,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
         return;
       }
       if(event.target.closest('[data-u4-conflict-cloud],[data-u4-conflict-local]')){try{await resolveImportConflict(root,draft.id,event.target.closest('[data-u4-conflict-local]')?'local':'cloud');await openDraft(root,draft.id,{month:importViewMonths.get(draft)??selectedImportMonth(root)});}catch(error){alert(error.message);}return;}
-      if(event.target.closest('[data-u4-withdraw],[data-u4-restore],[data-u4-delete-batch]')){const type=event.target.closest('[data-u4-delete-batch]')?'delete':event.target.closest('[data-u4-restore]')?'restore':'withdraw';if(type==='delete'&&!confirm('Deze batch permanent verwijderen? Alleen technisch verwijderbewijs blijft bewaard.'))return;try{await sessionWrite(draft);const stored=await ImportStore.getImport(draft.id);const result=await commitImportCommand(root,stored||draft,{type});applyFinancialCandidate(draft,clone(result.batch));ImportEditors.delete(String(draft.id));if(type==='delete')closeDraft();else renderDraftModal(root,draft);root.renderActiveTab();}catch(error){alert(error.message);}return;}
+      if(event.target.closest('[data-u4-withdraw],[data-u4-restore],[data-u4-delete-batch]')){const type=event.target.closest('[data-u4-delete-batch]')?'delete':event.target.closest('[data-u4-restore]')?'restore':'withdraw';if(type==='delete'&&!await root.confirmRemoval('Deze batch permanent verwijderen? Alleen technisch verwijderbewijs blijft bewaard.'))return;try{await sessionWrite(draft);const stored=await ImportStore.getImport(draft.id);const result=await commitImportCommand(root,stored||draft,{type});applyFinancialCandidate(draft,clone(result.batch));ImportEditors.delete(String(draft.id));if(type==='delete')closeDraft();else renderDraftModal(root,draft);root.renderActiveTab();}catch(error){alert(error.message);}return;}
       if(event.target.closest('[data-u4-process]')){
         if(typeof root.FinizeUpdate4Process!=='function'){alert('De verwerkingslaag wordt in de volgende fase geactiveerd. Het concept blijft bewaard.');return;}
         await root.FinizeUpdate4Process(draft);
@@ -2409,7 +2475,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       const field=event.target.dataset.ruleField,value=event.target.type==='checkbox'?event.target.checked:event.target.value;
       if(!await root.commitChange(()=>{const rule=root.state.recognitionRules.find(item=>item.id===card.dataset.u4Rule);if(rule){rule[field]=value;if(['level','value','category'].includes(field))delete rule.provenance;}},{render:false}))return;
     });
-    modal.addEventListener('click',async event=>{const button=event.target.closest('[data-u4-delete-rule]');if(!button)return;if(!await root.commitChange(()=>{root.state.recognitionRules=root.state.recognitionRules.filter(rule=>rule.id!==button.dataset.u4DeleteRule);},{render:false}))return;renderRules(root);});
+    modal.addEventListener('click',async event=>{const button=event.target.closest('[data-u4-delete-rule]');if(!button||!await root.confirmRemoval('Deze herkenningsregel verwijderen?'))return;if(!await root.commitChange(()=>{root.state.recognitionRules=root.state.recognitionRules.filter(rule=>rule.id!==button.dataset.u4DeleteRule);},{render:false}))return;renderRules(root);});
   }
   function installUI(root){
     root.renderBankImportSection=()=>renderImportPanel(root);
@@ -2438,7 +2504,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
   function renderImportConflicts(root){
     const recovery=UI.conflicts.get('compact-state')?.cloudChoice?.recovery;
     const accountPreview=choice=>(choice?.state?.accountProfiles||[]).map(profile=>`<li>${esc(profile.name||'Bankrekening')} · ${esc(profile.identifier||'')} · ${esc(ownerLabel(profile.accountOwner))} · ${profile.status==='archived'?'Gearchiveerd':'Actief'} · ${esc(profile.bank||'Bank onbekend')}</li>`).join('');
-    const modal=ensureModalRoot();modal.innerHTML=`<div class="u4-import-modal"><header class="u4-modal-head"><h2>Synchronisatieconflicten</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${[...UI.conflicts.values()].map(conflict=>`<div class="u4-receipt"><strong>${esc(conflict.localChoice?.fileName||conflict.importId)}</strong>${conflict.importId==='account-profiles'?`<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>`:conflict.cloudChoice?.recovery?'<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>':'<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>'}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId==='account-profiles'?'Cloudrekeninggegevens gebruiken':conflict.cloudChoice?.recovery?'Cloudstand gebruiken':'Cloudstand behouden'}</button>${conflict.importId==='account-profiles'||!recovery&&(conflict.localChoice?.rows||conflict.localChoice?.lifecycle==='deleted')?`<button class="primary small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>`:'<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`).join('')||'<p>Geen openstaande synchronisatieconflicten.</p>'}</main></div>`;modal.classList.add('open');modal.querySelector('[data-u4-close]').onclick=closeDraft;
+    const modal=ensureModalRoot();modal.innerHTML=`<div class="u4-import-modal"><header class="u4-modal-head"><h2>Synchronisatieconflicten</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${[...UI.conflicts.values()].map(conflict=>`<div class="u4-receipt"><strong>${esc(conflict.localChoice?.fileName||conflict.importId)}</strong>${conflict.importId==='account-profiles'?`<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>`:conflict.cloudChoice?.recovery?'<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>':'<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>'}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId==='account-profiles'?'Cloudrekeninggegevens gebruiken':conflict.cloudChoice?.recovery?'Cloudstand gebruiken':'Cloudstand behouden'}</button>${conflict.importId==='account-profiles'||!recovery&&(conflict.localChoice?.rows||conflict.localChoice?.lifecycle==='deleted')?`<button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>`:'<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`).join('')||'<p>Geen openstaande synchronisatieconflicten.</p>'}</main></div>`;modal.classList.add('open');modal.querySelector('[data-u4-close]').onclick=closeDraft;
     modal.querySelectorAll('[data-u4-resolve]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await resolveImportConflict(root,button.dataset.u4Resolve,button.dataset.choice);renderImportConflicts(root);root.renderActiveTab();}catch(error){button.disabled=false;alert(error.message);}});
     modal.querySelectorAll('[data-u4-export-conflict]').forEach(button=>button.onclick=async()=>{
       button.disabled=true;

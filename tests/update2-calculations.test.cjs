@@ -86,10 +86,10 @@ assert.deepEqual(
   'Bestaand saldo is niet correct van boven naar beneden gemigreerd'
 );
 
-const accordionStart = html.indexOf('function renderMobileGoalRow(');
+const accordionStart = html.indexOf('function goalChildRows(');
 const accordionEnd = html.indexOf('function renderMobileGoalGroup(', accordionStart);
 assert.ok(accordionStart >= 0 && accordionEnd > accordionStart, 'Subdoelaccordeon is niet gevonden');
-const accordionContext = {
+const accordionContext = { window:{innerWidth:390},
   safeImageUrl: value => value,
   goalImageSource: () => '',
   goalIcon: () => '',

@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { boot, navigate } = require('./helpers/v118-ux-fixture.cjs');
+const { boot, navigate, openAccount } = require('./helpers/v118-ux-fixture.cjs');
 
 test.setTimeout(60000);
 
@@ -22,7 +22,7 @@ for (const width of [320,390,430,767,768,1024,1199,1200,1440]) {
     await boot(page,width,false);
     const before = await page.evaluate(() => JSON.stringify(state));
     for (const owner of ['gezamenlijk','dion','dara']) {
-      await navigate(page,owner);
+      await openAccount(page,owner);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
       if (width < 768) {
         const grid = page.locator(`#tab-${owner} .mt-kpis`);
@@ -90,15 +90,53 @@ for (const iphone of [false,true]) test(`text sizes and info controls retain the
 test('mobile goal editor has one scroll owner and keeps save and close reachable', async ({page}) => {
   await boot(page,390,false);await navigate(page,'spaardoelen');
   const before=await page.evaluate(()=>JSON.stringify(state));
-  await page.locator('[data-open-goal-editor]:visible').first().click();
+  await page.locator('.savings-row .p3-favorite:visible').first().click();
   const dialog=page.getByRole('dialog',{name:'Spaardoel bewerken'});
   expect(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY)).toBe('hidden');
-  expect(await dialog.evaluate(e=>getComputedStyle(e).overflowY)).toBe('visible');
-  expect(await page.locator('#incomeEditModal').evaluate(e=>e.scrollHeight>e.clientHeight)).toBe(true);
-  await dialog.getByRole('button',{name:'Opslaan',exact:true}).scrollIntoViewIfNeeded();
+  for (const outer of [page.locator('#incomeEditModal'), dialog]) {
+    expect(await outer.evaluate(e=>e.scrollHeight<=e.clientHeight+1)).toBe(true);
+  }
+  const content=dialog.locator('.overlay-content');
+  const positions=()=>dialog.locator('.overlay-header,.overlay-actions').evaluateAll(nodes=>nodes.map(e=>e.getBoundingClientRect().top));
+  const top=await positions();
+  expect(top).toHaveLength(2);
+  expect(await content.evaluate(e=>{e.scrollTop=e.scrollHeight;return e.scrollTop})).toBeGreaterThan(0);
+  expect(await positions()).toEqual(top);
+  await expect(dialog.getByRole('button',{name:'Sluiten',exact:true})).toBeInViewport();
   await expect(dialog.getByRole('button',{name:'Opslaan',exact:true})).toBeInViewport();
   await dialog.getByRole('button',{name:'Sluiten',exact:true}).click();
   await expect(dialog).toHaveCount(0);
   expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
   expect(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY)).not.toBe('hidden');
+});
+
+test('mobile sheets retain input on resize and guard all dismissals', async ({page}) => {
+  await boot(page,390,false);
+  await openAccount(page,'dion');
+  const trigger=page.locator('[data-personal-saving-edit]:visible').first();
+  await trigger.click();
+  const dialog=page.getByRole('dialog');
+  const field=dialog.locator('#personalSavingInput');
+  await field.fill('123.45');
+  const handle=dialog.locator('.sheet-handle');
+  const ratio=()=>dialog.evaluate(e=>e.getBoundingClientRect().height/innerHeight);
+  expect(await ratio()).toBeCloseTo(.6,2);
+  const {x,y}=await handle.boundingBox();
+  await page.mouse.move(x+50,y+20);
+  await page.mouse.down();
+  await page.mouse.move(x+50,y-70,{steps:5});
+  await page.mouse.up();
+  expect(await ratio()).toBeCloseTo(.9,2);
+  await handle.press('Enter');
+  expect(await ratio()).toBeCloseTo(.6,2);
+  for (const close of [()=>page.mouse.click(10,10),()=>page.keyboard.press('Escape'),
+    ()=>dialog.getByRole('button',{name:'Sluiten',exact:true}).click()]) {
+    const prompt=page.waitForEvent('dialog').then(d=>d.dismiss());
+    await Promise.all([prompt,close()]);
+    await expect(field).toHaveValue('123.45');
+  }
+  page.once('dialog',d=>d.accept());
+  await dialog.getByRole('button',{name:'Annuleren'}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 });

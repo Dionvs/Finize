@@ -1,3 +1,4 @@
+
 import { liquidityBuffer, budgetBeforeIncome } from '../core/liquidity-settings.mjs';
 import { decimalAmountToCents } from '../import/bank-input-contract.mjs';
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -23,8 +24,8 @@ export function renderLiquiditySettings(profile,month) {
  return `<section class="card liquidity-settings"><h3>Dagelijkse prognose</h3><form data-liquidity-form class="bank-account-form">
  <label class="bank-account-archive-filter"><input type="checkbox" name="primaryForOwner" ${config.primaryForOwner?'checked':''} ${profile.accountType!=='payment'?'disabled':''}> Gebruik deze betaalrekening voor de maandplanning van ${joint?'Gezamenlijk':escape(personName(profile.accountOwner))}</label>
  <p class="hint">Deze keuze koppelt vaste lasten en budgetten zonder eigen rekeningkeuze aan deze fysieke rekening.</p>
- <label>Veiligheidsbuffer (€)<input name="buffer" type="number" min="0" step="0.01" required inputmode="decimal" value="${liquidityBuffer(profile)/100}"></label>
- <label>Budget vóór inkomen (€)<input name="budgetBeforeIncome" type="number" min="0" step="0.01" required inputmode="decimal" aria-describedby="budget-before-income-hint budget-before-income-error" value="${budgetBeforeIncome(profile,month)/100}"></label>
+ <label>Veiligheidsbuffer<span class="field-unit" data-unit="€"><input name="buffer" type="number" min="0" step="0.01" required inputmode="decimal" value="${liquidityBuffer(profile)/100}"></span></label>
+ <label>Budget vóór inkomen<span class="field-unit" data-unit="€"><input name="budgetBeforeIncome" type="number" min="0" step="0.01" required inputmode="decimal" aria-describedby="budget-before-income-hint budget-before-income-error" value="${budgetBeforeIncome(profile,month)/100}"></span></label>
  <p class="hint" id="budget-before-income-hint">Het deel van je maandbudget dat je tussen de 1e en je eerste salaris of zakgeld wilt kunnen gebruiken.</p>
  <p class="hint" role="alert" id="budget-before-income-error" hidden></p>
  ${profile.accountType==='payment'&&profile.status!=='archived'?'<div data-budget-proposal><p class="hint" role="status">Slim budgetvoorstel laden…</p></div>':''}
@@ -32,7 +33,48 @@ export function renderLiquiditySettings(profile,month) {
  <p class="hint">Kies per ontvangst salaris óf zakgeld, van wie en wanneer. ${globalThis.FinizeAccountView?.book()==='household'?'Zakgeld is een uitbetaling vanaf de gezamenlijke rekening.':'Zakgeld hoort op de persoonlijke betaalrekening van die persoon.'} Het bedrag volgt automatisch de bestaande maandberekening. In een kortere maand gebruiken we de laatste kalenderdag. Niet ingesteld betekent dat geen betaaldag bekend is. ${joint?'De standaardbuffer voor de primaire gezamenlijke betaalrekening is € 200.':''}</p>
  <p role="alert" data-liquidity-error></p><div class="bank-account-actions"><button class="primary" type="submit">Prognose-instellingen opslaan</button></div></form></section>`;
 }
-export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,month,readBudgetProposal,scope}) {
+export function prepareMobileSettings(form,profile,month){
+ const primary=form.querySelector('.bank-account-archive-filter');
+ const receipts=form.querySelector('[data-income-receipts]');
+ const add=form.querySelector('[data-income-add]');
+ const extra=document.createElement('details');
+ extra.className='u2-editor-details';
+ extra.innerHTML='<summary>Extra instellingen</summary><div class="recurring-fields"></div>';
+ extra.querySelector('div').append(primary,primary.nextElementSibling,receipts,add,add.nextElementSibling);
+ form.querySelector('[data-liquidity-error]').before(extra);
+ const context=document.createElement('p');
+ context.className='hint';
+ const date=new Date(month+'-01T12:00:00');
+ context.textContent=profile.name+' · '+date.toLocaleDateString('nl-NL',{month:'long',year:'numeric'});
+ form.prepend(context);
+ form.elements.buffer.closest('label').firstChild.textContent='Buffer';
+ form.elements.budgetBeforeIncome.closest('label').firstChild.textContent='Budget vóór eerste inkomen';
+}
+function adjustProposal(form,proposal,apply,reject,iconSvg){
+ const dialog=document.createElement('dialog');
+ dialog.className='form-sheet';
+ dialog.setAttribute('aria-labelledby','proposal-title');
+ dialog.innerHTML=`<form class="recurring-fields">
+   <header><h2 id="proposal-title">Slim budgetvoorstel</h2><button type="button" class="icon-button" aria-label="Sluiten" data-close-proposal>${iconSvg('close')}</button></header>
+   <label>Voorgesteld budget<span class="field-unit" data-unit="€"><input name="proposal" type="number" step="0.01" min="0" required inputmode="decimal" value="${proposal.proposedCents/100}"></span></label>
+   <div class="proposal-amount"><span>Huidige instelling</span><strong>${euro(decimalAmountToCents(Number(form.elements.budgetBeforeIncome.defaultValue)))}</strong></div>
+   <small>Na toepassen kun je het bedrag controleren en de instellingen opslaan.</small>
+   <div class="modal-actions"><button type="button" class="ghost" data-budget-reject>Afwijzen</button><button type="submit" class="primary" data-budget-use>Toepassen</button></div>
+ </form>`;
+ const close=()=>dialog.close();
+ dialog.onclose=()=>dialog.remove();
+ dialog.querySelector('[data-close-proposal]').onclick=close;
+ dialog.querySelector('[data-budget-reject]').onclick=()=>{if(form.isConnected)reject();close();};
+ dialog.querySelector('form').onsubmit=event=>{
+   event.preventDefault();
+   if(form.isConnected)apply(event.currentTarget.elements.proposal.value);
+   close();
+ };
+ document.body.append(dialog);
+ dialog.showModal();
+}
+
+export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,month,readBudgetProposal,scope,iconSvg}) {
  const form=panel.querySelector('[data-liquidity-form]');if(!form)return;
  const operationId=crypto.randomUUID(),createdAt=new Date().toISOString(),expectedProfile=structuredClone(profile);let busy=false;
  const markDraft=()=>{form.dataset.finizeDraft='';};
@@ -49,15 +91,32 @@ export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,mon
    if(!proposal){proposalHost.innerHTML='<p class="hint" role="status">Nog geen betrouwbaar voorstel: drie volledige maanden met een bekende eerste ontvangst en voldoende uitgavenhistorie zijn nodig.</p>';return;}
    proposalHost.innerHTML=`<div class="p3-panel"><strong>Slim budgetvoorstel · ${euro(proposal.proposedCents)}</strong><p class="hint">Gemiddelde van de drie voorgaande volledige maanden vóór het eerste salaris of zakgeld, op basis van goedgekeurde reguliere budgetuitgaven.</p><details><summary>Bekijk berekening</summary><ul>${proposal.history.map(row=>`<li>${escape(row.month)}: ${euro(row.amountCents)} (vóór ${escape(row.receiptDate)})</li>`).join('')}</ul><p class="hint">Gemiddelde: ${euro(proposal.averageCents)}.${proposal.averageCents!==proposal.proposedCents?' Voorstel begrensd op het beschikbare maandbudget.':''}</p></details><div class="bank-account-actions"><button type="button" class="ghost" data-budget-use>Gebruik voorstel</button><button type="button" class="ghost" data-budget-reject>Niet nu</button></div><p class="hint" data-budget-proposal-status role="status"></p></div>`;
    if(busy)proposalHost.querySelectorAll('button').forEach(button=>button.disabled=true);
-   proposalHost.querySelector('[data-budget-use]').onclick=()=>{
-    form.elements.budgetBeforeIncome.value=String(proposal.proposedCents/100);
+   const apply=value=>{
+    form.elements.budgetBeforeIncome.value=value;
     form.elements.budgetBeforeIncome.dispatchEvent(new Event('input',{bubbles:true}));
     proposalHost.querySelector('[data-budget-proposal-status]').textContent='Voorstel ingevuld. Pas het eventueel aan en sla de prognose-instellingen op.';
    };
-   proposalHost.querySelector('[data-budget-reject]').onclick=()=>{
+   const reject=()=>{
     dismissBudgetProposal(scope,profile,month,proposal);
     proposalHost.querySelector('[data-budget-proposal-status]').textContent='Melding voor dit voorstel verborgen. Je kunt het voorstel alsnog gebruiken.';
    };
+   const use=proposalHost.querySelector('[data-budget-use]');
+   const dismiss=proposalHost.querySelector('[data-budget-reject]');
+   if(form.classList.contains('account-editor')){
+     const heading=proposalHost.querySelector('strong');
+     heading.textContent='Slim budgetvoorstel';
+     heading.insertAdjacentHTML('afterend',`<div class="proposal-amount"><span>Voorgesteld budget</span><strong>${euro(proposal.proposedCents)}</strong></div>`);
+     const details=proposalHost.querySelector('details');
+     details.querySelector('summary').after(proposalHost.querySelector('.hint'));
+     dismiss.remove();
+     use.removeAttribute('data-budget-use');
+     use.dataset.budgetAdjust='';
+     use.textContent='Aanpassen';
+     use.onclick=()=>adjustProposal(form,proposal,apply,reject,iconSvg);
+   }else{
+     use.onclick=()=>apply(String(proposal.proposedCents/100));
+     dismiss.onclick=reject;
+   }
   };
   void show();
  }
@@ -81,6 +140,8 @@ export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,mon
    busy=true;form.querySelectorAll('input,select,button').forEach(el=>el.disabled=true);
    ensureScope();await save({type:'liquidity-settings',id:profile.id,expectedProfile,values,month,operationId,createdAt});ensureScope();onOpen();
   }catch(failure){
+   const extra=form.querySelector('details.u2-editor-details');
+   if(extra&&failure.code!=='invalid-budget-before-income')extra.open=true;
    error.textContent=failure.commitOutcome==='uncertain'?'Opslaguitkomst onzeker. Herlaad de app voordat je opnieuw probeert.':failure.message;
    if(failure.code==='invalid-budget-before-income'){error.textContent='';budgetError.textContent=failure.message;budgetError.hidden=false;form.elements.budgetBeforeIncome.setAttribute('aria-invalid','true');}
    if(failure.commitOutcome!=='uncertain'){busy=false;form.querySelectorAll('input,select,button').forEach(el=>el.disabled=false);form.elements.primaryForOwner.disabled=profile.accountType!=='payment';}

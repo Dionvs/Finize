@@ -38,14 +38,29 @@ test('accountnavigatie toont eigen tab en Instellingen',async({page})=>{
   await expect(page.getByText('dion@example.test')).toBeVisible();
 });
 
-test('mobiel houdt vijf knoppen in de afgesproken volgorde',async({page})=>{
+test('mobiel houdt vier knoppen in de afgesproken volgorde',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   await installAccount(page);
   const labels=await page.locator('.v4-bottom-nav .bottom-nav-btn:visible > span:last-child').allTextContents();
-  expect(labels).toEqual(['Dashboard','Gezamenlijk','Dion','Spaardoelen','Instellingen']);
+  expect(labels).toEqual(['Dashboard','Transacties','Spaardoelen','Profiel']);
 });
 
 for(const role of ['dion','dara']){
+  test(`Persoonlijk opent direct de ingelogde rekening van ${role} op mobiel`,async({page})=>{
+    await page.setViewportSize({width:390,height:844});
+    await page.addInitScript(person=>localStorage.setItem('finize-dashboard-context',JSON.stringify({person})),role==='dion'?'dara':'dion');
+    await installAccount(page,{role});
+    await page.locator('#tab-dashboard [data-p3-context=persoonlijk]').click();
+    await expect(page.locator('.wrap.active [data-p3-person]')).toHaveCount(0);
+    await page.locator('#bottomNav [data-tab=transactions]').click();
+    const ledger=page.locator('#tab-'+role+'.active');
+    await expect(ledger.locator('.ledger-list')).toBeVisible();
+    await expect(ledger.locator('[data-p3-person]')).toHaveCount(0);
+    await ledger.locator('[data-p3-context=gezamenlijk]').click();
+    await page.locator('#tab-gezamenlijk [data-p3-context=persoonlijk]').click();
+    await expect(ledger.locator('.ledger-list')).toBeVisible();
+  });
+
   test(`spaardoelen zijn voor ${role} visueel afgeschermd en dashboard toont alleen favorieten`,async({page})=>{
     await page.setViewportSize({width:390,height:844});
     await installAccount(page,{role});
@@ -63,7 +78,14 @@ for(const role of ['dion','dara']){
     await page.locator('.v4-bottom-nav [data-tab="spaardoelen"]').click();
     const expectedOwner=role==='dion'?'Dion':'Dara';
     const hiddenOwner=role==='dion'?'Dara':'Dion';
-    await expect(page.locator('#tab-spaardoelen .mobile-goal-section h2')).toHaveText(['Gezamenlijk',expectedOwner]);
+    const goals=page.locator('#tab-spaardoelen');
+    await expect(goals.locator('.savings-goals h2')).toHaveText('Mijn spaardoelen');
+    await expect(goals.locator('.savings-goals')).toHaveAttribute('data-goal-owner','gezamenlijk');
+    await expect(goals).not.toContainText(hiddenOwner+' favoriet');
+    await goals.locator('[data-p3-context="persoonlijk"]').click();
+    await expect(goals.locator('.savings-goals')).toHaveAttribute('data-goal-owner',role);
+    await expect(goals.locator('.savings-goals')).toContainText(expectedOwner+' favoriet');
+    await expect(goals.locator('[data-p3-person]')).toHaveCount(0);
     await expect(page.locator('#tab-spaardoelen')).not.toContainText(`${hiddenOwner} favoriet`);
     expect(await page.evaluate(owner=>window.state.spaardoelen[owner].length,role==='dion'?'dara':'dion')).toBe(2);
 

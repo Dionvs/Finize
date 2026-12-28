@@ -22,15 +22,26 @@ for(const width of [390,1440])test('groepsgoedkeuring behoudt zichtbare kaart, t
  const originals=await page.evaluate(async id=>(await FinizeUpdate4.importStore.getImport(id)).rows.map(row=>row.bankOriginal),id);
  const row=page.locator('[data-u4-row]').first();await row.locator('[data-u4-focus-open]').click();
  await row.locator('[data-u4-approve]').click();await page.locator('[data-u4-match-id]').last().uncheck();await page.locator('[data-u4-match-apply]').click();
+ if(width<768){
+  await expect(page.locator('#u4ImportModalRoot')).toBeHidden();
+  await expect(page.locator('[data-ledger-add]:visible')).toBeVisible();
+  await page.evaluate(id=>FinizeUpdate4.openImportDetails(id),id);
+ }else{
  await expect(page.locator('[data-u4-group-result]')).toContainText('6 van 6');
  const focused=page.locator('.u4-focus-row');await expect(focused).toBeVisible();
  await expect(focused.locator('[data-u4-focus-back]')).toBeVisible();
  await expect(page.locator('.u4-section-approved')).toHaveAttribute('open','');
  await focused.locator('[data-u4-focus-back]').click();
+ }
  await expect(page.locator('[data-u4-view-month]')).toBeVisible();
  await expect(page.locator('.u4-section-review [data-u4-row]')).toHaveCount(1);
  const inspect=()=>page.evaluate(async id=>{const batch=await FinizeUpdate4.importStore.getImport(id);const effects=state.transactions.filter(row=>row.recordRole!=='bank-source');return {approved:batch.rows.filter(r=>r.approvalSource==='manual').length,seventh:batch.rows[6].approvalSource,ids:effects.map(row=>row.id).sort(),originals:batch.rows.map(row=>row.bankOriginal)};},id);
  const stored=await inspect();expect(stored.approved).toBe(6);expect(stored.seventh).toBe('');expect(stored.ids).toHaveLength(6);expect(new Set(stored.ids).size).toBe(6);expect(stored.originals).toEqual(originals);
- await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);expect(await inspect()).toEqual(stored);
+ await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ if(width<768){
+  await expect(page.getByRole('button',{name:/Jumbo Kleding/})).toHaveCount(6);
+  await page.evaluate(()=>window.__finizeLoadFinancialBook());
+ }
+ expect(await inspect()).toEqual(stored);
  await page.evaluate(id=>FinizeUpdate4.openImportDetails(id),id);await expect(page.locator('[data-u4-view-month]')).toBeVisible();
 });

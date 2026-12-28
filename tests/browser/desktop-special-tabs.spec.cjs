@@ -1,3 +1,4 @@
+const {openAccount}=require('./helpers/v118-ux-fixture.cjs');
 const { expect, test } = require('@playwright/test');
 
 function parseEuro(text) {
@@ -195,7 +196,7 @@ test('mobiel en desktop beheren vaste lasten via dezelfde canonieke editor',asyn
     return JSON.stringify(state.planning.gezamenlijk.vasteLasten);
   });
 
-  await page.locator('.v4-bottom-nav [data-tab="gezamenlijk"]').click();
+  await openAccount(page,'gezamenlijk');
   await expect(page.locator('#tab-gezamenlijk [data-open-owner-fixed]')).toHaveCount(0);
   const mobileFixed=page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]');
   await expect(mobileFixed).toBeVisible();
@@ -229,12 +230,12 @@ test('mobiel en desktop beheren vaste lasten via dezelfde canonieke editor',asyn
   await page.getByRole('dialog').getByRole('button',{name:'Sluiten'}).click();
 
   await page.setViewportSize({width:390,height:844});
-  await page.evaluate(()=>renderActiveTab());
+  await openAccount(page,'gezamenlijk');
   await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').click();
   expect(await page.evaluate(()=>FinizePlanning.fixed(getSelectedMonth()).find(x=>x.id==='parity-joint').distributionMode)).toBe('income-ratio');
   await page.getByRole('dialog').getByRole('button',{name:'Sluiten'}).click();
 
-  await page.locator('.v4-bottom-nav [data-tab="dion"]').click();
+  await openAccount(page,'dion');
   await page.locator('#tab-dion [data-u3-planning-owner="dion"]').click();
   await page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Pariteit persoonlijk'}).click();await page.getByRole('dialog').locator('summary',{hasText:'Extra instellingen'}).click();
   await expect(page.getByRole('dialog').locator('#u3RecDistributionField')).toBeHidden();
@@ -256,7 +257,7 @@ test('de gedeelde mobiele editor bewaart 50/50 in de normale tijdlijn',async({pa
     });
     renderActiveTab();
   });
-  await page.locator('.v4-bottom-nav [data-tab="gezamenlijk"]').click();
+  await openAccount(page,'gezamenlijk');
   await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').click();
   await page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Last na verkoop'}).click();await page.getByRole('dialog').locator('summary',{hasText:'Extra instellingen'}).click();
   const editor=page.getByRole('dialog');
@@ -276,7 +277,7 @@ test('mobiel voegt een canonieke vaste last met maanduitzondering toe en kan die
   await page.evaluate(()=>{renderActiveTab();});
   const month=await page.evaluate(()=>getSelectedMonth());
   const legacyBefore=await page.evaluate(()=>JSON.stringify(state.planning.gezamenlijk.vasteLasten));
-  await page.locator('.v4-bottom-nav [data-tab="gezamenlijk"]').click();
+  await openAccount(page,'gezamenlijk');
   await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').click();
   await page.getByRole('dialog').locator('[data-u3-add-recurring="fixed"]').click();
   const editor=page.getByRole('dialog');
@@ -322,12 +323,12 @@ test('een vaste last kan naast stoppen vanaf de gekozen maand worden verwijderd'
       amountHistory:[{id:'amount-remove-fixed',effectiveFrom:'2026-01-01',amount:12.34}],monthOverrides:{},recognition:{}
     });
   },{render:false}));
-  await page.locator('.v4-bottom-nav [data-tab="gezamenlijk"]').click();
+  await openAccount(page,'gezamenlijk');
   await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').click();
   await page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Te verwijderen last'}).click();await page.getByRole('dialog').locator('summary',{hasText:'Extra instellingen'}).click();
   await expect(page.getByRole('dialog').getByRole('button',{name:'Stoppen na deze maand'})).toBeVisible();
-  page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('dialog').locator('#u3RecDelete').click();
+  await page.locator('.remove-confirm .danger-ghost').press('Space',{delay:3200});
   await expect(page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Te verwijderen last'})).toHaveCount(0);
   await expect(page.getByRole('dialog').locator('[data-u3-add-recurring="fixed"]')).toBeVisible();
   const result=await page.evaluate(async()=>{
@@ -408,7 +409,8 @@ test('spaardoelkaarten wijzigen direct van volgorde zonder beheerpop-up',async({
     ];
     document.querySelector('.v4-bottom-nav [data-tab="spaardoelen"]').click();
   });
-  const ownerSection=page.locator('.mobile-goal-section').filter({has:page.getByRole('heading',{name:'Dion',exact:true})});
+  await page.locator('#tab-spaardoelen [data-p3-context=persoonlijk]').click();
+  const ownerSection=page.locator('.savings-goals[data-goal-owner=dion]');
   await expect(ownerSection.locator('[data-reorder-goal]')).toHaveCount(2);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(ownerSection.getByRole('button',{name:'Eerste doel omhoog'})).toBeDisabled();
@@ -420,7 +422,7 @@ test('spaardoelkaarten wijzigen direct van volgorde zonder beheerpop-up',async({
   await expect.poll(()=>page.evaluate(()=>state.spaardoelen.dion.map(goal=>goal.id).join(','))).toBe('direct-b,direct-a');
   await ownerSection.getByRole('button',{name:'Tweede doel omlaag'}).click();
   await expect.poll(()=>page.evaluate(()=>state.spaardoelen.dion.map(goal=>goal.id).join(','))).toBe('direct-a,direct-b');
-  await ownerSection.getByRole('button',{name:'+ Spaardoel'}).click();
+  await ownerSection.getByRole('button',{name:'Toevoegen'}).click();
   await expect(page.getByRole('heading',{name:'Spaardoel bewerken'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Spaardoelen beheren'})).toHaveCount(0);
   await expect.poll(()=>page.evaluate(()=>state.spaardoelen.dion.length)).toBe(3);
@@ -457,7 +459,7 @@ test('budgetten openen op desktop transacties en zijn op mobiel bewerkbaar', asy
   await page.setViewportSize({ width:390, height:844 });
   await page.reload();
   await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
-  await page.locator('.v4-bottom-nav [data-tab="gezamenlijk"]').click();
+  await openAccount(page,'gezamenlijk');
   const jointEdit=page.locator('#tab-gezamenlijk [data-open-owner-variable="gezamenlijk"]');
   await expect(jointEdit).toContainText('Wijzig');
   await expect(jointEdit).toBeVisible();
@@ -467,7 +469,7 @@ test('budgetten openen op desktop transacties en zijn op mobiel bewerkbaar', asy
   await expect(jointDialog.getByRole('heading',{name:'Variabele lasten',exact:true})).toBeVisible();
   await jointDialog.getByRole('button',{name:'Sluiten'}).click();
 
-  await page.locator('.v4-bottom-nav [data-tab="dion"]').click();
+  await openAccount(page,'dion');
   const personalEdit=page.locator('#tab-dion [data-open-owner-variable="dion"]');
   await expect(personalEdit).toContainText('Wijzig');
   await personalEdit.click();
@@ -479,7 +481,7 @@ test('budgetten openen op desktop transacties en zijn op mobiel bewerkbaar', asy
 test('mobiele spaardoelbalken volgen de beschikbare kaartbreedte', async ({ page }) => {
   await page.setViewportSize({ width: 430, height: 900 });
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
-  await page.locator('.v4-bottom-nav [data-tab="gezamenlijk"]').click();
+  await openAccount(page,'gezamenlijk');
   await page.locator('#tab-gezamenlijk [data-open-income-overview="gezamenlijk"]').click();
   const income=page.getByRole('dialog');
   const total=parseEuro(await income.locator('.metric-value').innerText());
@@ -488,8 +490,8 @@ test('mobiele spaardoelbalken volgen de beschikbare kaartbreedte', async ({ page
   expect(sources.map(parseEuro).reduce((a,b)=>a+b,0)).toBeCloseTo(total,2);
   await income.getByRole('button',{name:'Sluiten',exact:true}).click();
   await page.locator('.v4-bottom-nav [data-tab="spaardoelen"]').click();
-  const measurements=await page.locator('#tab-spaardoelen .mt-goal-copy').evaluateAll(items=>items.map(item=>{
-    const amount=item.querySelector(':scope > span'),bar=item.querySelector('.progress-track'),inleg=item.querySelector('.mt-goal-month');
+  const measurements=await page.locator('#tab-spaardoelen .p3-favorite-copy').evaluateAll(items=>items.map(item=>{
+    const amount=item.querySelector(':scope > span'),bar=item.querySelector('.progress-track'),inleg=item.querySelector('.p3-favorite-line:nth-child(2)');
     return {amount:amount.getBoundingClientRect().width,bar:bar.getBoundingClientRect().width,inleg:inleg.getBoundingClientRect().width,overflow:item.scrollWidth-item.clientWidth};
   }));
   expect(measurements.length).toBeGreaterThan(0);

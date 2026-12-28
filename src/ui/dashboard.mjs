@@ -73,30 +73,121 @@ export function yearView(year,getMonth){
 const head=(title,action='')=>`<div class="p3-head"><h2>${title}</h2>${action}</div>`;
 const action=(name,label='Bekijk alles')=>`<button type="button" class="p3-link" data-p3-action="${name}">${label}<span aria-hidden="true"> ›</span></button>`;
 const meter=(value,label)=>`<progress max="100" value="${Math.max(0,Math.min(100,value))}" aria-label="${escape(label)}"></progress>`;
-function paymentsHtml(p,label,canOpen=()=>false,iconSvg=()=> ''){const rows=paymentEvents(p);return rows.map(e=>{const title=label(e),icon=e.amountCents>0?'download':/energie|stroom/i.test(title)?'bolt':/zorg|verzekering/i.test(title)?'heart':/internet|simpel|mobiel/i.test(title)?'internet':'wallet';return `<li${canOpen(e)?'':' class="p3-payment"'}>${canOpen(e)?`<button type="button" class="p3-payment p3-payment-button" data-p3-event="${escape(e.id)}">`:''}<time datetime="${e.date}">${date(e.date)}</time><span class="p3-event-icon ${e.amountCents<0?'out':'in'}" aria-hidden="true">${iconSvg(icon)}</span><span class="p3-payment-copy"><strong>${escape(title)}</strong><small>${status(e.status)}${e.dateQuality==='estimated'?' · Geschat':''}</small></span><strong class="${e.amountCents<0?'':'p3-positive'}">${e.amountCents>0?'+ ':''}${money(e.amountCents)}</strong>${canOpen(e)?'</button>':''}</li>`;}).join('')||'<li class="p3-empty">Geen toekomstige vaste betalingen of inkomsten binnen deze periode.</li>';}
-function chartHtml(p,width=720){
+const goalDateFormat=new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+function goalDate(value){
+  const day=new Date(value+'T12:00:00Z');
+  return Number.isFinite(day.getTime())?goalDateFormat.format(day):'';
+}
+function goalProgress(item){
+  const percentage=Math.max(0,Math.min(100,item.voortgang*100));
+  return `<span class="progress-track" aria-hidden="true"><span class="progress-fill" style="width:${percentage}%"></span></span>`;
+}
+export function mobileGoalRow(item,deps,favorite=true){
+  const goal=item.doel,end=goalDate(goal.doeldatum);
+  return `<button type="button" class="p3-favorite" ${favorite?'data-p3-action="favorite"':''} data-goal-id="${escape(goal.id)}">
+    ${deps.goalIcon(goal)}
+    <span class="p3-favorite-copy">
+      <span class="p3-favorite-line"><strong>${escape(goal.naam||'Spaardoel')} <span aria-hidden="true">›</span></strong><span>Inleg deze maand</span></span>
+      <span class="p3-favorite-line"><span>${deps.eur(goal.algespaard)} / ${deps.eur(goal.doelbedrag)}</span><b class="${item.werkelijkeInleg>0?'':'is-zero'}">${item.werkelijkeInleg==null?'—':deps.eur(item.werkelijkeInleg)}</b></span>
+      ${goalProgress(item)}
+      ${end?`<span class="p3-favorite-meta"><time datetime="${escape(goal.doeldatum)}">${end}</time>${item.benodigdPerMaand==null?'':`<span>Nodig per maand ${deps.eur(item.benodigdPerMaand)}</span>`}</span>`:''}
+    </span>
+  </button>`;
+}
+// Alleen de zichtbare rijen bepalen de lijsthoogte, ook bij meerregelige tekst.
+export function dashboardRows(rows,limit){
+  if(rows.length<=limit)return rows.join('');
+  return rows.slice(0,limit).join('')+'<div class="p3-more-rows">'+rows.slice(limit).join('')+'</div>';
+}
+function favoritesHtml(items,deps,mobile){
+  const actionLink=action('goals',mobile?'Bekijk alles':'Bekijk alle spaardoelen');
+  const title=(mobile?deps.iconSvg('piggy'):'')+'Favoriete spaardoelen';
+  const rows=mobile?items.map(item=>mobileGoalRow(item,deps)):items.slice(0,2).map(({doel,voortgang})=>
+    `<div class="p3-goal">${deps.goalIcon(doel)}<div><strong>${escape(doel.naam)}</strong><span>${deps.eur(doel.algespaard)} van ${deps.eur(doel.doelbedrag)}</span>${meter(voortgang*100,doel.naam)}</div><span aria-hidden="true">›</span></div>`);
+  const list=dashboardRows(rows,3);
+  return `<section class="p3-goals">${head(title,mobile?actionLink:'')}<div class="p3-goal-list">${list||'<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${mobile?'':actionLink}</section>`;
+}
+function goalDetailsHtml(item,deps){
+  const goal=item.doel,eur=deps.eur,end=goalDate(goal.doeldatum);
+  const line=(label,value)=>`<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`;
+  const children=(goal.subdoelen||[]).map(child=>line(child.naam||'Subdoel',eur(child.gespaard)+' / '+eur(child.doelbedrag))).join('');
+  return `<div class="u3-admin-head"><h2 id="favoriteTitle">${escape(goal.naam||'Spaardoel')}</h2><button type="button" class="text-button" data-u3-close>Sluiten</button></div>
+    <div class="p3-favorite-total">${deps.goalIcon(goal)}<strong>${eur(goal.algespaard)}</strong><span>van ${eur(goal.doelbedrag)}</span>${goalProgress(item)}</div>
+    ${item.onvoldoendeVasteInleg?'<p class="u2-warning">Er is deze maand onvoldoende spaargeld voor alle vaste inleggen.</p>':''}
+    <dl>
+      ${line('Inleg deze maand',eur(item.werkelijkeInleg))}
+      ${line('Vaste inleg',eur(Number(goal.vasteInleg)||0))}
+      ${line('Einddatum',end||'Geen einddatum')}
+      ${item.benodigdPerMaand==null?'':line('Nodig per maand',eur(item.benodigdPerMaand))}
+      ${line('Nog te sparen',eur(item.nogTeGaan))}
+    </dl>
+    ${children?`<h3>Subdoelen</h3><dl>${children}</dl>`:''}
+    <button type="button" class="ghost" data-edit-favorite>${deps.iconSvg('edit')} Bewerken</button>`;
+}
+const budgetPercent=new Intl.NumberFormat('nl-NL',{style:'percent',maximumFractionDigits:1});
+export function budgetRowsHtml(usage,deps,editing=false){
+  if(!usage)return '';
+  const row=({id,label,amount,budget})=>{
+    const ratio=deps.budgetStatus(amount,budget).ratio;
+    const value=budget>0?budgetPercent.format(ratio):'';
+    const width=Math.min(100,Math.max(0,ratio*100));
+    const amounts=budget>0?`${deps.eur(amount)} / ${deps.eur(budget)}`:deps.eur(amount);
+    return `<button type="button" class="p3-budget-row${ratio>1?' is-over':''}" ${editing?'data-variable-edit':'data-p3-action="budget"'} data-budget-id="${escape(id)}" data-category="${escape(label)}">
+      <span class="p3-budget-icon" aria-hidden="true">${deps.iconSvg(budget==null?'more':deps.categoryIconName(label))}</span>
+      <span class="p3-budget-copy">
+        <span class="p3-budget-line"><span>${escape(label)}</span><strong>${amounts}</strong></span>
+        ${value?`<span class="progress-track" aria-hidden="true"><span class="progress-fill" style="width:${width}%"></span></span>`:''}
+      </span>
+      ${value?`<span class="p3-percent">${value}</span>`:''}
+    </button>`;
+  };
+  const rows=usage.rows.map(row);
+  if(usage.unassignedAmount!=null)rows.push(row({label:'Ongecategoriseerd',amount:usage.unassignedAmount}));
+  return (editing?rows.join(''):dashboardRows(rows,4))||'<p class="p3-empty">Nog geen budgetten voor deze maand.</p>';
+}
+function paymentsHead(iconSvg,mobile){
+  return mobile?head(`<button type="button" class="p3-all-payments" data-p3-action="payments">${iconSvg('calendar')}Komende betalingen</button>`,action('fixed','Vaste lasten')):
+    head('Komende betalingen',action('payments','Bekijk alles'));
+}
+function paymentsHtml(p,deps){
+  const mobile=matchMedia('(max-width:767px)').matches;
+  return paymentEvents(p).map(e=>{
+    const title=deps.eventLabel(e),open=deps.canOpenEvent(e);
+    const icon=e.amountCents>0?'download':/energie|stroom/i.test(title)?'bolt':/zorg|verzekering/i.test(title)?'heart':/internet|simpel|mobiel/i.test(title)?'internet':'wallet';
+    const [day,month]=date(e.date).split(' ');
+    const category=mobile&&deps.paymentCategory(e);
+    const subtitle=mobile?({fixed:category?'Vaste last '+category.toLocaleLowerCase('nl-NL'):'Vaste last',income:'Inkomsten',salary:'Inkomsten',allowance:e.amountCents>0?'Ontvangst':'Overboeking'})[e.type]:status(e.status);
+    const amount=mobile?money(Math.abs(e.amountCents)):(e.amountCents>0?'+ ':'')+money(e.amountCents);
+    const row=`<time datetime="${e.date}">${mobile?`${day}<small>${month}</small>`:date(e.date)}</time>
+      ${mobile?'':`<span class="p3-event-icon ${e.amountCents<0?'out':'in'}" aria-hidden="true">${deps.iconSvg(icon)}</span>`}
+      <span class="p3-payment-copy"><strong>${escape(title)}</strong><small>${escape(subtitle)}${e.dateQuality==='estimated'?' · Geschat':''}</small></span>
+      <strong class="${e.amountCents>0?'p3-positive':''}">${mobile?`<span class="sr-only">${e.amountCents<0?'Af':'Bij'} </span>`:''}${amount}</strong>`;
+    return open?`<li><button type="button" class="p3-payment p3-payment-button" data-p3-event="${escape(e.id)}">${row}</button></li>`:`<li class="p3-payment">${row}</li>`;
+  }).join('')||'<li class="p3-empty">Geen toekomstige vaste betalingen of inkomsten binnen deze periode.</li>';
+}
+function chartHtml(p,width=720,compact=false){
   width=Math.max(210,width);const plotStart=76,plotEnd=width-24;
   if(p&&!p.horizon.endDate)return '<p class="p3-empty">Een betrouwbaar volgend salaris- of zakgeldmoment ontbreekt. Kies een andere periode of controleer de inkomensplanning bij Bankrekeningen.</p>';
   if(!p)return '<p class="p3-empty">Een bruikbaar beginsaldo ontbreekt. Stel een saldo-ijkpunt in.</p>';
   const days=chartDays(p),known=days.filter(d=>Number.isSafeInteger(d.expectedBalanceCents)),values=known.map(d=>d.expectedBalanceCents),lo=Math.min(0,p.bufferCents,...values),hi=Math.max(p.bufferCents,...values,100),range=hi-lo||1;
-  const chartHeight=width>=440?205:245,baseline=chartHeight-40;
+  const chartHeight=compact?(known.length?126:38):width>=440?205:245,baseline=chartHeight-(compact?28:40);
   const x=i=>plotStart+i*(plotEnd-plotStart)/Math.max(1,days.length-1),y=v=>baseline-(v-lo)/range*(baseline-32);
   const segments=chartSegments(known,p.asOfDate),pathFor=rows=>rows.map((d,i)=>`${i?'L':'M'}${x(days.indexOf(d)).toFixed(2)},${y(d.expectedBalanceCents).toFixed(2)}`).join(' ');
   const segment=(rows,kind)=>{if(!rows.length)return '';const lineRows=kind==='history'&&segments.future.length?[...rows,segments.future[0]]:rows;const path=pathFor(lineRows),from=x(days.indexOf(lineRows[0])),to=x(days.indexOf(lineRows.at(-1)));return `<path d="${path} L${to},${baseline} L${from},${baseline} Z" class="p3-area p3-${kind}"/><path d="${path}" class="p3-line p3-${kind}" data-from="${rows[0].date}" data-to="${rows.at(-1).date}"/>`;};
   const todayIndex=days.findIndex(d=>d.date===p.asOfDate),today=segments.past.length&&todayIndex>=0?`<line class="p3-today" x1="${x(todayIndex)}" x2="${x(todayIndex)}" y1="28" y2="${baseline}"/><text class="p3-today-label" x="${Math.max(plotStart,Math.min(plotEnd-48,x(todayIndex)+5))}" y="20">Vandaag</text>`:'';
-  const ticks=[0,1,2,3].map(i=>{const v=lo+range*i/3,yy=y(v);return `<line x1="${plotStart}" x2="${plotEnd}" y1="${yy}" y2="${yy}" class="p3-gridline"/><text x="${plotStart-5}" y="${yy+4}" text-anchor="end">${money(Math.round(v)).replace(',00','')}</text>`;}).join('');
+  const ticks=(compact?[0,1,2]:[0,1,2,3]).map(i=>{const v=lo+range*i/(compact?2:3),yy=y(v);return `<line x1="${plotStart}" x2="${plotEnd}" y1="${yy}" y2="${yy}" class="p3-gridline"/><text x="${plotStart-5}" y="${yy+4}" text-anchor="end">${money(Math.round(v)).replace(',00','')}</text>`;}).join('');
   const labels=[...new Set([0,Math.floor((days.length-1)/2),days.length-1])].map(i=>`<text x="${x(i)}" y="${chartHeight-11}" text-anchor="${i===0?'start':i===days.length-1?'end':'middle'}">${date(days[i].date)}</text>`).join('');
   const events=chartPaymentEvents(p),points=days.map((d,i)=>({d,i,events:events.filter(e=>e.date===d.date)})).filter(({d,i,events})=>Number.isSafeInteger(d.expectedBalanceCents)&&(events.length||d.date===p.minimumDate||d===known[0]||i===days.length-1));
   const markers=points.map(({d,i,events})=>{
     const meaning=pointMeaning(events,d.date===p.minimumDate),cx=x(i),cy=y(d.expectedBalanceCents);
     const dot=meaning.income?'p3-income':meaning.expense?'p3-expense':'p3-neutral';
-    return `<g role="button" tabindex="0" data-p3-point="${d.date}" aria-label="${meaning.isMinimum?'Minimum · ':''}${date(d.date)}: ${money(d.expectedBalanceCents)} · ${meaning.label}" aria-pressed="false"><circle class="p3-hit" cx="${cx}" cy="${cy}" r="22" fill="transparent"/>${meaning.isMinimum?`<rect class="p3-min" x="${cx-7}" y="${cy-7}" width="14" height="14" rx="2" transform="rotate(45 ${cx} ${cy})"/>`:''}<circle cx="${cx}" cy="${cy}" r="${meaning.isMinimum?3:4}" class="${dot}"/>${meaning.income&&meaning.expense?`<circle cx="${cx}" cy="${cy}" r="8" class="p3-mixed"/>`:''}${meaning.isMinimum?`<text class="p3-min-label" x="${Math.max(plotStart,Math.min(plotEnd-6,cx))}" y="${Math.max(15,cy-16)}" text-anchor="${cx>(plotStart+plotEnd)/2?'end':'start'}">Minimum · ${date(d.date)}</text>`:''}</g>`;
+    return `<g role="button" tabindex="0" data-p3-point="${d.date}" aria-label="${meaning.isMinimum?'Minimum · ':''}${date(d.date)}: ${money(d.expectedBalanceCents)} · ${meaning.label}" aria-pressed="false"><circle class="p3-hit" cx="${cx}" cy="${cy}" r="22" fill="transparent"/>${meaning.isMinimum?`<rect class="p3-min" x="${cx-7}" y="${cy-7}" width="14" height="14" rx="2" transform="rotate(45 ${cx} ${cy})"/>`:''}<circle cx="${cx}" cy="${cy}" r="${meaning.isMinimum?3:4}" class="${dot}"/>${meaning.income&&meaning.expense?`<circle cx="${cx}" cy="${cy}" r="8" class="p3-mixed"/>`:''}${meaning.isMinimum&&!compact?`<text class="p3-min-label" x="${Math.max(plotStart,Math.min(plotEnd-6,cx))}" y="${Math.max(15,cy-16)}" text-anchor="${cx>(plotStart+plotEnd)/2?'end':'start'}">Minimum · ${date(d.date)}</text>`:''}</g>`;
   }).join('');
   const unknown=days.filter(d=>!Number.isSafeInteger(d.expectedBalanceCents));
-  const gap=unknown.length?`<p class="p3-caption" data-p3-unknown-days>${date(unknown[0].date)} – ${date(unknown.at(-1).date)}: saldo onbekend. Een bruikbaar beginsaldo ontbreekt voor deze dagen; de lijn begint bij het eerste bekende saldo.</p>`:'';
-  return `<div class="p3-chart">${gap}<svg viewBox="0 0 ${width} ${chartHeight}" role="group" aria-label="Verwachte saldo-ontwikkeling; selecteer een dag voor bedragen en gebeurtenissen">${known.length?ticks:''}${segment(segments.past,'history')}${segment(segments.future,'future')}${known.length?`<line x1="${plotStart}" x2="${plotEnd}" y1="${y(p.bufferCents)}" y2="${y(p.bufferCents)}" class="p3-buffer-line"/>`:''}${today}${markers}${labels}</svg><div class="p3-chart-legend">${segments.past.length?'<span class="p3-history-key"><i aria-hidden="true">━</i> Verstreken dagen</span>':''}<span>━ Vandaag en toekomst</span><span class="p3-income-key">● Inkomsten</span><span class="p3-expense-key">● Uitgaven</span><span>◇ Minimum</span><span>┄ Buffer ${money(p.bufferCents)}</span></div><div class="p3-chart-controls"><label class="p3-day-select">Bekijk een dag <select data-p3-day aria-label="Dag in saldo-ontwikkeling">${days.map(d=>`<option value="${d.date}">${date(d.date)}${Number.isSafeInteger(d.expectedBalanceCents)?'':' · onbekend'}</option>`).join('')}</select></label><div class="p3-point-detail" data-p3-point-detail aria-live="polite" hidden></div></div></div>`;
+  const gap=unknown.length?`<p class="p3-caption" data-p3-unknown-days>${date(unknown[0].date)} – ${date(unknown.at(-1).date)}: saldo onbekend.<span class="p3-wide"> Een bruikbaar beginsaldo ontbreekt voor deze dagen; de lijn begint bij het eerste bekende saldo.</span></p>`:'';
+  return `<div class="p3-chart">${gap}<svg viewBox="0 0 ${width} ${chartHeight}" role="group" aria-label="Verwachte saldo-ontwikkeling; selecteer een dag voor bedragen en gebeurtenissen">${known.length?ticks:''}${segment(segments.past,'history')}${segment(segments.future,'future')}${known.length?`<line x1="${plotStart}" x2="${plotEnd}" y1="${y(p.bufferCents)}" y2="${y(p.bufferCents)}" class="p3-buffer-line"/>`:''}${today}${markers}${labels}</svg><div class="p3-chart-legend">${segments.past.length?'<span class="p3-history-key p3-wide"><i aria-hidden="true">━</i> Verstreken dagen</span>':''}<span class="p3-wide">━ Vandaag en toekomst</span><span class="p3-mobile">━ Saldo</span><span class="p3-income-key">● Inkomsten</span><span class="p3-expense-key">● Uitgaven</span><span>◇ Minimum</span><span>┄ Buffer ${money(p.bufferCents)}</span></div><div class="p3-chart-controls"><label class="p3-day-select">Bekijk een dag <select data-p3-day aria-label="Dag in saldo-ontwikkeling">${days.map(d=>`<option value="${d.date}">${date(d.date)}${Number.isSafeInteger(d.expectedBalanceCents)?'':' · onbekend'}</option>`).join('')}</select></label><div class="p3-point-detail" data-p3-point-detail aria-live="polite" hidden></div></div></div>`;
 }
-const info=(key,title,content,buttonLabel='ⓘ')=>`<button type="button" class="p3-info-button" data-p3-info="${key}" aria-label="Uitleg over ${escape(title)}" aria-controls="p3-info-${key}" aria-expanded="false">${buttonLabel}</button><div class="p3-info-popover" id="p3-info-${key}" popover="auto" role="dialog" aria-modal="false" aria-label="${escape(title)}" data-p3-info-panel="${key}"><div class="p3-info-heading"><strong>${title}</strong><button type="button" class="ghost small" data-p3-close-info="${key}" aria-label="Sluiten · uitleg over ${escape(title)}">Sluiten</button></div>${content}</div>`;
+const info=(key,title,content,buttonLabel='ⓘ')=>`<button type="button" class="p3-info-button" data-p3-info="${key}" aria-label="Uitleg over ${escape(title)}" aria-controls="p3-info-${key}" aria-expanded="false">${buttonLabel}</button><div class="p3-info-popover" id="p3-info-${key}" popover="auto" role="dialog" aria-modal="false" aria-label="${escape(title)}" data-p3-info-panel="${key}"><div class="p3-info-heading"><strong>${title}</strong><button type="button" class="text-button small" data-p3-close-info="${key}" aria-label="Sluiten · uitleg over ${escape(title)}">Sluiten</button></div>${content}</div>`;
 const savingDate=value=>value?new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z')):'maandultimo';
 const calculationHelp=p=>{const s=p.monthEndSavings;return s?`${p.forecastNotice?`<p>${escape(p.forecastNotice)}</p>`:''}<p>Het maximaal over te boeken bedrag op ${savingDate(s.transferDate)}. Dit is geen geld dat vandaag vrij besteedbaar is.</p>${p.externalCurrentBalance?.source==='external'?'<p>De berekening gebruikt de laatst ontvangen ING-stand met de resterende planning en budgetten. Geïmporteerde bankboekingen worden niet opnieuw op die stand toegepast.</p>':'<p>De berekening gebruikt het vastgelegde saldo en de aanwezige transacties. Werk zelf je bank bij op de laatste dag van de maand. Onbevestigde bankdekking is informatief en houdt het bedrag niet tegen.</p>'}<p>Gepland sparen: ${money(s.plannedCents)}<br>Extra ruimte: ${money(s.extraCents)}</p><p>Verwacht eindsaldo: ${money(s.expectedEndBalanceCents)}<br>Nodig vanaf volgende maand: ${money(s.requiredOpeningCents)}<br>Inclusief permanente buffer: ${money(s.bufferCents??p.bufferCents)}.</p><p>Alleen de volledige volgende kalendermaand telt mee (tot en met ${date(s.assessmentEndDate)}). Salarissen en vaste lasten tellen op hun ingestelde betaaldatums. Budget vóór inkomen: ${money(s.budgetBeforeIncomeCents ?? 0)}. ${s.firstIncomeDate?`Eerste salaris of zakgeld: ${date(s.firstIncomeDate)}.`:'Geen eerste inkomensdag bekend; de budgetruimte wordt vanaf de 1e gereserveerd.'} ${(s.appliedBudgetBeforeIncomeCents ?? 0)<(s.budgetBeforeIncomeCents ?? 0)?`Het maandbudget is lager; toegepast: ${money(s.appliedBudgetBeforeIncomeCents)}.`:''} Dit bedrag is onderdeel van het variabele maandbudget en telt mee bij het benodigde beginsaldo op de 1e. Bij inkomen op de 1e is er geen voorafgaande budgetperiode. Het nog benodigde deel wordt vanaf de 1e meegerekend; de rest van het variabele maandbudget wordt alleen op de laatste kalenderdag afgetrokken. Concrete budgetbetalingen verlagen de resterende pot en tellen niet dubbel mee. De simulatie begint bij € 0; het benodigde beginsaldo is € 200 min de laagste cumulatieve kasstroom (inclusief het startpunt € 0). Veilig te sparen is het verwachte eindsaldo min dit beginsaldo, met minimaal € 0. De buffer telt precies één keer mee. De dagelijkse budgetspreiding voor Laagste prognose blijft ongewijzigd. Gepland sparen en Extra ruimte zijn alleen een vergelijking; de bestaande planning wordt niet automatisch gewijzigd.</p>`:'';};
 function qualityHelp(p){
@@ -122,7 +213,7 @@ export function bindBufferWarning(root,signal){
   },{capture:true,...(signal?{signal}:{})});
 }
 function recapAction(iconSvg){
-  return `<button type="button" class="p3-recap-link" data-p3-action="recap" hidden>${iconSvg('calendar')} Bekijk maandrecap <span aria-hidden="true">›</span></button>`;
+  return `<button type="button" class="p3-recap-link" data-p3-action="recap" aria-label="Bekijk maandrecap" hidden>${iconSvg('calendar')}<span class="p3-wide">Bekijk maandrecap</span><span class="p3-mobile">Maandrecap</span> <span aria-hidden="true">›</span></button>`;
 }
 function balanceHtml(balance,iconSvg,bankMarkup='',hasRecap=false){
   const balanceTime=new Intl.DateTimeFormat('nl-NL',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Amsterdam'});
@@ -131,7 +222,7 @@ function balanceHtml(balance,iconSvg,bankMarkup='',hasRecap=false){
   const balanceSub=balance?.source==='external'
     ?`${type} · ${escape(balance.providerType)} · ${date(balance.asOfDate)}${Number.isFinite(fetchedAt.getTime())?' · opgehaald '+escape(balanceTime.format(fetchedAt)):''}`
     :`Reconstructie · ${status(balance?.status)}`;
-  return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${balance?.balanceCents==null?'Saldo onbekend':money(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small>${balance?balanceSub:''}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap?recapAction(iconSvg):''}${bankMarkup?`<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>`:''}</div>`;
+  return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${balance?.balanceCents==null?'Saldo onbekend':money(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small class="${balance?.source==='external'||balance?.status==='confirmed'?'p3-extra':''}">${balance?balanceSub:''}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap?recapAction(iconSvg):''}${bankMarkup?`<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>`:''}</div>`;
 }
 function outlookHtml(p,profile,label,iconSvg,bankMarkup='',hasRecap=false,localBalance=null){
   if(!profile)return `<p class="p3-empty">Kies de primaire betaalrekening voor deze context. Er wordt geen willekeurige rekening gebruikt.</p>${action('accounts','Rekening instellen')}`;
@@ -139,7 +230,7 @@ function outlookHtml(p,profile,label,iconSvg,bankMarkup='',hasRecap=false,localB
   const saving=p.monthEndSavings,amount=saving?.safeCents??saving?.indicativeCents??null;
   const balance=p.externalCurrentBalance || p.currentBalance || p.opening;
   const reasons=explainLiquidityReasons({reasons:(saving?.reasons||[]).filter(r=>r.severity==='incomplete')});
-  return `<section class="p3-savings-card"><div class="p3-savings-main"><div class="p3-savings-copy"><h2>Veilig te sparen</h2><strong class="p3-savings-amount">${amount===null?'—':money(amount)}</strong><span class="p3-savings-date">${amount===null?'Bedrag niet vast te stellen':`Op ${savingDate(saving.transferDate)}${saving.status==='provisional'?' · Indicatie':''}`}</span>${info('free','Veilig te sparen',calculationHelp(p)+qualityHelp(p),'Bekijk berekening →')}</div><img class="p3-savings-art" src="dashboard-house.webp" alt="" aria-hidden="true"></div>${balanceHtml(balance,iconSvg,bankMarkup,hasRecap)}</section>${bufferWarningHtml(p.bufferWarning,label,iconSvg)}${amount===null?`<div class="p3-warning" role="status">Spaarbedrag nog niet te berekenen.${reasons.length?`<ul>${reasons.map(r=>`<li>${escape(r.problem)} ${escape(r.solution)}</li>`).join('')}</ul>`:''}</div>`:''}<div class="p3-outlook-footer"><span class="p3-account-name">Rekening: ${escape(profile.name)}</span>${p.reasons.length?action('settings',p.reasons.some(r=>r.code==='missing-reliable-horizon')?'Salarisdatum instellen':'Prognose instellen'):''}</div>`;
+  return `<section class="p3-savings-card"><div class="p3-savings-main"><div class="p3-savings-copy${amount>0?'':' is-neutral'}"><h2><span class="p3-mobile">${iconSvg('piggy')}</span>Veilig te sparen</h2><strong class="p3-savings-amount">${amount===null?'—':money(amount)}</strong><span class="p3-savings-date${amount!==null&&saving.status!=='provisional'?' p3-extra':''}">${amount===null?'Bedrag niet vast te stellen':`Op ${savingDate(saving.transferDate)}${saving.status==='provisional'?' · Indicatie':''}`}</span>${info('free','Veilig te sparen',calculationHelp(p)+qualityHelp(p),'Bekijk berekening →')}</div><img class="p3-savings-art" src="dashboard-house.webp" alt="" aria-hidden="true"></div>${balanceHtml(balance,iconSvg,bankMarkup,hasRecap)}</section>${bufferWarningHtml(p.bufferWarning,label,iconSvg)}${amount===null?`<div class="p3-warning" role="status">Spaarbedrag nog niet te berekenen.${reasons.length?`<ul>${reasons.map(r=>`<li>${escape(r.problem)} ${escape(r.solution)}</li>`).join('')}</ul>`:''}</div>`:''}<div class="p3-outlook-footer"><span class="p3-account-name">Rekening: ${escape(profile.name)}</span>${p.reasons.length?action('settings',p.reasons.some(r=>r.code==='missing-reliable-horizon')?'Salarisdatum instellen':'Prognose instellen'):''}</div>`;
 }
 function chartStatsHtml(p,iconSvg){
   if(!p)return '';
@@ -154,12 +245,26 @@ export function createDashboard(deps){
   let controller=null,chartObserver=null,chartFrame=0,recapTimer=0,selectedDay=null,lastChartWidth=0;
   let outlookBasis=null,chartMarkup='',lowerMarkup='';
   let generation=0,projection=null,filter='month',custom='',context='gezamenlijk',year=null,localPerson='dion',selectedMonth=null;
-  try{const pref=JSON.parse(localStorage.getItem('finize-dashboard-context')||'null');if(pref?.context==='persoonlijk')context=pref.context;if(['dion','dara'].includes(pref?.person))localPerson=pref.person;if(['month','7','14','custom','salary'].includes(pref?.filter))filter=pref.filter;if(pref?.month===deps.month())custom=pref.custom || '';else filter='month';if(filter==='custom'){try{dashboardPeriod({month:deps.month(),today:deps.today(),filter,custom});}catch{custom='';filter='month';}}}catch{}
-  function owner(){return context==='gezamenlijk'?'gezamenlijk':deps.personalRole()||localPerson;}
+  try{const pref=JSON.parse(localStorage.getItem('finize-dashboard-context')||'null');if(['month','7','14','custom','salary'].includes(pref?.filter))filter=pref.filter;if(pref?.month===deps.month())custom=pref.custom || '';else filter='month';if(filter==='custom'){try{dashboardPeriod({month:deps.month(),today:deps.today(),filter,custom});}catch{custom='';filter='month';}}}catch{}
+  function owner(){return deps.navigationContext().owner;}
   function savePreference(){try{localStorage.setItem('finize-dashboard-context',JSON.stringify({context,person:localPerson,filter,custom,month:deps.month()}));}catch{}}
+  let lastSummary=null;
   function renderLower(root,data=deps.summary(owner())){
-    const favorites=data.goals.filter(g=>g.doel.favoriet).slice(0,2);
-    const markup=`<section class="p3-allowance">${head('Zakgeld')}${data.retainedJointIncome?`<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>`:''}<div class="p3-allowance-grid">${data.allowances.map(p=>{const share=allowanceShare(p.amount,data.allowanceDistribution);return `<div class="p3-allowance-row"><span>${escape(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share===null?'Verdeling niet beschikbaar':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(share)+'% van het zakgeld'}</small></div>`;}).join('')}</div>${action('allowance','Hoe is dit verdeeld?')}</section><section class="p3-goals">${head('Favoriete spaardoelen')}<div class="p3-goal-list">${favorites.map(g=>{const target=Number(g.doel.doelbedrag)||0,saved=Number(g.doel.algespaard)||0,progress=target>0?saved/target*100:0;return `<div class="p3-goal">${deps.goalIcon(g.doel)}<div><strong>${escape(g.doel.naam)}</strong><span>${deps.eur(saved)} van ${deps.eur(target)}</span>${meter(progress,g.doel.naam)}</div><span aria-hidden="true">›</span></div>`;}).join('')||'<p class="p3-empty">Nog geen favoriete spaardoelen.</p>'}</div>${action('goals','Bekijk alle spaardoelen')}</section>`;
+    const metrics=root.querySelector('[data-p3-metrics]');
+    const showAllowance=deps.book?.()!=='personal'||deps.hasHousehold();
+    const metric=(action,title,amount)=>`<button type="button" data-p3-action="${action}"><span>${title} <span aria-hidden="true">›</span></span><strong>${Number.isFinite(amount)?deps.eur(amount):'—'}</strong></button>`;
+    const figures=[
+      data.income===null?'':metric('income','Inkomsten',data.income),
+      metric('expenses','Uitgaven',data.expenses),
+      showAllowance?metric('distribution','Zakgeld',data.allowances.reduce((sum,row)=>sum+row.amount,0)):''
+    ].join('');
+    if(metrics.innerHTML!==figures)metrics.innerHTML=figures;
+    const budgets=root.querySelector('[data-p3-budgets]');
+    const budgetRows=budgetRowsHtml(data.mobileBudgets,deps);
+    if(budgets.innerHTML!==budgetRows)budgets.innerHTML=budgetRows;
+    lastSummary=data;
+    const favorites=data.goals.filter(g=>g.doel.favoriet);
+    const markup=`<section class="p3-allowance">${head('Zakgeld')}${data.retainedJointIncome?`<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>`:''}<div class="p3-allowance-grid">${data.allowances.map(p=>{const share=allowanceShare(p.amount,data.allowanceDistribution);return `<div class="p3-allowance-row"><span>${escape(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share===null?'Verdeling niet beschikbaar':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(share)+'% van het zakgeld'}</small></div>`;}).join('')}</div>${action('allowance','Hoe is dit verdeeld?')}</section>${favoritesHtml(favorites,deps,matchMedia('(max-width:767px)').matches)}`;
     if(lowerMarkup===markup)return;
     const target=root.querySelector('[data-p3-summary]');
     target.innerHTML=markup;
@@ -174,10 +279,10 @@ export function createDashboard(deps){
     root.querySelector('[data-p3-day]').value=day;
     const detail=root.querySelector('[data-p3-point-detail]');detail.hidden=false;detail.removeAttribute('data-hover-detail');detail.removeAttribute('data-hover-tooltip');detail.removeAttribute('style');
     const signed=value=>(value>0?'+ ':'')+money(value);
-    if(!Number.isSafeInteger(d.expectedBalanceCents)){detail.innerHTML=`<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0,4)}</strong><button type="button" class="ghost small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div><p>Saldo onbekend: er is voor deze dag geen bruikbaar beginsaldo. Er wordt geen saldo teruggerekend uit een later ijkpunt.</p>${action('balance','Saldo controleren')}`;return;}
+    if(!Number.isSafeInteger(d.expectedBalanceCents)){detail.innerHTML=`<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0,4)}</strong><button type="button" class="text-button small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div><p>Saldo onbekend: er is voor deze dag geen bruikbaar beginsaldo. Er wordt geen saldo teruggerekend uit een later ijkpunt.</p>${action('balance','Saldo controleren')}`;return;}
     const rows=projection.events.filter(e=>d.eventIds.includes(e.id));
     const replaced=e=>(e.replacedPlans || []).map(plan=>` (planning ${money(Math.abs(plan.amountCents))} vervangen)`).join('');
-    detail.innerHTML=`<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0,4)}</strong><button type="button" class="ghost small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div><span>Berekend beginsaldo: ${money(d.openingBalanceCents)}</span><ul>${rows.map(e=>`<li>${escape(e.type==='balance-basis'?'Actuele saldobasis':e.type==='checkpoint'?'Handmatig saldo-ijkpunt':deps.eventLabel(e))}: <strong>${signed(e.amountCents)}</strong>${escape(replaced(e))} <span>(${e.type==='balance-basis'?'Aansluiting van historisch model op actueel saldo · alleen in deze grafiek':e.type==='checkpoint'?('Saldo ingesteld op '+money(e.observedBalanceCents)):e.type==='bank'?(e.status==='provisional'?'Voorlopig verwerkt · geboekt, nog nakijken':'Werkelijk'):e.type==='fixed'?'Geplande vaste last':e.type==='allowance'||e.type==='internal-transfer'?'Geplande interne overboeking':'Geplande inkomsten'})</span></li>`).join('')||(d.estimatedBudgetCents?'':'<li>Geen mutaties</li>')}${d.estimatedBudgetCents?`<li>Geschatte resterende budgetuitgaven: <strong>${signed(-d.estimatedBudgetCents)}</strong></li>`:''}</ul><span>Totaal mutaties: ${signed(d.mutationCents)}</span><strong>Berekend eindsaldo: ${money(d.expectedBalanceCents)}</strong><span>${d.checkpointId?'Saldo-ijkpunt aan het einde van deze dag · beginsaldo onbekend':'Berekend uit planning en beschikbare bankboekingen'} · ${status(projection.status)}</span>`;
+    detail.innerHTML=`<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0,4)}</strong><button type="button" class="text-button small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div><span>Berekend beginsaldo: ${money(d.openingBalanceCents)}</span><ul>${rows.map(e=>`<li>${escape(e.type==='balance-basis'?'Actuele saldobasis':e.type==='checkpoint'?'Handmatig saldo-ijkpunt':deps.eventLabel(e))}: <strong>${signed(e.amountCents)}</strong>${escape(replaced(e))} <span>(${e.type==='balance-basis'?'Aansluiting van historisch model op actueel saldo · alleen in deze grafiek':e.type==='checkpoint'?('Saldo ingesteld op '+money(e.observedBalanceCents)):e.type==='bank'?(e.status==='provisional'?'Voorlopig verwerkt · geboekt, nog nakijken':'Werkelijk'):e.type==='fixed'?'Geplande vaste last':e.type==='allowance'||e.type==='internal-transfer'?'Geplande interne overboeking':'Geplande inkomsten'})</span></li>`).join('')||(d.estimatedBudgetCents?'':'<li>Geen mutaties</li>')}${d.estimatedBudgetCents?`<li>Geschatte resterende budgetuitgaven: <strong>${signed(-d.estimatedBudgetCents)}</strong></li>`:''}</ul><span>Totaal mutaties: ${signed(d.mutationCents)}</span><strong>Berekend eindsaldo: ${money(d.expectedBalanceCents)}</strong><span>${d.checkpointId?'Saldo-ijkpunt aan het einde van deze dag · beginsaldo onbekend':'Berekend uit planning en beschikbare bankboekingen'} · ${status(projection.status)}</span>`;
   }
   function chartDay(root,e){
     if(!chartDays(projection).length)return;
@@ -188,7 +293,7 @@ export function createDashboard(deps){
     return chartDays(projection)[index]?.date;
   }
   function unmount(){
-    ++generation;controller?.abort();clearTimeout(recapTimer);chartObserver?.disconnect();chartObserver=null;
+    ++generation;controller?.abort();clearTimeout(recapTimer);chartObserver?.disconnect();chartObserver=null;lastSummary=null;
     if(chartFrame)cancelAnimationFrame(chartFrame);chartFrame=0;lastChartWidth=0;projection=null;outlookBasis=null;chartMarkup='';lowerMarkup='';
   }
   function drawChart(root,force=false){
@@ -199,7 +304,7 @@ export function createDashboard(deps){
     const focused=document.activeElement,focusDay=host.contains(focused)?focused.dataset?.p3Point:null;
     const focusSelect=host.contains(focused)&&focused.matches('[data-p3-day]');
     lastChartWidth=width;
-    const html=chartHtml(projection,width);
+    const html=chartHtml(projection,width,matchMedia('(max-width:767px)').matches);
     if(chartMarkup===html){
       if(selectedDay&&host.querySelector('[data-p3-point-detail]')?.hidden)showDay(root,selectedDay);
       return;
@@ -241,8 +346,10 @@ export function createDashboard(deps){
     const main=card.querySelector('.p3-savings-main'),nextMain=next.querySelector('.p3-savings-main');
     const panel=main?.querySelector('#p3-info-free'),nextPanel=nextMain?.querySelector('#p3-info-free');
     if(panel&&nextPanel){
+      main.querySelector('.p3-savings-copy').className=nextMain.querySelector('.p3-savings-copy').className;
       for(const selector of ['.p3-savings-amount','.p3-savings-date']){
         const target=main.querySelector(selector),source=nextMain.querySelector(selector);
+        target.className=source.className;
         if(target.textContent!==source.textContent)target.textContent=source.textContent;
         if(target.dataset.beforeBankUpdate!==undefined)target.dataset.beforeBankUpdate=source.textContent;
       }
@@ -266,6 +373,7 @@ export function createDashboard(deps){
   function patchBalance(section,next){
     for(const selector of ['button[data-p3-action="balance"] strong',':scope > small']){
       const current=section.querySelector(selector),incoming=next.querySelector(selector);
+      if(current&&incoming)current.className=incoming.className;
       if(current&&incoming&&current.textContent!==incoming.textContent)current.textContent=incoming.textContent;
     }
     for(const selector of ['[data-p3-action="recap"]','.p3-bank-detail']){
@@ -290,6 +398,7 @@ export function createDashboard(deps){
     if(savingStatus){
       const message = status === 'refreshing' ? ' · Bankgegevens worden bijgewerkt' :
         status === 'failed' ? ' · Bankgegevens konden niet volledig worden bijgewerkt' : '';
+      savingStatus.classList.toggle("has-bank-message",!!message);
       const original = savingStatus.dataset.beforeBankUpdate ?? savingStatus.textContent;
       savingStatus.dataset.beforeBankUpdate = original;
       if(savingStatus.textContent !== original+message) savingStatus.textContent = original+message;
@@ -350,7 +459,7 @@ export function createDashboard(deps){
         error.textContent='';
         periodLabel.textContent=forecastPeriod(chart);
         drawChart(root,true);
-        const nextPayments=paymentsHtml(chart,deps.eventLabel,deps.canOpenEvent,deps.iconSvg);
+        const nextPayments=paymentsHtml(chart,deps);
         if(payments.innerHTML!==nextPayments)payments.innerHTML=nextPayments;
         showBudgetNotice(root,profile,month,scope,deps.hasPreview?.()?recorded.result.budgetProposal:initialProposal);
         return;
@@ -384,7 +493,7 @@ export function createDashboard(deps){
     if(!keepView){
       error.textContent='';
       chartMarkup='';
-      chart.innerHTML='<p class="p3-empty">Saldo-ontwikkeling laden…</p>';
+      chart.innerHTML='<p class="p3-empty loading-skeleton" role="status">Saldo-ontwikkeling laden…</p>';
       payments.innerHTML='';
       periodLabel.textContent='Prognoseperiode laden…';
       lastChartWidth=0;
@@ -450,14 +559,14 @@ export function createDashboard(deps){
       error.textContent='';
       periodLabel.textContent=forecastPeriod(p);
       drawChart(root,true);
-      const nextPayments=paymentsHtml(p,deps.eventLabel,deps.canOpenEvent,deps.iconSvg);
+      const nextPayments=paymentsHtml(p,deps);
       if(payments.innerHTML!==nextPayments)payments.innerHTML=nextPayments;
       const budgetProposal=month===asOfDate.slice(0,7)?candidate===deps.state()?initialProposal:deps.budgetProposal?.(profile,month):null;
       showBudgetNotice(root,profile,month,scope,budgetProposal);
       if(key&&basis.projectionInput&&basis.kpis.financialBasis===basis.projectionInput.basis.sha256){
         const summary=deps.summary(owner());
         const display=Object.fromEntries(p.events.map(event=>[event.id,{
-          label:deps.eventLabel(event),canOpen:deps.canOpenEvent(event)
+          label:deps.eventLabel(event),canOpen:deps.canOpenEvent(event),...(event.type==='fixed'?{category:deps.paymentCategory(event)}:{})
         }]));
         deps.saveProjection?.(key,{kpis:basis.kpis,chart:p,summary,profile,display,budgetProposal:budgetProposal??null},basis.projectionInput);
       }
@@ -487,8 +596,27 @@ export function createDashboard(deps){
   },mount(root){
     unmount();controller=new AbortController();const signal=controller.signal;
     bindBufferWarning(root,signal);
-    if(deps.book?.())context=deps.book()==='personal'?'persoonlijk':'gezamenlijk';
-    const month=deps.month();if(selectedMonth!==null&&selectedMonth!==month){filter='month';custom='';selectedDay=null;savePreference();}selectedMonth=month;const bounds=dashboardPeriod({month,today:deps.today()});root.classList.add('p3-dashboard');root.insertAdjacentHTML('beforeend',`<div class="p3-surface"><div class="p3-toolbar"><div class="p3-context" role="group" aria-label="Dashboardcontext">${(deps.book?.() && !deps.hasHousehold()?[]:['gezamenlijk','persoonlijk']).map(c=>`<button type="button" data-p3-context="${c}" aria-pressed="${context===c}">${c==='gezamenlijk'?'Gezamenlijk':'Persoonlijk'}</button>`).join('')}</div>${!deps.personalRole()?`<label class="p3-person">Persoon <select data-p3-person><option value="dion" ${localPerson==='dion'?'selected':''}>Dion</option><option value="dara" ${localPerson==='dara'?'selected':''}>Dara</option></select></label>`:''}</div><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div data-p3-projection-error role="status"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head('Saldo-ontwikkeling',info('chart','Saldo-ontwikkeling','<p>Oranje toont het verleden, groen vandaag en de toekomst. Kies een dag voor bedragen en betalingen. Het minimum en de bufferlijn blijven zichtbaar.</p>'))}<div class="p3-period-controls"><label class="p3-filter-select">Periode <select data-p3-filter aria-label="Prognoseperiode">${[['month','Deze maand'],['7','7 dagen'],['14','14 dagen'],['custom','Eigen datum'],['salary','Volgend salaris']].map(([value,title])=>`<option value="${value}" ${filter===value?'selected':''}>${title}</option>`).join('')}</select></label><label class="p3-custom" ${filter==='custom'?'':'hidden'}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><section class="p3-payments-section">${head('Komende betalingen',action('payments','Bekijk alles'))}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><div class="p3-summary" data-p3-summary></div></div>`);
+    const mobile=matchMedia('(max-width:767px)');
+    if(mobile.matches){filter='month';custom='';}
+    mobile.addEventListener('change',event=>{
+      if(lastSummary)renderLower(root,lastSummary);
+      const list=root.querySelector('[data-p3-payments]');
+      list.previousElementSibling.outerHTML=paymentsHead(deps.iconSvg,event.matches);
+      if(projection)list.innerHTML=paymentsHtml(projection,deps);
+      if(!event.matches||filter==='month'&&!custom)return;
+      filter='month';custom='';selectedDay=null;
+      root.querySelector('[data-p3-filter]').value=filter;
+      root.querySelector('[data-p3-custom]').value='';
+      root.querySelector('.p3-custom').hidden=true;
+      load(root);
+    },{signal});
+    const selection=deps.navigationContext();
+    context=selection.personal?'persoonlijk':'gezamenlijk';
+    localPerson=selection.person;
+    const month=deps.month();if(selectedMonth!==null&&selectedMonth!==month){filter='month';custom='';selectedDay=null;savePreference();}selectedMonth=month;const bounds=dashboardPeriod({month,today:deps.today()});root.classList.add('p3-dashboard');root.insertAdjacentHTML('beforeend',`<div class="p3-surface">${root.querySelector(".account-header")?"":deps.accountSelector()}<div class="p3-overview"><div data-p3-outlook><div data-p3-outlook-content style="display:contents"></div><div class="feedback" data-tone="danger" data-p3-projection-error role="alert"></div><div class="p3-panel" data-p3-budget-proposal role="status" hidden></div></div><section class="p3-chart-section">${head('Saldo-ontwikkeling',info('chart','Saldo-ontwikkeling','<p><span class="p3-wide">Oranje toont het verleden, groen vandaag en de toekomst. </span><span class="p3-mobile">De blauwe lijn toont het saldo. De ruit markeert het minimum en de stippellijn de buffer.</span> Kies een dag voor bedragen en betalingen.</p>'))}<div class="p3-period-controls"><button type="button" class="p3-mobile" data-p3-details aria-expanded="false">Grafiekdetails <span aria-hidden="true">⌄</span></button><label class="p3-filter-select"><span class="p3-wide">Periode</span> <select data-p3-filter aria-label="Prognoseperiode">${[['month','Deze maand'],['7','7 dagen'],['14','14 dagen'],['custom','Eigen datum'],['salary','Volgend salaris']].map(([value,title])=>`<option value="${value}" ${filter===value?'selected':''}>${title}</option>`).join('')}</select></label><label class="p3-custom" ${filter==='custom'?'':'hidden'}>Tot en met <input type="date" data-p3-custom min="${bounds.minDate}" max="${bounds.maxDate}" value="${custom}" required></label></div><p class="p3-period" data-p3-period aria-live="polite"></p><div data-p3-chart></div><div class="p3-chart-stats" data-p3-chart-stats></div></section><div class="p3-mobile" data-p3-metrics></div></div><section class="p3-payments-section">${paymentsHead(deps.iconSvg,mobile.matches)}<ul class="p3-payments" data-p3-payments tabindex="0" aria-label="Toekomstige vaste betalingen en inkomsten"></ul></section><section class="p3-budgets-section">
+      ${head(deps.iconSvg('handCoins')+'Budgetten',action('edit-budgets','Wijzigen'))}
+      <div data-p3-budgets></div>
+    </section><div class="p3-summary" data-p3-summary></div></div>`);
     root.querySelector('.p3-person')?.toggleAttribute('hidden',context==='gezamenlijk');
     const isInfoOpen=panel=>typeof panel.showPopover==='function'?panel.matches(':popover-open'):panel.dataset.open==='true';
     const closeInfo=panel=>{if(!panel)return;const key=panel.dataset.p3InfoPanel;if(typeof panel.hidePopover==='function'){if(isInfoOpen(panel))panel.hidePopover();}else{delete panel.dataset.open;}root.querySelector(`[data-p3-info="${key}"]`)?.setAttribute('aria-expanded','false');};
@@ -526,7 +654,32 @@ export function createDashboard(deps){
     },{signal});
     root.addEventListener('pointerout',e=>{if(e.pointerType==='mouse'&&e.target.closest('[data-p3-point]')!==e.relatedTarget?.closest?.('[data-p3-point]'))hideHover();},{signal});
     root.addEventListener('keydown',e=>{if(e.key==='Escape'){const detail=root.querySelector('[data-p3-point-detail]');if(detail)detail.hidden=true;}const point=e.target.closest('g[data-p3-point]');if(point&&['Enter',' '].includes(e.key)){e.preventDefault();showDay(root,point.dataset.p3Point);}},{signal});
-    root.addEventListener('click',e=>{const day=chartDay(root,e);if(day)showDay(root,day);if(e.target.closest('[data-p3-close-detail]')){root.querySelector('[data-p3-point-detail]').hidden=true;selectedDay=null;root.querySelectorAll('[data-p3-point]').forEach(p=>p.setAttribute('aria-pressed','false'));}const button=e.target.closest('button');if(!button)return;if(button.dataset.p3Context){if(deps.book?.() && context!==button.dataset.p3Context){deps.changeBook(button.dataset.p3Context);return;}context=button.dataset.p3Context;savePreference();root.querySelectorAll('[data-p3-context]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.p3Context===context)));const person=root.querySelector('.p3-person');if(person)person.hidden=context==='gezamenlijk';renderLower(root);load(root);}if(button.dataset.p3Event){const event=paymentEvents(projection).find(e=>e.id===button.dataset.p3Event);if(event)deps.openEvent(event);}if(button.dataset.p3Point)showDay(root,button.dataset.p3Point);if(button.dataset.p3Action){const profile=primaryAccount(deps.profiles(),owner());switch(button.dataset.p3Action){case 'recap':{const month=deps.month(),now=new Date();if(profile&&deps.recap&&recapAvailable(month,now))void openMonthRecap({profile,month,now,trigger:button,deps,escape,money});break;}case 'balance':deps.balance(profile?.id);break;case 'settings':profile?deps.settings(profile.id):deps.balance();break;case 'accounts':deps.balance();break;case 'payments':deps.modal(`<h2>Betalingen binnen je prognoseperiode</h2><p>${date(projection?.displayStartDate || projection?.asOfDate)} tot en met ${date(projection?.horizon?.endDate)}</p><ul class="p3-payments">${projection?paymentsHtml(projection,deps.eventLabel,deps.canOpenEvent,deps.iconSvg):'<li>Stel eerst je prognose in.</li>'}</ul>`,id=>{const event=paymentEvents(projection).find(e=>e.id===id);if(event)deps.openEvent(event);});break;case 'goals':deps.navigate('spaardoelen');break;default:deps.navigate(owner());}}},{signal});
-    root.addEventListener('change',e=>{if(e.target.matches('[data-p3-custom]')&&custom!==e.target.value){custom=e.target.value;savePreference();load(root);}if(e.target.matches('[data-p3-person]')){localPerson=e.target.value;savePreference();renderLower(root);load(root);}if(e.target.matches('[data-p3-filter]')){filter=e.target.value;savePreference();root.querySelector('.p3-custom').hidden=filter!=='custom';if(filter==='custom'&&!custom){++generation;projection=null;root.querySelector('[data-p3-period]').textContent='Kies een einddatum';root.querySelector('[data-p3-projection-error]').textContent='Kies een einddatum voor je prognose.';root.querySelector('[data-p3-chart]').innerHTML=chartHtml(null);root.querySelector('[data-p3-payments]').innerHTML='<li class="p3-empty">Kies eerst een einddatum.</li>';root.querySelector('[data-p3-custom]').focus();}else load(root);}if(e.target.matches('[data-p3-day]'))showDay(root,e.target.value);if(e.target.matches('[data-p3-year]')){year=Number(e.target.value);root.querySelector('[data-p3-year-panel]').innerHTML=yearHtml(year,deps.getMonth);}},{signal});
+    root.addEventListener('click',e=>{const day=chartDay(root,e);if(day)showDay(root,day);if(e.target.closest('[data-p3-close-detail]')){root.querySelector('[data-p3-point-detail]').hidden=true;selectedDay=null;root.querySelectorAll('[data-p3-point]').forEach(p=>p.setAttribute('aria-pressed','false'));}const button=e.target.closest('button');if(!button)return;if(button.hasAttribute('data-p3-details')){button.setAttribute('aria-expanded',String(button.getAttribute('aria-expanded')!=='true'));return;}if(button.dataset.p3Context){if(deps.book?.() && context!==button.dataset.p3Context){deps.changeBook(button.dataset.p3Context);return;}context=button.dataset.p3Context;deps.rememberOwner(context==='persoonlijk'?localPerson:'gezamenlijk');deps.updateMobileBank();savePreference();root.querySelectorAll('[data-p3-context]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.p3Context===context)));const person=root.querySelector('.p3-person');if(person)person.hidden=context==='gezamenlijk';renderLower(root);load(root);}if(button.dataset.p3Event){const event=paymentEvents(projection).find(e=>e.id===button.dataset.p3Event);if(event)deps.openEvent(event);}if(button.dataset.p3Point)showDay(root,button.dataset.p3Point);if(button.dataset.p3Action){const profile=primaryAccount(deps.profiles(),owner());switch(button.dataset.p3Action){case 'recap':{const month=deps.month(),now=new Date();if(profile&&deps.recap&&recapAvailable(month,now))void openMonthRecap({profile,month,now,trigger:button,deps,escape,money});break;}case 'income':deps.income(owner(),button);break;
+      case 'expenses':deps.expenses(owner());break;
+      case 'favorite':{
+        const item=lastSummary?.goals.find(g=>g.doel.id===button.dataset.goalId&&g.doel.favoriet);
+        if(item)deps.goalDetails(owner(),item.doel.id,goalDetailsHtml(item,deps),button);
+        break;
+      }
+      case 'edit-budgets':deps.editBudgets(owner());break;
+      case 'budget':deps.budgetTransactions(button.dataset.category,owner(),button.dataset.budgetId);break;
+      case 'distribution':{
+        const details=root.querySelector('.p3-allowance')?.cloneNode(true);
+        details?.querySelector('.p3-head')?.remove();
+        details?.querySelector('[data-p3-action="allowance"]')?.remove();
+        if(details)deps.modal(details.innerHTML,undefined,'Zakgeldverdeling');
+        break;
+      }
+      case 'balance':deps.balance(profile?.id);break;case 'settings':profile?deps.settings(profile.id):deps.balance();break;case 'accounts':deps.balance();break;case 'fixed':deps.fixed(owner());break;case 'payments':{
+        const heading=mobile.matches?'':`<h2>Betalingen binnen je prognoseperiode</h2><p>${date(projection?.displayStartDate || projection?.asOfDate)} tot en met ${date(projection?.horizon?.endDate)}</p>`;
+        const rows=projection?paymentsHtml(projection,deps):'<li>Stel eerst je prognose in.</li>';
+        deps.modal(`${heading}<ul class="p3-payments">${rows}</ul>`,id=>{
+          const event=paymentEvents(projection).find(e=>e.id===id);
+          if(event)deps.openEvent(event);
+        },mobile.matches?'Komende betalingen · '+deps.monthLabel():undefined);
+        break;
+      }
+      case 'goals':deps.navigate('spaardoelen');break;default:deps.navigate(owner());}}},{signal});
+    root.addEventListener('change',e=>{if(e.target.matches('[data-p3-custom]')&&custom!==e.target.value){custom=e.target.value;savePreference();load(root);}if(e.target.matches('[data-p3-person]')){localPerson=e.target.value;deps.rememberOwner(localPerson);deps.updateMobileBank();savePreference();renderLower(root);load(root);}if(e.target.matches('[data-p3-filter]')){filter=e.target.value;savePreference();root.querySelector('.p3-custom').hidden=filter!=='custom';if(filter==='custom'&&!custom){++generation;projection=null;root.querySelector('[data-p3-period]').textContent='Kies een einddatum';root.querySelector('[data-p3-projection-error]').textContent='Kies een einddatum voor je prognose.';root.querySelector('[data-p3-chart]').innerHTML=chartHtml(null);root.querySelector('[data-p3-payments]').innerHTML='<li class="p3-empty">Kies eerst een einddatum.</li>';root.querySelector('[data-p3-custom]').focus();}else load(root);}if(e.target.matches('[data-p3-day]'))showDay(root,e.target.value);if(e.target.matches('[data-p3-year]')){year=Number(e.target.value);root.querySelector('[data-p3-year-panel]').innerHTML=yearHtml(year,deps.getMonth);}},{signal});
   }};
 }

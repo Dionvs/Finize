@@ -280,7 +280,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
   }
   .u5-joint-goals-preview .mobile-goal-main>strong{grid-column:1;grid-row:1;font-size:13px}
   .u5-joint-goals-preview .mobile-goal-main>span:not(.goal-inleg-breakdown){grid-column:2;grid-row:1;text-align:center}
-  .u5-joint-goals-preview .mobile-goal-main>.progress-track{grid-column:2;grid-row:2;height:7px}
+  .u5-joint-goals-preview .mobile-goal-main>.progress-track{grid-column:2;grid-row:2;height:4px}
   .u5-joint-goals-preview .mobile-goal-main>.mobile-goal-needed{grid-column:1;grid-row:2}
   .u5-joint-goals-preview .mobile-goal-main>.goal-inleg-breakdown{grid-column:2;grid-row:3}
   .u5-joint-goals-preview .mobile-goal-main>em:last-child{grid-column:1;grid-row:3}
@@ -299,16 +299,13 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
   .u5-fixed-costs-overview-list .progress-item{display:grid;grid-template-columns:38px minmax(0,1fr);gap:6px 10px;align-items:center;margin:0}
   .u5-fixed-costs-overview-list .progress-item-icon{grid-row:1 / span 2;width:38px;height:38px}
   .u5-fixed-costs-overview-list .progress-top{grid-column:2}
-  .u5-fixed-costs-overview-list .progress-track{grid-column:2;height:7px}
+  .u5-fixed-costs-overview-list .progress-track{grid-column:2;height:4px}
   .manage-stack{gap:12px}
   .manage-section>summary{background:rgba(255,250,244,.65)}
   .table-wrap,.scroll-area{scrollbar-color:rgba(88,124,76,.35) transparent}
   table{font-variant-numeric:tabular-nums}
 
   .u5-goal-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:16px 0}
-  .u5-segmented{display:flex;gap:3px;padding:4px;border:1px solid var(--border);border-radius:13px;background:rgba(255,250,244,.8)}
-  .u5-segmented button{min-height:34px;padding:7px 11px;border:0;box-shadow:none;background:transparent}
-  .u5-segmented button.active{background:var(--green);color:white}
   .u5-goal-master{display:grid;grid-template-columns:minmax(280px,360px) minmax(0,1fr);gap:18px;align-items:start}
   .u5-goal-list{position:sticky;top:116px;padding:15px !important}
   .u5-goal-list-scroll{display:grid;gap:7px;max-height:calc(100vh - 280px);overflow:auto;padding-right:3px;margin-bottom:10px}
@@ -320,13 +317,8 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
   .u5-goal-owner-items{display:grid;gap:7px}
   .u5-goal-list-card{
     width:100%;display:grid;grid-template-columns:22px 56px minmax(0,1fr) 28px;align-items:center;gap:8px;
-    min-height:80px;padding:9px;border:1px solid var(--border-soft);border-radius:14px;background:#fffaf4;
-    color:var(--text);text-align:left;box-shadow:none;cursor:pointer
+    min-height:80px;padding:9px;text-align:left;
   }
-  @media (hover: hover) and (pointer: fine){
-.u5-goal-list-card:hover{transform:none;background:#fffdf9}
-}
-  .u5-goal-list-card.active{border-color:rgba(88,124,76,.55);background:var(--green-bg);box-shadow:inset 3px 0 0 var(--green)}
   .u5-goal-list-image{width:56px;height:56px;display:grid;place-items:center;border-radius:13px;background:var(--green-bg);background-size:cover;background-position:center;font-size:24px}
   .u5-goal-list-copy{display:grid;gap:6px;min-width:0;max-width:100%}
   .u5-goal-list-title{display:flex;justify-content:space-between;gap:8px;min-width:0;max-width:100%}
