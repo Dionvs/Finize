@@ -7232,7 +7232,7 @@ function u2OpenProcessModal(owner){
 function editMobileSubgoal(parent,original,stored,apply){
   const child=original?clone(original):{id:uid(),naam:'',gespaard:0,link:''};
   const dialog=document.createElement('dialog');
-  dialog.className='goal-product';
+  dialog.className='form-sheet goal-product';
   dialog.setAttribute('aria-labelledby','productTitle');
   dialog.innerHTML=`<form class="recurring-fields">
     <h2 id="productTitle">Subdoel ${original?'bewerken':'toevoegen'}</h2>
@@ -8452,7 +8452,7 @@ async function readBudgetProposal(profile,month) {
   return current&&valid()?currentBudgetProposal(current,month):null;
 }
 window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getProjection:projectedBankAccount,readOverview:readBankAccountOverview,readBudgetProposal,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,balances:window.FinizeBalances,
-  ownerLabel,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings')bankAccountsSettingsOpen=false;activeTab='settings';renderActiveTab();},
+  ownerLabel,activeOwner:()=>navigationContext().owner,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings')bankAccountsSettingsOpen=false;activeTab='settings';renderActiveTab();},
   save:saveBankAccount,hasConflict:()=>CloudAdapter.conflict,openConflicts:()=>window.FinizeUpdate4.openConflicts()});
 async function saveBankAccount(command){
     await ensureFinancialBook();

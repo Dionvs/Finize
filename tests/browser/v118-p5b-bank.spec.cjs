@@ -70,13 +70,16 @@ test('P5b explicit disabled override blocks bank requests', async ({ page }) => 
 
 test('a background update keeps an unfocused forecast-settings draft on the selected account',async({page})=>{
   await boot(page,390,false);
+  await page.locator('[data-open-liquidity]').click();
   const buffer=page.locator('[data-liquidity-form] [name="buffer"]');
   await buffer.fill('321.09');
   await page.locator('[data-liquidity-form] [type="submit"]').focus();
   await page.evaluate(()=>window.dispatchEvent(new Event('finize:members-changed')));
   await expect(page.locator('#tab-settings #financialViewStatus')).toBeVisible();
   await expect(buffer).toHaveValue('321.09');
-  await expect(page.getByRole('heading',{name:'ING synthetisch',level:2})).toBeVisible();
+  await expect(page.locator('[data-liquidity-form]')).toContainText('ING synthetisch');
+  page.once('dialog',d=>d.accept());
+  await page.locator('[data-liquidity-form] .overlay-header button').click();
   await page.locator('[data-accounts-back]').click();
   await expect(page.locator('[data-account-open="joint"]')).toBeVisible();
   await expect(page.locator('#financialViewStatus')).toHaveCount(0);

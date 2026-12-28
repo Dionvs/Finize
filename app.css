@@ -4572,6 +4572,14 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-month-available-card{curs
   .u5-joint-goals-preview .savings-month-button{gap:.8cqi;}
 }
 
+@media(max-width:767px){
+  .form-sheet h2{margin:0;font-size:var(--type-h2)}
+  .form-sheet small{font-size:var(--type-small);color:var(--text-secondary)}
+  .form-sheet{width:100%;max-width:100%;margin:auto 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));border:0;border-radius:16px 16px 0 0;color:var(--text-primary);background:var(--bg);max-height:var(--visible-height,100dvh);overflow:auto}
+  .form-sheet::backdrop{background:rgb(0 0 0 / 32%)}
+  .form-sheet .modal-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0}
+}
+
 /* Finize bron: auth.css */
 body.auth-pending{overflow:hidden;background:var(--bg)}
 body.auth-pending>:not(#authRoot):not(script){visibility:hidden}
@@ -4690,6 +4698,26 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
 
 @media(max-width:359px){
   .u6-household-members{grid-template-columns:1fr}
+}
+
+@media(max-width:767px){
+  .account-editor h2{font-size:var(--type-h2);overflow-wrap:anywhere}
+  .account-editor .hint,.bank-accounts .balance-form .hint{font-size:var(--type-small);line-height:1.5;color:var(--text-secondary)}
+  .account-editor :is([role=alert],[role=status]):empty{display:none}
+  .account-editor .bank-account-fields,.account-editor [data-income-receipts]{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
+  .account-editor [data-income-receipts]:empty{display:none}
+  .account-editor .u2-editor-details>.recurring-fields{padding:12px}
+  .account-editor fieldset.bank-account-fields{margin:0;padding:12px;border:1px solid var(--border-default);border-radius:12px}
+  .account-editor legend,.account-editor .bank-account-archive-filter{font-size:var(--type-body)}
+  .account-editor .p3-panel{display:grid;gap:8px;min-width:0}
+  .account-editor .p3-panel summary{display:flex;align-items:center;min-height:44px;font-size:var(--type-body);cursor:pointer}
+  .account-editor .p3-panel summary::after{content:'⌄';margin-left:auto}
+  .account-editor .p3-panel details[open] summary::after{transform:rotate(180deg)}
+  .account-editor .p3-panel ul{padding-left:16px;font-size:var(--type-small)}
+  .account-editor [data-budget-adjust]{width:100%}
+  .proposal-amount,.form-sheet header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .proposal-amount{flex-wrap:wrap;font-size:var(--type-body)}
+  .proposal-amount strong{font-variant-numeric:tabular-nums}
 }
 
 /* Finize bron: goals.css */
@@ -4871,11 +4899,11 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
   .goal-form header,.goal-children{display:grid;gap:8px;min-width:0}
   .goal-form header{outline:none;display:flex;flex-direction:column}
   .goal-steps-actions>button{grid-column:1/-1}
-  .goal-form h3,.goal-product h2{margin:0}
+  .goal-form h3{margin:0}
   .goal-form .goal-image-field{position:relative;cursor:pointer}
   .goal-form #goalEditImage{position:absolute;width:1px;height:1px;opacity:0}
   .goal-form .goal-image-field:focus-within .goal-image-preview{outline:2px solid var(--border-functional)}
-  .goal-form small,.goal-product small{font-size:var(--type-small);color:var(--text-secondary)}
+  .goal-form small{font-size:var(--type-small);color:var(--text-secondary)}
   .goal-form .goal-image-preview{height:80px;background-color:var(--card)}
   .goal-form .goal-image-preview svg{width:32px;height:32px}
   .goal-form #goalEditImageRemove:disabled{display:none}
@@ -4889,9 +4917,6 @@ body.v4-app[data-real-active-tab="spaardoelen"] .u2-goal-accordion>summary::afte
   .goal-child .icon-button svg{transform:rotate(90deg)}
   .goal-child-edit{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:0;border:0;background:transparent;text-align:left;overflow-wrap:anywhere}
   .goal-child-edit svg{flex:none}
-  .goal-product{width:100%;max-width:100%;margin:auto 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));border:0;border-radius:16px 16px 0 0;color:var(--text-primary);background:var(--bg);max-height:var(--visible-height,100dvh);overflow:auto}
-  .goal-product::backdrop{background:rgb(0 0 0 / 32%)}
-  .goal-product .modal-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0}
 }
 
 /* Finize bron: dashboard.css */

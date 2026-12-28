@@ -408,7 +408,7 @@ function update() {
   }
 }
 document.addEventListener('focusin', event => {
-  if (picker?.open || event.target.closest('.remove-confirm,.goal-product')) return;
+  if (picker?.open || event.target.closest('.remove-confirm,.form-sheet')) return;
   // Existing open handlers may focus the dialog before the observer runs.
   // Do not mistake that first internal focus for the element that opened it.
   if (!active && !event.target.closest(modalSelector)) lastOutside = event.target;
@@ -419,7 +419,7 @@ for (const type of ['input','change']) document.addEventListener(type, event => 
   if (active?.contains(event.target)) sessions.get(active).edited = true;
 }, true);
 document.addEventListener('click', event => {
-  if (!active || event.target.closest('.remove-confirm,.goal-product')) return;
+  if (!active || event.target.closest('.remove-confirm,.form-sheet')) return;
   const button = event.target.closest('button');
   const isClose = button && active.contains(button) &&
     (button.matches('[data-u3-back-planning],[data-budget-back]') || /^(sluiten|annuleren)$/i.test(button.textContent.trim()) || button.getAttribute('aria-label') === 'Sluiten');
@@ -427,7 +427,7 @@ document.addEventListener('click', event => {
   if ((isClose || isBackdrop) && !allowClose(active)) { event.preventDefault(); event.stopImmediatePropagation(); }
 }, true);
 document.addEventListener('keydown', event => {
-  if (picker?.open || event.target.closest?.('.remove-confirm,.goal-product') || !active || event.defaultPrevented) return;
+  if (picker?.open || event.target.closest?.('.remove-confirm,.form-sheet') || !active || event.defaultPrevented) return;
   if (event.key === 'Escape') {
     // Reuse the existing button, including its draft preservation and validation behavior.
     const button = closeButton(active);

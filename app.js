@@ -6334,6 +6334,49 @@
  <p class="hint">Kies per ontvangst salaris óf zakgeld, van wie en wanneer. ${((_a2 = globalThis.FinizeAccountView) == null ? void 0 : _a2.book()) === "household" ? "Zakgeld is een uitbetaling vanaf de gezamenlijke rekening." : "Zakgeld hoort op de persoonlijke betaalrekening van die persoon."} Het bedrag volgt automatisch de bestaande maandberekening. In een kortere maand gebruiken we de laatste kalenderdag. Niet ingesteld betekent dat geen betaaldag bekend is. ${joint ? "De standaardbuffer voor de primaire gezamenlijke betaalrekening is € 200." : ""}</p>
  <p role="alert" data-liquidity-error></p><div class="bank-account-actions"><button class="primary" type="submit">Prognose-instellingen opslaan</button></div></form></section>`;
   }
+  function prepareMobileSettings(form, profile, month) {
+    const primary = form.querySelector(".bank-account-archive-filter");
+    const receipts = form.querySelector("[data-income-receipts]");
+    const add = form.querySelector("[data-income-add]");
+    const extra = document.createElement("details");
+    extra.className = "u2-editor-details";
+    extra.innerHTML = '<summary>Extra instellingen</summary><div class="recurring-fields"></div>';
+    extra.querySelector("div").append(primary, primary.nextElementSibling, receipts, add, add.nextElementSibling);
+    form.querySelector("[data-liquidity-error]").before(extra);
+    const context = document.createElement("p");
+    context.className = "hint";
+    const date2 = /* @__PURE__ */ new Date(month + "-01T12:00:00");
+    context.textContent = profile.name + " · " + date2.toLocaleDateString("nl-NL", { month: "long", year: "numeric" });
+    form.prepend(context);
+    form.elements.buffer.closest("label").firstChild.textContent = "Buffer";
+    form.elements.budgetBeforeIncome.closest("label").firstChild.textContent = "Budget vóór eerste inkomen";
+  }
+  function adjustProposal(form, proposal, apply, reject) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "form-sheet";
+    dialog.setAttribute("aria-labelledby", "proposal-title");
+    dialog.innerHTML = `<form class="recurring-fields">
+   <header><h2 id="proposal-title">Slim budgetvoorstel</h2><button type="button" class="icon-button" aria-label="Sluiten" data-close-proposal>${iconSvg("close")}</button></header>
+   <label>Voorgesteld budget<span class="field-unit" data-unit="€"><input name="proposal" type="number" step="0.01" min="0" required inputmode="decimal" value="${proposal.proposedCents / 100}"></span></label>
+   <div class="proposal-amount"><span>Huidige instelling</span><strong>${euro(decimalAmountToCents(Number(form.elements.budgetBeforeIncome.defaultValue)))}</strong></div>
+   <small>Na toepassen kun je het bedrag controleren en de instellingen opslaan.</small>
+   <div class="modal-actions"><button type="button" class="ghost" data-budget-reject>Afwijzen</button><button type="submit" class="primary" data-budget-use>Toepassen</button></div>
+ </form>`;
+    const close = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    dialog.querySelector("[data-close-proposal]").onclick = close;
+    dialog.querySelector("[data-budget-reject]").onclick = () => {
+      if (form.isConnected) reject();
+      close();
+    };
+    dialog.querySelector("form").onsubmit = (event2) => {
+      event2.preventDefault();
+      if (form.isConnected) apply(event2.currentTarget.elements.proposal.value);
+      close();
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  }
   function bindLiquiditySettings(panel, profile, { save, ensureScope, onOpen, month, readBudgetProposal: readBudgetProposal2, scope }) {
     const form = panel.querySelector("[data-liquidity-form]");
     if (!form) return;
@@ -6366,15 +6409,32 @@
         }
         proposalHost.innerHTML = `<div class="p3-panel"><strong>Slim budgetvoorstel · ${euro(proposal.proposedCents)}</strong><p class="hint">Gemiddelde van de drie voorgaande volledige maanden vóór het eerste salaris of zakgeld, op basis van goedgekeurde reguliere budgetuitgaven.</p><details><summary>Bekijk berekening</summary><ul>${proposal.history.map((row) => `<li>${escape2(row.month)}: ${euro(row.amountCents)} (vóór ${escape2(row.receiptDate)})</li>`).join("")}</ul><p class="hint">Gemiddelde: ${euro(proposal.averageCents)}.${proposal.averageCents !== proposal.proposedCents ? " Voorstel begrensd op het beschikbare maandbudget." : ""}</p></details><div class="bank-account-actions"><button type="button" class="ghost" data-budget-use>Gebruik voorstel</button><button type="button" class="ghost" data-budget-reject>Niet nu</button></div><p class="hint" data-budget-proposal-status role="status"></p></div>`;
         if (busy2) proposalHost.querySelectorAll("button").forEach((button) => button.disabled = true);
-        proposalHost.querySelector("[data-budget-use]").onclick = () => {
-          form.elements.budgetBeforeIncome.value = String(proposal.proposedCents / 100);
+        const apply = (value) => {
+          form.elements.budgetBeforeIncome.value = value;
           form.elements.budgetBeforeIncome.dispatchEvent(new Event("input", { bubbles: true }));
           proposalHost.querySelector("[data-budget-proposal-status]").textContent = "Voorstel ingevuld. Pas het eventueel aan en sla de prognose-instellingen op.";
         };
-        proposalHost.querySelector("[data-budget-reject]").onclick = () => {
+        const reject = () => {
           dismissBudgetProposal(scope, profile, month, proposal);
           proposalHost.querySelector("[data-budget-proposal-status]").textContent = "Melding voor dit voorstel verborgen. Je kunt het voorstel alsnog gebruiken.";
         };
+        const use = proposalHost.querySelector("[data-budget-use]");
+        const dismiss = proposalHost.querySelector("[data-budget-reject]");
+        if (form.classList.contains("account-editor")) {
+          const heading = proposalHost.querySelector("strong");
+          heading.textContent = "Slim budgetvoorstel";
+          heading.insertAdjacentHTML("afterend", `<div class="proposal-amount"><span>Voorgesteld budget</span><strong>${euro(proposal.proposedCents)}</strong></div>`);
+          const details = proposalHost.querySelector("details");
+          details.querySelector("summary").after(proposalHost.querySelector(".hint"));
+          dismiss.remove();
+          use.removeAttribute("data-budget-use");
+          use.dataset.budgetAdjust = "";
+          use.textContent = "Aanpassen";
+          use.onclick = () => adjustProposal(form, proposal, apply, reject);
+        } else {
+          use.onclick = () => apply(String(proposal.proposedCents / 100));
+          dismiss.onclick = reject;
+        }
       };
       void show();
     }
@@ -6423,6 +6483,8 @@
         ensureScope();
         onOpen();
       } catch (failure2) {
+        const extra = form.querySelector("details.u2-editor-details");
+        if (extra && failure2.code !== "invalid-budget-before-income") extra.open = true;
         error2.textContent = failure2.commitOutcome === "uncertain" ? "Opslaguitkomst onzeker. Herlaad de app voordat je opnieuw probeert." : failure2.message;
         if (failure2.code === "invalid-budget-before-income") {
           error2.textContent = "";
@@ -7672,7 +7734,33 @@
   var euro3 = (value) => value === null ? "Onbekend" : new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(value / 100);
   var readableIban = (value) => String(value || "").replace(/\s/g, "").replace(/(.{4})/g, "$1 ").trim();
   var maskedIban = (value) => value ? `${String(value).replace(/\s/g, "").slice(0, 4)} •••• ${String(value).replace(/\s/g, "").slice(-4)}` : "Rekeningkenmerk ontbreekt";
-  function createBankAccountsUI({ getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, readOverview, readBudgetProposal: readBudgetProposal2, balances, save, ownerLabel: ownerLabel2, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
+  function openAccountForm(panel, form, title, cancel) {
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop open";
+    const actions = form.querySelector(".bank-account-actions");
+    const body = document.createElement("div");
+    body.className = "recurring-fields";
+    actions.remove();
+    body.append(...form.childNodes);
+    form.className = "modal account-editor";
+    form.setAttribute("role", "dialog");
+    form.setAttribute("aria-modal", "true");
+    form.setAttribute("aria-label", title);
+    form.innerHTML = `<header><h2>${title.replace("rekeninginstellingen", "rekening&shy;instellingen")}</h2><button type="button" class="ghost">Sluiten</button></header>`;
+    form.querySelector("button").onclick = cancel;
+    actions.className = "modal-actions";
+    const save = actions.querySelector("[type=submit]");
+    save.textContent = "Opslaan";
+    if (!actions.querySelector("[data-account-cancel]")) {
+      actions.insertAdjacentHTML("beforeend", '<button type="button" class="ghost">Annuleren</button>');
+      actions.lastElementChild.onclick = cancel;
+    }
+    actions.append(save);
+    form.append(body, actions);
+    backdrop.append(form);
+    panel.append(backdrop);
+  }
+  function createBankAccountsUI({ getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, readOverview, readBudgetProposal: readBudgetProposal2, balances, save, ownerLabel: ownerLabel2, activeOwner, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
     let selected = "", showArchived = false, editing = false;
     const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
     function open(id = "") {
@@ -7713,7 +7801,7 @@
         <div><dt>Eigenaar</dt><dd>${escape5(ownerLabel2(profile.accountOwner))}</dd></div><div><dt>Type</dt><dd>${labels[profile.accountType] || "Nog niet ingesteld"}</dd></div></dl>
         <div class="bank-account-actions"><button type="button" class="ghost" data-account-edit>Rekening bewerken</button><button type="button" class="ghost" data-account-status>${accountIsArchived(profile) ? "Rekening heractiveren" : "Rekening archiveren"}</button></div>
         <p role="alert" data-account-error></p><div data-account-archive-confirm hidden><p>De rekening blijft met alle historie bewaard. Voor nieuwe imports en banksaldo’s moet je haar eerst heractiveren.</p><button type="button" class="ghost" data-account-archive>Bevestig archiveren</button><button type="button" class="ghost" data-account-archive-cancel>Annuleren</button></div></section>
-        ${renderLiquiditySettings(profile, month)}${((_a2 = globalThis.FinizeBank) == null ? void 0 : _a2.render(profile)) || ""}${balances.render()}`;
+        ${window.innerWidth < 768 ? '<button type="button" class="ghost" data-open-liquidity>Bankrekeninginstellingen</button>' : renderLiquiditySettings(profile, month)}${((_a2 = globalThis.FinizeBank) == null ? void 0 : _a2.render(profile)) || ""}${balances.render()}`;
         (_b2 = globalThis.FinizeBank) == null ? void 0 : _b2.bind(panel, profile);
         panel.querySelector("[data-accounts-back]").onclick = () => open();
         panel.querySelector("[data-account-edit]").onclick = () => {
@@ -7742,9 +7830,20 @@
         panel.querySelector("[data-account-status]").onclick = () => accountIsArchived(profile) ? changeStatus() : panel.querySelector("[data-account-archive-confirm]").hidden = false;
         panel.querySelector("[data-account-archive]").onclick = changeStatus;
         panel.querySelector("[data-account-archive-cancel]").onclick = () => panel.querySelector("[data-account-archive-confirm]").hidden = true;
-        bindLiquiditySettings(panel, profile, { save, ensureScope, onOpen: () => {
+        const settings = { save, ensureScope, onOpen: () => {
           if (stillOpen()) onOpen();
-        }, month, readBudgetProposal: readBudgetProposal2, scope: household });
+        }, month, readBudgetProposal: readBudgetProposal2, scope: household };
+        const launcher = panel.querySelector("[data-open-liquidity]");
+        if (launcher) launcher.onclick = () => {
+          if (!stillOpen() || panel.querySelector("[data-liquidity-form]")) return;
+          const template = document.createElement("template");
+          template.innerHTML = renderLiquiditySettings(profile, month);
+          const form = template.content.querySelector("form");
+          prepareMobileSettings(form, profile, month);
+          openAccountForm(panel, form, "Bankrekeninginstellingen", () => form.parentElement.remove());
+          bindLiquiditySettings(panel, profile, settings);
+        };
+        else bindLiquiditySettings(panel, profile, settings);
         bindConflicts();
         await balances.bind(panel, null, profile.id, projection);
         return;
@@ -7800,6 +7899,10 @@
       };
       panel.querySelector("[data-accounts-back]").onclick = cancel;
       panel.querySelector("[data-account-cancel]").onclick = cancel;
+      if (window.innerWidth < 768) {
+        if (!profile && ownerKeys().includes(activeOwner == null ? void 0 : activeOwner())) form.elements.accountOwner.value = activeOwner();
+        openAccountForm(panel, form, profile ? "Rekening bewerken" : "Bankrekening toevoegen", cancel);
+      }
       form.elements.name.focus();
       form.onsubmit = async (event2) => {
         event2.preventDefault();
@@ -20860,7 +20963,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     var _a2;
     const child = original2 ? cloneState(original2) : { id: uid(), naam: "", gespaard: 0, link: "" };
     const dialog = document.createElement("dialog");
-    dialog.className = "goal-product";
+    dialog.className = "form-sheet goal-product";
     dialog.setAttribute("aria-labelledby", "productTitle");
     dialog.innerHTML = `<form class="recurring-fields">
     <h2 id="productTitle">Subdoel ${original2 ? "bewerken" : "toevoegen"}</h2>
@@ -22296,6 +22399,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     getSelectedMonth,
     balances: window.FinizeBalances,
     ownerLabel,
+    activeOwner: () => navigationContext().owner,
     ownerKeys: () => currentBook() ? manageableGoalOwnerKeys() : U3_ACCOUNTS,
     onOpen: (destination) => {
       if (destination === "settings") bankAccountsSettingsOpen = false;
@@ -28740,7 +28844,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
     }
   }
   document.addEventListener("focusin", (event2) => {
-    if ((picker == null ? void 0 : picker.open) || event2.target.closest(".remove-confirm,.goal-product")) return;
+    if ((picker == null ? void 0 : picker.open) || event2.target.closest(".remove-confirm,.form-sheet")) return;
     if (!active && !event2.target.closest(modalSelector)) lastOutside = event2.target;
     else if (active && !active.contains(event2.target)) (focusable(active)[0] || active).focus({ preventScroll: true });
   });
@@ -28751,7 +28855,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
     if (active == null ? void 0 : active.contains(event2.target)) sessions.get(active).edited = true;
   }, true);
   document.addEventListener("click", (event2) => {
-    if (!active || event2.target.closest(".remove-confirm,.goal-product")) return;
+    if (!active || event2.target.closest(".remove-confirm,.form-sheet")) return;
     const button = event2.target.closest("button");
     const isClose = button && active.contains(button) && (button.matches("[data-u3-back-planning],[data-budget-back]") || /^(sluiten|annuleren)$/i.test(button.textContent.trim()) || button.getAttribute("aria-label") === "Sluiten");
     const isBackdrop = event2.target === active.parentElement;
@@ -28762,7 +28866,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
   }, true);
   document.addEventListener("keydown", (event2) => {
     var _a2, _b2;
-    if ((picker == null ? void 0 : picker.open) || ((_b2 = (_a2 = event2.target).closest) == null ? void 0 : _b2.call(_a2, ".remove-confirm,.goal-product")) || !active || event2.defaultPrevented) return;
+    if ((picker == null ? void 0 : picker.open) || ((_b2 = (_a2 = event2.target).closest) == null ? void 0 : _b2.call(_a2, ".remove-confirm,.form-sheet")) || !active || event2.defaultPrevented) return;
     if (event2.key === "Escape") {
       const button = closeButton(active);
       if (button) {

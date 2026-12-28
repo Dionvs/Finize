@@ -61,3 +61,23 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
 @media(max-width:359px){
   .u6-household-members{grid-template-columns:1fr}
 }
+
+@media(max-width:767px){
+  .account-editor h2{font-size:var(--type-h2);overflow-wrap:anywhere}
+  .account-editor .hint,.bank-accounts .balance-form .hint{font-size:var(--type-small);line-height:1.5;color:var(--text-secondary)}
+  .account-editor :is([role=alert],[role=status]):empty{display:none}
+  .account-editor .bank-account-fields,.account-editor [data-income-receipts]{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
+  .account-editor [data-income-receipts]:empty{display:none}
+  .account-editor .u2-editor-details>.recurring-fields{padding:12px}
+  .account-editor fieldset.bank-account-fields{margin:0;padding:12px;border:1px solid var(--border-default);border-radius:12px}
+  .account-editor legend,.account-editor .bank-account-archive-filter{font-size:var(--type-body)}
+  .account-editor .p3-panel{display:grid;gap:8px;min-width:0}
+  .account-editor .p3-panel summary{display:flex;align-items:center;min-height:44px;font-size:var(--type-body);cursor:pointer}
+  .account-editor .p3-panel summary::after{content:'⌄';margin-left:auto}
+  .account-editor .p3-panel details[open] summary::after{transform:rotate(180deg)}
+  .account-editor .p3-panel ul{padding-left:16px;font-size:var(--type-small)}
+  .account-editor [data-budget-adjust]{width:100%}
+  .proposal-amount,.form-sheet header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .proposal-amount{flex-wrap:wrap;font-size:var(--type-body)}
+  .proposal-amount strong{font-variant-numeric:tabular-nums}
+}

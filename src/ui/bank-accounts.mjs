@@ -1,5 +1,5 @@
 import { ACCOUNT_OWNERS, accountIsArchived, availableAccountProfiles } from '../core/account-profiles.mjs';
-import { renderLiquiditySettings, bindLiquiditySettings } from './liquidity-settings.mjs';
+import { renderLiquiditySettings, bindLiquiditySettings, prepareMobileSettings } from './liquidity-settings.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const labels = {payment:'Betaalrekening',savings:'Spaarrekening'};
@@ -8,7 +8,34 @@ const euro = value => value === null ? 'Onbekend' : new Intl.NumberFormat('nl-NL
 const readableIban = value => String(value || '').replace(/\s/g,'').replace(/(.{4})/g,'$1 ').trim();
 const maskedIban = value => value ? `${String(value).replace(/\s/g,'').slice(0,4)} •••• ${String(value).replace(/\s/g,'').slice(-4)}` : 'Rekeningkenmerk ontbreekt';
 
-export function createBankAccountsUI({getState,getProjection=()=>null,getScope,getSelectedMonth,readOverview,readBudgetProposal,balances,save,ownerLabel,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
+function openAccountForm(panel,form,title,cancel){
+  const backdrop=document.createElement('div');
+  backdrop.className='modal-backdrop open';
+  const actions=form.querySelector('.bank-account-actions');
+  const body=document.createElement('div');
+  body.className='recurring-fields';
+  actions.remove();
+  body.append(...form.childNodes);
+  form.className='modal account-editor';
+  form.setAttribute('role','dialog');
+  form.setAttribute('aria-modal','true');
+  form.setAttribute('aria-label',title);
+  form.innerHTML=`<header><h2>${title.replace('rekeninginstellingen','rekening&shy;instellingen')}</h2><button type="button" class="ghost">Sluiten</button></header>`;
+  form.querySelector('button').onclick=cancel;
+  actions.className='modal-actions';
+  const save=actions.querySelector('[type=submit]');
+  save.textContent='Opslaan';
+  if(!actions.querySelector('[data-account-cancel]')){
+    actions.insertAdjacentHTML('beforeend','<button type="button" class="ghost">Annuleren</button>');
+    actions.lastElementChild.onclick=cancel;
+  }
+  actions.append(save);
+  form.append(body,actions);
+  backdrop.append(form);
+  panel.append(backdrop);
+}
+
+export function createBankAccountsUI({getState,getProjection=()=>null,getScope,getSelectedMonth,readOverview,readBudgetProposal,balances,save,ownerLabel,activeOwner,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
   let selected = '', showArchived = false, editing = false;
   const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
   function open(id='') { selected=id;editing=false;onOpen(); }
@@ -32,7 +59,7 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
         <div><dt>Eigenaar</dt><dd>${escape(ownerLabel(profile.accountOwner))}</dd></div><div><dt>Type</dt><dd>${labels[profile.accountType] || 'Nog niet ingesteld'}</dd></div></dl>
         <div class="bank-account-actions"><button type="button" class="ghost" data-account-edit>Rekening bewerken</button><button type="button" class="ghost" data-account-status>${accountIsArchived(profile)?'Rekening heractiveren':'Rekening archiveren'}</button></div>
         <p role="alert" data-account-error></p><div data-account-archive-confirm hidden><p>De rekening blijft met alle historie bewaard. Voor nieuwe imports en banksaldo’s moet je haar eerst heractiveren.</p><button type="button" class="ghost" data-account-archive>Bevestig archiveren</button><button type="button" class="ghost" data-account-archive-cancel>Annuleren</button></div></section>
-        ${renderLiquiditySettings(profile,month)}${globalThis.FinizeBank?.render(profile)||''}${balances.render()}`;
+        ${window.innerWidth<768?'<button type="button" class="ghost" data-open-liquidity>Bankrekeninginstellingen</button>':renderLiquiditySettings(profile,month)}${globalThis.FinizeBank?.render(profile)||''}${balances.render()}`;
       globalThis.FinizeBank?.bind(panel,profile);
       panel.querySelector('[data-accounts-back]').onclick=()=>open();
       panel.querySelector('[data-account-edit]').onclick=()=>{editing=true;onOpen();};
@@ -46,7 +73,18 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
       panel.querySelector('[data-account-status]').onclick=()=>accountIsArchived(profile)?changeStatus():panel.querySelector('[data-account-archive-confirm]').hidden=false;
       panel.querySelector('[data-account-archive]').onclick=changeStatus;
       panel.querySelector('[data-account-archive-cancel]').onclick=()=>panel.querySelector('[data-account-archive-confirm]').hidden=true;
-      bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen:()=>{if(stillOpen())onOpen();},month,readBudgetProposal,scope:household});
+      const settings={save,ensureScope,onOpen:()=>{if(stillOpen())onOpen();},month,readBudgetProposal,scope:household};
+      const launcher=panel.querySelector('[data-open-liquidity]');
+      if(launcher)launcher.onclick=()=>{
+        if(!stillOpen()||panel.querySelector('[data-liquidity-form]'))return;
+        const template=document.createElement('template');
+        template.innerHTML=renderLiquiditySettings(profile,month);
+        const form=template.content.querySelector('form');
+        prepareMobileSettings(form,profile,month);
+        openAccountForm(panel,form,'Bankrekeninginstellingen',()=>form.parentElement.remove());
+        bindLiquiditySettings(panel,profile,settings);
+      };
+      else bindLiquiditySettings(panel,profile,settings);
       bindConflicts();await balances.bind(panel,null,profile.id,projection);
       return;
     }
@@ -83,6 +121,10 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
     const cancel=()=>{if(!locked){editing=false;onOpen();}};
     panel.querySelector('[data-accounts-back]').onclick=cancel;
     panel.querySelector('[data-account-cancel]').onclick=cancel;
+    if(window.innerWidth<768){
+      if(!profile&&ownerKeys().includes(activeOwner?.()))form.elements.accountOwner.value=activeOwner();
+      openAccountForm(panel,form,profile?'Rekening bewerken':'Bankrekening toevoegen',cancel);
+    }
     form.elements.name.focus();
     form.onsubmit=async event=>{
       event.preventDefault();if(locked||!form.reportValidity())return;

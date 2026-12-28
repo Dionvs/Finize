@@ -4449,3 +4449,11 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-month-available-card{curs
   .u5-joint-goals-preview .goals-preview-actions button{font-size:1.75cqi; line-height:1.2; min-height:0; padding:.9cqi 1.5cqi; white-space:nowrap;}
   .u5-joint-goals-preview .savings-month-button{gap:.8cqi;}
 }
+
+@media(max-width:767px){
+  .form-sheet h2{margin:0;font-size:var(--type-h2)}
+  .form-sheet small{font-size:var(--type-small);color:var(--text-secondary)}
+  .form-sheet{width:100%;max-width:100%;margin:auto 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));border:0;border-radius:16px 16px 0 0;color:var(--text-primary);background:var(--bg);max-height:var(--visible-height,100dvh);overflow:auto}
+  .form-sheet::backdrop{background:rgb(0 0 0 / 32%)}
+  .form-sheet .modal-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0}
+}
