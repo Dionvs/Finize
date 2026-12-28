@@ -56,6 +56,40 @@ test('bankkoppelingstransactie opent vanuit overzicht zonder CSV-herstel en zond
  const before=await page.evaluate(()=>JSON.stringify(state));await page.locator('#tab-gezamenlijk .transaction-overview-row').filter({hasText:'Boodschappen'}).locator('button').click();await expect(page.locator('.u4-focus-head h2:visible')).toHaveText('Transactie aanpassen');await expect(page.getByText('Oorspronkelijke bron herstellen',{exact:true})).toHaveCount(0);await expect(page.locator('[data-u4-repair-file]')).toHaveCount(0);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
 });
 
+for(const width of [320,390])test('de mobiele vernieuwknop toont het laden en vangt een mislukte bankaanvraag op '+width,async({page})=>{
+  await boot(page,width,true,true);
+  await page.evaluate(async()=>{await commitChange(s=>{
+    s.accountProfiles[0].liquidity={version:1,primaryForOwner:true,bufferCents:0,salaryDays:{dion:25}};
+  },{render:false});});
+  await page.locator('[data-bank-sync]').click();
+  await expect(page.locator('[data-balance-value]')).toContainText('990,00');
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  const header=page.locator('#tab-dashboard .account-bank');
+  const refresh=header.locator('[data-bank-sync]');
+  await expect(refresh).toBeEnabled();
+  const balance=page.locator('#tab-dashboard [data-p3-action=balance] strong');
+  const previous=await balance.textContent();
+  let resolveSync;
+  const waitForFailure=new Promise(resolve=>{resolveSync=resolve;});
+  let requests=0;
+  await page.route('http://127.0.0.1:4999/bank/sync',async route=>{
+    requests++;
+    await waitForFailure;
+    await route.fulfill({status:503,json:{code:'bank-unavailable'}});
+  });
+  await refresh.click();
+  await expect(refresh).toBeDisabled();
+  await expect(refresh).toHaveAttribute('aria-busy','true');
+  await expect(refresh.locator('svg')).toHaveCSS('animation-name','u4-cloud-spin');
+  await expect(page.locator('#tab-dashboard [data-p3-balance-sync]')).toBeHidden();
+  await expect(balance).toHaveText(previous);
+  resolveSync();
+  await expect(header.locator('summary')).toContainText('Bankgegevens bijwerken mislukt');
+  await expect(refresh).toBeEnabled();
+  await expect(refresh).toHaveAttribute('aria-busy','false');
+  expect(requests).toBe(1);
+});
+
 test('P5b explicit disabled override blocks bank requests', async ({ page }) => {
   await boot(page, 390, false);
   await expect(page.locator('[data-bank-sync]')).toBeDisabled();
@@ -70,7 +104,15 @@ test('P5b explicit disabled override blocks bank requests', async ({ page }) => 
 
 test('a background update keeps an unfocused forecast-settings draft on the selected account',async({page})=>{
   await boot(page,390,false);
+  const globalMonth=await page.evaluate(()=>getSelectedMonth());
+  await expect(page.locator('#monthPickerButton')).toBeHidden();
+  const picker=page.locator('[data-liquidity-month] .settings-month-picker');
+  await picker.locator('summary').click();
+  await picker.locator('[data-month-value="2026-09"]').click();
+  await expect(picker.locator('summary')).toContainText('september 2026');
   await page.locator('[data-open-liquidity]').click();
+  await expect(page.locator('[data-liquidity-form]')).toContainText('september 2026');
+  expect(await page.evaluate(()=>getSelectedMonth())).toBe(globalMonth);
   const buffer=page.locator('[data-liquidity-form] [name="buffer"]');
   await buffer.fill('321.09');
   await page.locator('[data-liquidity-form] [type="submit"]').focus();

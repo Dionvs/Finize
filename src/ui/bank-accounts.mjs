@@ -35,10 +35,10 @@ function openAccountForm(panel,form,title,cancel){
   panel.append(backdrop);
 }
 
-export function createBankAccountsUI({iconSvg,getState,getProjection=()=>null,getScope,getSelectedMonth,readOverview,readBudgetProposal,balances,save,ownerLabel,activeOwner,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
-  let selected = '', showArchived = false, editing = false;
+export function createBankAccountsUI({iconSvg,bindSettingsMonthPicker,ensureMonthAvailable,getState,getProjection=()=>null,getScope,getSelectedMonth,readOverview,readBudgetProposal,balances,save,ownerLabel,activeOwner,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
+  let selected = '', settingsMonth=null, showArchived = false, editing = false;
   const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
-  function open(id='') { selected=id;editing=false;onOpen(); }
+  function open(id='') { selected=id;settingsMonth=null;editing=false;onOpen(); }
   function render() { return '<section class="bank-accounts" data-bank-accounts aria-label="Bankrekeningen"><p role="status">Bankrekeningen laden…</p></section>'; }
   async function bind(container) {
     const panel=container.querySelector('[data-bank-accounts]');
@@ -52,14 +52,15 @@ export function createBankAccountsUI({iconSvg,getState,getProjection=()=>null,ge
     const back=`<button type="button" class="ghost" data-accounts-settings>← ${window.innerWidth<768?'Profiel':'Instellingen'}</button>`;
     if(editing){ renderForm(panel,profile,ensureScope,stillOpen);return; }
     if(profile){
-      const month=getSelectedMonth();
+      const mobile=window.innerWidth<768;
+      const month=mobile&&settingsMonth?.household===household?settingsMonth.month:getSelectedMonth();
       panel.innerHTML=`${overviewButton()}<div class="bank-accounts-heading"><h2>${escape(profile.name)}</h2><span>${accountIsArchived(profile)?'Gearchiveerd':'Actief'}</span></div>
         <section class="card bank-account-details"><div class="card-head"><h3>Rekeninggegevens</h3></div><dl class="u6-settings-list">
         <div><dt>Bank</dt><dd>${escape(profile.bank || 'Onbekend')}</dd></div><div><dt>IBAN / kenmerk</dt><dd>${escape(readableIban(profile.identifier))}</dd></div>
         <div><dt>Eigenaar</dt><dd>${escape(ownerLabel(profile.accountOwner))}</dd></div><div><dt>Type</dt><dd>${labels[profile.accountType] || 'Nog niet ingesteld'}</dd></div></dl>
         <div class="bank-account-actions"><button type="button" class="ghost" data-account-edit>Rekening bewerken</button><button type="button" class="ghost" data-account-status>${accountIsArchived(profile)?'Rekening heractiveren':'Rekening archiveren'}</button></div>
         <p role="alert" data-account-error></p><div data-account-archive-confirm hidden><p>De rekening blijft met alle historie bewaard. Voor nieuwe imports en banksaldo’s moet je haar eerst heractiveren.</p><button type="button" class="ghost" data-account-archive>Bevestig archiveren</button><button type="button" class="ghost" data-account-archive-cancel>Annuleren</button></div></section>
-        ${window.innerWidth<768?'<button type="button" class="ghost" data-open-liquidity>Bankrekeninginstellingen</button>':renderLiquiditySettings(profile,month)}${globalThis.FinizeBank?.render(profile)||''}${balances.render()}`;
+        ${mobile?'<div class="bank-account-actions"><div data-liquidity-month></div><button type="button" class="ghost" data-open-liquidity>Bankrekeninginstellingen</button></div>':renderLiquiditySettings(profile,month)}${globalThis.FinizeBank?.render(profile)||''}${balances.render()}`;
       globalThis.FinizeBank?.bind(panel,profile);
       panel.querySelector('[data-accounts-back]').onclick=()=>open();
       panel.querySelector('[data-account-edit]').onclick=()=>{editing=true;onOpen();};
@@ -75,16 +76,30 @@ export function createBankAccountsUI({iconSvg,getState,getProjection=()=>null,ge
       panel.querySelector('[data-account-archive-cancel]').onclick=()=>panel.querySelector('[data-account-archive-confirm]').hidden=true;
       const settings={iconSvg,save,ensureScope,onOpen:()=>{if(stillOpen())onOpen();},month,readBudgetProposal,scope:household};
       const launcher=panel.querySelector('[data-open-liquidity]');
-      if(launcher)launcher.onclick=()=>{
-        if(!stillOpen()||panel.querySelector('[data-liquidity-form]'))return;
-        const template=document.createElement('template');
-        template.innerHTML=renderLiquiditySettings(profile,month);
-        const form=template.content.querySelector('form');
-        prepareMobileSettings(form,profile,month);
-        openAccountForm(panel,form,'Bankrekeninginstellingen',()=>form.parentElement.remove());
-        bindLiquiditySettings(panel,profile,settings);
-      };
-      else bindLiquiditySettings(panel,profile,settings);
+      if(launcher){
+        bindSettingsMonthPicker(panel.querySelector('[data-liquidity-month]'),'Planningsmaand',month,async selectedMonth=>{
+          const previous=settingsMonth;
+          launcher.disabled=true;
+          settingsMonth={household,month:selectedMonth};
+          try{
+            await ensureMonthAvailable(selectedMonth,true);
+            ensureScope();
+          }catch(error){
+            settingsMonth=previous;
+            throw error;
+          }finally{launcher.disabled=false;}
+        });
+        launcher.onclick=()=>{
+          if(!stillOpen()||panel.querySelector('[data-liquidity-form]'))return;
+          const formMonth=settingsMonth?.household===household?settingsMonth.month:month;
+          const template=document.createElement('template');
+          template.innerHTML=renderLiquiditySettings(profile,formMonth);
+          const form=template.content.querySelector('form');
+          prepareMobileSettings(form,profile,formMonth);
+          openAccountForm(panel,form,'Bankrekeninginstellingen',()=>form.parentElement.remove());
+          bindLiquiditySettings(panel,profile,{...settings,month:formMonth});
+        };
+      }else bindLiquiditySettings(panel,profile,settings);
       bindConflicts();await balances.bind(panel,null,profile.id,projection);
       return;
     }

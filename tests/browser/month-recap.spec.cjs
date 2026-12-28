@@ -1,6 +1,7 @@
 const {test,expect}=require('@playwright/test');
 const visual=require('../fixtures/v50-visual-state.json');
 const {fixture}=require('../helpers/month-end-savings.cjs');
+const {sumTransactionEffects}=require('../../src/core/transaction-engine.mjs');
 const {markManualTransaction}=require('../../src/core/transaction-model.mjs');
 
 const manual=(id,date,transactionType,amount,extra={})=>markManualTransaction({
@@ -316,6 +317,46 @@ test('favoriete spaardoelen openen eerst alleen-lezen details en daarna het geko
   expect(await page.evaluate(()=>JSON.stringify(state.spaardoelen))).toBe(before);
 });
 
+for(const width of [320,390])test('mobiel inkomen telt alleen geboekte interne bijschrijvingen op bij de presentatie '+width,async({page})=>{
+  const book=seed();
+  book.transactions.push(
+    manual('transfer-in','2026-10-10','interne-overboeking',300,{accountDelta:300}),
+    manual('transfer-out','2026-10-11','interne-overboeking',125,{accountDelta:-125}),
+    manual('transfer-other-month','2026-09-10','interne-overboeking',80,{accountDelta:80})
+  );
+  expect(sumTransactionEffects(book,'incomeImpact',{month:'2026-10',account:'gezamenlijk'})).toBe(5460);
+  await boot(page,{book,width});
+  const amount='€ 5.760,00';
+  const button=page.locator('[data-p3-action=income]');
+  await expect(button.locator('strong')).toHaveText(amount);
+  await button.click();
+  const details=page.locator('#incomeEditModal');
+  await expect(details.locator('.metric-value')).toHaveText(amount);
+  await expect(details.locator('.personal-income-sources > div').filter({hasText:'Interne bijschrijvingen'})).toContainText('300,00');
+  await details.getByRole('button',{name:'Sluiten'}).click();
+  await page.reload();
+  await expect(button.locator('strong')).toHaveText(amount);
+});
+
+test('mobiel persoonlijk telt ontvangen zakgeld eenmaal',async({page})=>{
+  const book=seed();
+  book.accountProfiles.push({...book.accountProfiles[0],id:'personal',accountOwner:'dion',identifier:'NL01PERSONAL'});
+  await boot(page,{book});
+  await page.locator('#tab-dashboard [data-p3-context=persoonlijk]').click();
+  const income=page.locator('[data-p3-action=income]');
+  const total=await income.locator('strong').innerText();
+  const receipt=manual('allowance-receipt','2026-10-10','maandelijkse-bijdrage',25,{
+    accountProfileId:'personal',accountOwner:'dion',accountContext:'dion',
+    financialFor:'dion',budgetOwner:'dion',accountDelta:25
+  });
+  const saved=await page.evaluate(row=>commitChange(target=>target.transactions.push(row)),receipt);
+  expect(saved).toBe(true);
+  await expect(income.locator('strong')).toHaveText(total);
+  await income.click();
+  const details=page.locator('#incomeEditModal .personal-income-sources');
+  await expect(details.locator('div').filter({hasText:'Interne bijschrijvingen'})).toContainText('25,00');
+});
+
 test('mobiele transacties zoeken, filteren en sorteren uitgaven en inkomsten afzonderlijk',async({page})=>{
   const book=seed();
   book.transactions[1].description='Jumbo';
@@ -357,6 +398,17 @@ test('mobiele transacties zoeken, filteren en sorteren uitgaven en inkomsten afz
   await submit.click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Vervoer');
+  const chips=ledger.locator('.ledger-chips');
+  await expect(chips.locator('button')).toHaveCount(4);
+  await chips.locator('[data-ledger-clear=budget]').click();
+  await expect(rows).toHaveCount(4);
+  await expect(chips.locator('button')).toHaveCount(3);
+  await chips.locator('[data-ledger-clear=kind]').click();
+  await expect(rows).toHaveCount(6);
+  await chips.locator('[data-ledger-clear=order]').click();
+  await chips.locator('[data-ledger-clear=account]').click();
+  await expect(chips).toHaveCount(0);
+  await expect(filter).toHaveAttribute('aria-pressed','false');
   await filter.click();
   await form.locator('[data-ledger-reset]').click();
   await expect(rows).toHaveCount(6);
