@@ -23,6 +23,7 @@ for(const width of [390,1280])test('Eigen administratie blijft behouden bij huis
   await expect(page.locator('#tabs [data-tab="gezamenlijk"]')).toBeHidden();
   await expect(page.locator('.p3-allowance')).toHaveCount(0);
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=dion]').click());
+  if(width<768)await require('./helpers/v118-ux-fixture.cjs').openAccount(page,'dion');
   const income=page.locator('#tab-dion [data-open-income-overview=dion]:visible').first();
   if(await income.count()){
     await income.click();

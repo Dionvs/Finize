@@ -35,7 +35,7 @@ function openAccountForm(panel,form,title,cancel){
   panel.append(backdrop);
 }
 
-export function createBankAccountsUI({getState,getProjection=()=>null,getScope,getSelectedMonth,readOverview,readBudgetProposal,balances,save,ownerLabel,activeOwner,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
+export function createBankAccountsUI({iconSvg,getState,getProjection=()=>null,getScope,getSelectedMonth,readOverview,readBudgetProposal,balances,save,ownerLabel,activeOwner,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
   let selected = '', showArchived = false, editing = false;
   const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
   function open(id='') { selected=id;editing=false;onOpen(); }
@@ -73,7 +73,7 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
       panel.querySelector('[data-account-status]').onclick=()=>accountIsArchived(profile)?changeStatus():panel.querySelector('[data-account-archive-confirm]').hidden=false;
       panel.querySelector('[data-account-archive]').onclick=changeStatus;
       panel.querySelector('[data-account-archive-cancel]').onclick=()=>panel.querySelector('[data-account-archive-confirm]').hidden=true;
-      const settings={save,ensureScope,onOpen:()=>{if(stillOpen())onOpen();},month,readBudgetProposal,scope:household};
+      const settings={iconSvg,save,ensureScope,onOpen:()=>{if(stillOpen())onOpen();},month,readBudgetProposal,scope:household};
       const launcher=panel.querySelector('[data-open-liquidity]');
       if(launcher)launcher.onclick=()=>{
         if(!stillOpen()||panel.querySelector('[data-liquidity-form]'))return;

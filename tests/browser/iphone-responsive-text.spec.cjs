@@ -36,7 +36,7 @@ for (const width of iphoneWidths) {
     for (const tab of ['dashboard', 'gezamenlijk', 'dion', 'dara', 'spaardoelen', 'data']) {
       if (tab === 'data') {
         await page.locator('#bottomNav [data-tab="settings"]').click();
-        await page.locator('#tab-settings [data-tab-shortcut="data"]').first().click();
+        await page.getByRole('button',{name:'Data & back-up',exact:true}).click();
       } else if (['gezamenlijk','dion','dara'].includes(tab)) await openAccount(page,tab);
       else await page.locator(`.v4-bottom-nav [data-tab="${tab}"]`).click();
       const horizontalOverflow = await page.evaluate(() =>

@@ -6488,7 +6488,7 @@ function renderSettings(){
   const bankAccountsCard=`<section class="card u6-settings-card"><div class="card-head"><h2>Bankrekeningen</h2></div><p>Bekijk en beheer je bankrekeningen, rekeninggegevens en banksaldo’s.</p><button type="button" class="ghost" data-open-bank-accounts>Bankrekeningen openen</button></section>`;
   if(!context.enabled){
     if(window.innerWidth<768){
-      root.innerHTML=renderPageHeading('Profiel');
+      root.innerHTML=renderPageHeading('Profiel')+'<p class="hint" data-profile-status>'+textSafe(CloudAdapter.statusText())+'</p>';
       renderMobileProfile(root);
       return;
     }
@@ -8547,7 +8547,7 @@ async function readBudgetProposal(profile,month) {
   const current=state.accountProfiles.find(p=>p.id===profile.id);
   return current&&valid()?currentBudgetProposal(current,month):null;
 }
-window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getProjection:projectedBankAccount,readOverview:readBankAccountOverview,readBudgetProposal,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,balances:window.FinizeBalances,
+window.FinizeAccounts=createBankAccountsUI({iconSvg,getState:()=>state,getProjection:projectedBankAccount,readOverview:readBankAccountOverview,readBudgetProposal,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,balances:window.FinizeBalances,
   ownerLabel,activeOwner:()=>navigationContext().owner,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings'){bankAccountsSettingsOpen=false;mobileProfilePage='';}activeTab='settings';renderActiveTab();},
   save:saveBankAccount,hasConflict:()=>CloudAdapter.conflict,openConflicts:()=>window.FinizeUpdate4.openConflicts()});
 async function saveBankAccount(command){

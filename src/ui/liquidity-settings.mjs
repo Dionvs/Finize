@@ -1,4 +1,4 @@
-import { iconSvg } from './icons.js';
+
 import { liquidityBuffer, budgetBeforeIncome } from '../core/liquidity-settings.mjs';
 import { decimalAmountToCents } from '../import/bank-input-contract.mjs';
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -50,7 +50,7 @@ export function prepareMobileSettings(form,profile,month){
  form.elements.buffer.closest('label').firstChild.textContent='Buffer';
  form.elements.budgetBeforeIncome.closest('label').firstChild.textContent='Budget vóór eerste inkomen';
 }
-function adjustProposal(form,proposal,apply,reject){
+function adjustProposal(form,proposal,apply,reject,iconSvg){
  const dialog=document.createElement('dialog');
  dialog.className='form-sheet';
  dialog.setAttribute('aria-labelledby','proposal-title');
@@ -74,7 +74,7 @@ function adjustProposal(form,proposal,apply,reject){
  dialog.showModal();
 }
 
-export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,month,readBudgetProposal,scope}) {
+export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,month,readBudgetProposal,scope,iconSvg}) {
  const form=panel.querySelector('[data-liquidity-form]');if(!form)return;
  const operationId=crypto.randomUUID(),createdAt=new Date().toISOString(),expectedProfile=structuredClone(profile);let busy=false;
  const markDraft=()=>{form.dataset.finizeDraft='';};
@@ -112,7 +112,7 @@ export function bindLiquiditySettings(panel,profile,{save,ensureScope,onOpen,mon
      use.removeAttribute('data-budget-use');
      use.dataset.budgetAdjust='';
      use.textContent='Aanpassen';
-     use.onclick=()=>adjustProposal(form,proposal,apply,reject);
+     use.onclick=()=>adjustProposal(form,proposal,apply,reject,iconSvg);
    }else{
      use.onclick=()=>apply(String(proposal.proposedCents/100));
      dismiss.onclick=reject;

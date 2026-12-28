@@ -80,7 +80,7 @@ assert.doesNotMatch(presentationJs, /localStorage\.setItem|DataAdapter\.save|Clo
 for (const mobileMarker of [
   'id="bottomNav"',
   'function renderMobileSpaardoelen()',
-  'function openMobileGoalEditor(owner,id)',
+  'function openMobileGoalEditor(owner,id,newGoal)',
   'data-open-joint-transaction',
   'data-open-personal-transaction',
   'id="mobileMonthSlot"'

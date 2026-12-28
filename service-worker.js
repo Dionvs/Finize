@@ -1,4 +1,4 @@
-const CACHE_NAME = "finize-v119.7";
+const CACHE_NAME = "finize-v119.8";
 const CACHE_PREFIX = "finize-";
 
 const CRITICAL_SHELL = [

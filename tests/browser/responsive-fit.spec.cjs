@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { boot, navigate } = require('./helpers/v118-ux-fixture.cjs');
+const { boot, navigate, openAccount } = require('./helpers/v118-ux-fixture.cjs');
 
 test.setTimeout(60000);
 
@@ -22,7 +22,7 @@ for (const width of [320,390,430,767,768,1024,1199,1200,1440]) {
     await boot(page,width,false);
     const before = await page.evaluate(() => JSON.stringify(state));
     for (const owner of ['gezamenlijk','dion','dara']) {
-      await navigate(page,owner);
+      await openAccount(page,owner);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
       if (width < 768) {
         const grid = page.locator(`#tab-${owner} .mt-kpis`);
@@ -90,7 +90,7 @@ for (const iphone of [false,true]) test(`text sizes and info controls retain the
 test('mobile goal editor has one scroll owner and keeps save and close reachable', async ({page}) => {
   await boot(page,390,false);await navigate(page,'spaardoelen');
   const before=await page.evaluate(()=>JSON.stringify(state));
-  await page.locator('[data-open-goal-editor]:visible').first().click();
+  await page.locator('.savings-row .p3-favorite:visible').first().click();
   const dialog=page.getByRole('dialog',{name:'Spaardoel bewerken'});
   expect(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY)).toBe('hidden');
   for (const outer of [page.locator('#incomeEditModal'), dialog]) {
@@ -112,7 +112,7 @@ test('mobile goal editor has one scroll owner and keeps save and close reachable
 
 test('mobile sheets retain input on resize and guard all dismissals', async ({page}) => {
   await boot(page,390,false);
-  await navigate(page,'dion');
+  await openAccount(page,'dion');
   const trigger=page.locator('[data-personal-saving-edit]:visible').first();
   await trigger.click();
   const dialog=page.getByRole('dialog');

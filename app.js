@@ -6351,12 +6351,12 @@
     form.elements.buffer.closest("label").firstChild.textContent = "Buffer";
     form.elements.budgetBeforeIncome.closest("label").firstChild.textContent = "Budget vóór eerste inkomen";
   }
-  function adjustProposal(form, proposal, apply, reject) {
+  function adjustProposal(form, proposal, apply, reject, iconSvg2) {
     const dialog = document.createElement("dialog");
     dialog.className = "form-sheet";
     dialog.setAttribute("aria-labelledby", "proposal-title");
     dialog.innerHTML = `<form class="recurring-fields">
-   <header><h2 id="proposal-title">Slim budgetvoorstel</h2><button type="button" class="icon-button" aria-label="Sluiten" data-close-proposal>${iconSvg("close")}</button></header>
+   <header><h2 id="proposal-title">Slim budgetvoorstel</h2><button type="button" class="icon-button" aria-label="Sluiten" data-close-proposal>${iconSvg2("close")}</button></header>
    <label>Voorgesteld budget<span class="field-unit" data-unit="€"><input name="proposal" type="number" step="0.01" min="0" required inputmode="decimal" value="${proposal.proposedCents / 100}"></span></label>
    <div class="proposal-amount"><span>Huidige instelling</span><strong>${euro(decimalAmountToCents(Number(form.elements.budgetBeforeIncome.defaultValue)))}</strong></div>
    <small>Na toepassen kun je het bedrag controleren en de instellingen opslaan.</small>
@@ -6377,7 +6377,7 @@
     document.body.append(dialog);
     dialog.showModal();
   }
-  function bindLiquiditySettings(panel, profile, { save, ensureScope, onOpen, month, readBudgetProposal: readBudgetProposal2, scope }) {
+  function bindLiquiditySettings(panel, profile, { save, ensureScope, onOpen, month, readBudgetProposal: readBudgetProposal2, scope, iconSvg: iconSvg2 }) {
     const form = panel.querySelector("[data-liquidity-form]");
     if (!form) return;
     const operationId = crypto.randomUUID(), createdAt = (/* @__PURE__ */ new Date()).toISOString(), expectedProfile = structuredClone(profile);
@@ -6430,7 +6430,7 @@
           use.removeAttribute("data-budget-use");
           use.dataset.budgetAdjust = "";
           use.textContent = "Aanpassen";
-          use.onclick = () => adjustProposal(form, proposal, apply, reject);
+          use.onclick = () => adjustProposal(form, proposal, apply, reject, iconSvg2);
         } else {
           use.onclick = () => apply(String(proposal.proposedCents / 100));
           dismiss.onclick = reject;
@@ -7760,7 +7760,7 @@
     backdrop.append(form);
     panel.append(backdrop);
   }
-  function createBankAccountsUI({ getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, readOverview, readBudgetProposal: readBudgetProposal2, balances, save, ownerLabel: ownerLabel2, activeOwner, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
+  function createBankAccountsUI({ iconSvg: iconSvg2, getState, getProjection = () => null, getScope, getSelectedMonth: getSelectedMonth2, readOverview, readBudgetProposal: readBudgetProposal2, balances, save, ownerLabel: ownerLabel2, activeOwner, ownerKeys = () => ACCOUNT_OWNERS, onOpen, hasConflict, openConflicts }) {
     let selected = "", showArchived = false, editing = false;
     const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
     function open(id = "") {
@@ -7830,7 +7830,7 @@
         panel.querySelector("[data-account-status]").onclick = () => accountIsArchived(profile) ? changeStatus() : panel.querySelector("[data-account-archive-confirm]").hidden = false;
         panel.querySelector("[data-account-archive]").onclick = changeStatus;
         panel.querySelector("[data-account-archive-cancel]").onclick = () => panel.querySelector("[data-account-archive-confirm]").hidden = true;
-        const settings = { save, ensureScope, onOpen: () => {
+        const settings = { iconSvg: iconSvg2, save, ensureScope, onOpen: () => {
           if (stillOpen()) onOpen();
         }, month, readBudgetProposal: readBudgetProposal2, scope: household };
         const launcher = panel.querySelector("[data-open-liquidity]");
@@ -20159,7 +20159,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const bankAccountsCard = `<section class="card u6-settings-card"><div class="card-head"><h2>Bankrekeningen</h2></div><p>Bekijk en beheer je bankrekeningen, rekeninggegevens en banksaldo’s.</p><button type="button" class="ghost" data-open-bank-accounts>Bankrekeningen openen</button></section>`;
     if (!context.enabled) {
       if (window.innerWidth < 768) {
-        root2.innerHTML = renderPageHeading("Profiel");
+        root2.innerHTML = renderPageHeading("Profiel") + '<p class="hint" data-profile-status>' + textSafe(CloudAdapter.statusText()) + "</p>";
         renderMobileProfile(root2);
         return;
       }
@@ -22492,6 +22492,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     return current && valid() ? currentBudgetProposal(current, month) : null;
   }
   window.FinizeAccounts = createBankAccountsUI({
+    iconSvg,
     getState: () => state,
     getProjection: projectedBankAccount,
     readOverview: readBankAccountOverview,
