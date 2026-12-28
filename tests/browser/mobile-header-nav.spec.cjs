@@ -60,6 +60,7 @@ for(const width of [320,390])test(`compacte header en maandpil op ${width}px`,as
  expect(top.y).toBe(0);
  expect((await card.boundingBox()).y).toBeGreaterThanOrEqual(top.height-1);
  await header.locator('[data-ledger-filter]').click();
- await page.locator('[data-ledger-overview]').click();
- await expect(page.locator('#tab-gezamenlijk [data-mt-add-fixed]')).toBeVisible();
+ await expect(page.getByRole('button',{name:'Rekeningoverzicht'})).toHaveCount(0);
+ await page.locator('.ledger-filter-dialog [data-u3-close]').click();
+ await expect(card).toBeInViewport();
 });

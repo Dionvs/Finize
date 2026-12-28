@@ -22,8 +22,9 @@ for (const id of ['tab-dashboard', 'tab-gezamenlijk', 'tab-dion', 'tab-dara', 't
   assert.match(html, new RegExp(`id="${id}"`), `Tabpaneel ${id} ontbreekt`);
 }
 
-assert.match(html, /function renderMobileAccountOverview\(owner\)/, 'Gezamenlijke mobiele weergave ontbreekt');
-assert.match(html, /joint\?renderJointTransactionsCard\(view\):renderPersonalTransactionsCard\(owner,view\)/);
+assert.match(html, /function renderMobileTransactions\(tabId,owner\)/, 'Mobiele transacties ontbreken');
+assert.match(html, /renderMobileLedger\(el,owner,accountMonthView\(owner\),mobileLedger\)/);
+assert.doesNotMatch(html, /data-ledger-overview|data-ledger-back/);
 assert.match(html, /function u3OpenPlanning\(owner='',\{includeIncome=false\}=\{\}\)/, 'Maandplanning ontbreekt');
 assert.match(html, /u3OpenPlanning\('gezamenlijk',\{includeIncome:true\}\)/, 'Inkomstenoverzicht opent de maandplanning');
 assert.match(html, /function u3OpenFixedOverview\(fixed,owner\)/, 'Rekeningoverzicht opent het beheer van vaste lasten');

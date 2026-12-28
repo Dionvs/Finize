@@ -37,8 +37,16 @@ for(const width of [320,390,768,1440])test(`gekozen kalendermaand, onbekende dag
  await expect(page.locator('.p3-goals')).toContainText('Favoriete spaardoelen');
  const r=await page.evaluate(()=>FinizeUpdate3.scenarioResult());
  const eur=n=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(n);
- await openAccount(page,'gezamenlijk');
- await expect(page.locator('#tab-gezamenlijk')).toContainText(eur(r.variabelBudgetTotaal));
+ if(width<768){
+   await page.locator('[data-p3-action=edit-budgets]').click();
+   await expect(page.locator('.budget-editor')).toContainText(eur(r.variabelBudgetTotaal));
+   await page.keyboard.press('Escape');
+   await openAccount(page,'gezamenlijk');
+   await expect(page.locator('#tab-gezamenlijk .ledger-list')).toBeVisible();
+ }else{
+   await openAccount(page,'gezamenlijk');
+   await expect(page.locator('#tab-gezamenlijk')).toContainText(eur(r.variabelBudgetTotaal));
+ }
  await navigate(page,'dashboard');
  await expect(page.locator('.p3-allowance')).toContainText(eur(r.dion.zakgeld));
  await expect(page.locator('[data-p3-payments]').locator('..').locator('[data-p3-action="payments"]')).toBeVisible();

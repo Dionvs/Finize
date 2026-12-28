@@ -253,7 +253,44 @@ test('mobiele saldokaart gebruikt de maandbedragen en opent de bijbehorende over
   await page.locator('#incomeEditModal [data-u3-close]').click();
   await expect(action('expenses')).toContainText('4.775,00');
   await action('expenses').click();
-  await expect(page.locator('.joint-transactions-card:visible')).toContainText('4.775,00');
+  const ledger=page.locator('#tab-gezamenlijk.active');
+  await expect(page.locator('#bottomNav [data-tab=transactions]')).toHaveAttribute('aria-current','page');
+  await expect(ledger.locator('[data-ledger-clear=kind]')).toContainText('Uitgaven');
+  await expect(ledger.locator('.ledger-row')).toHaveCount(4);
+  expect(await ledger.locator('.ledger-row').evaluateAll(rows=>rows.map(row=>row.dataset.ledgerId).sort()))
+    .toEqual(['actual-fixed','actual-food','actual-fun','actual-ride']);
+  expect(await page.evaluate(()=>getSelectedMonth())).toBe('2026-10');
+  await ledger.locator('[data-ledger-clear=kind]').click();
+  await expect(ledger.locator('.ledger-row')).toHaveCount(5);
+  await expect(ledger.locator('[data-ledger-id=actual-income]')).toBeVisible();
+});
+
+test('persoonlijke uitgaven openen alleen de geselecteerde maand zonder oude zoekterm',async({page})=>{
+  const book=seed();
+  book.accountProfiles.push({...book.accountProfiles[0],id:'personal',accountOwner:'dion',identifier:'NL01PERSONAL'});
+  const personal={accountProfileId:'personal',accountOwner:'dion',accountContext:'dion',financialFor:'dion',budgetOwner:'dion'};
+  book.transactions.push(manual('mine','2026-10-10','uitgave',15,personal),
+    manual('previous','2026-09-10','uitgave',42,personal),manual('salary','2026-10-10','inkomen',100,personal));
+  await boot(page,{book,width:320});
+  const data=()=>page.evaluate(()=>JSON.stringify([state.transactions,state.recurringFixedExpenses,state.spaardoelen]));
+  const before=await data();
+  await page.locator('#tab-dashboard [data-p3-context=persoonlijk]').click();
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  const ledger=page.locator('#tab-dion.active');
+  await ledger.getByRole('searchbox').fill('geen-resultaten');
+  await ledger.locator('[data-ledger-filter]').click();
+  await page.locator('.ledger-filter-dialog [name=period]').selectOption('all');
+  await page.locator('.ledger-filter-dialog [type=submit]').click();
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  await page.locator('[data-p3-action=expenses]').click();
+  await expect(ledger.getByRole('searchbox')).toHaveValue('');
+  await expect(ledger.locator('[data-ledger-clear]')).toHaveText('Uitgaven');
+  await expect(ledger.locator('.ledger-row')).toHaveCount(1);
+  await expect(ledger.locator('.ledger-row')).toHaveAttribute('data-ledger-id','mine');
+  await ledger.locator('[data-ledger-filter]').click();
+  await expect(page.locator('.ledger-filter-dialog [name=kind]')).toHaveValue('expense');
+  await expect(page.locator('.ledger-filter-dialog [name=period]')).toHaveValue('month');
+  expect(await data()).toBe(before);
 });
 
 test('mobiele budgetregels tonen de maand, Figma-kleuren en uitsluitend bijbehorende transacties',async({page})=>{
@@ -435,8 +472,9 @@ test('alle maanden scrollen door zonder dubbele dagkop, met vaste acties en navi
   expect((await header.boundingBox()).y).toBe(top);
   await expect(page.locator('#bottomNav')).toBeInViewport();
   await page.locator('[data-ledger-filter]').click();
-  await page.locator('[data-ledger-overview]').click();
-  await page.locator('[data-ledger-back]').click();
+  await expect(page.locator('.ledger-filter-dialog [name=period]')).toHaveValue('all');
+  await expect(page.locator('[data-ledger-overview]')).toHaveCount(0);
+  await page.locator('.ledger-filter-dialog [data-u3-close]').click();
   await expect(page.locator('[data-ledger-period]')).toContainText('Alle maanden');
 });
 
