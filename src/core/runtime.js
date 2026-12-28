@@ -4738,6 +4738,23 @@ function renderMobileDataTab(){
   const root=document.getElementById('tab-data');
   if (!root) return;
   root.classList.add('mobile-data-page');
+  const target=mobileDataTarget;
+  mobileDataTarget='';
+  root.insertAdjacentHTML('afterbegin','<button type="button" class="ghost mobile-profile-return">Terug naar Profiel</button>');
+  root.querySelector('.mobile-profile-return').onclick=showMobileProfile;
+  if(target){
+    const focus={
+      cloud:root.querySelector('#cloudStatus')?.parentElement.querySelector('h2'),
+      sync:root.querySelector('#btnReloadCloud'),
+      backup:root.querySelector('#btnExport')?.closest('.card').querySelector('h2')
+    }[target];
+    requestAnimationFrame(()=>{
+      if(activeTab!=='data'||!focus?.isConnected)return;
+      if(focus.matches('h2'))focus.tabIndex=-1;
+      focus.focus({preventScroll:true});
+      (target==='sync'?focus:focus.closest('.card')).scrollIntoView({block:'start'});
+    });
+  }
   const heading=root.querySelector('.page-heading');
   if (heading) heading.outerHTML=renderSharedEmptyTabHeader('Data & back-up')+'<p class="mobile-data-intro">Beheer je data, maak back-ups en synchroniseer optioneel met de cloud.</p>';
   const infoParagraphs=root.querySelectorAll('.info-callout p');
@@ -6386,6 +6403,76 @@ function openBankAccountDetails(id=''){
   document.getElementById('u4ImportModalRoot')?.classList.remove('open');
   window.FinizeAccounts.open(id);
 }
+let mobileProfilePage='';
+let mobileDataTarget='';
+
+function showMobileProfile(){
+  mobileProfilePage='';
+  bankAccountsSettingsOpen=false;
+  activeTab='settings';
+  mobileDestination='settings';
+  renderActiveTab();
+}
+
+function renderMobileProfile(root){
+  const grid=root.querySelector('.u6-settings-grid');
+  const pages=grid?[
+    ['account','Account','person',grid.querySelector('[data-profile-section="account"]')],
+    ['household','Huishouden','users',grid.querySelector('[data-profile-section="household"]')],
+    ['sharing','Deelinstellingen','lock',grid.querySelector('.u6-sharing-card')]
+  ].filter(([, , ,card])=>card):[];
+  const row=(action,label,icon)=>`<button type="button" class="profile-link" data-profile-open="${action}" ${action==='banks'?'data-open-bank-accounts':''}>${iconSvg(icon)}<span>${label}</span>${iconSvg('next')}</button>`;
+  grid?.querySelector('[data-open-bank-accounts]')?.closest('section').remove();
+  const signout=root.querySelector('[data-u6-signout]');
+  const back='<button type="button" class="ghost" data-profile-back>Terug naar Profiel</button>';
+  const items=pages.map(([action,label,icon])=>row(action,label,icon));
+  items.splice(2,0,row('banks','Bankrekeningen','wallet'));
+  items.push(row('cloud','Cloudverbinding','cloud'),row('sync','Synchronisatie','sync'),row('backup','Data & back-up','download'));
+  root.querySelector('.page-heading').outerHTML=renderPageHeading('Profiel');
+  root.insertAdjacentHTML('beforeend',`<nav class="profile-menu" aria-label="Profiel">${items.join('')}</nav><div class="profile-back" hidden>${back}</div>`);
+  const heading=root.querySelector('.page-heading h2');
+  const menu=root.querySelector('.profile-menu');
+  const backRow=root.querySelector('.profile-back');
+  if(signout)menu.after(signout);
+  grid?.querySelectorAll(':scope > section').forEach(section=>{section.hidden=true;});
+  let lastAction='';
+  const show=action=>{
+    const current=pages.find(([id])=>id===action);
+    mobileProfilePage=current?action:'';
+    menu.hidden=Boolean(current);
+    backRow.hidden=!current;
+    if(signout)signout.hidden=Boolean(current);
+    if(grid)grid.hidden=!current;
+    heading.textContent=current?.[1]||'Profiel';
+    for(const [, , , card] of pages)card.hidden=card!==current?.[3];
+    if(current)heading.tabIndex=-1;
+  };
+  if(grid)grid.before(backRow);
+  show(mobileProfilePage);
+  root.querySelector('[data-profile-back]').onclick=()=>{
+    show('');
+    const opener=menu.querySelector(`[data-profile-open="${lastAction}"]`);
+    opener?.focus();
+    window.scrollTo(0,0);
+  };
+  menu.addEventListener('click',event=>{
+    const button=event.target.closest('[data-profile-open]');
+    if(!button)return;
+    const action=button.dataset.profileOpen;
+    if(action==='banks'){openBankAccountDetails();window.scrollTo(0,0);return;}
+    if(['cloud','sync','backup'].includes(action)){
+      mobileDataTarget=action;
+      activeTab='data';
+      renderActiveTab();
+      return;
+    }
+    lastAction=action;
+    show(action);
+    heading.focus({preventScroll:true});
+    window.scrollTo(0,0);
+  });
+}
+
 function renderSettings(){
   const root=document.getElementById('tab-settings');
   const context=update6AccountContext();
@@ -6400,7 +6487,12 @@ function renderSettings(){
   }
   const bankAccountsCard=`<section class="card u6-settings-card"><div class="card-head"><h2>Bankrekeningen</h2></div><p>Bekijk en beheer je bankrekeningen, rekeninggegevens en banksaldo’s.</p><button type="button" class="ghost" data-open-bank-accounts>Bankrekeningen openen</button></section>`;
   if(!context.enabled){
-    root.innerHTML=`${renderPageHeading(window.innerWidth<768?'Profiel':'Instellingen','Beheer je bankrekeningen, gegevens en back-ups.')}<section class="card"><div class="card-head"><h2>Data & back-up</h2></div><p class="hint v4-mobile-only-block" data-profile-status></p><p class="hint">Bewaar een back-up of beheer de verbinding met je andere apparaten.</p><button type="button" class="ghost" data-tab-shortcut="data">Open Data & back-up</button></section>`;
+    if(window.innerWidth<768){
+      root.innerHTML=renderPageHeading('Profiel');
+      renderMobileProfile(root);
+      return;
+    }
+    root.innerHTML=`${renderPageHeading('Instellingen','Beheer je bankrekeningen, gegevens en back-ups.')}<section class="card"><div class="card-head"><h2>Data & back-up</h2></div><p class="hint v4-mobile-only-block" data-profile-status></p><p class="hint">Bewaar een back-up of beheer de verbinding met je andere apparaten.</p><button type="button" class="ghost" data-tab-shortcut="data">Open Data & back-up</button></section>`;
     root.insertAdjacentHTML('beforeend',bankAccountsCard);
     root.querySelector('[data-open-bank-accounts]').onclick=()=>openBankAccountDetails();
     return;
@@ -6421,12 +6513,12 @@ function renderSettings(){
   root.innerHTML=`
     ${renderPageHeading(window.innerWidth<768?'Profiel':'Instellingen','Beheer je account, huishouden, delen en back-ups op één plek.')}
     <div class="u6-settings-grid">
-      <section class="card u6-settings-card">
+      <section class="card u6-settings-card" data-profile-section="account">
         <div class="card-head"><div class="card-head-title">${iconBadge('person','green','card-head-icon')}<h2>Account</h2></div></div>
         <dl class="u6-settings-list"><div><dt>Naam</dt><dd>${textSafe(ownName)}</dd></div><div><dt>E-mailadres</dt><dd>${textSafe(email)}</dd></div><div><dt>Status</dt><dd><span class="u6-status-dot"></span>Geverifieerd</dd></div></dl>
         <button type="button" class="ghost" data-u6-signout>Uitloggen</button>
       </section>
-      <section class="card u6-settings-card">
+      <section class="card u6-settings-card" data-profile-section="household">
         <div class="card-head"><div class="card-head-title">${iconBadge('users','blue','card-head-icon')}<h2>Huishouden</h2></div></div>
         <div class="bank-account-form" data-house-panel></div>
         ${currentBook()?'':`
@@ -6505,6 +6597,7 @@ function renderSettings(){
   });
   root.querySelector('[data-u6-open-shared]')?.addEventListener('click',event=>{activeTab=event.currentTarget.dataset.u6OpenShared;renderActiveTab();});
   root.querySelector('[data-u6-signout]')?.addEventListener('click',async()=>{await CloudAdapter.signOut();await globalThis.FinizeAuth.signOut();});
+  if(window.innerWidth<768)renderMobileProfile(root);
 }
 
 let dashboardNavigation=0;
@@ -6870,7 +6963,10 @@ document.getElementById('bottomNav').addEventListener('click', (e)=>{
   const btn=e.target.closest('.bottom-nav-btn');
   if(!btn)return;
   mobileDestination=btn.dataset.tab;
-  if(mobileDestination==='settings')bankAccountsSettingsOpen=false;
+  if(mobileDestination==='settings'){
+    mobileProfilePage='';
+    bankAccountsSettingsOpen=false;
+  }
   activeTab=mobileDestination==='transactions'?navigationContext().owner:mobileDestination;
   renderActiveTab();
 });
@@ -8452,7 +8548,7 @@ async function readBudgetProposal(profile,month) {
   return current&&valid()?currentBudgetProposal(current,month):null;
 }
 window.FinizeAccounts=createBankAccountsUI({getState:()=>state,getProjection:projectedBankAccount,readOverview:readBankAccountOverview,readBudgetProposal,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,balances:window.FinizeBalances,
-  ownerLabel,activeOwner:()=>navigationContext().owner,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings')bankAccountsSettingsOpen=false;activeTab='settings';renderActiveTab();},
+  ownerLabel,activeOwner:()=>navigationContext().owner,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings'){bankAccountsSettingsOpen=false;mobileProfilePage='';}activeTab='settings';renderActiveTab();},
   save:saveBankAccount,hasConflict:()=>CloudAdapter.conflict,openConflicts:()=>window.FinizeUpdate4.openConflicts()});
 async function saveBankAccount(command){
     await ensureFinancialBook();

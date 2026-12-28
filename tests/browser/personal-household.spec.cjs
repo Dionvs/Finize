@@ -34,10 +34,12 @@ for(const width of [390,1280])test('Eigen administratie blijft behouden bij huis
   await page.locator('#btnSaveIncomeEdit').click();
   await expect(page.locator('#incomeEditInput')).toBeHidden();
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=settings]').click());
+  if(width<768)await page.locator('[data-profile-open=household]').click();
   await page.getByRole('button',{name:'Huishouden aanmaken'}).click();
   await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && state.meta.book==='household');
   expect(await page.evaluate(()=>window.FinizeTransactions.forecast(state.meta.selectedMonth).owners.dion.salary)).toBe(0);
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=settings]').click());
+  if(width<768)await page.locator('[data-profile-open=household]').click();
   await page.locator('[data-house-method]').selectOption('percent');
   await page.locator('[data-second]').fill('35');
   await expect(page.locator('[data-first]')).toHaveValue('65');

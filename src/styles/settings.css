@@ -81,3 +81,23 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
   .proposal-amount{flex-wrap:wrap;font-size:var(--type-body)}
   .proposal-amount strong{font-variant-numeric:tabular-nums}
 }
+
+@media(max-width:767px){
+  #tab-settings .u6-settings-grid[hidden],#tab-settings .u6-settings-card[hidden],
+  #tab-settings .profile-menu[hidden],#tab-settings [data-u6-signout][hidden]{display:none}
+  .profile-menu{display:grid;border:1px solid var(--border-default);border-radius:16px;background:var(--card)}
+  .profile-menu .profile-link{
+    display:grid;grid-template-columns:20px minmax(0,1fr) 16px;align-items:center;gap:12px;
+    min-height:48px;padding:8px 12px;border:0;border-radius:0;background:transparent;
+    text-align:left;color:var(--text-primary);font-size:var(--type-body);font-weight:500;
+  }
+  .profile-menu .profile-link:first-child{border-radius:16px 16px 0 0}
+  .profile-menu .profile-link:last-child{border-radius:0 0 16px 16px}
+  .profile-link + .profile-link{border-top:1px solid var(--border-default)}
+  .profile-link .ui-svg{width:20px;height:20px}
+  .profile-link .ui-svg:last-child{width:16px;height:16px;color:var(--text-secondary)}
+  #tab-settings>[data-u6-signout]{margin-top:16px;width:100%}
+  .profile-back,.mobile-profile-return{margin-bottom:12px}
+  #tab-settings :is([data-profile-section],.u6-sharing-card)>.card-head{display:none}
+  #tab-data :is(.card,#btnReloadCloud){scroll-margin-top:12px}
+}

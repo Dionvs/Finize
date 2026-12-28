@@ -49,7 +49,7 @@ export function createBankAccountsUI({getState,getProjection=()=>null,getScope,g
     const projection=getProjection(selected);
     const profile=projection?.profile||(getState().accountProfiles||[]).find(row=>row.id===selected);
     const bindConflicts=()=>{if(hasConflict?.()){panel.insertAdjacentHTML('afterbegin','<div role="status"><p>Er is een synchronisatieconflict. Beide versies zijn bewaard.</p><button type="button" class="ghost" data-accounts-conflicts>Synchronisatieconflicten bekijken</button></div>');panel.querySelector('[data-accounts-conflicts]').onclick=openConflicts;}};
-    const back='<button type="button" class="ghost" data-accounts-settings>← Instellingen</button>';
+    const back=`<button type="button" class="ghost" data-accounts-settings>← ${window.innerWidth<768?'Profiel':'Instellingen'}</button>`;
     if(editing){ renderForm(panel,profile,ensureScope,stillOpen);return; }
     if(profile){
       const month=getSelectedMonth();

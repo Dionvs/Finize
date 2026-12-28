@@ -149,3 +149,47 @@ test('inkomen gebruikt op mobiel en desktop dezelfde historie zonder legacy-writ
   expect(await page.evaluate(()=>state.incomeDefaultsHistory.dion)).toEqual(mobileState.history);
   expect(await page.evaluate(()=>JSON.stringify(state.personen.dion.vasteTeruggaven))).toBe(legacyBefore);
 });
+
+test('mobiel Profiel opent de bestaande instellingen en bewaart deelvoorkeuren',async({page})=>{
+  await page.setViewportSize({width:320,height:780});
+  await installAccount(page,'dion');
+  const profile=page.locator('#tab-settings');
+  const open=name=>profile.getByRole('button',{name,exact:true}).click();
+  const back=()=>page.getByRole('button',{name:'Terug naar Profiel',exact:true}).click();
+  await page.locator('#bottomNav [data-tab=settings]').click();
+  await expect(profile.getByRole('navigation',{name:'Profiel'}).locator('button')).toHaveText([
+    'Account','Huishouden','Bankrekeningen','Deelinstellingen','Cloudverbinding','Synchronisatie','Data & back-up'
+  ]);
+  await open('Account');
+  await expect(profile.locator('[data-profile-section=account]')).toContainText('dion@example.test');
+  await back();
+  await open('Huishouden');
+  await expect(profile.locator('[data-house-panel]')).toBeVisible();
+  await back();
+  await open('Deelinstellingen');
+  await profile.locator('[data-u6-share-master]').check();
+  await profile.locator('[data-u6-share-kpi=income]').uncheck();
+  await open('Deelvoorkeuren opslaan');
+  await expect(profile.locator('[data-u6-sharing-feedback]')).toContainText('opgeslagen');
+  expect(await page.evaluate(()=>FinizeAuth.profile.hiddenKpis)).toEqual(['income']);
+  await back();
+  await open('Bankrekeningen');
+  await expect(profile.locator('[data-account-add]')).toBeVisible();
+  await profile.locator('[data-accounts-settings]').click();
+  await open('Cloudverbinding');
+  await expect(page.locator('#firebaseConfigInput')).toBeVisible();
+  await back();
+  await open('Synchronisatie');
+  await expect(page.locator('#btnReloadCloud')).toBeFocused();
+  await back();
+  await open('Data & back-up');
+  await expect(page.locator('#btnExport')).toBeVisible();
+  await back();
+  await expect(profile.locator('.profile-menu')).toBeVisible();
+  await expect(profile.locator('[data-u6-signout]')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.setViewportSize({width:768,height:780});
+  await page.evaluate(()=>renderActiveTab());
+  await expect(profile.locator('.profile-menu')).toHaveCount(0);
+  await expect(profile.locator('[data-profile-section=account]')).toBeVisible();
+});
