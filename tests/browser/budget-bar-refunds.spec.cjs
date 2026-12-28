@@ -7,7 +7,7 @@ for(const width of [360,390,430,1440])test(`budget bars retain signed amounts an
  await page.setViewportSize({width,height:900});await page.route('https://**',r=>r.abort());
  await page.addInitScript(s=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s)),seed);
  await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
- await page.evaluate(()=>document.querySelector('#tabs [data-tab="gezamenlijk"]').click());
+ await require('./helpers/v118-ux-fixture.cjs').openAccount(page,'gezamenlijk');
  for(const [used,percent] of [[-400,0],[0,0],[25,25],[150,100]]){
   await page.evaluate(async used=>{
    const tx={id:'synthetic-budget-bar',source:'manual',processingStatus:'goedgekeurd',accountContext:'gezamenlijk',accountOwner:'gezamenlijk',financialFor:'gezamenlijk',budgetOwner:'gezamenlijk',date:'2026-10-03',amount:Math.abs(used),transactionType:used<0?'terugbetaling':'uitgave',category:'Kleding',description:'Synthetic budget bar',...(used<0?{refundCategory:'Kleding',refundMonth:'2026-10'}:{})};
