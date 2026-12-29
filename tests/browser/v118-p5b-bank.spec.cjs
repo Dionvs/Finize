@@ -89,6 +89,14 @@ for(const width of [320,390])test('de mobiele vernieuwknop toont het laden en va
   await expect(refresh).toBeEnabled();
   await expect(refresh).toHaveAttribute('aria-busy','false');
   expect(requests).toBe(1);
+  await expect(header.locator('summary')).toContainText('Laatste update');
+  await page.evaluate(()=>{
+    window.FinizeAuth.assignment={bankAccess:true};
+    delete state.bankSyncStatus.joint;
+    window.dispatchEvent(new Event('finize:bank-sync-status'));
+  });
+  await expect(header).toContainText('Saldo opgehaald op');
+  await expect(header).not.toContainText('Geen bankgegevens beschikbaar');
 });
 
 test('P5b explicit disabled override blocks bank requests', async ({ page }) => {

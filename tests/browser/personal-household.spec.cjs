@@ -37,7 +37,7 @@ for(const width of [390,1280])test('Eigen administratie blijft behouden bij huis
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=settings]').click());
   if(width<768)await page.locator('[data-profile-open=household]').click();
   await page.getByRole('button',{name:'Huishouden aanmaken'}).click();
-  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && state.meta.book==='household');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && window.state?.meta.book==='household');
   expect(await page.evaluate(()=>window.FinizeTransactions.forecast(state.meta.selectedMonth).owners.dion.salary)).toBe(0);
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=settings]').click());
   if(width<768)await page.locator('[data-profile-open=household]').click();
@@ -83,11 +83,11 @@ test('Een uitnodigingslink blijft beschikbaar tijdens registratie en verificatie
   await expect(page.locator('[data-house-link]')).toHaveValue(new RegExp(token+'$'));
   expect(await page.evaluate(()=>state.meta.bookOwner)).toBe('invitee');
   await page.getByRole('button',{name:'Aansluiten bij huishouden'}).click();
-  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && state.meta.book==='household');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && window.state?.meta.book==='household');
   await expect(page.locator('#tabs [data-tab=gezamenlijk]')).toBeVisible();
   expect(new URL(page.url()).hash).toBe('');
   await page.locator('#tabs [data-tab=dara]').click();
-  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && state.meta.book==='personal');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && window.state?.meta.book==='personal');
   expect(await page.evaluate(()=>state.meta.bookOwner)).toBe('invitee');
   await expect(page.locator('#tabs [data-tab=dion]')).toContainText('Bo');
 });
@@ -221,7 +221,7 @@ for(const unique of [false,true])test('Gemigreerd bestaand account opent met '+(
   expect(await page.evaluate(()=>window.unexpectedCloudWrite)).toBeUndefined();
 });
 
-test('Mobiele rekeningwissel behoudt document, maand en tab en scheidt lokale gegevens',async({page,context})=>{
+async function switchFixture(page,context){
   await page.setViewportSize({width:390,height:844});
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
   await page.addInitScript(()=>{
@@ -246,6 +246,69 @@ test('Mobiele rekeningwissel behoudt document, maand en tab en scheidt lokale ge
   await page.locator('[data-month-value="2026-10"]').click();
   await context.setOffline(true);
   const choice=name=>page.locator('.wrap.active [data-p3-context="'+name+'"]:visible').first();
+  return choice;
+}
+
+test('Achtergrondverbinding en late cloudlezing blokkeren wisselen niet en blijven in de eigen rekening',async({page,context})=>{
+  const choice=await switchFixture(page,context);
+  await page.evaluate(async()=>{
+    history.replaceState(null,'','/?cloud-test=1');
+    CloudAdapter.isConfigured=()=>true;
+    CloudAdapter.loadModules=()=>new Promise(resolve=>{window.finishModules=resolve;});
+    window.connecting=CloudAdapter.connect();
+    CloudAdapter.docRef={path:'synthetic/personal'};
+    CloudAdapter.modules={firestore:{onSnapshot(ref,options,receive){
+      window.receive=receive;
+      return ()=>{window.detached=true;};
+    }}};
+    CloudAdapter.cloudStore=()=>({hydrate:()=>new Promise((resolve,reject)=>{window.failRead=reject;})});
+    CloudAdapter.attachSnapshot();
+    window.reading=window.receive({exists:()=>true,data:()=>({})});
+  });
+  await page.waitForFunction(()=>window.failRead&&window.finishModules);
+  await choice('gezamenlijk').click();
+  await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-house');
+  await expect(page.locator('.wrap.active .p3-context[aria-busy]')).toHaveCount(0);
+  expect(await page.evaluate(async()=>{
+    const status=CloudAdapter.status;
+    window.finishModules({});
+    window.failRead(new Error('Late fout van persoonlijke rekening'));
+    await window.reading;
+    return [await window.connecting,window.detached,CloudAdapter.status===status,
+      CloudAdapter.docRef,CloudAdapter.receivingSnapshots,state.monthlyIncomeOverrides['2026-10']?.dion];
+  })).toEqual([false,true,true,null,0,undefined]);
+  await expect(page.locator('#financialViewStatus')).toHaveCount(0);
+});
+
+test('Tijdens echte opslag blijven gegevens afgeschermd en volgt de laatste keuze automatisch',async({page,context})=>{
+  const choice=await switchFixture(page,context);
+  await page.evaluate(()=>{
+    CloudAdapter.writeInFlight=true;
+    document.querySelector('.wrap.active').insertAdjacentHTML('beforeend','<span>Privé-testbedrag 1234</span>');
+  });
+  await choice('gezamenlijk').click();
+  await expect(choice('gezamenlijk')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.wrap.active > .view-loading')).toBeVisible();
+  await expect(page.getByText('Privé-testbedrag 1234')).toHaveCount(0);
+  await page.waitForTimeout(3300);
+  expect(await page.evaluate(()=>[state.meta.bookOwner,CloudAdapter.writeInFlight])).toEqual(['switch-user',true]);
+  await expect(page.locator('#financialViewStatus')).toHaveCount(0);
+  await page.evaluate(()=>{CloudAdapter.writeInFlight=false;});
+  await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-house');
+  await expect(page.locator('.wrap.active .p3-context[aria-busy]')).toHaveCount(0);
+  await page.evaluate(()=>{CloudAdapter.applyingRemote=true;});
+  await choice('persoonlijk').click();
+  await choice('gezamenlijk').click();
+  await expect(page.locator('.wrap.active > .view-loading')).toHaveCount(0);
+  expect(await page.evaluate(()=>state.meta.bookOwner)).toBe('switch-house');
+  await page.evaluate(()=>{CloudAdapter.applyingRemote=false;CloudAdapter.conflict=true;});
+  await choice('persoonlijk').click();
+  await expect(page.locator('#financialViewStatus')).toContainText('conflict');
+  expect(await page.evaluate(()=>state.meta.bookOwner)).toBe('switch-house');
+});
+
+test('Mobiele rekeningwissel behoudt document, maand en tab en scheidt lokale gegevens',async({page,context})=>{
+  const choice=await switchFixture(page,context);
   const check=async(personal,tab)=>{
     await expect(page.locator('.wrap.active .p3-context[aria-busy=true]')).toHaveCount(0);
     await expect(choice(personal?'persoonlijk':'gezamenlijk')).toHaveAttribute('aria-pressed','true');
@@ -289,6 +352,9 @@ test('Mobiele rekeningwissel behoudt document, maand en tab en scheidt lokale ge
   await delayRead();
   await choice('gezamenlijk').click();
   await page.waitForFunction(()=>window.finishRead);
+  await page.evaluate(()=>window.dispatchEvent(new Event('finize:bank-sync-status')));
+  await expect(page.locator('.wrap.active .account-bank .ui-skeleton')).toBeVisible();
+  await expect(page.locator('.wrap.active .account-bank')).not.toContainText('Geen bankgegevens beschikbaar');
   expect(await month.boundingBox()).toEqual(before);
   const pill=page.locator('.wrap.active .account-indicator');
   await expect(pill).toBeVisible();
@@ -345,4 +411,35 @@ test('Mobiele rekeningwissel behoudt document, maand en tab en scheidt lokale ge
   expect(await pill.evaluate(el=>el.getAnimations().length)).toBe(0);
   await page.evaluate(()=>window.finishRead());
   await check(false,'transactions');
+});
+
+for(const fail of [false,true])test('Wissel tijdens vertraagd lokaal bewaren met '+(fail?'schrijffout':'bevestiging'),async({page,context})=>{
+  const choice=await switchFixture(page,context);
+  await page.evaluate(fail=>{
+    const save=DataAdapter.save.bind(DataAdapter);
+    DataAdapter.save=async(...args)=>{
+      DataAdapter.save=save;
+      await new Promise(resolve=>{window.finishSave=resolve;});
+      if(fail)throw new Error('Gesimuleerde opslagfout');
+      return save(...args);
+    };
+    window.saving=commitChange(s=>{s.monthlyIncomeOverrides['2026-10']={dion:4567};});
+  },fail);
+  await page.waitForFunction(()=>window.finishSave);
+  await choice('gezamenlijk').click();
+  await expect(page.locator('.wrap.active > .view-loading')).toBeVisible();
+  expect(await page.evaluate(()=>[state.meta.bookOwner,state.monthlyIncomeOverrides['2026-10'].dion])).toEqual(['switch-user',1234]);
+  expect(await page.evaluate(()=>{window.finishSave();return window.saving;})).toBe(!fail);
+  if(fail){
+    await expect(page.locator('#financialViewStatus')).toContainText('niet veilig');
+    await expect(choice('persoonlijk')).toHaveAttribute('aria-pressed','true');
+    expect(await page.evaluate(()=>state.monthlyIncomeOverrides['2026-10'].dion)).toBe(1234);
+    return;
+  }
+  await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-house');
+  await expect(page.locator('.wrap.active .p3-context[aria-busy]')).toHaveCount(0);
+  expect(await page.evaluate(()=>state.monthlyIncomeOverrides['2026-10']?.dion)).toBeUndefined();
+  await choice('persoonlijk').click();
+  await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-user');
+  expect(await page.evaluate(()=>[state.monthlyIncomeOverrides['2026-10'].dion,CloudAdapter.pendingState?.meta.bookOwner])).toEqual([4567,'switch-user']);
 });

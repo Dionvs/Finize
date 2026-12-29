@@ -1597,8 +1597,6 @@ function showBookLoading(tab){
   p3Dashboard=null;
   ledgerObserver?.disconnect();
   mobileLedger=null;
-  dashboardPreview=null;
-  projectedAccountMonth=null;
   renderedFinancialView=null;
   const root=document.querySelector('.wrap.active');
   const header=root?.querySelector(':scope > .account-header');
@@ -1612,7 +1610,7 @@ function showBookLoading(tab){
   const bank=header?.querySelector('.account-bank');
   if(bank){
     bank.style.minHeight=bank.offsetHeight+'px';
-    bank.innerHTML=loadingSkeleton('amount','Bankgegevens laden');
+    showBankLoading(bank);
   }
   if(!showViewLoading(tab,true))setFinancialViewStatus('Rekening laden…');
 }
@@ -1647,6 +1645,8 @@ async function openBook(book,tab){
   },{capture:true,signal:guard.signal});
   let failure='';
   const activate=async target=>{
+    dashboardPreview=null;
+    projectedAccountMonth=null;
     await CloudAdapter.signOut();
     selectFinancialSession(target);
     const session=activeAuthSession;
@@ -1687,47 +1687,53 @@ async function openBook(book,tab){
     stopDeferredFinancialRefresh();
     const sync=window.FinizeImportSync;
     const cloud=CloudAdapter;
-    const busy=()=>cloud.writeInFlight||cloud.applyingRemote||cloud.receivingSnapshots||
-      cloud.generationRecovery||cloud.connectPromise||sync?.busy()||
-      (!dashboardPreview&&!window.__finizeBootstrap.update4Ready);
+    // Houd de huidige opslagcontext vast tot alle mutaties veilig zijn afgerond.
+    // Alleen los te koppelen leeswerk mag na een wissel nog terugkomen.
+    const busy=()=>pendingFinancialWrites||openingFinancialBook||cloud.writeInFlight||
+      cloud.applyingRemote||cloud.receivingSnapshots||cloud.generationRecovery||
+      cloud.initializingBook||sync?.busy()||(!dashboardPreview&&!window.__finizeBootstrap.update4Ready);
     const ready=async()=>{
-      await openingFinancialBook;
-      for(let i=0;i<100;i++){
-        const writes=financialWriteTail;
-        await writes;
-        if(!busy()&&writes===financialWriteTail)return !cloud.conflict&&!financialRefreshBlocker();
-        await new Promise(resolve=>setTimeout(resolve,30));
+      const start=performance.now(),failures=localSaveFailures;
+      while(requestedBook!==currentBook()){
+        if(cloud.conflict||financialRefreshBlocker()){
+          failure='Rond de openstaande bewerking of het conflict af voordat je wisselt.';
+          return false;
+        }
+        if(localSaveFailures!==failures){
+          failure='De laatste wijziging kon niet veilig worden bevestigd. Controleer de huidige rekening.';
+          return false;
+        }
+        if(!busy())return true;
+        if(performance.now()-start>15000){
+          failure='De huidige rekening is nog bezig met opslaan of herstellen. Deze rekening blijft geopend.';
+          return false;
+        }
+        await new Promise(resolve=>setTimeout(resolve,50));
       }
       return false;
     };
-    if(!await ready()){
-      failure='Finize is nog bezig met opslaan of synchroniseren. Probeer het zo opnieuw.';
-      return;
-    }
-    if(requestedBook===previous){
-      activeTab=previousTab;
-      return;
-    }
     showBookLoading(tab);
     moveAccountIndicator(requestedBook);
-    bookView={month};
-    savedBookView='';
-    try{
-      do{
-        await activate(requestedBook);
-      }while(requestedBook!==currentBook()&&await ready());
-    }catch(error){
-      console.warn('Rekening niet geladen, vorige administratie herstellen.',error);
-      showBookLoading(previousTab);
-      moveAccountIndicator(previous);
-      await activate(previous);
-      failure='Rekening niet geladen. Je ziet nog de vorige administratie.';
-    }
-    activeTab=currentBook()===previous?previousTab:tab;
-    if(activeTab==='persoonlijk')activeTab=update6AccountContext().role;
-    if(['gezamenlijk','dion','dara'].includes(activeTab))mobileDestination='transactions';
-    sessionStorage.setItem(entryKey,JSON.stringify({book:currentBook()}));
-    configureUpdate6Navigation();
+    if(await ready()&&!busy()&&!cloud.conflict){
+      bookView={month};
+      savedBookView='';
+      try{
+        do{
+          await activate(requestedBook);
+        }while(requestedBook!==currentBook()&&await ready()&&!busy()&&!cloud.conflict);
+      }catch(error){
+        console.warn('Rekening niet geladen, vorige administratie herstellen.',error);
+        showBookLoading(previousTab);
+        moveAccountIndicator(previous);
+        await activate(previous);
+        failure='Rekening niet geladen. Je ziet nog de vorige administratie.';
+      }
+      activeTab=currentBook()===previous?previousTab:tab;
+      if(activeTab==='persoonlijk')activeTab=update6AccountContext().role;
+      if(['gezamenlijk','dion','dara'].includes(activeTab))mobileDestination='transactions';
+      sessionStorage.setItem(entryKey,JSON.stringify({book:currentBook()}));
+      configureUpdate6Navigation();
+    }else activeTab=previousTab;
   }catch(error){
     console.error('Rekening wisselen mislukt',error);
     // Herstel via de laatst geopende, geverifieerde administratie.
@@ -1738,10 +1744,6 @@ async function openBook(book,tab){
     guard.abort();
     document.querySelector('.wrap.active .p3-context')?.removeAttribute('aria-busy');
     switchingBook=false;
-    if(failure){
-      activeTab=previousTab;
-      setFinancialViewStatus(failure);
-    }
   }
   renderActiveTab();
   setFinancialViewStatus(failure);
@@ -2195,7 +2197,7 @@ function saveFirebaseConfigFromText(text){
 }
 
 const CloudAdapter = {
-  app:null, db:null, docRef:null, modules:null, unsubscribe:null, connectPromise:null,
+  app:null, db:null, docRef:null, modules:null, unsubscribe:null, connectPromise:null,initializingBook:false,
   status:'Offline — lokaal bewaard', saveTimer:null, applyingRemote:false,
   pendingState:null, importSyncRequested:false, writeInFlight:false, retryTimer:null, retryAttempt:0,
   lastConfirmedRevision:0, lastFailureRetryable:true,
@@ -2227,14 +2229,19 @@ const CloudAdapter = {
     }
     if (this.isConnected()) return true;
     if (this.connectPromise) return this.connectPromise;
-    this.connectPromise = this.connectOnce(initialBook);
+    this.initializingBook=initialBook;
+    const connection=this.connectOnce(initialBook,activeAuthSession);
+    this.connectPromise=connection;
     try{
-      return await this.connectPromise;
+      return await connection;
     }finally{
-      this.connectPromise = null;
+      if(this.connectPromise===connection){
+        this.connectPromise=null;
+        this.initializingBook=false;
+      }
     }
   },
-  async connectOnce(initialBook){
+  async connectOnce(initialBook,session){
     if (!this.isConfigured()){
       this.status = 'Offline — lokaal bewaard';
       renderCloudStatus();
@@ -2244,6 +2251,7 @@ const CloudAdapter = {
       this.status = 'Opslaan…';
       renderCloudStatus();
       const {app, firestore} = await this.loadModules();
+      if(session!==activeAuthSession||switchingBook&&!initialBook)return false;
       this.app = app.getApps().length ? app.getApps()[0] : app.initializeApp(this.config);
       this.db = firestore.getFirestore(this.app);
       const documentPath = cloudBudgetDocumentPath(activeAuthSession);
@@ -2315,6 +2323,7 @@ const CloudAdapter = {
       window.dispatchEvent(new CustomEvent('finize:cloud-connected'));
       return true;
     }catch(e){
+      if(session!==activeAuthSession)return false;
       console.error('Firebase verbinden mislukt', e);
       if(initialBook)this.docRef=null;
       this.status = 'Synchronisatie mislukt';
@@ -2589,7 +2598,7 @@ const CloudAdapter = {
   attachSnapshot(){
     if (this.unsubscribe || !this.docRef) return;
     const {firestore} = this.modules;
-    const subscriptionRef=this.docRef,receiving=new Set();
+    const subscriptionRef=this.docRef,session=activeAuthSession,receiving=new Set();
     this.unsubscribe = firestore.onSnapshot(this.docRef, {includeMetadataChanges:true}, async snap=>{
       this.receivingSnapshots++;
       let receivingIdentity='';
@@ -2657,8 +2666,16 @@ const CloudAdapter = {
         if(this.docRef!==subscriptionRef)return;
       }
       profileCount(ownCommitAtArrival?'cloud.hydrate.verifiedPublication':'cloud.hydrate');
-      const documentData = ownCommitAtArrival
-        ? {...rawDocumentData,state:publication.state} : await this.cloudStore().hydrate(rawDocumentData);
+      let documentData;
+      if(ownCommitAtArrival)documentData={...rawDocumentData,state:publication.state};
+      else{
+        // De losse cloudgegevens worden pas na controle van de abonnementssessie toegepast.
+        const store=this.cloudStore();
+        this.receivingSnapshots--;
+        try{documentData=await store.hydrate(rawDocumentData);}
+        finally{this.receivingSnapshots++;}
+        if(this.docRef!==subscriptionRef||session!==activeAuthSession)return;
+      }
       if(!ownCommitAtArrival&&identity)profileCount('cloud.hydrate.bytes',rawDocumentData.totalByteLength);
       if(this.generationRecovery)await this.generationRecovery;
       if(this.docRef!==subscriptionRef||this.conflict)return;
@@ -2722,7 +2739,12 @@ const CloudAdapter = {
       if(!accepted&&this.docRef===subscriptionRef&&this.remoteStateWaiting?.documentData.commitId===documentData.commitId){
         await this.resumePendingSnapshot(documentData,normalizedRemote);
       }
-      }catch(error){console.error('Cloudstate niet geaccepteerd; bestaande state behouden',error);this.status='Synchronisatie mislukt';renderCloudStatus();}
+      }catch(error){
+        if(this.docRef!==subscriptionRef||session!==activeAuthSession)return;
+        console.error('Cloudstate niet geaccepteerd; bestaande state behouden',error);
+        this.status='Synchronisatie mislukt';
+        renderCloudStatus();
+      }
       finally{this.receivingSnapshots--;if(receivingIdentity)receiving.delete(receivingIdentity);}
     }, err=>{
       if(this.docRef!==subscriptionRef)return;
@@ -3006,6 +3028,8 @@ const CloudAdapter = {
     }
   },
   async signOut(){
+    this.connectPromise=null;
+    this.initializingBook=false;
     this.lastRemoteAcceptanceSnapshot=null;
     this.lastConfirmedRevision=0;
     this.lastFailureRetryable=true;
@@ -3213,11 +3237,13 @@ let activeTab = 'dashboard';
 const TODAY = new Date();
 
 let financialWriteTail=Promise.resolve();
+let pendingFinancialWrites=0,localSaveFailures=0;
 const coordinatedCommit=Symbol('coordinatedCommit');
 const manualInputError=Symbol('manualInputError');
 
 function coordinateFinancialWrite(operation){
-  const next=financialWriteTail.then(operation);
+  pendingFinancialWrites++;
+  const next=financialWriteTail.then(operation).finally(()=>{pendingFinancialWrites--;});
   financialWriteTail=next.catch(()=>{});
   return next;
 }
@@ -3301,6 +3327,7 @@ async function commitChangeNow(change, options={}){
     }
     if(activeStorageKeys()?.state===scope){state=clone(committedStateSnapshot||before);window.state=state;}
     if(e[manualInputError])throw e;
+    if(savingLocally)localSaveFailures++;
     CloudAdapter.status = e.commitOutcome==='uncertain'
       ?'Opslaguitkomst onzeker — herlaad vóór opnieuw proberen'
       :e.commitOutcome==='committed'
@@ -3966,14 +3993,7 @@ function renderDashboard(){
       finally{finish();}
     },
     bankSyncStatus:id=>window.FinizeBank?.syncStatus(id),
-    localBalance:(accountProfileId,toDate,additionalObservations)=>{
-      const profiles=dashboardPreview?.result.bankProfiles||state?.accountProfiles||[];
-      const calculated=selectStoredProviderBalance(dashboardPreview?{accountProfiles:profiles}:state,{
-        accountProfileId,toDate,additionalObservations,scope:{householdId:CloudAdapter.importScope(),accountProfiles:profiles}
-      });
-      const previous=dashboardPreview?.result.kpis?.externalCurrentBalance;
-      return newerProviderBalance(previous,calculated);
-    },
+    localBalance:localBankBalance,
     latestBankObservations:id=>window.FinizeBank?.latestObservations(id),
     selectBalance:(accountProfileId,toDate,imports)=>state.__finizePartialHistory?null:profileSync('dashboard.currentBalance',()=>selectCurrentAccountBalance(state,{
       accountProfileId,toDate,imports,importsAvailable:true,scope:{householdId:CloudAdapter.importScope(),accountProfiles:state.accountProfiles||[]}
@@ -6003,18 +6023,53 @@ function mobileHeader(title){
     accountSelector()+'<div class="account-bank"></div></header>';
 }
 
+function localBankBalance(accountProfileId,toDate,additionalObservations){
+  const profiles=dashboardPreview?.result.bankProfiles||state?.accountProfiles||[];
+  const calculated=selectStoredProviderBalance(dashboardPreview?{accountProfiles:profiles}:state,{
+    accountProfileId,toDate,additionalObservations,scope:{householdId:CloudAdapter.importScope(),accountProfiles:profiles}
+  });
+  const previous=dashboardPreview?.result.kpis?.externalCurrentBalance;
+  return newerProviderBalance(previous?.accountProfileId===accountProfileId?previous:null,calculated);
+}
+
 function headerBankProfile(){
   const profiles=dashboardPreview?dashboardPreview.result.bankProfiles||[dashboardPreview.result.profile].filter(Boolean):state?.accountProfiles||[];
   return primaryAccount(profiles,navigationContext().owner);
 }
+function showBankLoading(slot){
+  delete slot.dataset.profile;
+  slot.innerHTML=loadingSkeleton('amount','Bankgegevens laden');
+}
 function updateMobileBank(){
   const slot=document.querySelector('.wrap.active .account-bank');
   if(!slot)return;
+  if(switchingBook&&slot.closest('.wrap').querySelector(':scope > .view-loading')){
+    showBankLoading(slot);
+    return;
+  }
   const profile=headerBankProfile();
-  const markup=profile&&window.FinizeBank?.render(profile,{compact:true});
+  const bank=window.FinizeBank;
+  const status=profile&&bank?.syncStatus(profile.id);
+  const markup=profile&&bank?.render(profile,{compact:true});
   if(!markup){
-    slot.innerHTML=iconSvg('info')+'<span>Geen bankgegevens beschikbaar</span><button type="button" class="icon-button" disabled aria-label="Bank bijwerken niet beschikbaar">'+iconSvg('refresh-cw')+'</button>';
     delete slot.dataset.profile;
+    const allowed=profile?.id&&profile.status!=='archived'&&window.FinizeAuth?.assignment?.bankAccess===true;
+    const balance=allowed&&localBankBalance(profile.id,localTransactionToday(),bank?.latestObservations(profile.id));
+    const stamp=balance?.source==='external'&&balance.accountProfileId===profile.id&&Number.isFinite(Date.parse(balance.fetchedAt))
+      ?new Date(balance.fetchedAt).toLocaleString('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+    const message=status==='refreshing'?'Bankgegevens bijwerken…':status==='failed'?'Bankgegevens bijwerken mislukt':
+      stamp?'Saldo opgehaald op '+stamp:'';
+    if(message){
+      const previous=stamp&&['refreshing','failed'].includes(status)?' · Saldo opgehaald op '+stamp:'';
+      slot.innerHTML=iconSvg('info')+'<span role="status">'+textSafe(message+previous)+'</span>';
+      return;
+    }
+    if(!window.state||dashboardPreview||!bank){
+      if(switchingBook||!bank)showBankLoading(slot);
+      else slot.innerHTML=iconSvg('info')+'<span>Bankstatus nog onbekend</span>';
+      return;
+    }
+    slot.innerHTML=iconSvg('info')+'<span>Geen bankgegevens beschikbaar</span><button type="button" class="icon-button" disabled aria-label="Bank bijwerken niet beschikbaar">'+iconSvg('refresh-cw')+'</button>';
     return;
   }
   if(slot.dataset.profile!==profile.id){
@@ -6036,7 +6091,6 @@ function updateMobileBank(){
   }
   const record=state?.bankSyncStatus?.[profile.id];
   const date=new Date(record?.fetchedAt);
-  const status=window.FinizeBank.syncStatus(profile.id);
   const summary=slot.querySelector('summary');
   const sync=slot.querySelector('[data-bank-sync]');
   const refreshing=status==='refreshing';
@@ -6050,7 +6104,8 @@ function updateMobileBank(){
   const label=status==='refreshing'?'Bankgegevens bijwerken…':status==='failed'?'Bankgegevens bijwerken mislukt':
     !valid?'Bankgegevens nog niet opgehaald':(ok?'Bankgegevens van ':'Onvolledige bankgegevens van ')+stamp;
   summary.classList.toggle('complete',Boolean(ok));
-  summary.innerHTML=iconSvg(ok?'circleCheck':'info')+textSafe(label);
+  const previous=valid&&(refreshing||status==='failed')?' · Laatste update '+stamp:'';
+  summary.innerHTML=iconSvg(ok?'circleCheck':'info')+textSafe(label+previous);
 }
 window.addEventListener('finize:bank-sync-status',updateMobileBank);
 
@@ -9420,6 +9475,7 @@ async function ensureFinancialBook(){
   if(!dashboardPreview)return;
   openingFinancialBook??=loadFinancialBook(activeAuthSession).then(()=>{
     dashboardPreview=null;
+    if(window.innerWidth<768)updateMobileBank();
     resolveDataReady();
     if(cloudConnectionAllowed()&&navigator.onLine)void CloudAdapter.connect();
   }).finally(()=>{openingFinancialBook=null;});

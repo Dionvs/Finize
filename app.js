@@ -14778,8 +14778,6 @@
     p3Dashboard = null;
     ledgerObserver == null ? void 0 : ledgerObserver.disconnect();
     mobileLedger = null;
-    dashboardPreview = null;
-    projectedAccountMonth = null;
     renderedFinancialView = null;
     const root2 = document.querySelector(".wrap.active");
     const header = root2 == null ? void 0 : root2.querySelector(":scope > .account-header");
@@ -14793,7 +14791,7 @@
     const bank = header == null ? void 0 : header.querySelector(".account-bank");
     if (bank) {
       bank.style.minHeight = bank.offsetHeight + "px";
-      bank.innerHTML = loadingSkeleton("amount", "Bankgegevens laden");
+      showBankLoading(bank);
     }
     if (!showViewLoading(tab, true)) setFinancialViewStatus("Rekening laden…");
   }
@@ -14828,6 +14826,8 @@
     let failure2 = "";
     const activate = async (target) => {
       var _a3, _b3, _c2;
+      dashboardPreview = null;
+      projectedAccountMonth = null;
       await CloudAdapter.signOut();
       selectFinancialSession(target);
       const session = activeAuthSession;
@@ -14866,45 +14866,49 @@
       stopDeferredFinancialRefresh();
       const sync = window.FinizeImportSync;
       const cloud = CloudAdapter;
-      const busy2 = () => cloud.writeInFlight || cloud.applyingRemote || cloud.receivingSnapshots || cloud.generationRecovery || cloud.connectPromise || (sync == null ? void 0 : sync.busy()) || !dashboardPreview && !window.__finizeBootstrap.update4Ready;
+      const busy2 = () => pendingFinancialWrites || openingFinancialBook || cloud.writeInFlight || cloud.applyingRemote || cloud.receivingSnapshots || cloud.generationRecovery || cloud.initializingBook || (sync == null ? void 0 : sync.busy()) || !dashboardPreview && !window.__finizeBootstrap.update4Ready;
       const ready = async () => {
-        await openingFinancialBook;
-        for (let i = 0; i < 100; i++) {
-          const writes = financialWriteTail;
-          await writes;
-          if (!busy2() && writes === financialWriteTail) return !cloud.conflict && !financialRefreshBlocker();
-          await new Promise((resolve) => setTimeout(resolve, 30));
+        const start = performance.now(), failures = localSaveFailures;
+        while (requestedBook !== currentBook()) {
+          if (cloud.conflict || financialRefreshBlocker()) {
+            failure2 = "Rond de openstaande bewerking of het conflict af voordat je wisselt.";
+            return false;
+          }
+          if (localSaveFailures !== failures) {
+            failure2 = "De laatste wijziging kon niet veilig worden bevestigd. Controleer de huidige rekening.";
+            return false;
+          }
+          if (!busy2()) return true;
+          if (performance.now() - start > 15e3) {
+            failure2 = "De huidige rekening is nog bezig met opslaan of herstellen. Deze rekening blijft geopend.";
+            return false;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 50));
         }
         return false;
       };
-      if (!await ready()) {
-        failure2 = "Finize is nog bezig met opslaan of synchroniseren. Probeer het zo opnieuw.";
-        return;
-      }
-      if (requestedBook === previous) {
-        activeTab = previousTab;
-        return;
-      }
       showBookLoading(tab);
       moveAccountIndicator(requestedBook);
-      bookView = { month };
-      savedBookView = "";
-      try {
-        do {
-          await activate(requestedBook);
-        } while (requestedBook !== currentBook() && await ready());
-      } catch (error2) {
-        console.warn("Rekening niet geladen, vorige administratie herstellen.", error2);
-        showBookLoading(previousTab);
-        moveAccountIndicator(previous);
-        await activate(previous);
-        failure2 = "Rekening niet geladen. Je ziet nog de vorige administratie.";
-      }
-      activeTab = currentBook() === previous ? previousTab : tab;
-      if (activeTab === "persoonlijk") activeTab = update6AccountContext().role;
-      if (["gezamenlijk", "dion", "dara"].includes(activeTab)) mobileDestination = "transactions";
-      sessionStorage.setItem(entryKey, JSON.stringify({ book: currentBook() }));
-      configureUpdate6Navigation();
+      if (await ready() && !busy2() && !cloud.conflict) {
+        bookView = { month };
+        savedBookView = "";
+        try {
+          do {
+            await activate(requestedBook);
+          } while (requestedBook !== currentBook() && await ready() && !busy2() && !cloud.conflict);
+        } catch (error2) {
+          console.warn("Rekening niet geladen, vorige administratie herstellen.", error2);
+          showBookLoading(previousTab);
+          moveAccountIndicator(previous);
+          await activate(previous);
+          failure2 = "Rekening niet geladen. Je ziet nog de vorige administratie.";
+        }
+        activeTab = currentBook() === previous ? previousTab : tab;
+        if (activeTab === "persoonlijk") activeTab = update6AccountContext().role;
+        if (["gezamenlijk", "dion", "dara"].includes(activeTab)) mobileDestination = "transactions";
+        sessionStorage.setItem(entryKey, JSON.stringify({ book: currentBook() }));
+        configureUpdate6Navigation();
+      } else activeTab = previousTab;
     } catch (error2) {
       console.error("Rekening wisselen mislukt", error2);
       sessionStorage.setItem(entryKey, JSON.stringify({ book: previous, month, tab: previousTab }));
@@ -14914,10 +14918,6 @@
       guard.abort();
       (_b2 = document.querySelector(".wrap.active .p3-context")) == null ? void 0 : _b2.removeAttribute("aria-busy");
       switchingBook = false;
-      if (failure2) {
-        activeTab = previousTab;
-        setFinancialViewStatus(failure2);
-      }
     }
     renderActiveTab();
     setFinancialViewStatus(failure2);
@@ -15419,6 +15419,7 @@
     modules: null,
     unsubscribe: null,
     connectPromise: null,
+    initializingBook: false,
     status: "Offline — lokaal bewaard",
     saveTimer: null,
     applyingRemote: false,
@@ -15474,14 +15475,19 @@
       }
       if (this.isConnected()) return true;
       if (this.connectPromise) return this.connectPromise;
-      this.connectPromise = this.connectOnce(initialBook);
+      this.initializingBook = initialBook;
+      const connection = this.connectOnce(initialBook, activeAuthSession);
+      this.connectPromise = connection;
       try {
-        return await this.connectPromise;
+        return await connection;
       } finally {
-        this.connectPromise = null;
+        if (this.connectPromise === connection) {
+          this.connectPromise = null;
+          this.initializingBook = false;
+        }
       }
     },
-    async connectOnce(initialBook) {
+    async connectOnce(initialBook, session) {
       var _a2, _b2;
       if (!this.isConfigured()) {
         this.status = "Offline — lokaal bewaard";
@@ -15492,6 +15498,7 @@
         this.status = "Opslaan…";
         renderCloudStatus();
         const { app, firestore } = await this.loadModules();
+        if (session !== activeAuthSession || switchingBook && !initialBook) return false;
         this.app = app.getApps().length ? app.getApps()[0] : app.initializeApp(this.config);
         this.db = firestore.getFirestore(this.app);
         const documentPath = cloudBudgetDocumentPath(activeAuthSession);
@@ -15566,6 +15573,7 @@
         window.dispatchEvent(new CustomEvent("finize:cloud-connected"));
         return true;
       } catch (e) {
+        if (session !== activeAuthSession) return false;
         console.error("Firebase verbinden mislukt", e);
         if (initialBook) this.docRef = null;
         this.status = "Synchronisatie mislukt";
@@ -15893,7 +15901,7 @@
     attachSnapshot() {
       if (this.unsubscribe || !this.docRef) return;
       const { firestore } = this.modules;
-      const subscriptionRef = this.docRef, receiving = /* @__PURE__ */ new Set();
+      const subscriptionRef = this.docRef, session = activeAuthSession, receiving = /* @__PURE__ */ new Set();
       this.unsubscribe = firestore.onSnapshot(this.docRef, { includeMetadataChanges: true }, async (snap) => {
         var _a2, _b2, _c2, _d, _e, _f, _g, _h;
         this.receivingSnapshots++;
@@ -15966,7 +15974,18 @@
             if (this.docRef !== subscriptionRef) return;
           }
           profileCount(ownCommitAtArrival ? "cloud.hydrate.verifiedPublication" : "cloud.hydrate");
-          const documentData = ownCommitAtArrival ? { ...rawDocumentData, state: publication.state } : await this.cloudStore().hydrate(rawDocumentData);
+          let documentData;
+          if (ownCommitAtArrival) documentData = { ...rawDocumentData, state: publication.state };
+          else {
+            const store = this.cloudStore();
+            this.receivingSnapshots--;
+            try {
+              documentData = await store.hydrate(rawDocumentData);
+            } finally {
+              this.receivingSnapshots++;
+            }
+            if (this.docRef !== subscriptionRef || session !== activeAuthSession) return;
+          }
           if (!ownCommitAtArrival && identity) profileCount("cloud.hydrate.bytes", rawDocumentData.totalByteLength);
           if (this.generationRecovery) await this.generationRecovery;
           if (this.docRef !== subscriptionRef || this.conflict) return;
@@ -16028,6 +16047,7 @@
             await this.resumePendingSnapshot(documentData, normalizedRemote);
           }
         } catch (error2) {
+          if (this.docRef !== subscriptionRef || session !== activeAuthSession) return;
           console.error("Cloudstate niet geaccepteerd; bestaande state behouden", error2);
           this.status = "Synchronisatie mislukt";
           renderCloudStatus();
@@ -16338,6 +16358,8 @@
     },
     async signOut() {
       var _a2;
+      this.connectPromise = null;
+      this.initializingBook = false;
       this.lastRemoteAcceptanceSnapshot = null;
       this.lastConfirmedRevision = 0;
       this.lastFailureRetryable = true;
@@ -16596,10 +16618,14 @@
   var activeTab = "dashboard";
   var TODAY = /* @__PURE__ */ new Date();
   var financialWriteTail = Promise.resolve();
+  var pendingFinancialWrites = 0, localSaveFailures = 0;
   var coordinatedCommit = Symbol("coordinatedCommit");
   var manualInputError = Symbol("manualInputError");
   function coordinateFinancialWrite(operation) {
-    const next = financialWriteTail.then(operation);
+    pendingFinancialWrites++;
+    const next = financialWriteTail.then(operation).finally(() => {
+      pendingFinancialWrites--;
+    });
     financialWriteTail = next.catch(() => {
     });
     return next;
@@ -16699,6 +16725,7 @@
         window.state = state;
       }
       if (e[manualInputError]) throw e;
+      if (savingLocally) localSaveFailures++;
       CloudAdapter.status = e.commitOutcome === "uncertain" ? "Opslaguitkomst onzeker — herlaad vóór opnieuw proberen" : e.commitOutcome === "committed" ? "Lokaal opgeslagen in het oorspronkelijke huishouden" : savingLocally ? "Lokale opslag mislukt" : "Wijziging niet verwerkt";
       renderCloudStatus();
       console.error("Wijziging opslaan mislukt", e);
@@ -17381,18 +17408,7 @@
         var _a2;
         return (_a2 = window.FinizeBank) == null ? void 0 : _a2.syncStatus(id);
       },
-      localBalance: (accountProfileId, toDate, additionalObservations) => {
-        var _a2;
-        const profiles = (dashboardPreview == null ? void 0 : dashboardPreview.result.bankProfiles) || (state == null ? void 0 : state.accountProfiles) || [];
-        const calculated = selectStoredProviderBalance(dashboardPreview ? { accountProfiles: profiles } : state, {
-          accountProfileId,
-          toDate,
-          additionalObservations,
-          scope: { householdId: CloudAdapter.importScope(), accountProfiles: profiles }
-        });
-        const previous = (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.result.kpis) == null ? void 0 : _a2.externalCurrentBalance;
-        return newerProviderBalance(previous, calculated);
-      },
+      localBalance: localBankBalance,
       latestBankObservations: (id) => {
         var _a2;
         return (_a2 = window.FinizeBank) == null ? void 0 : _a2.latestObservations(id);
@@ -19705,19 +19721,55 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   function mobileHeader(title) {
     return '<header class="account-header" aria-label="' + attrSafe(title) + '"><div class="account-month" id="mobileMonthSlot"><button type="button" class="icon-button" aria-label="Vorige maand" data-month-step="-1">' + iconSvg("previous") + '</button><button type="button" class="icon-button" aria-label="Volgende maand" data-month-step="1">' + iconSvg("next") + "</button></div>" + accountSelector() + '<div class="account-bank"></div></header>';
   }
+  function localBankBalance(accountProfileId, toDate, additionalObservations) {
+    var _a2;
+    const profiles = (dashboardPreview == null ? void 0 : dashboardPreview.result.bankProfiles) || (state == null ? void 0 : state.accountProfiles) || [];
+    const calculated = selectStoredProviderBalance(dashboardPreview ? { accountProfiles: profiles } : state, {
+      accountProfileId,
+      toDate,
+      additionalObservations,
+      scope: { householdId: CloudAdapter.importScope(), accountProfiles: profiles }
+    });
+    const previous = (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.result.kpis) == null ? void 0 : _a2.externalCurrentBalance;
+    return newerProviderBalance((previous == null ? void 0 : previous.accountProfileId) === accountProfileId ? previous : null, calculated);
+  }
   function headerBankProfile() {
     const profiles = dashboardPreview ? dashboardPreview.result.bankProfiles || [dashboardPreview.result.profile].filter(Boolean) : (state == null ? void 0 : state.accountProfiles) || [];
     return primaryAccount(profiles, navigationContext().owner);
   }
+  function showBankLoading(slot) {
+    delete slot.dataset.profile;
+    slot.innerHTML = loadingSkeleton("amount", "Bankgegevens laden");
+  }
   function updateMobileBank() {
-    var _a2, _b2;
+    var _a2, _b2, _c2;
     const slot = document.querySelector(".wrap.active .account-bank");
     if (!slot) return;
+    if (switchingBook && slot.closest(".wrap").querySelector(":scope > .view-loading")) {
+      showBankLoading(slot);
+      return;
+    }
     const profile = headerBankProfile();
-    const markup = profile && ((_a2 = window.FinizeBank) == null ? void 0 : _a2.render(profile, { compact: true }));
+    const bank = window.FinizeBank;
+    const status2 = profile && (bank == null ? void 0 : bank.syncStatus(profile.id));
+    const markup = profile && (bank == null ? void 0 : bank.render(profile, { compact: true }));
     if (!markup) {
-      slot.innerHTML = iconSvg("info") + '<span>Geen bankgegevens beschikbaar</span><button type="button" class="icon-button" disabled aria-label="Bank bijwerken niet beschikbaar">' + iconSvg("refresh-cw") + "</button>";
       delete slot.dataset.profile;
+      const allowed = (profile == null ? void 0 : profile.id) && profile.status !== "archived" && ((_b2 = (_a2 = window.FinizeAuth) == null ? void 0 : _a2.assignment) == null ? void 0 : _b2.bankAccess) === true;
+      const balance = allowed && localBankBalance(profile.id, localTransactionToday(), bank == null ? void 0 : bank.latestObservations(profile.id));
+      const stamp2 = (balance == null ? void 0 : balance.source) === "external" && balance.accountProfileId === profile.id && Number.isFinite(Date.parse(balance.fetchedAt)) ? new Date(balance.fetchedAt).toLocaleString("nl-NL", { timeZone: "Europe/Amsterdam", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+      const message = status2 === "refreshing" ? "Bankgegevens bijwerken…" : status2 === "failed" ? "Bankgegevens bijwerken mislukt" : stamp2 ? "Saldo opgehaald op " + stamp2 : "";
+      if (message) {
+        const previous2 = stamp2 && ["refreshing", "failed"].includes(status2) ? " · Saldo opgehaald op " + stamp2 : "";
+        slot.innerHTML = iconSvg("info") + '<span role="status">' + textSafe(message + previous2) + "</span>";
+        return;
+      }
+      if (!window.state || dashboardPreview || !bank) {
+        if (switchingBook || !bank) showBankLoading(slot);
+        else slot.innerHTML = iconSvg("info") + "<span>Bankstatus nog onbekend</span>";
+        return;
+      }
+      slot.innerHTML = iconSvg("info") + '<span>Geen bankgegevens beschikbaar</span><button type="button" class="icon-button" disabled aria-label="Bank bijwerken niet beschikbaar">' + iconSvg("refresh-cw") + "</button>";
       return;
     }
     if (slot.dataset.profile !== profile.id) {
@@ -19737,9 +19789,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       connection.replaceChildren(details, sync2);
       window.FinizeBank.bind(slot, profile);
     }
-    const record = (_b2 = state == null ? void 0 : state.bankSyncStatus) == null ? void 0 : _b2[profile.id];
+    const record = (_c2 = state == null ? void 0 : state.bankSyncStatus) == null ? void 0 : _c2[profile.id];
     const date2 = new Date(record == null ? void 0 : record.fetchedAt);
-    const status2 = window.FinizeBank.syncStatus(profile.id);
     const summary = slot.querySelector("summary");
     const sync = slot.querySelector("[data-bank-sync]");
     const refreshing = status2 === "refreshing";
@@ -19751,7 +19802,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const stamp = valid ? (day(date2) === day(/* @__PURE__ */ new Date()) ? "vandaag" : day(date2)) + " om " + date2.toLocaleTimeString("nl-NL", { ...options, hour: "2-digit", minute: "2-digit" }) : "";
     const label = status2 === "refreshing" ? "Bankgegevens bijwerken…" : status2 === "failed" ? "Bankgegevens bijwerken mislukt" : !valid ? "Bankgegevens nog niet opgehaald" : (ok ? "Bankgegevens van " : "Onvolledige bankgegevens van ") + stamp;
     summary.classList.toggle("complete", Boolean(ok));
-    summary.innerHTML = iconSvg(ok ? "circleCheck" : "info") + textSafe(label);
+    const previous = valid && (refreshing || status2 === "failed") ? " · Laatste update " + stamp : "";
+    summary.innerHTML = iconSvg(ok ? "circleCheck" : "info") + textSafe(label + previous);
   }
   window.addEventListener("finize:bank-sync-status", updateMobileBank);
   var mobileDestination = null;
@@ -23524,6 +23576,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (!dashboardPreview) return;
     openingFinancialBook != null ? openingFinancialBook : openingFinancialBook = loadFinancialBook(activeAuthSession).then(() => {
       dashboardPreview = null;
+      if (window.innerWidth < 768) updateMobileBank();
       resolveDataReady();
       if (cloudConnectionAllowed() && navigator.onLine) void CloudAdapter.connect();
     }).finally(() => {
