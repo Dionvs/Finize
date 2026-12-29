@@ -1079,7 +1079,7 @@ button.sheet-handle{display:none}
 .skeleton-metrics{grid-auto-flow:column;min-height:54px;padding-inline:8px;gap:24px}
 .skeleton-tools .skeleton-line{height:40px}
 .skeleton-tools .skeleton-line:last-child{width:65%}
-.wrap.active:has(> .view-loading)>:not(.account-header,.view-loading){display:none}
+.wrap.active:has(> .view-loading)>:not(.account-header,.p3-toolbar,.view-loading){display:none}
 .view-loading{display:grid;gap:16px;padding:12px 0}
 .view-loading>.skeleton-amount{font-size:var(--type-kpi)}
 @media(max-width:767px){
@@ -6108,8 +6108,21 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
 .p3-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .p3-toolbar>div:first-child{margin-right:auto}
 .p3-toolbar .p3-caption{margin-bottom:0}
-.p3-context{flex:1;width:100%;--segment-selected-bg:var(--selection-bg);--segment-selected-text:var(--action-hover)}
+.p3-context{position:relative;isolation:isolate;flex:1;width:100%;--segment-selected-bg:var(--selection-bg);--segment-selected-text:var(--action-hover)}
 .p3-context button{flex:1}
+.p3-context.segmented button[aria-pressed=true]{background:transparent}
+.account-indicator{
+  position:absolute;pointer-events:none;z-index:-1;
+  inset:var(--space-xxs) auto var(--space-xxs) var(--space-xxs);
+  width:calc((100% - 3 * var(--space-xxs)) / 2);
+  background:var(--segment-selected-bg);border-radius:inherit;
+}
+.p3-context:has([data-p3-context=persoonlijk][aria-pressed=true]) .account-indicator{
+  transform:translateX(calc(100% + var(--space-xxs)));
+}
+@media (prefers-reduced-motion:no-preference){
+  .p3-context:not([aria-busy]) .account-indicator{transition:transform .3s ease-in-out}
+}
 .p3-filters button{border:0;background:transparent;padding:8px 12px;white-space:nowrap;font-size:12px;border-radius:9px}
 .p3-filters [aria-pressed=true]{background:var(--navy-bright);color:#fff}
 .p3-filters{display:flex;gap:4px;max-width:100%;overflow:auto;scrollbar-width:thin}
@@ -22013,8 +22026,53 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     delete window.state;
     (_a2 = window.FinizeImportSync) == null ? void 0 : _a2.setScope();
   }
+  var accountMotion;
+  function moveAccountIndicator(book) {
+    const pill = document.querySelector(".wrap.active .account-indicator");
+    if (!pill) return;
+    const selector = pill.parentElement;
+    const from = getComputedStyle(pill).transform;
+    accountMotion == null ? void 0 : accountMotion.cancel();
+    selector.setAttribute("aria-busy", "true");
+    const personal = book === "personal";
+    for (const button of selector.querySelectorAll("[data-p3-context]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.p3Context === "persoonlijk" === personal));
+    }
+    if (!pill.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const to = getComputedStyle(pill).transform;
+    if (from === to) return;
+    const motion = pill.animate([{ transform: from }, { transform: to }], { duration: 300, easing: "ease-in-out" });
+    accountMotion = motion;
+    motion.onfinish = motion.oncancel = () => {
+      if (accountMotion === motion) accountMotion = null;
+    };
+  }
+  function showBookLoading(tab) {
+    p3Dashboard == null ? void 0 : p3Dashboard.unmount();
+    p3Dashboard = null;
+    ledgerObserver == null ? void 0 : ledgerObserver.disconnect();
+    mobileLedger = null;
+    dashboardPreview = null;
+    projectedAccountMonth = null;
+    renderedFinancialView = null;
+    const root2 = document.querySelector(".wrap.active");
+    const header = root2 == null ? void 0 : root2.querySelector(":scope > .account-header");
+    const toolbar = root2 == null ? void 0 : root2.querySelector(".p3-toolbar");
+    if (!header) parkMonthControlBeforeRender();
+    for (const page of document.querySelectorAll(".wrap:not(.active)")) page.replaceChildren();
+    if (!header && toolbar) root2.prepend(toolbar);
+    for (const child of [...root2.children]) {
+      if (child !== (header || toolbar)) child.remove();
+    }
+    const bank = header == null ? void 0 : header.querySelector(".account-bank");
+    if (bank) {
+      bank.style.minHeight = bank.offsetHeight + "px";
+      bank.innerHTML = loadingSkeleton("amount", "Bankgegevens laden");
+    }
+    if (!showViewLoading(tab, true)) setFinancialViewStatus("Rekening laden…");
+  }
   async function openBook(book, tab) {
-    var _a2;
+    var _a2, _b2;
     const previous = currentBook();
     if (!previous || book === previous || !activeAuthSession.assignment.householdId) return;
     if (switchingBook) return;
@@ -22032,18 +22090,49 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       event2.stopImmediatePropagation();
       event2.preventDefault();
       const choice = event2.target.closest("[data-p3-context]");
-      if (choice) requestedBook = choice.dataset.p3Context === "gezamenlijk" ? "household" : "personal";
+      if (!choice) return;
+      const target = choice.dataset.p3Context === "gezamenlijk" ? "household" : "personal";
+      if (target === requestedBook) return;
+      requestedBook = target;
+      if (document.querySelector(".wrap.active .p3-context[aria-busy]")) {
+        if (!document.querySelector(".wrap.active > .view-loading")) showBookLoading(tab);
+        moveAccountIndicator(target);
+      }
     }, { capture: true, signal: guard.signal });
     let failure2 = "";
     const activate = async (target) => {
-      var _a3, _b2;
+      var _a3, _b3, _c2;
       await CloudAdapter.signOut();
       selectFinancialSession(target);
-      await loadFinancialBook(activeAuthSession);
+      const session = activeAuthSession;
+      const destination = target === previous ? previousTab : tab;
+      const page = destination === "persoonlijk" ? update6AccountContext().role : destination;
+      let previewHash;
+      if (window.innerWidth < 768 && requestedBook === target) {
+        const preview = page === "dashboard" ? readWarmDashboard(session, month) : page === "spaardoelen" ? readWarmGoals(session, month) : readWarmAccount(session, { tab: page, month, switching: true });
+        void preview.then((view) => {
+          var _a4;
+          if (!view || !switchingBook || window.state || session !== activeAuthSession || requestedBook !== target) return;
+          dashboardPreview = view;
+          activeTab = page;
+          renderActiveTabMeasured(false);
+          if (page === "dashboard") previewHash = view.basis.sha256;
+          (_a4 = document.querySelector(".wrap.active .p3-context")) == null ? void 0 : _a4.setAttribute("aria-busy", "true");
+        }).catch((error2) => console.warn("Maandweergave niet beschikbaar", error2));
+      }
+      openingFinancialBook = loadFinancialBook(session);
+      try {
+        await openingFinancialBook;
+      } finally {
+        openingFinancialBook = null;
+      }
       if (window.__finizeBootstrap.update4Ready) await ((_a3 = window.FinizeImportSync) == null ? void 0 : _a3.activateBook());
       else {
         resolveDataReady();
-        await ((_b2 = window.FinizeImportSync) == null ? void 0 : _b2.ready);
+        await ((_b3 = window.FinizeImportSync) == null ? void 0 : _b3.ready);
+      }
+      if (previewHash && previewHash === ((_c2 = DataAdapter.verifiedBase) == null ? void 0 : _c2.sha256) && requestedBook === target) {
+        renderedFinancialView = ["dashboard", month, financialScope(), false];
       }
     };
     try {
@@ -22070,25 +22159,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         activeTab = previousTab;
         return;
       }
-      p3Dashboard == null ? void 0 : p3Dashboard.unmount();
-      p3Dashboard = null;
-      ledgerObserver == null ? void 0 : ledgerObserver.disconnect();
-      mobileLedger = null;
-      dashboardPreview = null;
-      projectedAccountMonth = null;
-      renderedFinancialView = null;
-      parkMonthControlBeforeRender();
-      const loading = showMobileViewLoading(tab);
-      const bank = document.querySelector(".wrap.active .account-bank");
-      if (bank) bank.innerHTML = loadingSkeleton("rows", "Bankgegevens laden", 1);
-      for (const root2 of document.querySelectorAll(".wrap")) {
-        if (loading && root2.classList.contains("active")) {
-          for (const child of [...root2.children]) {
-            if (!child.matches(".account-header,.view-loading")) child.remove();
-          }
-        } else root2.replaceChildren();
-      }
-      if (!loading) setFinancialViewStatus("Rekening laden…");
+      showBookLoading(tab);
+      moveAccountIndicator(requestedBook);
       bookView = { month };
       savedBookView = "";
       try {
@@ -22097,6 +22169,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         } while (requestedBook !== currentBook() && await ready());
       } catch (error2) {
         console.warn("Rekening niet geladen, vorige administratie herstellen.", error2);
+        showBookLoading(previousTab);
+        moveAccountIndicator(previous);
         await activate(previous);
         failure2 = "Rekening niet geladen. Je ziet nog de vorige administratie.";
       }
@@ -22112,6 +22186,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       return;
     } finally {
       guard.abort();
+      (_b2 = document.querySelector(".wrap.active .p3-context")) == null ? void 0 : _b2.removeAttribute("aria-busy");
       switchingBook = false;
       if (failure2) {
         activeTab = previousTab;
@@ -24303,7 +24378,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const accounts = ["gezamenlijk", "persoonlijk"];
     const choices = accounts.map((key, i) => '<button type="button" data-p3-context="' + key + '" aria-pressed="' + (Boolean(i) === personal) + '">' + iconSvg(i ? "person" : "users") + (i ? "Persoonlijk" : "Gezamenlijk") + "</button>").join("");
     const people = window.innerWidth < 768 || update6AccountContext().enabled ? "" : '<label class="p3-person"' + (personal ? "" : " hidden") + ">Persoon <select data-p3-person>" + ["dion", "dara"].map((id) => '<option value="' + id + '"' + (id === person ? " selected" : "") + ">" + textSafe(ownerLabel(id)) + "</option>").join("") + "</select></label>";
-    return '<div class="p3-toolbar"><div class="p3-context segmented" role="group" aria-label="Rekening">' + choices + "</div>" + people + "</div>";
+    return '<div class="p3-toolbar"><div class="p3-context segmented" role="group" aria-label="Rekening"><span class="account-indicator" aria-hidden="true"></span>' + choices + "</div>" + people + "</div>";
   }
   function selectAccount(owner) {
     if (owner === navigationContext().owner || isReadOnlyPersonalTab(owner)) return;
@@ -27848,9 +27923,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (window.innerWidth < 768) renderMobileProfile(root2);
   }
   var dashboardNavigation = 0;
-  function showMobileViewLoading(tab) {
+  function showViewLoading(tab, bookSwitch = false) {
     const root2 = document.querySelector(".wrap.active");
-    if (window.innerWidth >= 768 || !(root2 == null ? void 0 : root2.querySelector(":scope > .account-header"))) return false;
+    if (!root2 || !bookSwitch && (window.innerWidth >= 768 || !root2.querySelector(":scope > .account-header"))) return false;
     const transactions = ["gezamenlijk", "dion", "dara"].includes(tab);
     if (!transactions && tab !== "spaardoelen" && tab !== "dashboard") return false;
     const panel = document.createElement("div");
@@ -27884,7 +27959,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       const current = () => navigation === dashboardNavigation && activeTab === tab && getSelectedMonth() === month && financialScope() === scope;
       const loading = setTimeout(() => {
         if (!current()) return;
-        if (!sameView && showMobileViewLoading(tab)) return;
+        if (!sameView && showViewLoading(tab)) return;
         setFinancialViewStatus("Gegevens worden geladen. De vorige weergave blijft intussen zichtbaar.");
       }, 150);
       const update2 = async () => {
@@ -28001,6 +28076,10 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           selectAccount(button.dataset.p3Context === "gezamenlijk" ? "gezamenlijk" : navigationContext().person);
         });
       }
+    }
+    if ((accountMotion == null ? void 0 : accountMotion.playState) === "running") {
+      const pill = root2.querySelector(".account-indicator");
+      if (pill) accountMotion.effect.target = pill;
     }
     const changed = changedParts != null ? changedParts : [root2];
     for (const part of changed) bindActiveTabControls(part);
@@ -30414,6 +30493,10 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const scopedState = await DataAdapter.load();
     if (session !== activeAuthSession) throw new Error("De accountcontext wijzigde tijdens het lezen van de administratie.");
     if (scopedState) {
+      if (switchingBook) {
+        dashboardPreview = null;
+        projectedAccountMonth = null;
+      }
       state = scopedState;
       window.state = state;
       committedStateSnapshot = cloneState(state);
@@ -30648,9 +30731,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       return null;
     }
   }
-  async function readWarmAccount(session) {
+  async function readWarmAccount(session, view = requestedBookView(session)) {
     var _a2, _b2, _c2;
-    const view = requestedBookView(session);
     const tab = view.tab;
     const owner = tab === "persoonlijk" && currentBook() === "personal" ? (_a2 = normalizeAccountSession(session)) == null ? void 0 : _a2.role : tab;
     if (!eligibleAccountMonth(owner) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) || /^#uitnodiging=/.test(location.hash)) return null;
@@ -30667,6 +30749,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         var _a3;
         return row.accountOwner === owner && ((_a3 = row.liquidity) == null ? void 0 : _a3.primaryForOwner);
       });
+      if (view.switching && (!switchingBook || window.state)) return null;
       projectedAccountMonth = { ...recorded.result, sha256: recorded.basis.sha256 };
       return {
         basis: recorded.basis,

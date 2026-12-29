@@ -16,8 +16,21 @@
 .p3-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .p3-toolbar>div:first-child{margin-right:auto}
 .p3-toolbar .p3-caption{margin-bottom:0}
-.p3-context{flex:1;width:100%;--segment-selected-bg:var(--selection-bg);--segment-selected-text:var(--action-hover)}
+.p3-context{position:relative;isolation:isolate;flex:1;width:100%;--segment-selected-bg:var(--selection-bg);--segment-selected-text:var(--action-hover)}
 .p3-context button{flex:1}
+.p3-context.segmented button[aria-pressed=true]{background:transparent}
+.account-indicator{
+  position:absolute;pointer-events:none;z-index:-1;
+  inset:var(--space-xxs) auto var(--space-xxs) var(--space-xxs);
+  width:calc((100% - 3 * var(--space-xxs)) / 2);
+  background:var(--segment-selected-bg);border-radius:inherit;
+}
+.p3-context:has([data-p3-context=persoonlijk][aria-pressed=true]) .account-indicator{
+  transform:translateX(calc(100% + var(--space-xxs)));
+}
+@media (prefers-reduced-motion:no-preference){
+  .p3-context:not([aria-busy]) .account-indicator{transition:transform .3s ease-in-out}
+}
 .p3-filters button{border:0;background:transparent;padding:8px 12px;white-space:nowrap;font-size:12px;border-radius:9px}
 .p3-filters [aria-pressed=true]{background:var(--navy-bright);color:#fff}
 .p3-filters{display:flex;gap:4px;max-width:100%;overflow:auto;scrollbar-width:thin}

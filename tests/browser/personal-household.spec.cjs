@@ -247,6 +247,7 @@ test('Mobiele rekeningwissel behoudt document, maand en tab en scheidt lokale ge
   await context.setOffline(true);
   const choice=name=>page.locator('.wrap.active [data-p3-context="'+name+'"]:visible').first();
   const check=async(personal,tab)=>{
+    await expect(page.locator('.wrap.active .p3-context[aria-busy=true]')).toHaveCount(0);
     await expect(choice(personal?'persoonlijk':'gezamenlijk')).toHaveAttribute('aria-pressed','true');
     await expect(page.locator('#bottomNav .active')).toHaveAttribute('data-tab',tab);
     expect(await page.evaluate(()=>[window.originalDocument,state.meta.bookOwner,FinizeAuth.assignment.book,
@@ -261,11 +262,21 @@ test('Mobiele rekeningwissel behoudt document, maand en tab en scheidt lokale ge
     });
     await choice('gezamenlijk').click();
     await check(false,tab);
+    if(tab==='transactions'){
+      await expect.poll(()=>page.evaluate(async()=>{
+        const store=DataAdapter.store(),today=new Date();
+        const date=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+        const audience=JSON.stringify(['switch-user','dion',[['switch-user','dion','2026-01','Alex']]]);
+        const variant=JSON.stringify(['gezamenlijk',date,audience]);
+        return (await store.projections.readProjection({scope:store.scope,accountProfileId:'',month:'2026-10',kind:'account-month',variant})).status;
+      })).toBe('verified');
+    }
     await expect(page.getByText('Privé-testbedrag 1234')).toHaveCount(0);
     await choice('persoonlijk').click();
     await check(true,tab);
   }
-  await page.evaluate(()=>{
+  const delayRead=()=>page.evaluate(()=>{
+    delete window.finishRead;
     const load=DataAdapter.load.bind(DataAdapter);
     DataAdapter.load=async()=>{
       DataAdapter.load=load;
@@ -273,8 +284,15 @@ test('Mobiele rekeningwissel behoudt document, maand en tab en scheidt lokale ge
       return load();
     };
   });
+  const month=page.locator('#monthPickerButton');
+  const before=await month.boundingBox();
+  await delayRead();
   await choice('gezamenlijk').click();
   await page.waitForFunction(()=>window.finishRead);
+  expect(await month.boundingBox()).toEqual(before);
+  const pill=page.locator('.wrap.active .account-indicator');
+  await expect(pill).toBeVisible();
+  expect(await pill.evaluate(el=>el.getAnimations().some(animation=>animation.effect.getTiming().duration===300))).toBe(true);
   await expect(page.locator('.wrap.active > .view-loading')).toBeVisible();
   expect(await page.evaluate(()=>window.state)).toBeUndefined();
   await page.evaluate(()=>{
@@ -315,4 +333,16 @@ test('Mobiele rekeningwissel behoudt document, maand en tab en scheidt lokale ge
     return [window.detached,CloudAdapter.initialSyncComplete,CloudAdapter.status===status];
   })).toEqual([true,false,true]);
   await check(false,'spaardoelen');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  await choice('persoonlijk').click();
+  await check(true,'transactions');
+  await delayRead();
+  await choice('gezamenlijk').click();
+  await page.waitForFunction(()=>window.finishRead);
+  await expect(page.locator('#tab-gezamenlijk.active .ledger-search')).toBeVisible();
+  expect(await page.evaluate(()=>window.state)).toBeUndefined();
+  expect(await pill.evaluate(el=>el.getAnimations().length)).toBe(0);
+  await page.evaluate(()=>window.finishRead());
+  await check(false,'transactions');
 });

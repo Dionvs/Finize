@@ -467,6 +467,28 @@ test('personal dashboard warm reads require the household allowance basis', asyn
   await page.reload();
   await expect(allowance).toHaveText(previous);
   expect(await page.evaluate(()=>!!window.state)).toBe(false);
+  // Toon alleen het geverifieerde persoonlijke overzicht zolang de rest nog laadt.
+  await page.setViewportSize({width:390,height:844});
+  const select=key=>page.locator('.wrap.active [data-p3-context="'+key+'"]:visible').first().click();
+  await select('gezamenlijk');
+  await page.waitForFunction(()=>window.state?.meta.book==='household'&&!document.querySelector('.p3-context[aria-busy]'));
+  await page.evaluate(()=>{
+    const load=DataAdapter.load.bind(DataAdapter);
+    DataAdapter.load=async()=>{
+      DataAdapter.load=load;
+      await new Promise(resolve=>{window.finishPersonalRead=resolve;});
+      return load();
+    };
+  });
+  await select('persoonlijk');
+  await page.waitForFunction(()=>window.finishPersonalRead);
+  await expect(allowance).toHaveText(previous);
+  expect(await page.evaluate(()=>!!window.state)).toBe(false);
+  const chart=await page.locator('[data-p3-chart]').elementHandle();
+  await page.evaluate(()=>window.finishPersonalRead());
+  await page.waitForFunction(()=>window.state?.meta.book==='personal'&&!document.querySelector('.p3-context[aria-busy]'));
+  await expect(allowance).toHaveText(previous);
+  expect(await chart.evaluate(node=>node.isConnected&&!node.querySelector('.ui-skeleton'))).toBe(true);
   await page.evaluate(async()=>{
     const {createHouseholdStore}=await import('/src/storage/household-store.mjs');
     const household=createHouseholdStore('household:projection-house'),next=await household.load();

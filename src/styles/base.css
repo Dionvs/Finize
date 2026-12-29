@@ -941,7 +941,7 @@ button.sheet-handle{display:none}
 .skeleton-metrics{grid-auto-flow:column;min-height:54px;padding-inline:8px;gap:24px}
 .skeleton-tools .skeleton-line{height:40px}
 .skeleton-tools .skeleton-line:last-child{width:65%}
-.wrap.active:has(> .view-loading)>:not(.account-header,.view-loading){display:none}
+.wrap.active:has(> .view-loading)>:not(.account-header,.p3-toolbar,.view-loading){display:none}
 .view-loading{display:grid;gap:16px;padding:12px 0}
 .view-loading>.skeleton-amount{font-size:var(--type-kpi)}
 @media(max-width:767px){

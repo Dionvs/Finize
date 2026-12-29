@@ -1569,6 +1569,54 @@ function selectFinancialSession(book){
   window.FinizeImportSync?.setScope();
 }
 
+// De knoppen worden bij de schermopbouw vervangen. Behoud de lopende beweging.
+let accountMotion;
+function moveAccountIndicator(book){
+  const pill=document.querySelector('.wrap.active .account-indicator');
+  if(!pill)return;
+  const selector=pill.parentElement;
+  const from=getComputedStyle(pill).transform;
+  accountMotion?.cancel();
+  selector.setAttribute('aria-busy','true');
+  const personal=book==='personal';
+  for(const button of selector.querySelectorAll('[data-p3-context]')){
+    button.setAttribute('aria-pressed',String((button.dataset.p3Context==='persoonlijk')===personal));
+  }
+  if(!pill.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const to=getComputedStyle(pill).transform;
+  if(from===to)return;
+  const motion=pill.animate([{transform:from},{transform:to}],{duration:300,easing:'ease-in-out'});
+  accountMotion=motion;
+  motion.onfinish=motion.oncancel=()=>{
+    if(accountMotion===motion)accountMotion=null;
+  };
+}
+
+function showBookLoading(tab){
+  p3Dashboard?.unmount();
+  p3Dashboard=null;
+  ledgerObserver?.disconnect();
+  mobileLedger=null;
+  dashboardPreview=null;
+  projectedAccountMonth=null;
+  renderedFinancialView=null;
+  const root=document.querySelector('.wrap.active');
+  const header=root?.querySelector(':scope > .account-header');
+  const toolbar=root?.querySelector('.p3-toolbar');
+  if(!header)parkMonthControlBeforeRender();
+  for(const page of document.querySelectorAll('.wrap:not(.active)'))page.replaceChildren();
+  if(!header&&toolbar)root.prepend(toolbar);
+  for(const child of [...root.children]){
+    if(child!==(header||toolbar))child.remove();
+  }
+  const bank=header?.querySelector('.account-bank');
+  if(bank){
+    bank.style.minHeight=bank.offsetHeight+'px';
+    bank.innerHTML=loadingSkeleton('amount','Bankgegevens laden');
+  }
+  if(!showViewLoading(tab,true))setFinancialViewStatus('Rekening laden…');
+}
+
 async function openBook(book,tab){
   const previous=currentBook();
   if(!previous||book===previous||!activeAuthSession.assignment.householdId)return;
@@ -1588,17 +1636,50 @@ async function openBook(book,tab){
     event.stopImmediatePropagation();
     event.preventDefault();
     const choice=event.target.closest('[data-p3-context]');
-    if(choice)requestedBook=choice.dataset.p3Context==='gezamenlijk'?'household':'personal';
+    if(!choice)return;
+    const target=choice.dataset.p3Context==='gezamenlijk'?'household':'personal';
+    if(target===requestedBook)return;
+    requestedBook=target;
+    if(document.querySelector('.wrap.active .p3-context[aria-busy]')){
+      if(!document.querySelector('.wrap.active > .view-loading'))showBookLoading(tab);
+      moveAccountIndicator(target);
+    }
   },{capture:true,signal:guard.signal});
   let failure='';
   const activate=async target=>{
     await CloudAdapter.signOut();
     selectFinancialSession(target);
-    await loadFinancialBook(activeAuthSession);
+    const session=activeAuthSession;
+    const destination=target===previous?previousTab:tab;
+    const page=destination==='persoonlijk'?update6AccountContext().role:destination;
+    let previewHash;
+    // Lees de bestaande, gecontroleerde maandweergave parallel aan de volledige administratie.
+    if(window.innerWidth<768&&requestedBook===target){
+      const preview=page==='dashboard'?readWarmDashboard(session,month):
+        page==='spaardoelen'?readWarmGoals(session,month):readWarmAccount(session,{tab:page,month,switching:true});
+      void preview.then(view=>{
+        if(!view||!switchingBook||window.state||session!==activeAuthSession||requestedBook!==target)return;
+        dashboardPreview=view;
+        activeTab=page;
+        renderActiveTabMeasured(false);
+        if(page==='dashboard')previewHash=view.basis.sha256;
+        document.querySelector('.wrap.active .p3-context')?.setAttribute('aria-busy','true');
+      }).catch(error=>console.warn('Maandweergave niet beschikbaar',error));
+    }
+    openingFinancialBook=loadFinancialBook(session);
+    try{
+      await openingFinancialBook;
+    }finally{
+      openingFinancialBook=null;
+    }
     if(window.__finizeBootstrap.update4Ready)await window.FinizeImportSync?.activateBook();
     else{
       resolveDataReady();
       await window.FinizeImportSync?.ready;
+    }
+    // Behoud de getoonde grafiek alleen bij exact dezelfde bevestigde gegevens.
+    if(previewHash&&previewHash===DataAdapter.verifiedBase?.sha256&&requestedBook===target){
+      renderedFinancialView=['dashboard',month,financialScope(),false];
     }
   };
   try{
@@ -1627,25 +1708,8 @@ async function openBook(book,tab){
       activeTab=previousTab;
       return;
     }
-    p3Dashboard?.unmount();
-    p3Dashboard=null;
-    ledgerObserver?.disconnect();
-    mobileLedger=null;
-    dashboardPreview=null;
-    projectedAccountMonth=null;
-    renderedFinancialView=null;
-    parkMonthControlBeforeRender();
-    const loading=showMobileViewLoading(tab);
-    const bank=document.querySelector('.wrap.active .account-bank');
-    if(bank)bank.innerHTML=loadingSkeleton('rows','Bankgegevens laden',1);
-    for(const root of document.querySelectorAll('.wrap')){
-      if(loading&&root.classList.contains('active')){
-        for(const child of [...root.children]){
-          if(!child.matches('.account-header,.view-loading'))child.remove();
-        }
-      }else root.replaceChildren();
-    }
-    if(!loading)setFinancialViewStatus('Rekening laden…');
+    showBookLoading(tab);
+    moveAccountIndicator(requestedBook);
     bookView={month};
     savedBookView='';
     try{
@@ -1654,6 +1718,8 @@ async function openBook(book,tab){
       }while(requestedBook!==currentBook()&&await ready());
     }catch(error){
       console.warn('Rekening niet geladen, vorige administratie herstellen.',error);
+      showBookLoading(previousTab);
+      moveAccountIndicator(previous);
       await activate(previous);
       failure='Rekening niet geladen. Je ziet nog de vorige administratie.';
     }
@@ -1670,6 +1736,7 @@ async function openBook(book,tab){
     return;
   }finally{
     guard.abort();
+    document.querySelector('.wrap.active .p3-context')?.removeAttribute('aria-busy');
     switchingBook=false;
     if(failure){
       activeTab=previousTab;
@@ -3636,7 +3703,7 @@ function accountSelector(){
     iconSvg(i?'person':'users')+(i?'Persoonlijk':'Gezamenlijk')+'</button>').join('');
   const people=window.innerWidth<768||update6AccountContext().enabled?'':'<label class="p3-person"'+(personal?'':' hidden')+'>Persoon <select data-p3-person>'+
     ['dion','dara'].map(id=>'<option value="'+id+'"'+(id===person?' selected':'')+'>'+textSafe(ownerLabel(id))+'</option>').join('')+'</select></label>';
-  return '<div class="p3-toolbar"><div class="p3-context segmented" role="group" aria-label="Rekening">'+choices+'</div>'+people+'</div>';
+  return '<div class="p3-toolbar"><div class="p3-context segmented" role="group" aria-label="Rekening"><span class="account-indicator" aria-hidden="true"></span>'+choices+'</div>'+people+'</div>';
 }
 function selectAccount(owner){
   if(owner===navigationContext().owner||isReadOnlyPersonalTab(owner))return;
@@ -6823,9 +6890,9 @@ function renderSettings(){
 }
 
 let dashboardNavigation=0;
-function showMobileViewLoading(tab){
+function showViewLoading(tab,bookSwitch=false){
   const root=document.querySelector('.wrap.active');
-  if(window.innerWidth>=768||!root?.querySelector(':scope > .account-header'))return false;
+  if(!root||!bookSwitch&&(window.innerWidth>=768||!root.querySelector(':scope > .account-header')))return false;
   const transactions=['gezamenlijk','dion','dara'].includes(tab);
   if(!transactions&&tab!=='spaardoelen'&&tab!=='dashboard')return false;
   const panel=document.createElement('div');
@@ -6865,7 +6932,7 @@ function renderActiveTab(){
     const current=()=>navigation===dashboardNavigation&&activeTab===tab&&getSelectedMonth()===month&&financialScope()===scope;
     const loading=setTimeout(()=>{
       if(!current())return;
-      if(!sameView&&showMobileViewLoading(tab))return;
+      if(!sameView&&showViewLoading(tab))return;
       setFinancialViewStatus('Gegevens worden geladen. De vorige weergave blijft intussen zichtbaar.');
     },150);
     const update=async()=>{
@@ -6985,6 +7052,10 @@ function renderActiveTabMeasured(sameView){
         selectAccount(button.dataset.p3Context==='gezamenlijk'?'gezamenlijk':navigationContext().person);
       });
     }
+  }
+  if(accountMotion?.playState==='running'){
+    const pill=root.querySelector('.account-indicator');
+    if(pill)accountMotion.effect.target=pill;
   }
   const changed=changedParts??[root];
   for(const part of changed)bindActiveTabControls(part);
@@ -9056,6 +9127,10 @@ async function loadFinancialBook(session){
   const scopedState = await DataAdapter.load();
   if(session!==activeAuthSession)throw new Error('De accountcontext wijzigde tijdens het lezen van de administratie.');
   if (scopedState){
+    if(switchingBook){
+      dashboardPreview=null;
+      projectedAccountMonth=null;
+    }
     state=scopedState;
     window.state=state;
     committedStateSnapshot=clone(state);
@@ -9283,8 +9358,7 @@ async function readWarmGoals(session,selectedMonth){
   }catch{return null;}
 }
 
-async function readWarmAccount(session){
-  const view=requestedBookView(session);
+async function readWarmAccount(session,view=requestedBookView(session)){
   const tab=view.tab;
   const owner=tab==='persoonlijk'&&currentBook()==='personal'?normalizeAccountSession(session)?.role:tab;
   if(!eligibleAccountMonth(owner)||!/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month)||
@@ -9299,6 +9373,7 @@ async function readWarmAccount(session){
     if(activeAuthSession!==session||store!==DataAdapter.store())return null;
     const householdBasis=recorded.result.householdBasis;
     const profile=recorded.result.shell.bankProfiles.find(row=>row.accountOwner===owner&&row.liquidity?.primaryForOwner);
+    if(view.switching&&(!switchingBook||window.state))return null;
     projectedAccountMonth={...recorded.result,sha256:recorded.basis.sha256};
     return {basis:recorded.basis,month:view.month,accountChangeHash:recorded.basis.sha256,
       result:{...recorded.result.shell,profile:profile||{accountOwner:owner},householdBasis}};
