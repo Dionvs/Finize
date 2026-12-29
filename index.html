@@ -22107,6 +22107,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     };
   }
   function showBookLoading(tab) {
+    var _a2;
     p3Dashboard == null ? void 0 : p3Dashboard.unmount();
     p3Dashboard = null;
     ledgerObserver == null ? void 0 : ledgerObserver.disconnect();
@@ -22121,6 +22122,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     for (const child of [...root2.children]) {
       if (child !== (header || toolbar)) child.remove();
     }
+    (_a2 = header == null ? void 0 : header.querySelector(".ledger-tools")) == null ? void 0 : _a2.remove();
     const bank = header == null ? void 0 : header.querySelector(".account-bank");
     if (bank) {
       bank.style.minHeight = bank.offsetHeight + "px";
@@ -28053,7 +28055,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   function showViewLoading(tab, bookSwitch = false) {
     const root2 = document.querySelector(".wrap.active");
     if (!root2 || !bookSwitch && (window.innerWidth >= 768 || !root2.querySelector(":scope > .account-header"))) return false;
-    const transactions = ["gezamenlijk", "dion", "dara"].includes(tab);
+    const transactions = ["gezamenlijk", "dion", "dara", "persoonlijk"].includes(tab);
     if (!transactions && tab !== "spaardoelen" && tab !== "dashboard") return false;
     const panel = document.createElement("div");
     panel.className = "view-loading";
@@ -36116,6 +36118,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       if (!root2.__finizeUpdate4CloudListener) {
         root2.__finizeUpdate4CloudListener = true;
         (_c2 = root2.addEventListener) == null ? void 0 : _c2.call(root2, "finize:cloud-connected", () => {
+          if (!root2.state) return;
           cloudRecovery = Promise.resolve(root2.__finizeDataReady).then(() => recoverJournal(root2)).then(() => flushImportSync(root2)).catch((error2) => console.warn("Importsynchronisatie uitgesteld.", error2)).finally(() => {
             cloudRecovery = null;
           });

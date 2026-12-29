@@ -1607,6 +1607,7 @@ function showBookLoading(tab){
   for(const child of [...root.children]){
     if(child!==(header||toolbar))child.remove();
   }
+  header?.querySelector('.ledger-tools')?.remove();
   const bank=header?.querySelector('.account-bank');
   if(bank){
     bank.style.minHeight=bank.offsetHeight+'px';
@@ -6965,7 +6966,7 @@ function viewSkeleton(tab){
 function showViewLoading(tab,bookSwitch=false){
   const root=document.querySelector('.wrap.active');
   if(!root||!bookSwitch&&(window.innerWidth>=768||!root.querySelector(':scope > .account-header')))return false;
-  const transactions=['gezamenlijk','dion','dara'].includes(tab);
+  const transactions=['gezamenlijk','dion','dara','persoonlijk'].includes(tab);
   if(!transactions&&tab!=='spaardoelen'&&tab!=='dashboard')return false;
   const panel=document.createElement('div');
   panel.className='view-loading';
