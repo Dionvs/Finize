@@ -69,4 +69,19 @@ async function chooseManualType(page,prefix,type){
     await form.locator('.tx-choices select').selectOption(type);
   }
 }
-module.exports = { boot, navigate, openAccount, chooseManualType };
+async function dashboardAction(page,owner,action){
+  await openAccount(page,owner);
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  const context=owner==='gezamenlijk'?owner:'persoonlijk';
+  await page.locator(`#tab-dashboard [data-p3-context="${context}"][aria-pressed=true]`).waitFor();
+  return page.locator(`#tab-dashboard [data-p3-action="${action}"]`);
+}
+async function openFixedPlanning(page,owner='gezamenlijk'){
+  if(page.viewportSize().width<768){
+    await (await dashboardAction(page,owner,'fixed')).click();
+  }else{
+    await openAccount(page,owner);
+    await page.locator(`#tab-${owner} [data-u3-planning-owner="${owner}"]:visible`).first().click();
+  }
+}
+module.exports = { boot, navigate, openAccount, chooseManualType, dashboardAction, openFixedPlanning };

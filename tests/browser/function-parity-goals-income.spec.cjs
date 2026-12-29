@@ -1,4 +1,4 @@
-const {openAccount}=require('./helpers/v118-ux-fixture.cjs');
+const {openAccount,dashboardAction}=require('./helpers/v118-ux-fixture.cjs');
 const {test,expect} = require('@playwright/test');
 
 async function installAccount(page,role){
@@ -46,6 +46,16 @@ for(const role of ['dion','dara']){
       await expect(page.locator('#incomeEditModal')).toHaveClass(/open/);
       await expect(page.locator('#u2GoalOwner')).toHaveValue(role);
       await expect(page.locator('#u2GoalOwner option')).toHaveText(['Gezamenlijk',role==='dion'?'Dion':'Dara']);
+      if(width<768){
+        const before=await page.evaluate(owner=>state.spaardoelen[owner].length,role);
+        await page.locator('#goalEditName').fill('Reistest '+width);
+        await page.locator('[data-goal-next]').click();
+        await page.locator('#goalEditTarget').fill('300');
+        await page.locator('[data-goal-next]').click();
+        await page.locator('[data-goal-next]').click();
+        await page.locator('#goalEditSave').click();
+        await expect.poll(()=>page.evaluate(owner=>state.spaardoelen[owner].length,role)).toBe(before+1);
+      }
       const created=await page.evaluate(({role,other})=>{
         const goal=state.spaardoelen[role].at(-1);
         return {
@@ -55,7 +65,8 @@ for(const role of ['dion','dara']){
       },{role,other});
       expect(created.goal).toMatchObject({eigenaar:role,ratoVerdeling:true,vastBedrag:false,subdoelen:[]});
       expect(created.goal.id).toBeTruthy();
-      await page.locator('[data-close-goal-editor]').click();
+      if(width>=768)await page.locator('[data-close-goal-editor]').click();
+      await expect(page.locator('#goalEditName')).toBeHidden();
       await page.evaluate(({role,id})=>{
         state.spaardoelen[role]=state.spaardoelen[role].filter(goal=>goal.id!==id);
         renderActiveTab();
@@ -127,7 +138,7 @@ test('inkomen gebruikt op mobiel en desktop dezelfde historie zonder legacy-writ
   await page.setViewportSize({width:390,height:900});
   await openAccount(page,'dion');
   const legacyBefore=await page.evaluate(()=>JSON.stringify(state.personen.dion.vasteTeruggaven));
-  await page.locator('#tab-dion [data-open-income-overview="dion"]').click();
+  await (await dashboardAction(page,'dion','income')).click();
   await page.getByRole('button',{name:'Inkomen van Dion aanpassen'}).click();
   await page.locator('#incomeEditInput').fill('2345.67');
   await page.locator('#incomeRefundInput').fill('89.10');
@@ -141,7 +152,7 @@ test('inkomen gebruikt op mobiel en desktop dezelfde historie zonder legacy-writ
   expect(mobileState.history.at(-1)).toMatchObject({salary:2345.67,refund:89.1});
 
   await page.setViewportSize({width:1280,height:900});
-  await page.evaluate(()=>renderActiveTab());
+  await openAccount(page,'dion');
   await page.locator('#tab-dion details.manage-section').filter({hasText:'Inkomen en vaste teruggaven'}).locator('summary').click();
   await page.locator('#tab-dion [data-income-edit="dion"]').click();
   await expect(page.locator('#incomeEditInput')).toHaveValue('2345.67');
