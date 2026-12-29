@@ -485,3 +485,111 @@ test('Transacties vanuit lokale maandweergave wisselt na cloudverbinding naar Pe
   await expect(page.locator('#financialViewStatus')).toHaveCount(0);
   expect(await page.evaluate(()=>[state.meta.bookOwner,FinizeUpdate4.importStore.scope,getSelectedMonth(),state.monthlyIncomeOverrides['2026-10']?.dion])).toEqual(['switch-user','account:switch-user','2026-10',1234]);
 });
+
+test('Mobiele rekeningwissel laat veilige navigatie en zoeken toe vóór de volledige lezing',async({page,context})=>{
+  const choice=await switchFixture(page,context);
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  await choice('gezamenlijk').click();
+  await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-house');
+  await choice('persoonlijk').click();
+  await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-user');
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  await page.evaluate(()=>{
+    const load=DataAdapter.load.bind(DataAdapter);
+    DataAdapter.load=async()=>{
+      DataAdapter.load=load;
+      await new Promise(resolve=>{window.finishRead=resolve;});
+      return load();
+    };
+  });
+  await choice('gezamenlijk').click();
+  await page.waitForFunction(()=>window.finishRead);
+  const nav=page.locator('#bottomNav');
+  await nav.locator('[data-tab=spaardoelen]').click();
+  await nav.locator('[data-tab=transactions]').click();
+  const search=page.locator('#tab-gezamenlijk.active .ledger-search input');
+  await expect(search).toBeVisible();
+  expect(await page.evaluate(()=>!!window.state)).toBe(false);
+  await search.click();
+  await page.keyboard.type('Test');
+  await expect(search).toHaveValue('Test');
+  await page.locator('.wrap.active [data-ledger-add]').click();
+  await expect(page.locator('.modal-backdrop.open')).toHaveCount(0);
+  await search.focus();
+  await search.evaluate(input=>input.setSelectionRange(2,2));
+  await page.evaluate(()=>window.finishRead());
+  await expect(page.locator('.wrap.active .p3-context[aria-busy]')).toHaveCount(0);
+  await expect(search).toHaveValue('Test');
+  await expect(search).toBeFocused();
+  expect(await search.evaluate(input=>input.selectionStart)).toBe(2);
+  await expect(nav.locator('.active')).toHaveAttribute('data-tab','transactions');
+  expect(await page.evaluate(()=>[state.meta.bookOwner,getSelectedMonth()])).toEqual(['switch-house','2026-10']);
+});
+
+test('Zakgeld gebruikt alleen de geverifieerde actuele huishoudstand bij de rekeningwissel',async({page,context})=>{
+  const choice=await switchFixture(page,context);
+  await context.setOffline(false);
+  await page.evaluate(async()=>{window.otherStore=(await import('/src/storage/household-store.mjs')).createHouseholdStore('household:switch-house');});
+  await context.setOffline(true);
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  for(const changed of [null,'memory','storage']){
+    await choice('gezamenlijk').click();
+    await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-house');
+    await page.evaluate(async changed=>{
+      if(changed==='storage'){
+        const other=window.otherStore;
+        const latest=await other.load();
+        latest.meta.revision++;
+        await other.commit(latest,{queueCloud:false});
+      }
+      window.reads=0;
+      window.__finizePerformance=name=>{if(name==='storage.fullHydrate')window.reads++;};
+      if(changed==='memory')DataAdapter.verifiedBase.state.meta.revision++;
+    },changed);
+    await choice('persoonlijk').click();
+    await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-user'&&!document.querySelector('.wrap.active .p3-context[aria-busy]'));
+    expect(await page.evaluate(()=>window.reads)).toBe(changed?2:1);
+    expect(await page.evaluate(()=>[state.monthlyIncomeOverrides['2026-10'].dion,FinizeUpdate4.importStore.scope])).toEqual([1234,'account:switch-user']);
+  }
+});
+
+test('Een vertraagde maandweergave overschrijft een latere profielkeuze niet',async({page,context})=>{
+  const choice=await switchFixture(page,context);
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  await choice('gezamenlijk').click();
+  await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-house');
+  await page.evaluate(()=>{
+    const projections=DataAdapter.store().projections;
+    const read=projections.readProjection.bind(projections);
+    window.delayPreview=()=>{
+      projections.readProjection=async(...args)=>{
+        projections.readProjection=read;
+        const result=await read(...args);
+        window.previewStatus=result.status;
+        await new Promise(resolve=>{window.completePreview=resolve;});
+        return result;
+      };
+    };
+  });
+  await choice('persoonlijk').click();
+  await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-user');
+  await page.evaluate(()=>{
+    window.delayPreview();
+    const load=DataAdapter.load.bind(DataAdapter);
+    DataAdapter.load=async()=>{
+      DataAdapter.load=load;
+      await new Promise(resolve=>{window.completeBook=resolve;});
+      return load();
+    };
+  });
+  await choice('gezamenlijk').click();
+  await page.waitForFunction(()=>window.completePreview&&window.completeBook);
+  expect(await page.evaluate(()=>window.previewStatus)).toBe('verified');
+  await page.locator('#bottomNav [data-tab=settings]').click();
+  await page.evaluate(()=>window.completePreview());
+  await expect(page.locator('#bottomNav .active')).toHaveAttribute('data-tab','settings');
+  await expect(page.locator('.wrap.active .ledger-list')).toHaveCount(0);
+  await page.evaluate(()=>window.completeBook());
+  await expect(page.locator('#tab-settings.active')).toBeVisible();
+  expect(await page.evaluate(()=>state.meta.bookOwner)).toBe('switch-house');
+});
