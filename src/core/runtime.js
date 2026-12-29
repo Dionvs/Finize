@@ -4959,12 +4959,11 @@ function renderMobileDataTab(){
       sync:root.querySelector('#btnReloadCloud'),
       backup:root.querySelector('#btnExport')?.closest('.card').querySelector('h2')
     }[target];
-    requestAnimationFrame(()=>{
-      if(activeTab!=='data'||!focus?.isConnected)return;
-      if(focus.matches('h2'))focus.tabIndex=-1;
-      focus.focus({preventScroll:true});
-      (target==='sync'?focus:focus.closest('.card')).scrollIntoView({block:'start'});
-    });
+    const card=focus?.closest('.card');
+    if(card)root.querySelector('.dashboard-grid').before(card);
+    if(focus?.matches('h2'))focus.tabIndex=-1;
+    focus?.focus({preventScroll:true});
+    window.scrollTo(0,0);
   }
   const heading=root.querySelector('.page-heading');
   const monthInput=root.querySelector('#offlinePeriodMonth');
@@ -6674,6 +6673,15 @@ function openBankAccountDetails(id=''){
 let mobileProfilePage='';
 let householdSettingsMonth=null;
 let mobileDataTarget='';
+let profileReturn=null;
+
+function restoreProfilePosition(){
+  if(!profileReturn)return;
+  const {action,top}=profileReturn;
+  profileReturn=null;
+  document.querySelector(`#tab-settings [data-profile-open="${action}"]`)?.focus({preventScroll:true});
+  window.scrollTo(0,top);
+}
 
 function showMobileProfile(){
   mobileProfilePage='';
@@ -6682,6 +6690,7 @@ function showMobileProfile(){
   activeTab='settings';
   mobileDestination='settings';
   renderActiveTab();
+  restoreProfilePosition();
 }
 
 function renderMobileProfile(root){
@@ -6705,7 +6714,6 @@ function renderMobileProfile(root){
   const backRow=root.querySelector('.profile-back');
   if(signout)menu.after(signout);
   grid?.querySelectorAll(':scope > section').forEach(section=>{section.hidden=true;});
-  let lastAction='';
   const show=action=>{
     const current=pages.find(([id])=>id===action);
     mobileProfilePage=current?action:'';
@@ -6721,14 +6729,13 @@ function renderMobileProfile(root){
   show(mobileProfilePage);
   root.querySelector('[data-profile-back]').onclick=()=>{
     show('');
-    const opener=menu.querySelector(`[data-profile-open="${lastAction}"]`);
-    opener?.focus();
-    window.scrollTo(0,0);
+    restoreProfilePosition();
   };
   menu.addEventListener('click',event=>{
     const button=event.target.closest('[data-profile-open]');
     if(!button)return;
     const action=button.dataset.profileOpen;
+    profileReturn={action,top:window.scrollY};
     if(action==='banks'){openBankAccountDetails();window.scrollTo(0,0);return;}
     if(['cloud','sync','backup'].includes(action)){
       mobileDataTarget=action;
@@ -6736,7 +6743,6 @@ function renderMobileProfile(root){
       renderActiveTab();
       return;
     }
-    lastAction=action;
     show(action);
     heading.focus({preventScroll:true});
     window.scrollTo(0,0);
@@ -7290,6 +7296,7 @@ window.addEventListener('finize:sharing-updated',()=>{
 document.getElementById('bottomNav').addEventListener('click', (e)=>{
   const btn=e.target.closest('.bottom-nav-btn');
   if(!btn)return;
+  profileReturn=null;
   mobileDestination=btn.dataset.tab;
   if(mobileDestination==='settings'){
     mobileProfilePage='';
@@ -7748,7 +7755,7 @@ function setupMobileGoal(modal,goal,creating,drafts){
   placeholder();
   const children=document.createElement('section');
   children.className='goal-children';
-  plan.append(amountField,dateField,children);
+  plan.append(amountField,dateField.closest('.goal-date-row'),children);
   strategy.innerHTML=`<label><input id="u2GoalRatio" type="checkbox" ${goal.ratoVerdeling?'checked':''}> Automatische verdeling naar rato</label>
     <details class="u2-editor-details"><summary>Rendement</summary><div class="recurring-fields"></div></details>`;
   strategy.prepend(monthlyField);
@@ -7879,6 +7886,24 @@ openMobileGoalEditor=function(owner,id,newGoal){
   if(!goal||typeof goal.then==='function')return goal;
   const modal=document.getElementById('incomeEditModal');
   const grid=modal.querySelector('.modal-grid');
+  const dateInput=modal.querySelector('#goalEditDate');
+  const dateLabel=dateInput.closest('label');
+  const dateRow=document.createElement('div');
+  dateRow.className='goal-date-row';
+  dateLabel.replaceWith(dateRow);
+  const clearDate=document.createElement('button');
+  clearDate.type='button';
+  clearDate.className='icon-button';
+  clearDate.setAttribute('aria-label','Einddatum wissen');
+  clearDate.innerHTML=iconSvg('close');
+  dateRow.append(dateLabel,clearDate);
+  clearDate.hidden=!dateInput.value;
+  dateInput.addEventListener('input',()=>{clearDate.hidden=!dateInput.value;});
+  clearDate.onclick=()=>{
+    dateInput.value='';
+    dateInput.dispatchEvent(new Event('input',{bubbles:true}));
+    dateInput.focus({preventScroll:true});
+  };
   const targetInput=modal.querySelector('#goalEditTarget');
   let drafts=clone(goal.subdoelen||[]);
   if(window.innerWidth<768){
@@ -8870,7 +8895,13 @@ async function readBudgetProposal(profile,month) {
   return current&&valid()?currentBudgetProposal(current,month):null;
 }
 window.FinizeAccounts=createBankAccountsUI({iconSvg,bindSettingsMonthPicker,ensureMonthAvailable,getState:()=>state,getProjection:projectedBankAccount,readOverview:readBankAccountOverview,readBudgetProposal,getScope:()=>CloudAdapter.importScope(),getSelectedMonth,balances:window.FinizeBalances,
-  ownerLabel,activeOwner:()=>navigationContext().owner,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{if(destination==='settings'){bankAccountsSettingsOpen=false;mobileProfilePage='';}activeTab='settings';renderActiveTab();},
+  ownerLabel,activeOwner:()=>navigationContext().owner,ownerKeys:()=>currentBook()?manageableGoalOwnerKeys():U3_ACCOUNTS,onOpen:destination=>{
+    if(destination==='settings'&&profileReturn?.action==='banks')return showMobileProfile();
+    if(destination==='settings'){bankAccountsSettingsOpen=false;mobileProfilePage='';}
+    activeTab='settings';
+    renderActiveTab();
+    if(destination==='navigate'&&window.innerWidth<768)window.scrollTo(0,0);
+  },
   save:saveBankAccount,hasConflict:()=>CloudAdapter.conflict,openConflicts:()=>window.FinizeUpdate4.openConflicts()});
 async function saveBankAccount(command){
     await ensureFinancialBook();

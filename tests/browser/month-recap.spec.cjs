@@ -765,7 +765,9 @@ test('mobiel spaardoel bewaart pas bij stap vier en Gekocht verlaagt alleen het 
   await row.locator('.p3-favorite').click();
   await page.locator('.goal-child').getByLabel('Gekocht').uncheck();
   await expect(page.locator('#goalEditTarget')).toHaveValue('500');
-  await page.locator('#goalEditDate').fill('');
+  await page.getByRole('button',{name:'Einddatum wissen'}).click();
+  await expect(page.locator('#goalEditDate')).toHaveValue('');
+  await expect(page.getByRole('button',{name:'Einddatum wissen'})).toBeHidden();
   await expect(page.locator('#goalEditCalculation')).toContainText('Geen einddatum');
   const restored=[first[0],500,'',...first.slice(3)];
   await save.click();
