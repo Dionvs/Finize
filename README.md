@@ -29,6 +29,8 @@ De [technische documentatie voor automatische banksynchronisatie](docs/v118-auto
 
 ## Opslag
 
+De rekeningwissel binnen één account gebruikt de bestaande opslag per administratie. De app verbreekt de oude synchronisatieverbinding, opent de gekozen administratie en koppelt de importopslag opnieuw. Bij een gewijzigde huishoudkoppeling start de sessie opnieuw.
+
 Gegevens worden lokaal opgeslagen in localStorage en IndexedDB. Als Firebase/Firestore is verbonden, kan de app synchroniseren tussen apparaten. De hoofdstate gebruikt schema v11 met een backwards-compatible migratie vanaf bestaande state, inclusief v9. De bestaande accountkoppelingen blijven hun oorspronkelijke opslagpaden gebruiken totdat een gecontroleerde migratie is geactiveerd. Nieuwe persoonlijke boeken krijgen Firestore-opslag onder `accounts/{uid}`. Gezamenlijke boeken gebruiken `householdBooks/{householdId}`. De lokale opslag is per persoonlijk account of huishouden gescheiden. ImportStore gebruikt vanaf P5 dezelfde stores met lokale huishoudenisolatie. Vaste lasten, budgetten en geplande inkomsten gebruiken één historische tijdlijn. Zie [Pakket 2](docs/package-2-planning-timeline.md) voor de v11-migratie en [Pakket 1](docs/package-1-data-foundation.md) voor het datamodelfundament.
 
 Gewone wijzigingen en importcommits delen per geopende app dezelfde lokale commitvolgorde. De database bewaart de revisie, het operatiebewijs en de duurzame outbox. Netwerkverzoeken vinden buiten die volgorde plaats. Bij een eerder geverifieerd boek opent Finize de lokale administratie terwijl het de actuele cloudtoegang controleert.

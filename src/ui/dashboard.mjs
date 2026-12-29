@@ -215,18 +215,23 @@ export function bindBufferWarning(root,signal){
 function recapAction(iconSvg){
   return `<button type="button" class="p3-recap-link" data-p3-action="recap" aria-label="Bekijk maandrecap" hidden>${iconSvg('calendar')}<span class="p3-wide">Bekijk maandrecap</span><span class="p3-mobile">Maandrecap</span> <span aria-hidden="true">›</span></button>`;
 }
-function balanceHtml(balance,iconSvg,bankMarkup='',hasRecap=false){
+export function loadingSkeleton(kind,label,rows=1){
+  const line='<span class="skeleton-line" aria-hidden="true"></span>';
+  return `<span class="ui-skeleton skeleton-${kind}" role="status"><span class="sr-only">${escape(label)}</span>${line.repeat(rows)}</span>`;
+}
+
+function balanceHtml(balance,iconSvg,bankMarkup='',hasRecap=false,pending=false){
   const balanceTime=new Intl.DateTimeFormat('nl-NL',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Amsterdam'});
   const type=balance?.balanceType==='expected'?'Verwacht banksaldo':balance?.balanceType==='available'?'Beschikbaar banksaldo':'Geboekt banksaldo';
   const fetchedAt=new Date(balance?.fetchedAt);
   const balanceSub=balance?.source==='external'
     ?`${type} · ${escape(balance.providerType)} · ${date(balance.asOfDate)}${Number.isFinite(fetchedAt.getTime())?' · opgehaald '+escape(balanceTime.format(fetchedAt)):''}`
     :`Reconstructie · ${status(balance?.status)}`;
-  return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${balance?.balanceCents==null?'Saldo onbekend':money(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small class="${balance?.source==='external'||balance?.status==='confirmed'?'p3-extra':''}">${balance?balanceSub:''}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap?recapAction(iconSvg):''}${bankMarkup?`<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>`:''}</div>`;
+  return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${pending&&!balance?loadingSkeleton('amount','Saldo laden'):balance?.balanceCents==null?'Saldo onbekend':money(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small class="${balance?.source==='external'||balance?.status==='confirmed'?'p3-extra':''}">${balance?balanceSub:''}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap?recapAction(iconSvg):''}${bankMarkup?`<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>`:''}</div>`;
 }
 function outlookHtml(p,profile,label,iconSvg,bankMarkup='',hasRecap=false,localBalance=null){
   if(!profile)return `<p class="p3-empty">Kies de primaire betaalrekening voor deze context. Er wordt geen willekeurige rekening gebruikt.</p>${action('accounts','Rekening instellen')}`;
-  if(!p)return `<section class="p3-savings-card"><div class="p3-savings-main"><p class="p3-empty" role="status">Vooruitblik laden…</p></div>${balanceHtml(localBalance,iconSvg,bankMarkup,hasRecap)}</section>`;
+  if(!p)return `<section class="p3-savings-card"><div class="p3-savings-main"><div class="p3-savings-copy is-neutral"><h2><span class="p3-mobile">${iconSvg('piggy')}</span>Veilig te sparen</h2><strong class="p3-savings-amount">${loadingSkeleton('amount','Vooruitblik laden')}</strong></div></div>${balanceHtml(localBalance,iconSvg,bankMarkup,hasRecap,true)}</section>`;
   const saving=p.monthEndSavings,amount=saving?.safeCents??saving?.indicativeCents??null;
   const balance=p.externalCurrentBalance || p.currentBalance || p.opening;
   const reasons=explainLiquidityReasons({reasons:(saving?.reasons||[]).filter(r=>r.severity==='incomplete')});
@@ -374,7 +379,7 @@ export function createDashboard(deps){
     for(const selector of ['button[data-p3-action="balance"] strong',':scope > small']){
       const current=section.querySelector(selector),incoming=next.querySelector(selector);
       if(current&&incoming)current.className=incoming.className;
-      if(current&&incoming&&current.textContent!==incoming.textContent)current.textContent=incoming.textContent;
+      if(current&&incoming&&current.innerHTML!==incoming.innerHTML)current.replaceChildren(...incoming.childNodes);
     }
     for(const selector of ['[data-p3-action="recap"]','.p3-bank-detail']){
       const current=section.querySelector(selector),incoming=next.querySelector(selector);
@@ -442,6 +447,36 @@ export function createDashboard(deps){
     const key=profile&&{scope,accountProfileId:profile.id,month,kind:'dashboard',
       variant:deps.projectionVariant?.(owner(),asOfDate,filter,custom)||JSON.stringify([owner(),asOfDate,filter,custom])};
     const current=()=>token===generation&&root.isConnected&&deps.scope()===scope&&deps.month()===month;
+    if(!retain&&!keepView){
+      outlookBasis=null;
+      const local=profile&&deps.localBalance?.(profile.id,asOfDate);
+      updateOutlook(outlook,outlookHtml(null,profile,deps.eventLabel,deps.iconSvg,'',!!deps.recap,local));
+      updateRecapLink(root);
+      stats.replaceChildren();
+    }
+    if(!keepView){
+      error.textContent='';
+      chartMarkup='';
+      lastChartWidth=0;
+      chart.innerHTML=loadingSkeleton('chart','Saldo-ontwikkeling laden');
+      payments.innerHTML='<li>'+loadingSkeleton('rows','Betalingen laden',4)+'</li>';
+      periodLabel.textContent='Prognoseperiode laden…';
+    }
+    function failed(message){
+      error.textContent=message;
+      if(keepView)return;
+      if(outlook.querySelector('.ui-skeleton')){
+        outlook.querySelector('.p3-savings-main')?.replaceChildren();
+        const balance=outlook.querySelector('.p3-savings-balance strong .ui-skeleton');
+        if(balance)balance.replaceWith('Saldo onbekend');
+      }
+      for(const field of root.querySelectorAll('[data-p3-metrics],[data-p3-budgets],[data-p3-summary]')){
+        if(field.querySelector('.ui-skeleton'))field.replaceChildren();
+      }
+      periodLabel.textContent=forecastPeriod(null);
+      chart.innerHTML=chartHtml(null);
+      payments.innerHTML='<li class="p3-empty">Betalingen konden niet worden geladen.</li>';
+    }
     if(key&&deps.readProjection&&!deps.latestBankObservations?.(profile.id)?.length){
       const recorded=await deps.readProjection(key).catch(()=>null);
       if(!current())return;
@@ -473,30 +508,17 @@ export function createDashboard(deps){
           return load(root,retry,refresh);
         }
       }catch(problem){
-        if(current())error.textContent=keepView
+        if(current())failed(keepView
           ? 'Prognose niet bijgewerkt. De getoonde bedragen kunnen afwijken. Open het dashboard opnieuw.'
-          : problem.message;
+          : problem.message);
       }
       return;
     }
-    const local=profile&&deps.localBalance?.(profile.id,asOfDate);
-    if(!retain&&!keepView){
-      outlookBasis=null;
-      updateOutlook(outlook,outlookHtml(null,profile,deps.eventLabel,deps.iconSvg,'',!!deps.recap,local));
-      updateRecapLink(root);
-      stats.innerHTML='';
-    }else if(local&&keepView){
+    const local=keepView&&deps.localBalance?.(profile.id,asOfDate);
+    if(local){
       const next=document.createElement('template');
       next.innerHTML=balanceHtml(local,deps.iconSvg,deps.bankMarkup?.(profile)||'',!!deps.recap);
       patchBalance(outlook.querySelector('.p3-savings-balance'),next.content.firstElementChild);
-    }
-    if(!keepView){
-      error.textContent='';
-      chartMarkup='';
-      chart.innerHTML='<p class="p3-empty loading-skeleton" role="status">Saldo-ontwikkeling laden…</p>';
-      payments.innerHTML='';
-      periodLabel.textContent='Prognoseperiode laden…';
-      lastChartWidth=0;
     }
     updateBankSync(root,profile);
     if(!profile){
@@ -582,10 +604,7 @@ export function createDashboard(deps){
         showOutlookError(root,'',profile);
         stats.innerHTML='';
       }
-      error.textContent=e.message;
-      periodLabel.textContent=forecastPeriod(null);
-      chart.innerHTML=chartHtml(null);
-      payments.innerHTML='<li class="p3-empty">Betalingen konden niet worden geladen.</li>';
+      failed(e.message);
     }
   }
   return {unmount,refresh(root){
@@ -635,6 +654,11 @@ export function createDashboard(deps){
     document.addEventListener('click',e=>{root.querySelectorAll('[data-p3-info-panel][data-open]').forEach(panel=>{if(!panel.contains(e.target)&&!e.target.closest('[data-p3-info]'))closeInfo(panel);});},{signal});
     window.addEventListener('finize:bank-sync-status',()=>updateBankSync(root),{signal});
     if(!deps.hasPreview?.())renderLower(root);
+    else{
+      root.querySelector('[data-p3-metrics]').innerHTML=loadingSkeleton('metrics','Maandbedragen laden',3);
+      root.querySelector('[data-p3-budgets]').innerHTML=loadingSkeleton('rows','Budgetten laden',3);
+      root.querySelector('[data-p3-summary]').innerHTML=loadingSkeleton('rows','Spaardoelen laden',2);
+    }
     observeChart(root);void load(root);
     const hideHover=()=>{
       const detail=root.querySelector('[data-p3-point-detail][data-hover-detail]');if(!detail)return;

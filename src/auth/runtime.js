@@ -326,7 +326,7 @@ async function createFirebaseDriver(){
         currentHouseholdMembers=cached.members||[];
         currentMemberProfile=currentHouseholdMembers.find(member=>member.uid===user.uid)||cached.profile;
         onUser();
-        const basis=assignment=>JSON.stringify(assignment&&[assignment.kind,assignment.householdId,assignment.role,assignment.book,assignment.bankAccess===true]);
+        const basis=assignment=>JSON.stringify(assignment&&[assignment.kind,assignment.householdId,assignment.role,assignment.bankAccess===true]);
         const validate=async()=>{
           try{
             const verified=normalizeAssignment(await this.loadAssignment(user,{serverOnly:true}));
@@ -336,7 +336,9 @@ async function createFirebaseDriver(){
               location.reload();
               return;
             }
-            currentAssignment=verified;
+            currentAssignment=verified?.kind==='account'
+              ? normalizeAssignment(accountAssignmentForView(verified,currentAssignment.book))
+              : verified;
             assignmentPending=false;
             onUser();
             globalThis.dispatchEvent(new Event('finize:assignment-verified'));
@@ -483,6 +485,12 @@ globalThis.FinizeAuth = {
   get enabled(){ return enabled; },
   get user(){ return currentUser; },
   get assignment(){ return currentAssignment; },
+  selectBook(book){
+    if(currentAssignment?.kind!=='account'||!currentAssignment.householdId||
+       !['personal','household'].includes(book))throw new Error('Rekening niet beschikbaar.');
+    currentAssignment=normalizeAssignment(accountAssignmentForView(currentAssignment,book));
+    return currentAssignment;
+  },
   get assignmentPending(){ return assignmentPending; },
   get profile(){ return currentMemberProfile; },
   get householdMembers(){ return currentHouseholdMembers.slice(); },

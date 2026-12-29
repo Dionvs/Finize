@@ -46,6 +46,100 @@ const recapLink = page=>page.getByRole('button',{name:'Bekijk maandrecap'});
 const dialog = page=>page.getByRole('dialog',{name:/Maandrecap/});
 const sceneTitles = ['Een terugblik op deze maand.','Deze maand ontvingen jullie','Deze maand uitgegeven','Budgetten','Daadwerkelijk beschikbaar om te sparen','Te verdelen over spaardoelen','Een blik vooruit · Buffer'];
 
+test('trage maandweergave houdt de navigatie en negeert achterhaalde resultaten',async({page},info)=>{
+  await boot(page,{time:'2026-10-14T12:00:00Z'});
+  const key=JSON.stringify(['gezamenlijk','2026-10-14','month','']);
+  await expect.poll(()=>page.evaluate(async key=>
+    (await DataAdapter.store().projections.readPrimaryDashboard('2026-10',key)).status,key)).toBe('verified');
+  await page.reload();
+  await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
+  expect(await page.evaluate(()=>!!window.state)).toBe(false);
+  await page.evaluate(()=>{
+    const store=DataAdapter.store().projections,read=store.readProjection.bind(store);
+    const gate=new Promise(resolve=>window.releaseTransactions=resolve);
+    store.readProjection=async key=>{
+      if(key.kind==='account-month')await gate;
+      return read(key);
+    };
+  });
+  const nav=page.locator('#bottomNav');
+  await nav.locator('[data-tab=transactions]').click();
+  await expect(page.locator('.view-loading .skeleton-rows')).toBeVisible();
+  await expect(page.locator('.wrap.active .account-header')).toBeInViewport();
+  await expect(page.locator('[data-p3-metrics]')).not.toBeVisible();
+  await expect(nav.locator('[data-tab=transactions]')).toHaveAttribute('aria-current','page');
+  await page.screenshot({path:info.outputPath('transacties-laden.png')});
+  await nav.locator('[data-tab=dashboard]').click();
+  await page.evaluate(()=>window.releaseTransactions());
+  await expect(page.locator('.view-loading')).toHaveCount(0);
+  await expect(page.locator('#tab-dashboard.active [data-p3-chart] svg')).toBeVisible();
+  await expect(nav.locator('[data-tab=dashboard]')).toHaveAttribute('aria-current','page');
+});
+
+for(const width of [320,390,430])test('lokale laadstatussen zonder lege pagina op '+width,async({page},info)=>{
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.emulateMedia({reducedMotion:width===320?'reduce':'no-preference'});
+  await boot(page,{width,time:'2026-10-14T12:00:00Z'});
+  const dashboard=page.locator('#tab-dashboard');
+  const chart=dashboard.locator('[data-p3-chart]');
+  await expect(chart.locator('svg')).toBeVisible();
+  const data=()=>page.evaluate(()=>JSON.stringify([state.transactions,state.recurringFixedExpenses,state.spaardoelen]));
+  const before=await data();
+  await page.evaluate(()=>{
+    const api=window.FinizeLiquidity;
+    const pending=new Promise(resolve=>window.releaseSavings=resolve);
+    window.FinizeLiquidity={...api,project:async options=>{await pending;return api.project(options)}};
+  });
+  await page.locator('#bottomNav [data-tab=spaardoelen]').click();
+  const saving=page.locator('.savings-month');
+  await expect(saving.locator('.skeleton-amount')).toBeVisible();
+  await expect(page.locator('.savings-total h2')).toBeVisible();
+  await expect(page.locator('#savingsPlan')).toBeVisible();
+  await page.evaluate(()=>window.releaseSavings());
+  await expect(saving.locator('.ui-skeleton')).toHaveCount(0);
+  await page.evaluate(()=>{
+    const store=DataAdapter.store().projections,read=store.readProjection.bind(store);
+    const gate=new Promise(resolve=>window.releaseDashboard=resolve);
+    store.readProjection=async key=>{
+      if(key.kind==='dashboard')await gate;
+      return read(key);
+    };
+  });
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  await expect(chart.locator('.skeleton-chart')).toBeVisible();
+  await expect(dashboard.locator('.p3-savings-main .skeleton-amount')).toBeVisible();
+  await expect(dashboard.locator('[data-p3-payments] .skeleton-line')).toHaveCount(4);
+  await expect(dashboard.locator('[data-p3-action=expenses]')).toContainText('4.775,00');
+  await expect(dashboard.locator('[data-p3-budgets]')).toContainText('Boodschappen');
+  await expect(page.locator('#bottomNav')).toBeInViewport();
+  if(width===320)expect(await chart.locator('.skeleton-line').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');
+  const height=(await chart.boundingBox()).height;
+  await page.screenshot({path:info.outputPath('laden.png')});
+  await page.evaluate(()=>window.releaseDashboard());
+  await expect(chart.locator('svg')).toBeVisible();
+  await expect(dashboard.locator('.ui-skeleton')).toHaveCount(0);
+  await page.screenshot({path:info.outputPath('gereed.png')});
+  expect(Math.abs((await chart.boundingBox()).height-height)).toBeLessThan(5);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  expect(await data()).toBe(before);
+  expect(errors).toEqual([]);
+});
+
+test('mislukte prognose laat geen actieve skeletons achter',async({page})=>{
+  await boot(page);
+  await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  await page.evaluate(()=>{
+    DataAdapter.store().projections.readProjection=async()=>null;
+    window.FinizeLiquidity={...FinizeLiquidity,project:async()=>{throw new Error('Testfout prognose')}};
+  });
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  await expect(page.locator('[data-p3-projection-error]')).toContainText('Testfout prognose');
+  await expect(page.locator('#tab-dashboard .ui-skeleton')).toHaveCount(0);
+  await expect(page.locator('[data-p3-action=expenses]')).toBeVisible();
+});
+
 test('refresh labels retained forecast amounts and preserves the selected period and payment rows',async({page})=>{
   await boot(page,{width:768,time:'2026-10-25T12:00:00Z'});
   const period=page.locator('[data-p3-period]');
@@ -253,7 +347,44 @@ test('mobiele saldokaart gebruikt de maandbedragen en opent de bijbehorende over
   await page.locator('#incomeEditModal [data-u3-close]').click();
   await expect(action('expenses')).toContainText('4.775,00');
   await action('expenses').click();
-  await expect(page.locator('.joint-transactions-card:visible')).toContainText('4.775,00');
+  const ledger=page.locator('#tab-gezamenlijk.active');
+  await expect(page.locator('#bottomNav [data-tab=transactions]')).toHaveAttribute('aria-current','page');
+  await expect(ledger.locator('[data-ledger-clear=kind]')).toContainText('Uitgaven');
+  await expect(ledger.locator('.ledger-row')).toHaveCount(4);
+  expect(await ledger.locator('.ledger-row').evaluateAll(rows=>rows.map(row=>row.dataset.ledgerId).sort()))
+    .toEqual(['actual-fixed','actual-food','actual-fun','actual-ride']);
+  expect(await page.evaluate(()=>getSelectedMonth())).toBe('2026-10');
+  await ledger.locator('[data-ledger-clear=kind]').click();
+  await expect(ledger.locator('.ledger-row')).toHaveCount(5);
+  await expect(ledger.locator('[data-ledger-id=actual-income]')).toBeVisible();
+});
+
+test('persoonlijke uitgaven openen alleen de geselecteerde maand zonder oude zoekterm',async({page})=>{
+  const book=seed();
+  book.accountProfiles.push({...book.accountProfiles[0],id:'personal',accountOwner:'dion',identifier:'NL01PERSONAL'});
+  const personal={accountProfileId:'personal',accountOwner:'dion',accountContext:'dion',financialFor:'dion',budgetOwner:'dion'};
+  book.transactions.push(manual('mine','2026-10-10','uitgave',15,personal),
+    manual('previous','2026-09-10','uitgave',42,personal),manual('salary','2026-10-10','inkomen',100,personal));
+  await boot(page,{book,width:320});
+  const data=()=>page.evaluate(()=>JSON.stringify([state.transactions,state.recurringFixedExpenses,state.spaardoelen]));
+  const before=await data();
+  await page.locator('#tab-dashboard [data-p3-context=persoonlijk]').click();
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  const ledger=page.locator('#tab-dion.active');
+  await ledger.getByRole('searchbox').fill('geen-resultaten');
+  await ledger.locator('[data-ledger-filter]').click();
+  await page.locator('.ledger-filter-dialog [name=period]').selectOption('all');
+  await page.locator('.ledger-filter-dialog [type=submit]').click();
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  await page.locator('[data-p3-action=expenses]').click();
+  await expect(ledger.getByRole('searchbox')).toHaveValue('');
+  await expect(ledger.locator('[data-ledger-clear]')).toHaveText('Uitgaven');
+  await expect(ledger.locator('.ledger-row')).toHaveCount(1);
+  await expect(ledger.locator('.ledger-row')).toHaveAttribute('data-ledger-id','mine');
+  await ledger.locator('[data-ledger-filter]').click();
+  await expect(page.locator('.ledger-filter-dialog [name=kind]')).toHaveValue('expense');
+  await expect(page.locator('.ledger-filter-dialog [name=period]')).toHaveValue('month');
+  expect(await data()).toBe(before);
 });
 
 test('mobiele budgetregels tonen de maand, Figma-kleuren en uitsluitend bijbehorende transacties',async({page})=>{
@@ -435,8 +566,9 @@ test('alle maanden scrollen door zonder dubbele dagkop, met vaste acties en navi
   expect((await header.boundingBox()).y).toBe(top);
   await expect(page.locator('#bottomNav')).toBeInViewport();
   await page.locator('[data-ledger-filter]').click();
-  await page.locator('[data-ledger-overview]').click();
-  await page.locator('[data-ledger-back]').click();
+  await expect(page.locator('.ledger-filter-dialog [name=period]')).toHaveValue('all');
+  await expect(page.locator('[data-ledger-overview]')).toHaveCount(0);
+  await page.locator('.ledger-filter-dialog [data-u3-close]').click();
   await expect(page.locator('[data-ledger-period]')).toContainText('Alle maanden');
 });
 

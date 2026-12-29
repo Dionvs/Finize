@@ -22,10 +22,10 @@ for(const width of [390,1280])test('Eigen administratie blijft behouden bij huis
   expect(await page.evaluate(()=>[state.transactions.length,state.spaardoelen.dion.length,state.personen.dion.salaris])).toEqual([0,0,0]);
   await expect(page.locator('#tabs [data-tab="gezamenlijk"]')).toBeHidden();
   await expect(page.locator('.p3-allowance')).toHaveCount(0);
-  await page.evaluate(()=>document.querySelector('#tabs [data-tab=dion]').click());
-  if(width<768)await require('./helpers/v118-ux-fixture.cjs').openAccount(page,'dion');
-  const income=page.locator('#tab-dion [data-open-income-overview=dion]:visible').first();
-  if(await income.count()){
+  if(width>=768)await page.evaluate(()=>document.querySelector('#tabs [data-tab=dion]').click());
+  const income=width<768?page.locator('[data-p3-action=income]'):
+    page.locator('#tab-dion [data-open-income-overview=dion]:visible').first();
+  if(width<768||await income.count()){
     await income.click();
     await page.locator('[data-edit-overview-income]').click();
   }else{
@@ -46,11 +46,12 @@ for(const width of [390,1280])test('Eigen administratie blijft behouden bij huis
   await expect(page.locator('[data-first]')).toHaveValue('65');
   await page.getByRole('button',{name:'Verdeling opslaan'}).click();
   await expect(page.locator('[data-house-status]')).toContainText('opgeslagen');
+  if(width<768)await page.locator('#bottomNav [data-tab=dashboard]').click();
   await page.locator('#monthPickerButton').click();
   await page.locator('[data-month-value$="-03"]').click();
   const selected=await page.locator('#monthPickerButton').getAttribute('aria-label');
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=dion]').click());
-  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && state.meta.book==='personal');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered && window.state?.meta.book==='personal' && document.querySelector('#tab-dion.active'));
   await expect(page.locator('#monthPickerButton')).toHaveAttribute('aria-label',selected);
   expect(await page.evaluate(()=>window.FinizeTransactions.forecast(state.meta.selectedMonth).owners.dion.salary)).toBe(1000);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -218,4 +219,130 @@ for(const unique of [false,true])test('Gemigreerd bestaand account opent met '+(
   await expect(review).toHaveCount(0);
   expect(await legacyQueue(false)).toEqual(before);
   expect(await page.evaluate(()=>window.unexpectedCloudWrite)).toBeUndefined();
+});
+
+test('Mobiele rekeningwissel behoudt document, maand en tab en scheidt lokale gegevens',async({page,context})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+  await page.addInitScript(()=>{
+    const user={uid:'switch-user',email:'switch@example.invalid',emailVerified:true};
+    window.__FINIZE_AUTH_ENABLED__=true;
+    window.__FINIZE_AUTH_TEST_DRIVER__={
+      initialize:callback=>callback(user),
+      loadAssignment:()=>({kind:'account',displayName:'Alex',role:'dion',householdId:'switch-house',
+        book:JSON.parse(sessionStorage.getItem('finize-view:'+user.uid)||'{}').book||'personal'}),
+      getHouseholdMembers:()=>[{uid:user.uid,role:'dion',displayName:'Alex',fromMonth:'2026-01'}],
+      getProfile:()=>({displayName:'Alex'}),invitations:async()=>[]
+    };
+  });
+  await page.goto('/');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await page.evaluate(async()=>{
+    window.originalDocument=true;
+    await commitChange(s=>{s.monthlyIncomeOverrides['2026-10']={dion:1234};});
+  });
+  await page.locator('#monthPickerButton').click();
+  if(!await page.locator('[data-month-value="2026-10"]').count())await page.locator('[data-month-year="2026"]').click();
+  await page.locator('[data-month-value="2026-10"]').click();
+  await context.setOffline(true);
+  const choice=name=>page.locator('.wrap.active [data-p3-context="'+name+'"]:visible').first();
+  const check=async(personal,tab)=>{
+    await expect(page.locator('.wrap.active .p3-context[aria-busy=true]')).toHaveCount(0);
+    await expect(choice(personal?'persoonlijk':'gezamenlijk')).toHaveAttribute('aria-pressed','true');
+    await expect(page.locator('#bottomNav .active')).toHaveAttribute('data-tab',tab);
+    expect(await page.evaluate(()=>[window.originalDocument,state.meta.bookOwner,FinizeAuth.assignment.book,
+      state.monthlyIncomeOverrides['2026-10']?.dion,getSelectedMonth(),CloudAdapter.importScope(),FinizeUpdate4.importStore.scope])).toEqual(
+      [true,personal?'switch-user':'switch-house',personal?'personal':'household',personal?1234:undefined,'2026-10',
+        personal?'account:switch-user':'household:switch-house',personal?'account:switch-user':'household:switch-house']);
+  };
+  for(const tab of ['dashboard','transactions','spaardoelen']){
+    if(tab!=='dashboard')await page.locator('#bottomNav [data-tab="'+tab+'"]').click();
+    await page.evaluate(()=>{
+      document.querySelector('.wrap.active').insertAdjacentHTML('beforeend','<span>Privé-testbedrag 1234</span>');
+    });
+    await choice('gezamenlijk').click();
+    await check(false,tab);
+    if(tab==='transactions'){
+      await expect.poll(()=>page.evaluate(async()=>{
+        const store=DataAdapter.store(),today=new Date();
+        const date=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+        const audience=JSON.stringify(['switch-user','dion',[['switch-user','dion','2026-01','Alex']]]);
+        const variant=JSON.stringify(['gezamenlijk',date,audience]);
+        return (await store.projections.readProjection({scope:store.scope,accountProfileId:'',month:'2026-10',kind:'account-month',variant})).status;
+      })).toBe('verified');
+    }
+    await expect(page.getByText('Privé-testbedrag 1234')).toHaveCount(0);
+    await choice('persoonlijk').click();
+    await check(true,tab);
+  }
+  const delayRead=()=>page.evaluate(()=>{
+    delete window.finishRead;
+    const load=DataAdapter.load.bind(DataAdapter);
+    DataAdapter.load=async()=>{
+      DataAdapter.load=load;
+      await new Promise(resolve=>{window.finishRead=resolve;});
+      return load();
+    };
+  });
+  const month=page.locator('#monthPickerButton');
+  const before=await month.boundingBox();
+  await delayRead();
+  await choice('gezamenlijk').click();
+  await page.waitForFunction(()=>window.finishRead);
+  expect(await month.boundingBox()).toEqual(before);
+  const pill=page.locator('.wrap.active .account-indicator');
+  await expect(pill).toBeVisible();
+  expect(await pill.evaluate(el=>el.getAnimations().some(animation=>animation.effect.getTiming().duration===300))).toBe(true);
+  await expect(page.locator('.wrap.active > .view-loading')).toBeVisible();
+  expect(await page.evaluate(()=>window.state)).toBeUndefined();
+  await page.evaluate(()=>{
+    for(let i=1;i<20;i++){
+      const target=i%2?'persoonlijk':'gezamenlijk';
+      document.querySelector('.wrap.active [data-p3-context="'+target+'"]').click();
+    }
+    window.finishRead();
+  });
+  await expect(page.locator('.view-loading')).toHaveCount(0);
+  await check(true,'spaardoelen');
+  expect(await page.evaluate(()=>CloudAdapter.pendingState?.meta.bookOwner)).toBe('switch-user');
+  await page.evaluate(()=>{
+    const load=DataAdapter.load.bind(DataAdapter);
+    DataAdapter.load=async()=>{
+      DataAdapter.load=load;
+      throw new Error('Gesimuleerde leesfout');
+    };
+  });
+  await choice('gezamenlijk').click();
+  await expect(page.locator('#financialViewStatus')).toContainText('Rekening niet geladen');
+  await check(true,'spaardoelen');
+  await page.evaluate(()=>{
+    CloudAdapter.docRef={path:'synthetic/personal'};
+    CloudAdapter.modules={firestore:{onSnapshot(ref,options,receive,fail){
+      window.lateSnapshot=receive;
+      window.lateError=fail;
+      return ()=>{window.detached=true;};
+    }}};
+    CloudAdapter.attachSnapshot();
+  });
+  await choice('gezamenlijk').click();
+  await check(false,'spaardoelen');
+  expect(await page.evaluate(async()=>{
+    const status=CloudAdapter.status;
+    await window.lateSnapshot({exists:()=>false});
+    window.lateError(new Error('Verlate verbindingsfout'));
+    return [window.detached,CloudAdapter.initialSyncComplete,CloudAdapter.status===status];
+  })).toEqual([true,false,true]);
+  await check(false,'spaardoelen');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  await choice('persoonlijk').click();
+  await check(true,'transactions');
+  await delayRead();
+  await choice('gezamenlijk').click();
+  await page.waitForFunction(()=>window.finishRead);
+  await expect(page.locator('#tab-gezamenlijk.active .ledger-search')).toBeVisible();
+  expect(await page.evaluate(()=>window.state)).toBeUndefined();
+  expect(await pill.evaluate(el=>el.getAnimations().length)).toBe(0);
+  await page.evaluate(()=>window.finishRead());
+  await check(false,'transactions');
 });

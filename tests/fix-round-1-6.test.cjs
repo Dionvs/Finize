@@ -2,22 +2,21 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const u=require('../src/import/update4-runtime.cjs'),e=require('../src/core/transaction-engine.mjs'),sync=require('../src/import/import-sync-protocol.mjs');
 const {state,row,materialize,memory,copy}=require('./helpers/package5-fixture.cjs');
 const runtime=fs.readFileSync('src/core/runtime.js','utf8'),html=fs.readFileSync('index.html','utf8');
-test('F1 both personal tabs use the same mobile remainder, privacy and a separate savings action',()=>{
-  const start=runtime.indexOf('function renderMobileAccountOverview'),end=runtime.indexOf('\nfunction ',start+1);
+test('F1 personal results retain privacy and the mobile ledger never opens the old account page',()=>{
+  const start=runtime.indexOf('function renderMobileTransactions('),end=runtime.indexOf('\nfunction ',start+1);
   assert(start>=0&&end>start);
   const code=runtime.slice(start,end);
-  const remainder=code.match(/<div class="mt-remaining"[\s\S]*?<\/details><\/div>/)?.[0];
-  assert.match(code,/personalMonthRemaining\(\{income,fixed:person\.persoonlijkeVasteLasten,usedBudget:person\.variabeleUitgaven\}\)/);
-  assert.match(code,/const visible=key=>joint\|\|personalKpiVisible\(owner,key\)/);
-  assert.match(code,/visible\('saving'\)\?/);
-  assert.match(remainder,/Over deze maand/);
-  assert.match(remainder,/Inkomen en teruggaven − vaste lasten − gebruikt budget/);
-  assert.doesNotMatch(remainder,/data-personal-saving-edit|savingsAction/);
-  assert.match(code,/class="mt-pot" \$\{savingsAction\}/);
+  assert.match(code,/renderMobileLedger\(el,owner,accountMonthView\(owner\),mobileLedger\)/);
+  assert.match(code,/applyReadOnlyPersonalTab\(el,owner\)/);
+  assert.match(code,/if\(expenses\)filters.kind='expense'/);
+  assert.doesNotMatch(runtime,/renderMobileAccountOverview|data-ledger-overview/);
+  assert.match(runtime,/personalKpiVisible\(key,'saving'\).*Over deze maand/);
+  assert.match(runtime,/personalMonthRemaining\(\{income:personalIncome.total,fixed:rr.persoonlijkeVasteLasten,usedBudget:/);
+  assert.match(runtime,/id="savingsPlan".*editable/);
 });
 test('F2 account table and month saving action; dashboard preview remains separate',()=>{
   assert.equal((runtime.match(/renderDesktopGoalsPreview\(doelenVoorGroep, spaarpotVoorGroep, key\)/g)||[]).length,2);
-  assert.match(runtime,/renderGoalOverviewTable\(view\.goals,pot,owner\)/);
+  assert.match(runtime,/renderGoalOverviewTable\(doelen, pot, owner\)/);
   const goals=runtime.slice(runtime.indexOf('function renderDesktopGoalsPreview'),runtime.indexOf('function goalMonthlyInlegText'));
   assert.match(goals,/renderGoalOverviewTable/);
   assert.match(goals,/data-personal-saving-edit/);

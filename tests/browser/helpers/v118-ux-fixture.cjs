@@ -54,9 +54,7 @@ async function openAccount(page, owner) {
   // Local fixtures have no sign-in. Seed the other personal context through the existing account tab.
   if (context === 'persoonlijk' && await page.evaluate(id=>!window.FinizeAuth?.enabled && !document.getElementById('tab-'+id).classList.contains('active'),owner)) await navigate(page,owner);
   const account=page.locator('#tab-' + owner + '.active');
-  await account.locator('[data-ledger-filter]').click();
-  await page.locator('[data-ledger-overview]').click();
-  await account.locator('[data-ledger-back]').waitFor();
+  await account.locator('.ledger-list').waitFor();
 }
 async function chooseManualType(page,prefix,type){
   const form=page.locator('#transactionModal');

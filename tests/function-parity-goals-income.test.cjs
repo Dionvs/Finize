@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const runtime=fs.readFileSync(path.join(__dirname,'..','src','core','runtime.js'),'utf8');
+const dashboard=fs.readFileSync(path.join(__dirname,'..','src','ui','dashboard.mjs'),'utf8');
 const presentation=fs.readFileSync(path.join(__dirname,'..','src','ui','presentation.js'),'utf8');
 
 assert.match(runtime,/function createGoalRecord\(owner\)[\s\S]*?eigenaar:owner[\s\S]*?ratoVerdeling:true[\s\S]*?subdoelen:\[\]/,'iedere aanmaakroute moet een volledig doelobject gebruiken');
@@ -13,7 +14,9 @@ assert.doesNotMatch(runtime,/querySelectorAll\('\[data-add(?:goal|refund)\]'\)|d
 assert.doesNotMatch(runtime,/renderTeruggavenTable/,'legacy-teruggaveregels mogen niet meer als actuele editor worden gerenderd');
 assert.doesNotMatch(runtime,/data-month-income=/,'de persoonlijke desktopweergave moet de gedeelde inkomenseditor gebruiken');
 assert.match(runtime,/data-income-edit="\$\{key\}"/,'desktop moet de gedeelde inkomenseditor openen');
-assert.match(runtime,/data-personal-kpi-mobile="income" data-open-income-overview="\$\{owner\}"/,'de mobiele inkomenskaart moet het gedeelde bronnenoverzicht openen');
+assert.match(dashboard,/metric\('income','Inkomsten',data\.mobileIncome\)/);
+assert.match(dashboard,/case 'income':deps\.income\(owner\(\),button\)/,'de mobiele inkomenskaart moet de gekozen rekening doorgeven');
+assert.match(runtime,/income:openIncomeOverview/,'de mobiele inkomenskaart moet het gedeelde bronnenoverzicht openen');
 assert.match(runtime,/data-edit-overview-income[\s\S]*?addEventListener\('click',\(\)=>\{close\(\);openIncomeEditModal\(owner,ownerLabel\(owner\)\);\}\)/,'het persoonlijke bronnenoverzicht moet dezelfde gedeelde inkomenseditor bereikbaar houden');
 assert.match(presentation,/data-u2-process-owner/,'tablet en desktop moeten de bestaande verwerking openen');
 assert.match(presentation,/Spaargeschiedenis/,'tablet en desktop moeten de bestaande spaargeschiedenis tonen');
