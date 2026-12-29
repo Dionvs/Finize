@@ -3016,6 +3016,9 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     if(!root.__finizeUpdate4CloudListener){
       root.__finizeUpdate4CloudListener=true;
       root.addEventListener?.('finize:cloud-connected',()=>{
+        // Bij een lokale maandweergave is er nog geen administratie om te herstellen.
+        // FinizeImportSync.ready start herstel en synchronisatie zodra de gegevens er zijn.
+        if(!root.state)return;
         cloudRecovery=Promise.resolve(root.__finizeDataReady).then(()=>recoverJournal(root))
           .then(()=>flushImportSync(root))
           .catch(error=>console.warn('Importsynchronisatie uitgesteld.',error))

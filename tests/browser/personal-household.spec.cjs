@@ -443,3 +443,45 @@ for(const fail of [false,true])test('Wissel tijdens vertraagd lokaal bewaren met
   await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-user');
   expect(await page.evaluate(()=>[state.monthlyIncomeOverrides['2026-10'].dion,CloudAdapter.pendingState?.meta.bookOwner])).toEqual([4567,'switch-user']);
 });
+
+test('Transacties vanuit lokale maandweergave wisselt na cloudverbinding naar Persoonlijk',async({page,context})=>{
+  const choice=await switchFixture(page,context);
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  await choice('gezamenlijk').click();
+  await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-house');
+  await expect(page.locator('#tab-gezamenlijk.active .ledger-search')).toBeVisible();
+  await context.setOffline(false);
+  await page.reload();
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await expect(page.locator('#tab-gezamenlijk.active .ledger-search')).toBeVisible();
+  expect(await page.evaluate(()=>!!window.state)).toBe(false);
+  await page.evaluate(()=>window.dispatchEvent(new Event('finize:cloud-connected')));
+  expect(await page.evaluate(()=>FinizeImportSync.busy())).toBe(false);
+  const immediate=await choice('persoonlijk').evaluate(button=>{
+    const load=DataAdapter.load.bind(DataAdapter);
+    DataAdapter.load=async()=>{
+      DataAdapter.load=load;
+      await new Promise(resolve=>{window.finishPersonalRead=resolve;});
+      return load();
+    };
+    const root=button.closest('.wrap');
+    const search=root.querySelector('.ledger-search');
+    const list=root.querySelector('.ledger-list');
+    button.click();
+    return {
+      selected:button.getAttribute('aria-pressed'),
+      sliding:root.querySelector('.account-indicator').getAnimations().some(animation=>animation.effect.getTiming().duration===300),
+      oldContent:search.isConnected||list.isConnected,
+      skeleton:!!root.querySelector(':scope > .view-loading .ui-skeleton'),
+      bank:!!root.querySelector('.account-bank .ui-skeleton')
+    };
+  });
+  expect(immediate).toEqual({selected:'true',sliding:true,oldContent:false,skeleton:true,bank:true});
+  await page.waitForFunction(()=>window.finishPersonalRead);
+  await expect(page.locator('#tab-gezamenlijk .ledger-search')).toHaveCount(0);
+  await page.evaluate(()=>window.finishPersonalRead());
+  await expect(page.locator('#tab-dion.active .ledger-search')).toBeVisible();
+  await expect(page.locator('.wrap.active .p3-context[aria-busy]')).toHaveCount(0);
+  await expect(page.locator('#financialViewStatus')).toHaveCount(0);
+  expect(await page.evaluate(()=>[state.meta.bookOwner,FinizeUpdate4.importStore.scope,getSelectedMonth(),state.monthlyIncomeOverrides['2026-10']?.dion])).toEqual(['switch-user','account:switch-user','2026-10',1234]);
+});
