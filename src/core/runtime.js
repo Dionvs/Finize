@@ -6890,6 +6890,17 @@ function renderSettings(){
 }
 
 let dashboardNavigation=0;
+function viewSkeleton(tab){
+  if(['gezamenlijk','dion','dara','persoonlijk'].includes(tab)){
+    return loadingSkeleton('tools','Transacties laden',2)+loadingSkeleton('rows','Transactielijst laden',6);
+  }
+  if(tab==='spaardoelen'){
+    return loadingSkeleton('amount','Spaarsaldo laden')+loadingSkeleton('tools','Inleg laden',2)+loadingSkeleton('rows','Spaardoelen laden',4);
+  }
+  if(tab==='settings'||tab==='data')return loadingSkeleton('rows','Instellingen laden',5);
+  return loadingSkeleton('amount','Saldo laden')+loadingSkeleton('chart','Prognose laden')+loadingSkeleton('rows','Maandoverzicht laden',4);
+}
+
 function showViewLoading(tab,bookSwitch=false){
   const root=document.querySelector('.wrap.active');
   if(!root||!bookSwitch&&(window.innerWidth>=768||!root.querySelector(':scope > .account-header')))return false;
@@ -6897,13 +6908,7 @@ function showViewLoading(tab,bookSwitch=false){
   if(!transactions&&tab!=='spaardoelen'&&tab!=='dashboard')return false;
   const panel=document.createElement('div');
   panel.className='view-loading';
-  if(transactions){
-    panel.innerHTML=loadingSkeleton('tools','Transacties laden',2)+loadingSkeleton('rows','Transactielijst laden',6);
-  }else if(tab==='spaardoelen'){
-    panel.innerHTML=loadingSkeleton('amount','Spaarsaldo laden')+loadingSkeleton('tools','Inleg laden',2)+loadingSkeleton('rows','Spaardoelen laden',4);
-  }else{
-    panel.innerHTML=loadingSkeleton('amount','Saldo laden')+loadingSkeleton('chart','Prognose laden')+loadingSkeleton('rows','Maandoverzicht laden',4);
-  }
+  panel.innerHTML=viewSkeleton(tab);
   root.append(panel);
   markMobileDestination();
   window.scrollTo(0,0);
@@ -9460,7 +9465,11 @@ window.__finizeMaybeFinishBootstrap=function(){
       Promise.resolve(window.__finizeAuthGate).then(async session=>{
         activeAuthSession=session;
         if (session?.status === 'ready' || session?.status === 'disabled'){
-          document.body.classList.add('finize-book-loading');
+          // De opgeslagen bestemming is pas na de accountcontrole betrouwbaar.
+          const destination=requestedBookView(session).tab;
+          const startup=document.querySelector('#startupView .view-loading');
+          if(startup)startup.innerHTML=viewSkeleton(destination);
+          applyFinizeIconSystem(document.getElementById('bottomNav'));
           dashboardPreview=await readWarmDashboard(session)??await readWarmAccount(session)??await readWarmGoals(session);
           if(!dashboardPreview)await loadFinancialBook(session);
           else delete window.state;
@@ -9486,6 +9495,7 @@ window.__finizeMaybeFinishBootstrap=function(){
         window.__finizeInitError={message:String(error?.message||error),stack:String(error?.stack||'')};
         state=null;delete window.state;
         console.error('Finize initialisatie mislukt; oorspronkelijke opslag behouden',error);
+        document.getElementById('startupView')?.remove();
         const panel=document.createElement('section');panel.className='card';panel.setAttribute('role','alert');panel.id='finizeStorageError';
         const title=document.createElement('h2');title.textContent='Finize kan de opgeslagen administratie niet veilig openen.';
         const message=document.createElement('p');message.textContent=String(error?.message||error)+' De bestaande gegevens blijven behouden. Wis de Finize-sitegegevens niet.';
@@ -9500,6 +9510,8 @@ window.__finizeMaybeFinishBootstrap=function(){
   bootstrap.rendered=true;
   bootstrap.initialRenderCount+=1;
   renderActiveTab();
+  document.getElementById('startupView')?.remove();
+  document.getElementById('bottomNav').inert=false;
   document.body.classList.remove('finize-book-loading');
   if(!window.FinizeAuth?.assignmentPending)void openLegacyReview(bootstrap.authSession);
   if(CloudAdapter.initialSyncComplete)void window.FinizeBank?.catchUpBook();

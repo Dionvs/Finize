@@ -4624,7 +4624,7 @@ body.v4-app[data-real-active-tab="gezamenlijk"] .joint-month-available-card{curs
 
 /* Finize bron: auth.css */
 body.auth-pending{overflow:hidden;background:var(--bg)}
-body.auth-pending>:not(#authRoot):not(script){visibility:hidden}
+body.auth-pending>:not(#authRoot,#startupView,script){visibility:hidden}
 #authRoot[hidden]{display:none}
 #authRoot{position:fixed;inset:0;z-index:20000;display:grid;place-items:center;overflow:auto;padding:clamp(18px,4vw,56px);background:var(--bg);color:var(--text)}
 .auth-layout{width:min(980px,100%);display:grid;grid-template-columns:minmax(0,1.04fr) minmax(340px,.96fr);gap:clamp(32px,6vw,76px);align-items:center}
@@ -4675,7 +4675,29 @@ body.auth-pending>:not(#authRoot):not(script){visibility:hidden}
   @keyframes auth-arrive{from{opacity:.35;transform:translateY(12px);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}
 }
 
-.finize-book-loading :is(.v4-sidebar,.v4-bottom-nav,.v4-main-topbar,.v4-main .wrap){visibility:hidden}
+.finize-book-loading :is(.v4-sidebar,.v4-main-topbar,.v4-main .wrap){visibility:hidden}
+#authRoot:not([hidden]) + #startupView{display:none}
+#startupView{
+  position:fixed;inset:0;pointer-events:none;overflow:hidden;
+  max-width:1100px;margin-inline:auto;padding:calc(12px + env(safe-area-inset-top)) 12px;
+  background:var(--bg-primary);
+}
+.startup-heading{display:grid;justify-items:center;gap:8px;align-items:center;grid-template-rows:44px 44px}
+.startup-heading .skeleton-line:first-child{width:7rem}
+.startup-heading .skeleton-line:last-child{width:100%;height:44px;border-radius:var(--radius-full)}
+#startupView .view-loading{
+  margin-top:44px;padding:var(--space-s);
+  background:var(--surface-card);border:1px solid var(--border-default);border-radius:var(--radius-card);
+}
+#startupView .view-loading>.skeleton-line:first-child{width:38%}
+#startupView .view-loading>.skeleton-line:nth-child(2){height:128px}
+#startupView .view-loading>.skeleton-line:last-child{width:68%}
+@media(min-width:768px){
+  #startupView{padding:var(--space-xl)}
+  .startup-heading{justify-items:start;grid-template-rows:44px}
+  .startup-heading .skeleton-line:last-child{max-width:380px}
+  #startupView .view-loading{margin-top:var(--space-xl)}
+}
 
 /* Finize bron: settings.css */
 html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .bottom-nav-btn[hidden]{display:none!important}

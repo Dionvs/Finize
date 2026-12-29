@@ -20628,6 +20628,16 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (window.innerWidth < 768) renderMobileProfile(root2);
   }
   var dashboardNavigation = 0;
+  function viewSkeleton(tab) {
+    if (["gezamenlijk", "dion", "dara", "persoonlijk"].includes(tab)) {
+      return loadingSkeleton("tools", "Transacties laden", 2) + loadingSkeleton("rows", "Transactielijst laden", 6);
+    }
+    if (tab === "spaardoelen") {
+      return loadingSkeleton("amount", "Spaarsaldo laden") + loadingSkeleton("tools", "Inleg laden", 2) + loadingSkeleton("rows", "Spaardoelen laden", 4);
+    }
+    if (tab === "settings" || tab === "data") return loadingSkeleton("rows", "Instellingen laden", 5);
+    return loadingSkeleton("amount", "Saldo laden") + loadingSkeleton("chart", "Prognose laden") + loadingSkeleton("rows", "Maandoverzicht laden", 4);
+  }
   function showViewLoading(tab, bookSwitch = false) {
     const root2 = document.querySelector(".wrap.active");
     if (!root2 || !bookSwitch && (window.innerWidth >= 768 || !root2.querySelector(":scope > .account-header"))) return false;
@@ -20635,13 +20645,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (!transactions && tab !== "spaardoelen" && tab !== "dashboard") return false;
     const panel = document.createElement("div");
     panel.className = "view-loading";
-    if (transactions) {
-      panel.innerHTML = loadingSkeleton("tools", "Transacties laden", 2) + loadingSkeleton("rows", "Transactielijst laden", 6);
-    } else if (tab === "spaardoelen") {
-      panel.innerHTML = loadingSkeleton("amount", "Spaarsaldo laden") + loadingSkeleton("tools", "Inleg laden", 2) + loadingSkeleton("rows", "Spaardoelen laden", 4);
-    } else {
-      panel.innerHTML = loadingSkeleton("amount", "Saldo laden") + loadingSkeleton("chart", "Prognose laden") + loadingSkeleton("rows", "Maandoverzicht laden", 4);
-    }
+    panel.innerHTML = viewSkeleton(tab);
     root2.append(panel);
     markMobileDestination();
     window.scrollTo(0, 0);
@@ -23544,22 +23548,25 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
   }
   window.__finizeMaybeFinishBootstrap = function() {
-    var _a2, _b2;
+    var _a2, _b2, _c2;
     const bootstrap = window.__finizeBootstrap;
     if (bootstrap.rendered || !bootstrap.coreReady) return false;
     if (!bootstrap.authReady) {
       if (!bootstrap.waitingForAuth) {
         bootstrap.waitingForAuth = true;
         Promise.resolve(window.__finizeAuthGate).then(async (session) => {
-          var _a3, _b3, _c2, _d, _e;
+          var _a3, _b3, _c3, _d, _e;
           activeAuthSession = session;
           if ((session == null ? void 0 : session.status) === "ready" || (session == null ? void 0 : session.status) === "disabled") {
-            document.body.classList.add("finize-book-loading");
+            const destination = requestedBookView(session).tab;
+            const startup = document.querySelector("#startupView .view-loading");
+            if (startup) startup.innerHTML = viewSkeleton(destination);
+            applyFinizeIconSystem(document.getElementById("bottomNav"));
             dashboardPreview = (_b3 = (_a3 = await readWarmDashboard(session)) != null ? _a3 : await readWarmAccount(session)) != null ? _b3 : await readWarmGoals(session);
             if (!dashboardPreview) await loadFinancialBook(session);
             else delete window.state;
           }
-          if (!dashboardPreview) (_d = (_c2 = window.FinizeImportSync) == null ? void 0 : _c2.setScope) == null ? void 0 : _d.call(_c2);
+          if (!dashboardPreview) (_d = (_c3 = window.FinizeImportSync) == null ? void 0 : _c3.setScope) == null ? void 0 : _d.call(_c3);
           const view = requestedBookView(session);
           if (/^\d{4}-(0[1-9]|1[0-2])$/.test(view.month) && (!(state == null ? void 0 : state.__finizePartialHistory) || state.verifiedPeriods.includes(view.month))) bookView.month = view.month;
           const entryKey = ((_e = session == null ? void 0 : session.user) == null ? void 0 : _e.uid) && "finize-view:" + session.user.uid;
@@ -23576,11 +23583,12 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           if (!dashboardPreview) resolveDataReady();
           window.__finizeMaybeFinishBootstrap();
         }).catch((error2) => {
-          var _a3;
+          var _a3, _b3;
           window.__finizeInitError = { message: String((error2 == null ? void 0 : error2.message) || error2), stack: String((error2 == null ? void 0 : error2.stack) || "") };
           state = null;
           delete window.state;
           console.error("Finize initialisatie mislukt; oorspronkelijke opslag behouden", error2);
+          (_a3 = document.getElementById("startupView")) == null ? void 0 : _a3.remove();
           const panel = document.createElement("section");
           panel.className = "card";
           panel.setAttribute("role", "alert");
@@ -23594,7 +23602,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           retry.textContent = "Opnieuw openen";
           retry.onclick = () => location.reload();
           panel.append(title, message, retry);
-          (_a3 = document.querySelector(".v4-main")) == null ? void 0 : _a3.prepend(panel);
+          (_b3 = document.querySelector(".v4-main")) == null ? void 0 : _b3.prepend(panel);
           document.querySelectorAll(".v4-sidebar,.v4-bottom-nav,.v4-main-topbar").forEach((node) => {
             node.inert = true;
           });
@@ -23606,9 +23614,11 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     bootstrap.rendered = true;
     bootstrap.initialRenderCount += 1;
     renderActiveTab();
+    (_a2 = document.getElementById("startupView")) == null ? void 0 : _a2.remove();
+    document.getElementById("bottomNav").inert = false;
     document.body.classList.remove("finize-book-loading");
-    if (!((_a2 = window.FinizeAuth) == null ? void 0 : _a2.assignmentPending)) void openLegacyReview(bootstrap.authSession);
-    if (CloudAdapter.initialSyncComplete) void ((_b2 = window.FinizeBank) == null ? void 0 : _b2.catchUpBook());
+    if (!((_b2 = window.FinizeAuth) == null ? void 0 : _b2.assignmentPending)) void openLegacyReview(bootstrap.authSession);
+    if (CloudAdapter.initialSyncComplete) void ((_c2 = window.FinizeBank) == null ? void 0 : _c2.catchUpBook());
     if (navigator.onLine && cloudConnectionAllowed()) void CloudAdapter.connect();
     if (dashboardPreview) {
       observeDashboardBasis();
