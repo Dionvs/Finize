@@ -7739,7 +7739,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           currentHouseholdMembers = cached.members || [];
           currentMemberProfile = currentHouseholdMembers.find((member) => member.uid === user.uid) || cached.profile;
           onUser();
-          const basis = (assignment) => JSON.stringify(assignment && [assignment.kind, assignment.householdId, assignment.role, assignment.book, assignment.bankAccess === true]);
+          const basis = (assignment) => JSON.stringify(assignment && [assignment.kind, assignment.householdId, assignment.role, assignment.bankAccess === true]);
           const validate = async () => {
             var _a2;
             try {
@@ -7750,7 +7750,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
                 location.reload();
                 return;
               }
-              currentAssignment = verified;
+              currentAssignment = (verified == null ? void 0 : verified.kind) === "account" ? normalizeAssignment(accountAssignmentForView(verified, currentAssignment.book)) : verified;
               assignmentPending = false;
               onUser();
               globalThis.dispatchEvent(new Event("finize:assignment-verified"));
@@ -7921,6 +7921,11 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       return currentUser;
     },
     get assignment() {
+      return currentAssignment;
+    },
+    selectBook(book) {
+      if ((currentAssignment == null ? void 0 : currentAssignment.kind) !== "account" || !currentAssignment.householdId || !["personal", "household"].includes(book)) throw new Error("Rekening niet beschikbaar.");
+      currentAssignment = normalizeAssignment(accountAssignmentForView(currentAssignment, book));
       return currentAssignment;
     },
     get assignmentPending() {
@@ -21989,10 +21994,133 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     var _a2;
     return ((_a2 = normalizeAccountSession(activeAuthSession)) == null ? void 0 : _a2.storageId) || "legacy";
   }
-  function openBook(book, tab) {
+  function reloadAfterJoining(book, tab) {
     const user = activeAuthSession.user;
     sessionStorage.setItem("finize-view:" + user.uid, JSON.stringify({ book, tab, month: getSelectedMonth() }));
     location.reload();
+  }
+  var switchingBook = false;
+  function selectFinancialSession(book) {
+    var _a2;
+    const assignment = FinizeAuth.selectBook(book);
+    activeAuthSession = { ...activeAuthSession, assignment };
+    window.__finizeBootstrap.authSession = activeAuthSession;
+    DataAdapter.verifiedBase = null;
+    DataAdapter.loadedFromStorage = false;
+    confirmedView = null;
+    state = migrateBudgetState(defaultState());
+    committedStateSnapshot = cloneState(state);
+    delete window.state;
+    (_a2 = window.FinizeImportSync) == null ? void 0 : _a2.setScope();
+  }
+  async function openBook(book, tab) {
+    var _a2;
+    const previous = currentBook();
+    if (!previous || book === previous || !activeAuthSession.assignment.householdId) return;
+    if (switchingBook) return;
+    if (financialRefreshBlocker() || CloudAdapter.conflict) {
+      setFinancialViewStatus("Rond de openstaande bewerking of het conflict af voordat je wisselt.");
+      return;
+    }
+    const month = getSelectedMonth();
+    const previousTab = ((_a2 = document.querySelector(".wrap.active")) == null ? void 0 : _a2.id.slice(4)) || activeTab;
+    const entryKey = "finize-view:" + activeAuthSession.user.uid;
+    switchingBook = true;
+    let requestedBook = book;
+    const guard = new AbortController();
+    document.addEventListener("click", (event2) => {
+      event2.stopImmediatePropagation();
+      event2.preventDefault();
+      const choice = event2.target.closest("[data-p3-context]");
+      if (choice) requestedBook = choice.dataset.p3Context === "gezamenlijk" ? "household" : "personal";
+    }, { capture: true, signal: guard.signal });
+    let failure2 = "";
+    const activate = async (target) => {
+      var _a3, _b2;
+      await CloudAdapter.signOut();
+      selectFinancialSession(target);
+      await loadFinancialBook(activeAuthSession);
+      if (window.__finizeBootstrap.update4Ready) await ((_a3 = window.FinizeImportSync) == null ? void 0 : _a3.activateBook());
+      else {
+        resolveDataReady();
+        await ((_b2 = window.FinizeImportSync) == null ? void 0 : _b2.ready);
+      }
+    };
+    try {
+      ++dashboardNavigation;
+      stopDeferredFinancialRefresh();
+      const sync = window.FinizeImportSync;
+      const cloud = CloudAdapter;
+      const busy2 = () => cloud.writeInFlight || cloud.applyingRemote || cloud.receivingSnapshots || cloud.generationRecovery || cloud.connectPromise || (sync == null ? void 0 : sync.busy()) || !dashboardPreview && !window.__finizeBootstrap.update4Ready;
+      const ready = async () => {
+        await openingFinancialBook;
+        for (let i = 0; i < 100; i++) {
+          const writes = financialWriteTail;
+          await writes;
+          if (!busy2() && writes === financialWriteTail) return !cloud.conflict && !financialRefreshBlocker();
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+        return false;
+      };
+      if (!await ready()) {
+        failure2 = "Finize is nog bezig met opslaan of synchroniseren. Probeer het zo opnieuw.";
+        return;
+      }
+      if (requestedBook === previous) {
+        activeTab = previousTab;
+        return;
+      }
+      p3Dashboard == null ? void 0 : p3Dashboard.unmount();
+      p3Dashboard = null;
+      ledgerObserver == null ? void 0 : ledgerObserver.disconnect();
+      mobileLedger = null;
+      dashboardPreview = null;
+      projectedAccountMonth = null;
+      renderedFinancialView = null;
+      parkMonthControlBeforeRender();
+      const loading = showMobileViewLoading(tab);
+      const bank = document.querySelector(".wrap.active .account-bank");
+      if (bank) bank.innerHTML = loadingSkeleton("rows", "Bankgegevens laden", 1);
+      for (const root2 of document.querySelectorAll(".wrap")) {
+        if (loading && root2.classList.contains("active")) {
+          for (const child of [...root2.children]) {
+            if (!child.matches(".account-header,.view-loading")) child.remove();
+          }
+        } else root2.replaceChildren();
+      }
+      if (!loading) setFinancialViewStatus("Rekening laden…");
+      bookView = { month };
+      savedBookView = "";
+      try {
+        do {
+          await activate(requestedBook);
+        } while (requestedBook !== currentBook() && await ready());
+      } catch (error2) {
+        console.warn("Rekening niet geladen, vorige administratie herstellen.", error2);
+        await activate(previous);
+        failure2 = "Rekening niet geladen. Je ziet nog de vorige administratie.";
+      }
+      activeTab = currentBook() === previous ? previousTab : tab;
+      if (activeTab === "persoonlijk") activeTab = update6AccountContext().role;
+      if (["gezamenlijk", "dion", "dara"].includes(activeTab)) mobileDestination = "transactions";
+      sessionStorage.setItem(entryKey, JSON.stringify({ book: currentBook() }));
+      configureUpdate6Navigation();
+    } catch (error2) {
+      console.error("Rekening wisselen mislukt", error2);
+      sessionStorage.setItem(entryKey, JSON.stringify({ book: previous, month, tab: previousTab }));
+      location.reload();
+      return;
+    } finally {
+      guard.abort();
+      switchingBook = false;
+      if (failure2) {
+        activeTab = previousTab;
+        setFinancialViewStatus(failure2);
+      }
+    }
+    renderActiveTab();
+    setFinancialViewStatus(failure2);
+    if (navigator.onLine && cloudConnectionAllowed()) void CloudAdapter.connect();
   }
   function activeStorageKeys() {
     return storageKeysForSession(activeAuthSession);
@@ -22532,6 +22660,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       return this.modules;
     },
     async connect({ initialBook = false } = {}) {
+      if (switchingBook && !initialBook) return false;
       if (this.recordSession) return true;
       if (state == null ? void 0 : state.__finizePartialHistory) {
         this.status = "Offline — geverifieerde perioden lokaal bewaard";
@@ -22959,12 +23088,14 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       await this.rebasePendingOntoRemote(documentData, normalizedRemote);
       void this.flushQueue();
     },
+    receivingSnapshots: 0,
     attachSnapshot() {
       if (this.unsubscribe || !this.docRef) return;
       const { firestore } = this.modules;
       const subscriptionRef = this.docRef, receiving = /* @__PURE__ */ new Set();
       this.unsubscribe = firestore.onSnapshot(this.docRef, { includeMetadataChanges: true }, async (snap) => {
         var _a2, _b2, _c2, _d, _e, _f, _g, _h;
+        this.receivingSnapshots++;
         let receivingIdentity = "";
         try {
           if (this.docRef !== subscriptionRef || ((_a2 = snap.metadata) == null ? void 0 : _a2.fromCache) || ((_b2 = snap.metadata) == null ? void 0 : _b2.hasPendingWrites) || this.conflict) return;
@@ -23100,9 +23231,11 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           this.status = "Synchronisatie mislukt";
           renderCloudStatus();
         } finally {
+          this.receivingSnapshots--;
           if (receivingIdentity) receiving.delete(receivingIdentity);
         }
       }, (err) => {
+        if (this.docRef !== subscriptionRef) return;
         console.error("Firestore live-sync fout", err);
         this.status = navigator.onLine ? "Synchronisatie mislukt" : "Offline — lokaal bewaard";
         renderCloudStatus();
@@ -23404,6 +23537,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     },
     async signOut() {
       var _a2;
+      this.lastRemoteAcceptanceSnapshot = null;
+      this.lastConfirmedRevision = 0;
+      this.lastFailureRetryable = true;
+      this.retryAttempt = 0;
       (_a2 = this.stopHousehold) == null ? void 0 : _a2.call(this);
       this.stopHousehold = null;
       jointBudgetForAllowance = null;
@@ -23677,6 +23814,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   }
   function commitChange(change, options = {}) {
     var _a2;
+    if (switchingBook && !window.state) throw new Error("Wacht tot de administratie is geopend.");
     if (dashboardPreview) return withFinancialBook(() => commitChange(change, options));
     if (options[coordinatedCommit]) return commitChangeNow(change, options);
     const scope = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.state;
@@ -24260,6 +24398,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     setFinancialViewStatus("");
   }
   function refreshFinancialView(previous = null) {
+    if (switchingBook) return;
     if (previous && activeTab !== "dashboard") {
       const ignored = activeTab === "settings" && bankAccountsSettingsOpen ? /* @__PURE__ */ new Set(["meta", "bankSyncStatus"]) : /* @__PURE__ */ new Set(["meta", "bankBalanceObservations", "bankSyncStatus", "bankCoverage"]);
       if (Object.keys({ ...previous, ...state }).every((key) => ignored.has(key) || JSON.stringify(previous[key]) === JSON.stringify(state[key]))) return;
@@ -27650,7 +27789,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         saveDivision: (month2, method, first) => commitChange((target) => setAllowanceDivision(target, month2, method, first), { render: false, throwOnError: true }),
         onJoined: () => {
           history.replaceState(null, "", location.pathname + location.search);
-          openBook("household", "gezamenlijk");
+          reloadAfterJoining("household", "gezamenlijk");
         }
       });
     }
@@ -27731,6 +27870,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   var renderedFinancialView;
   function renderActiveTab() {
     var _a2, _b2, _c2, _d;
+    if (switchingBook) return;
     (_a2 = document.querySelector(".wrap.active > .view-loading")) == null ? void 0 : _a2.remove();
     const navigation = ++dashboardNavigation;
     const view = [activeTab, getSelectedMonth(), financialScope(), window.innerWidth >= 768];
@@ -35658,9 +35798,9 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         if ((await collectImportCloudIntents(snapshot2)).length !== (await ImportStore.listSync()).length)
           throw new Error("Beoordeel openstaande imports eerst afzonderlijk.");
       }, prepareCloudSnapshot: (snapshot2) => stageImportCloudWrites(root2, snapshot2), setScope: () => {
-        var _a3, _b3;
+        var _a3, _b3, _c3;
         ImportStore.setScope(((_b3 = (_a3 = root2.CloudAdapter) == null ? void 0 : _a3.importScope) == null ? void 0 : _b3.call(_a3)) || "legacy");
-        ImportStore.legacyReferences = new Set((root2.state.importSummaries || []).map((row) => String(row.id)));
+        ImportStore.legacyReferences = new Set((((_c3 = root2.state) == null ? void 0 : _c3.importSummaries) || []).map((row) => String(row.id)));
       }, findConflicts: findImportConflicts, preserveConflict: (local, remote, conflicts) => preserveImportConflict(root2, local, remote, conflicts), refresh: () => {
         var _a3;
         const session = UI.draft && ImportEditors.get(String(UI.draft.id));
@@ -35724,13 +35864,25 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         importStore: ImportStore
       });
       installUI(root2);
+      let cloudRecovery;
       if (!root2.__finizeUpdate4CloudListener) {
         root2.__finizeUpdate4CloudListener = true;
-        (_c2 = root2.addEventListener) == null ? void 0 : _c2.call(root2, "finize:cloud-connected", () => Promise.resolve(root2.__finizeDataReady).then(() => recoverJournal(root2)).then(() => flushImportSync(root2)).catch((error2) => console.warn("Importsynchronisatie uitgesteld.", error2)));
+        (_c2 = root2.addEventListener) == null ? void 0 : _c2.call(root2, "finize:cloud-connected", () => {
+          cloudRecovery = Promise.resolve(root2.__finizeDataReady).then(() => recoverJournal(root2)).then(() => flushImportSync(root2)).catch((error2) => console.warn("Importsynchronisatie uitgesteld.", error2)).finally(() => {
+            cloudRecovery = null;
+          });
+        });
       }
-      Promise.resolve(root2.__finizeDataReady).then(async () => {
+      root2.FinizeImportSync.activateBook = async () => {
         root2.FinizeImportSync.setScope();
-        for (const entry of await ImportStore.listJournal({ status: "conflict", operation: "conflict" })) if (entry.status === "conflict" && entry.operation === "conflict") {
+        UI.conflicts.clear();
+        UI.draft = null;
+        ImportEditors.clear();
+        ImportPerformance.syncDiagnostics = [];
+        ImportPerformance.diagnosticSignature = "";
+        const conflicts = await ImportStore.listJournal({ status: "conflict", operation: "conflict" });
+        for (const entry of conflicts) {
+          if (entry.status !== "conflict" || entry.operation !== "conflict") continue;
           UI.conflicts.set(entry.importId, entry);
           if (entry.importId === "account-profiles" && root2.CloudAdapter) {
             root2.CloudAdapter.conflict = true;
@@ -35739,7 +35891,10 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
           }
         }
         await recoverJournal(root2);
-      }).then(() => reconcileActiveImportReference(root2)).catch((error2) => console.warn("Update 4 opslaginitialisatie uitgesteld.", error2)).finally(() => {
+        await reconcileActiveImportReference(root2);
+      };
+      root2.FinizeImportSync.busy = () => Boolean(ImportPerformance.pending.size || ImportPerformance.chains.size || ImportPerformance.syncPromise || cloudRecovery);
+      root2.FinizeImportSync.ready = Promise.resolve(root2.__finizeDataReady).then(() => root2.FinizeImportSync.activateBook()).catch((error2) => console.warn("Update 4 opslaginitialisatie uitgesteld.", error2)).finally(() => {
         var _a3;
         if (root2.__finizeBootstrap) root2.__finizeBootstrap.update4Ready = true;
         (_a3 = root2.__finizeMaybeFinishBootstrap) == null ? void 0 : _a3.call(root2);

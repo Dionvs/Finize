@@ -2969,7 +2969,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     root.FinizeImportSync={get pendingDiagnostics(){return clone(ImportPerformance.syncDiagnostics);},onCloudAccepted:async()=>{if(root.CloudAdapter?.conflict)return;const queued=await ImportStore.listSync();if(queued.length)flushImportSync(root);},beforeInitialRemote:(remote,ids)=>preservePendingImportsBeforeRemote(root,remote,ids),assertRecoveryImports:async snapshot=>{
       if((await collectImportCloudIntents(snapshot)).length!==(await ImportStore.listSync()).length)
         throw new Error('Beoordeel openstaande imports eerst afzonderlijk.');
-    },prepareCloudSnapshot:snapshot=>stageImportCloudWrites(root,snapshot),setScope:()=>{ImportStore.setScope(root.CloudAdapter?.importScope?.()||'legacy');ImportStore.legacyReferences=new Set((root.state.importSummaries||[]).map(row=>String(row.id)));},findConflicts:findImportConflicts,preserveConflict:(local,remote,conflicts)=>preserveImportConflict(root,local,remote,conflicts),refresh:()=>{const session=UI.draft&&ImportEditors.get(String(UI.draft.id));if(UI.draft&&ensureModalRoot().classList.contains('open')&&!session?.revision&&!session?.committing&&!ImportPerformance.pending.has(UI.draft.id)&&!ImportPerformance.chains.has(UI.draft.id))openDraft(root,UI.draft.id,{month:importViewMonths.get(UI.draft)??selectedImportMonth(root),rowId:UI.focusRow,returnToOverview:UI.focusFromOverview,trigger:UI.trigger,returnToList:UI.returnToList});}};
+    },prepareCloudSnapshot:snapshot=>stageImportCloudWrites(root,snapshot),setScope:()=>{ImportStore.setScope(root.CloudAdapter?.importScope?.()||'legacy');ImportStore.legacyReferences=new Set((root.state?.importSummaries||[]).map(row=>String(row.id)));},findConflicts:findImportConflicts,preserveConflict:(local,remote,conflicts)=>preserveImportConflict(root,local,remote,conflicts),refresh:()=>{const session=UI.draft&&ImportEditors.get(String(UI.draft.id));if(UI.draft&&ensureModalRoot().classList.contains('open')&&!session?.revision&&!session?.committing&&!ImportPerformance.pending.has(UI.draft.id)&&!ImportPerformance.chains.has(UI.draft.id))openDraft(root,UI.draft.id,{month:importViewMonths.get(UI.draft)??selectedImportMonth(root),rowId:UI.focusRow,returnToOverview:UI.focusFromOverview,trigger:UI.trigger,returnToList:UI.returnToList});}};
     // The core load route has already migrated and validated the complete state.
     const validation=validateCore(root.state);
     if(!validation.ok){console.error('Update 4 migratie ongeldig',validation.errors);return;}
@@ -3012,13 +3012,40 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       importStore:ImportStore
     });
     installUI(root);
+    let cloudRecovery;
     if(!root.__finizeUpdate4CloudListener){
       root.__finizeUpdate4CloudListener=true;
-      root.addEventListener?.('finize:cloud-connected',()=>Promise.resolve(root.__finizeDataReady).then(()=>recoverJournal(root)).then(()=>flushImportSync(root)).catch(error=>console.warn('Importsynchronisatie uitgesteld.',error)));
+      root.addEventListener?.('finize:cloud-connected',()=>{
+        cloudRecovery=Promise.resolve(root.__finizeDataReady).then(()=>recoverJournal(root))
+          .then(()=>flushImportSync(root))
+          .catch(error=>console.warn('Importsynchronisatie uitgesteld.',error))
+          .finally(()=>{cloudRecovery=null;});
+      });
     }
-    Promise.resolve(root.__finizeDataReady)
-      .then(async()=>{root.FinizeImportSync.setScope();for(const entry of await ImportStore.listJournal({status:'conflict',operation:'conflict'}))if(entry.status==='conflict'&&entry.operation==='conflict'){UI.conflicts.set(entry.importId,entry);if(entry.importId==='account-profiles'&&root.CloudAdapter){root.CloudAdapter.conflict=true;root.CloudAdapter.lastFailureRetryable=false;root.CloudAdapter.status='Rekeningconflict — beide versies bewaard';}}await recoverJournal(root);})
-      .then(()=>reconcileActiveImportReference(root))
+    root.FinizeImportSync.activateBook=async()=>{
+      root.FinizeImportSync.setScope();
+      UI.conflicts.clear();
+      UI.draft=null;
+      ImportEditors.clear();
+      ImportPerformance.syncDiagnostics=[];
+      ImportPerformance.diagnosticSignature='';
+      const conflicts=await ImportStore.listJournal({status:'conflict',operation:'conflict'});
+      for(const entry of conflicts){
+        if(entry.status!=='conflict'||entry.operation!=='conflict')continue;
+        UI.conflicts.set(entry.importId,entry);
+        if(entry.importId==='account-profiles'&&root.CloudAdapter){
+          root.CloudAdapter.conflict=true;
+          root.CloudAdapter.lastFailureRetryable=false;
+          root.CloudAdapter.status='Rekeningconflict — beide versies bewaard';
+        }
+      }
+      await recoverJournal(root);
+      await reconcileActiveImportReference(root);
+    };
+    root.FinizeImportSync.busy=()=>Boolean(ImportPerformance.pending.size||
+      ImportPerformance.chains.size||ImportPerformance.syncPromise||cloudRecovery);
+    root.FinizeImportSync.ready=Promise.resolve(root.__finizeDataReady)
+      .then(()=>root.FinizeImportSync.activateBook())
       .catch(error=>console.warn('Update 4 opslaginitialisatie uitgesteld.',error))
       .finally(()=>{
         if(root.__finizeBootstrap)root.__finizeBootstrap.update4Ready=true;
