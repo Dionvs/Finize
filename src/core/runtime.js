@@ -4,7 +4,7 @@ import { incomeSourceLabel, personalMonthIncome, personalMonthRemaining } from '
 import { newerProviderBalance, attachCurrentBalance, selectCurrentAccountBalance, selectStoredProviderBalance } from './current-account-balance.mjs';
 import { installBankConnection } from '../ui/bank-connection.mjs';
 import { fixedPaymentDay, fixedCashDate } from './liquidity-settings.mjs';
-import { createDashboard, dashboardPeriod, primaryAccount, mobileGoalRow, dashboardRows, budgetRowsHtml } from '../ui/dashboard.mjs';
+import { createDashboard, loadingSkeleton, dashboardPeriod, primaryAccount, mobileGoalRow, dashboardRows, budgetRowsHtml } from '../ui/dashboard.mjs';
 import { prepareHistoricalSavings, readHistoricalSavings, recordHistoricalSavings } from './historical-savings.mjs';
 import { recapAvailable, recapDate, recapMonths, selectMonthRecap } from './month-recap.mjs';
 import { balanceRequiredMonths, checkpointHistory } from './balance-checkpoints.mjs';
@@ -3763,11 +3763,11 @@ function renderDashboard(){
     },
     bankSyncStatus:id=>window.FinizeBank?.syncStatus(id),
     localBalance:(accountProfileId,toDate,additionalObservations)=>{
-      const profiles=dashboardPreview?.result.bankProfiles||state.accountProfiles||[];
+      const profiles=dashboardPreview?.result.bankProfiles||state?.accountProfiles||[];
       const calculated=selectStoredProviderBalance(dashboardPreview?{accountProfiles:profiles}:state,{
         accountProfileId,toDate,additionalObservations,scope:{householdId:CloudAdapter.importScope(),accountProfiles:profiles}
       });
-      const previous=dashboardPreview?.result.kpis.externalCurrentBalance;
+      const previous=dashboardPreview?.result.kpis?.externalCurrentBalance;
       return newerProviderBalance(previous,calculated);
     },
     latestBankObservations:id=>window.FinizeBank?.latestObservations(id),
@@ -5977,7 +5977,7 @@ function renderSavingsScreen(root,group){
         <span class="field-unit" data-unit="€"><input id="savingsPlan" type="number" inputmode="decimal" step="0.01" min="0" required value="${planned.toFixed(2)}" ${editable?'':'readonly'}></span>
         <div hidden class="savings-actions"><button type="reset" class="ghost">Annuleren</button><button type="submit" class="primary">Opslaan</button></div>
       </form>
-      <div class="savings-month" role="status">${iconSvg('piggy')}Veilig te sparen<strong>…</strong></div>
+      <div class="savings-month" role="status">${iconSvg('piggy')}Veilig te sparen<strong>${loadingSkeleton('amount','Spaarbedrag laden')}</strong></div>
       ${unallocated>0?`<div class="savings-free" role="status">${iconSvg('info')}<span>${eur(unallocated)} onverdeeld spaargeld</span></div>`:''}
     </section>
     <section class="p3-goals savings-goals" data-goal-owner="${owner}">
@@ -6686,10 +6686,32 @@ function renderSettings(){
 }
 
 let dashboardNavigation=0;
+function showMobileViewLoading(tab){
+  const root=document.querySelector('.wrap.active');
+  if(window.innerWidth>=768||!root?.querySelector(':scope > .account-header'))return false;
+  const transactions=['gezamenlijk','dion','dara'].includes(tab);
+  if(!transactions&&tab!=='spaardoelen'&&tab!=='dashboard')return false;
+  const panel=document.createElement('div');
+  panel.className='view-loading';
+  if(transactions){
+    panel.innerHTML=loadingSkeleton('tools','Transacties laden',2)+loadingSkeleton('rows','Transactielijst laden',6);
+  }else if(tab==='spaardoelen'){
+    panel.innerHTML=loadingSkeleton('amount','Spaarsaldo laden')+loadingSkeleton('tools','Inleg laden',2)+loadingSkeleton('rows','Spaardoelen laden',4);
+  }else{
+    panel.innerHTML=loadingSkeleton('amount','Saldo laden')+loadingSkeleton('chart','Prognose laden')+loadingSkeleton('rows','Maandoverzicht laden',4);
+  }
+  root.append(panel);
+  markMobileDestination();
+  window.scrollTo(0,0);
+  return true;
+}
+
 let renderedFinancialView;
 function renderActiveTab(){
+  document.querySelector('.wrap.active > .view-loading')?.remove();
   const navigation=++dashboardNavigation;
   const view=[activeTab,getSelectedMonth(),financialScope(),window.innerWidth>=768];
+  const sameView=renderedFinancialView?.every((value,index)=>value===view[index]);
   const projectedAccount=!dashboardPreview?.accountChangeHash&&activeTab==='settings'&&bankAccountsSettingsOpen&&
     getSelectedMonth()===dashboardPreview?.month&&
     (!window.FinizeAccounts?.selectedId()||projectedBankAccount(window.FinizeAccounts.selectedId()));
@@ -6704,7 +6726,9 @@ function renderActiveTab(){
     const [tab,month,scope]=view;
     const current=()=>navigation===dashboardNavigation&&activeTab===tab&&getSelectedMonth()===month&&financialScope()===scope;
     const loading=setTimeout(()=>{
-      if(current())setFinancialViewStatus('Gegevens worden geladen. De vorige weergave blijft intussen zichtbaar.');
+      if(!current())return;
+      if(!sameView&&showMobileViewLoading(tab))return;
+      setFinancialViewStatus('Gegevens worden geladen. De vorige weergave blijft intussen zichtbaar.');
     },150);
     const update=async()=>{
       if(!needsTransactions&&eligibleAccountMonth(tab)){
@@ -6734,11 +6758,15 @@ function renderActiveTab(){
       if(current())renderActiveTab();
     };
     void update().catch(()=>{
-      if(current())setFinancialViewStatus('Weergave niet geladen. Je ziet nog de vorige stand. Kies het tabblad of de maand opnieuw.');
+      if(!current())return;
+      const panel=document.querySelector('.wrap.active > .view-loading');
+      if(panel){
+        panel.textContent='Weergave niet geladen. Kies het tabblad of de maand opnieuw.';
+        panel.setAttribute('role','alert');
+      }else setFinancialViewStatus('Weergave niet geladen. Je ziet nog de vorige stand. Kies het tabblad of de maand opnieuw.');
     }).finally(()=>clearTimeout(loading));
     return;
   }
-  const sameView=renderedFinancialView?.every((value,index)=>value===view[index]);
   if(!sameView||!deferredFinancialRefresh||!financialRefreshBlocker())stopDeferredFinancialRefresh();
   const scroll=sameView&&!mobileDestination?document.scrollingElement?.scrollTop:null;
   const result=profileSync('ui.activeTabRender',()=>withConfirmedFinancialView(()=>renderActiveTabMeasured(sameView)));

@@ -6754,17 +6754,21 @@
   function recapAction(iconSvg2) {
     return `<button type="button" class="p3-recap-link" data-p3-action="recap" aria-label="Bekijk maandrecap" hidden>${iconSvg2("calendar")}<span class="p3-wide">Bekijk maandrecap</span><span class="p3-mobile">Maandrecap</span> <span aria-hidden="true">›</span></button>`;
   }
-  function balanceHtml(balance, iconSvg2, bankMarkup = "", hasRecap = false) {
+  function loadingSkeleton(kind, label, rows = 1) {
+    const line = '<span class="skeleton-line" aria-hidden="true"></span>';
+    return `<span class="ui-skeleton skeleton-${kind}" role="status"><span class="sr-only">${escape3(label)}</span>${line.repeat(rows)}</span>`;
+  }
+  function balanceHtml(balance, iconSvg2, bankMarkup = "", hasRecap = false, pending = false) {
     const balanceTime = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" });
     const type = (balance == null ? void 0 : balance.balanceType) === "expected" ? "Verwacht banksaldo" : (balance == null ? void 0 : balance.balanceType) === "available" ? "Beschikbaar banksaldo" : "Geboekt banksaldo";
     const fetchedAt = new Date(balance == null ? void 0 : balance.fetchedAt);
     const balanceSub = (balance == null ? void 0 : balance.source) === "external" ? `${type} · ${escape3(balance.providerType)} · ${date(balance.asOfDate)}${Number.isFinite(fetchedAt.getTime()) ? " · opgehaald " + escape3(balanceTime.format(fetchedAt)) : ""}` : `Reconstructie · ${status(balance == null ? void 0 : balance.status)}`;
-    return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${(balance == null ? void 0 : balance.balanceCents) == null ? "Saldo onbekend" : money2(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small class="${(balance == null ? void 0 : balance.source) === "external" || (balance == null ? void 0 : balance.status) === "confirmed" ? "p3-extra" : ""}">${balance ? balanceSub : ""}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap ? recapAction(iconSvg2) : ""}${bankMarkup ? `<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>` : ""}</div>`;
+    return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${pending && !balance ? loadingSkeleton("amount", "Saldo laden") : (balance == null ? void 0 : balance.balanceCents) == null ? "Saldo onbekend" : money2(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small class="${(balance == null ? void 0 : balance.source) === "external" || (balance == null ? void 0 : balance.status) === "confirmed" ? "p3-extra" : ""}">${balance ? balanceSub : ""}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap ? recapAction(iconSvg2) : ""}${bankMarkup ? `<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>` : ""}</div>`;
   }
   function outlookHtml(p, profile, label, iconSvg2, bankMarkup = "", hasRecap = false, localBalance = null) {
     var _a2, _b2;
     if (!profile) return `<p class="p3-empty">Kies de primaire betaalrekening voor deze context. Er wordt geen willekeurige rekening gebruikt.</p>${action("accounts", "Rekening instellen")}`;
-    if (!p) return `<section class="p3-savings-card"><div class="p3-savings-main"><p class="p3-empty" role="status">Vooruitblik laden…</p></div>${balanceHtml(localBalance, iconSvg2, bankMarkup, hasRecap)}</section>`;
+    if (!p) return `<section class="p3-savings-card"><div class="p3-savings-main"><div class="p3-savings-copy is-neutral"><h2><span class="p3-mobile">${iconSvg2("piggy")}</span>Veilig te sparen</h2><strong class="p3-savings-amount">${loadingSkeleton("amount", "Vooruitblik laden")}</strong></div></div>${balanceHtml(localBalance, iconSvg2, bankMarkup, hasRecap, true)}</section>`;
     const saving = p.monthEndSavings, amount = (_b2 = (_a2 = saving == null ? void 0 : saving.safeCents) != null ? _a2 : saving == null ? void 0 : saving.indicativeCents) != null ? _b2 : null;
     const balance = p.externalCurrentBalance || p.currentBalance || p.opening;
     const reasons2 = explainLiquidityReasons({ reasons: ((saving == null ? void 0 : saving.reasons) || []).filter((r) => r.severity === "incomplete") });
@@ -6980,7 +6984,7 @@
       for (const selector of ['button[data-p3-action="balance"] strong', ":scope > small"]) {
         const current = section.querySelector(selector), incoming = next.querySelector(selector);
         if (current && incoming) current.className = incoming.className;
-        if (current && incoming && current.textContent !== incoming.textContent) current.textContent = incoming.textContent;
+        if (current && incoming && current.innerHTML !== incoming.innerHTML) current.replaceChildren(...incoming.childNodes);
       }
       for (const selector of ['[data-p3-action="recap"]', ".p3-bank-detail"]) {
         const current = section.querySelector(selector), incoming = next.querySelector(selector);
@@ -7035,7 +7039,7 @@
       };
     }
     async function load(root2, retry = 0, refresh = false) {
-      var _a2, _b2, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
+      var _a2, _b2, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q;
       const token = ++generation;
       if (!refresh) projection = null;
       const profile = primaryAccount(deps.profiles(), owner());
@@ -7059,17 +7063,48 @@
         variant: ((_c2 = deps.projectionVariant) == null ? void 0 : _c2.call(deps, owner(), asOfDate, filter, custom)) || JSON.stringify([owner(), asOfDate, filter, custom])
       };
       const current = () => token === generation && root2.isConnected && deps.scope() === scope && deps.month() === month;
-      if (key && deps.readProjection && !((_e = (_d = deps.latestBankObservations) == null ? void 0 : _d.call(deps, profile.id)) == null ? void 0 : _e.length)) {
+      if (!retain && !keepView) {
+        outlookBasis = null;
+        const local2 = profile && ((_d = deps.localBalance) == null ? void 0 : _d.call(deps, profile.id, asOfDate));
+        updateOutlook(outlook, outlookHtml(null, profile, deps.eventLabel, deps.iconSvg, "", !!deps.recap, local2));
+        updateRecapLink(root2);
+        stats.replaceChildren();
+      }
+      if (!keepView) {
+        error2.textContent = "";
+        chartMarkup = "";
+        lastChartWidth = 0;
+        chart.innerHTML = loadingSkeleton("chart", "Saldo-ontwikkeling laden");
+        payments.innerHTML = "<li>" + loadingSkeleton("rows", "Betalingen laden", 4) + "</li>";
+        periodLabel.textContent = "Prognoseperiode laden…";
+      }
+      function failed(message) {
+        var _a3;
+        error2.textContent = message;
+        if (keepView) return;
+        if (outlook.querySelector(".ui-skeleton")) {
+          (_a3 = outlook.querySelector(".p3-savings-main")) == null ? void 0 : _a3.replaceChildren();
+          const balance = outlook.querySelector(".p3-savings-balance strong .ui-skeleton");
+          if (balance) balance.replaceWith("Saldo onbekend");
+        }
+        for (const field of root2.querySelectorAll("[data-p3-metrics],[data-p3-budgets],[data-p3-summary]")) {
+          if (field.querySelector(".ui-skeleton")) field.replaceChildren();
+        }
+        periodLabel.textContent = forecastPeriod(null);
+        chart.innerHTML = chartHtml(null);
+        payments.innerHTML = '<li class="p3-empty">Betalingen konden niet worden geladen.</li>';
+      }
+      if (key && deps.readProjection && !((_f = (_e = deps.latestBankObservations) == null ? void 0 : _e.call(deps, profile.id)) == null ? void 0 : _f.length)) {
         const recorded = await deps.readProjection(key).catch(() => null);
         if (!current()) return;
         if ((recorded == null ? void 0 : recorded.status) === "verified" && recorded.result && candidate === deps.state() && balanceBasis === deps.balanceBasis()) {
           const { kpis, chart: chart2, summary } = recorded.result;
           projection = chart2;
           outlookBasis = { state: candidate, scope, accountProfileId: profile.id, month, asOfDate, balanceBasis, kpis };
-          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_f = deps.bankMarkup) == null ? void 0 : _f.call(deps, profile)) || "", !!deps.recap));
+          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_g = deps.bankMarkup) == null ? void 0 : _g.call(deps, profile)) || "", !!deps.recap));
           updateRecapLink(root2);
           updateBankSync(root2, profile);
-          (_g = deps.bindBank) == null ? void 0 : _g.call(deps, outlook, profile);
+          (_h = deps.bindBank) == null ? void 0 : _h.call(deps, outlook, profile);
           renderLower(root2, summary);
           const nextStats = chartStatsHtml(kpis, deps.iconSvg);
           if (stats.innerHTML !== nextStats) stats.innerHTML = nextStats;
@@ -7078,11 +7113,11 @@
           drawChart(root2, true);
           const nextPayments = paymentsHtml(chart2, deps);
           if (payments.innerHTML !== nextPayments) payments.innerHTML = nextPayments;
-          showBudgetNotice(root2, profile, month, scope, ((_h = deps.hasPreview) == null ? void 0 : _h.call(deps)) ? recorded.result.budgetProposal : initialProposal);
+          showBudgetNotice(root2, profile, month, scope, ((_i = deps.hasPreview) == null ? void 0 : _i.call(deps)) ? recorded.result.budgetProposal : initialProposal);
           return;
         }
       }
-      if ((_i = deps.hasPreview) == null ? void 0 : _i.call(deps)) {
+      if ((_j = deps.hasPreview) == null ? void 0 : _j.call(deps)) {
         try {
           await deps.loadBook();
           if (current()) {
@@ -7090,28 +7125,15 @@
             return load(root2, retry, refresh);
           }
         } catch (problem) {
-          if (current()) error2.textContent = keepView ? "Prognose niet bijgewerkt. De getoonde bedragen kunnen afwijken. Open het dashboard opnieuw." : problem.message;
+          if (current()) failed(keepView ? "Prognose niet bijgewerkt. De getoonde bedragen kunnen afwijken. Open het dashboard opnieuw." : problem.message);
         }
         return;
       }
-      const local = profile && ((_j = deps.localBalance) == null ? void 0 : _j.call(deps, profile.id, asOfDate));
-      if (!retain && !keepView) {
-        outlookBasis = null;
-        updateOutlook(outlook, outlookHtml(null, profile, deps.eventLabel, deps.iconSvg, "", !!deps.recap, local));
-        updateRecapLink(root2);
-        stats.innerHTML = "";
-      } else if (local && keepView) {
+      const local = keepView && ((_k = deps.localBalance) == null ? void 0 : _k.call(deps, profile.id, asOfDate));
+      if (local) {
         const next = document.createElement("template");
-        next.innerHTML = balanceHtml(local, deps.iconSvg, ((_k = deps.bankMarkup) == null ? void 0 : _k.call(deps, profile)) || "", !!deps.recap);
+        next.innerHTML = balanceHtml(local, deps.iconSvg, ((_l = deps.bankMarkup) == null ? void 0 : _l.call(deps, profile)) || "", !!deps.recap);
         patchBalance(outlook.querySelector(".p3-savings-balance"), next.content.firstElementChild);
-      }
-      if (!keepView) {
-        error2.textContent = "";
-        chartMarkup = "";
-        chart.innerHTML = '<p class="p3-empty loading-skeleton" role="status">Saldo-ontwikkeling laden…</p>';
-        payments.innerHTML = "";
-        periodLabel.textContent = "Prognoseperiode laden…";
-        lastChartWidth = 0;
       }
       updateBankSync(root2, profile);
       if (!profile) {
@@ -7136,8 +7158,8 @@
         };
         let basis = retain && !refresh && outlookBasis.dashboardImports ? outlookBasis : null;
         if (!basis) {
-          const projectionInput = key && await ((_l = deps.captureProjectionInput) == null ? void 0 : _l.call(deps).catch(() => null));
-          const imports = (_m = projectionInput == null ? void 0 : projectionInput.imports) != null ? _m : await deps.readImports();
+          const projectionInput = key && await ((_m = deps.captureProjectionInput) == null ? void 0 : _m.call(deps).catch(() => null));
+          const imports = (_n = projectionInput == null ? void 0 : projectionInput.imports) != null ? _n : await deps.readImports();
           if (!current()) return;
           if (candidate !== deps.state() || balanceBasis !== deps.balanceBasis()) {
             if (retry < 1) return load(root2, retry + 1, refresh);
@@ -7148,7 +7170,7 @@
           if (balance) {
             const host = outlook.querySelector(".p3-savings-balance");
             const next = document.createElement("template");
-            next.innerHTML = balanceHtml(balance, deps.iconSvg, ((_n = deps.bankMarkup) == null ? void 0 : _n.call(deps, profile)) || "", !!deps.recap);
+            next.innerHTML = balanceHtml(balance, deps.iconSvg, ((_o = deps.bankMarkup) == null ? void 0 : _o.call(deps, profile)) || "", !!deps.recap);
             if (host) patchBalance(host, next.content.firstElementChild);
             updateRecapLink(root2);
             await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -7177,7 +7199,7 @@
         drawChart(root2, true);
         const nextPayments = paymentsHtml(p, deps);
         if (payments.innerHTML !== nextPayments) payments.innerHTML = nextPayments;
-        const budgetProposal = month === asOfDate.slice(0, 7) ? candidate === deps.state() ? initialProposal : (_o = deps.budgetProposal) == null ? void 0 : _o.call(deps, profile, month) : null;
+        const budgetProposal = month === asOfDate.slice(0, 7) ? candidate === deps.state() ? initialProposal : (_p = deps.budgetProposal) == null ? void 0 : _p.call(deps, profile, month) : null;
         showBudgetNotice(root2, profile, month, scope, budgetProposal);
         if (key && basis.projectionInput && basis.kpis.financialBasis === basis.projectionInput.basis.sha256) {
           const summary = deps.summary(owner());
@@ -7186,7 +7208,7 @@
             canOpen: deps.canOpenEvent(event2),
             ...event2.type === "fixed" ? { category: deps.paymentCategory(event2) } : {}
           }]));
-          (_p = deps.saveProjection) == null ? void 0 : _p.call(deps, key, { kpis: basis.kpis, chart: p, summary, profile, display, budgetProposal: budgetProposal != null ? budgetProposal : null }, basis.projectionInput);
+          (_q = deps.saveProjection) == null ? void 0 : _q.call(deps, key, { kpis: basis.kpis, chart: p, summary, profile, display, budgetProposal: budgetProposal != null ? budgetProposal : null }, basis.projectionInput);
         }
       } catch (e) {
         if (!current()) return;
@@ -7199,10 +7221,7 @@
           showOutlookError(root2, "", profile);
           stats.innerHTML = "";
         }
-        error2.textContent = e.message;
-        periodLabel.textContent = forecastPeriod(null);
-        chart.innerHTML = chartHtml(null);
-        payments.innerHTML = '<li class="p3-empty">Betalingen konden niet worden geladen.</li>';
+        failed(e.message);
       }
     }
     return { unmount, refresh(root2) {
@@ -7311,6 +7330,11 @@
       }, { signal });
       window.addEventListener("finize:bank-sync-status", () => updateBankSync(root2), { signal });
       if (!((_b2 = deps.hasPreview) == null ? void 0 : _b2.call(deps))) renderLower(root2);
+      else {
+        root2.querySelector("[data-p3-metrics]").innerHTML = loadingSkeleton("metrics", "Maandbedragen laden", 3);
+        root2.querySelector("[data-p3-budgets]").innerHTML = loadingSkeleton("rows", "Budgetten laden", 3);
+        root2.querySelector("[data-p3-summary]").innerHTML = loadingSkeleton("rows", "Spaardoelen laden", 2);
+      }
       observeChart(root2);
       void load(root2);
       const hideHover = () => {
@@ -17136,14 +17160,15 @@
         return (_a2 = window.FinizeBank) == null ? void 0 : _a2.syncStatus(id);
       },
       localBalance: (accountProfileId, toDate, additionalObservations) => {
-        const profiles = (dashboardPreview == null ? void 0 : dashboardPreview.result.bankProfiles) || state.accountProfiles || [];
+        var _a2;
+        const profiles = (dashboardPreview == null ? void 0 : dashboardPreview.result.bankProfiles) || (state == null ? void 0 : state.accountProfiles) || [];
         const calculated = selectStoredProviderBalance(dashboardPreview ? { accountProfiles: profiles } : state, {
           accountProfileId,
           toDate,
           additionalObservations,
           scope: { householdId: CloudAdapter.importScope(), accountProfiles: profiles }
         });
-        const previous = dashboardPreview == null ? void 0 : dashboardPreview.result.kpis.externalCurrentBalance;
+        const previous = (_a2 = dashboardPreview == null ? void 0 : dashboardPreview.result.kpis) == null ? void 0 : _a2.externalCurrentBalance;
         return newerProviderBalance(previous, calculated);
       },
       latestBankObservations: (id) => {
@@ -19626,7 +19651,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         <span class="field-unit" data-unit="€"><input id="savingsPlan" type="number" inputmode="decimal" step="0.01" min="0" required value="${planned.toFixed(2)}" ${editable ? "" : "readonly"}></span>
         <div hidden class="savings-actions"><button type="reset" class="ghost">Annuleren</button><button type="submit" class="primary">Opslaan</button></div>
       </form>
-      <div class="savings-month" role="status">${iconSvg("piggy")}Veilig te sparen<strong>…</strong></div>
+      <div class="savings-month" role="status">${iconSvg("piggy")}Veilig te sparen<strong>${loadingSkeleton("amount", "Spaarbedrag laden")}</strong></div>
       ${unallocated > 0 ? `<div class="savings-free" role="status">${iconSvg("info")}<span>${eur(unallocated)} onverdeeld spaargeld</span></div>` : ""}
     </section>
     <section class="p3-goals savings-goals" data-goal-owner="${owner}">
@@ -20402,12 +20427,33 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (window.innerWidth < 768) renderMobileProfile(root2);
   }
   var dashboardNavigation = 0;
+  function showMobileViewLoading(tab) {
+    const root2 = document.querySelector(".wrap.active");
+    if (window.innerWidth >= 768 || !(root2 == null ? void 0 : root2.querySelector(":scope > .account-header"))) return false;
+    const transactions = ["gezamenlijk", "dion", "dara"].includes(tab);
+    if (!transactions && tab !== "spaardoelen" && tab !== "dashboard") return false;
+    const panel = document.createElement("div");
+    panel.className = "view-loading";
+    if (transactions) {
+      panel.innerHTML = loadingSkeleton("tools", "Transacties laden", 2) + loadingSkeleton("rows", "Transactielijst laden", 6);
+    } else if (tab === "spaardoelen") {
+      panel.innerHTML = loadingSkeleton("amount", "Spaarsaldo laden") + loadingSkeleton("tools", "Inleg laden", 2) + loadingSkeleton("rows", "Spaardoelen laden", 4);
+    } else {
+      panel.innerHTML = loadingSkeleton("amount", "Saldo laden") + loadingSkeleton("chart", "Prognose laden") + loadingSkeleton("rows", "Maandoverzicht laden", 4);
+    }
+    root2.append(panel);
+    markMobileDestination();
+    window.scrollTo(0, 0);
+    return true;
+  }
   var renderedFinancialView;
   function renderActiveTab() {
-    var _a2, _b2, _c2;
+    var _a2, _b2, _c2, _d;
+    (_a2 = document.querySelector(".wrap.active > .view-loading")) == null ? void 0 : _a2.remove();
     const navigation = ++dashboardNavigation;
     const view = [activeTab, getSelectedMonth(), financialScope(), window.innerWidth >= 768];
-    const projectedAccount = !(dashboardPreview == null ? void 0 : dashboardPreview.accountChangeHash) && activeTab === "settings" && bankAccountsSettingsOpen && getSelectedMonth() === (dashboardPreview == null ? void 0 : dashboardPreview.month) && (!((_a2 = window.FinizeAccounts) == null ? void 0 : _a2.selectedId()) || projectedBankAccount(window.FinizeAccounts.selectedId()));
+    const sameView = renderedFinancialView == null ? void 0 : renderedFinancialView.every((value, index) => value === view[index]);
+    const projectedAccount = !(dashboardPreview == null ? void 0 : dashboardPreview.accountChangeHash) && activeTab === "settings" && bankAccountsSettingsOpen && getSelectedMonth() === (dashboardPreview == null ? void 0 : dashboardPreview.month) && (!((_b2 = window.FinizeAccounts) == null ? void 0 : _b2.selectedId()) || projectedBankAccount(window.FinizeAccounts.selectedId()));
     const projectedGoals = activeTab === "spaardoelen" && getSelectedMonth() === (dashboardPreview == null ? void 0 : dashboardPreview.month) && dashboardPreview.goalImagesReady && (!dashboardPreview.accountChangeHash || dashboardPreview.goalViewVerified);
     const needsTransactions = window.innerWidth < 768 && mobileDestination === "expenses";
     const cachedAccount = !needsTransactions && dashboardPreview && (projectedAccountMonth == null ? void 0 : projectedAccountMonth.owner) === activeTab && projectedAccountMonth.month === getSelectedMonth() && projectedAccountMonth.sha256 === previewHeadHash();
@@ -20415,7 +20461,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       const [tab, month, scope] = view;
       const current = () => navigation === dashboardNavigation && activeTab === tab && getSelectedMonth() === month && financialScope() === scope;
       const loading = setTimeout(() => {
-        if (current()) setFinancialViewStatus("Gegevens worden geladen. De vorige weergave blijft intussen zichtbaar.");
+        if (!current()) return;
+        if (!sameView && showMobileViewLoading(tab)) return;
+        setFinancialViewStatus("Gegevens worden geladen. De vorige weergave blijft intussen zichtbaar.");
       }, 150);
       const update2 = async () => {
         var _a3;
@@ -20445,16 +20493,20 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         if (current()) renderActiveTab();
       };
       void update2().catch(() => {
-        if (current()) setFinancialViewStatus("Weergave niet geladen. Je ziet nog de vorige stand. Kies het tabblad of de maand opnieuw.");
+        if (!current()) return;
+        const panel = document.querySelector(".wrap.active > .view-loading");
+        if (panel) {
+          panel.textContent = "Weergave niet geladen. Kies het tabblad of de maand opnieuw.";
+          panel.setAttribute("role", "alert");
+        } else setFinancialViewStatus("Weergave niet geladen. Je ziet nog de vorige stand. Kies het tabblad of de maand opnieuw.");
       }).finally(() => clearTimeout(loading));
       return;
     }
-    const sameView = renderedFinancialView == null ? void 0 : renderedFinancialView.every((value, index) => value === view[index]);
     if (!sameView || !deferredFinancialRefresh || !financialRefreshBlocker()) stopDeferredFinancialRefresh();
-    const scroll = sameView && !mobileDestination ? (_b2 = document.scrollingElement) == null ? void 0 : _b2.scrollTop : null;
+    const scroll = sameView && !mobileDestination ? (_c2 = document.scrollingElement) == null ? void 0 : _c2.scrollTop : null;
     const result2 = profileSync("ui.activeTabRender", () => withConfirmedFinancialView(() => renderActiveTabMeasured(sameView)));
     renderedFinancialView = [activeTab, getSelectedMonth(), financialScope(), window.innerWidth >= 768];
-    if (scroll !== null && ((_c2 = document.scrollingElement) == null ? void 0 : _c2.scrollTop) !== scroll) document.scrollingElement.scrollTop = scroll;
+    if (scroll !== null && ((_d = document.scrollingElement) == null ? void 0 : _d.scrollTop) !== scroll) document.scrollingElement.scrollTop = scroll;
     if (!dashboardPreview && eligibleAccountMonth(activeTab)) {
       const owner = activeTab, month = getSelectedMonth(), verified = DataAdapter.verifiedBase;
       setTimeout(() => void saveAccountMonthView(owner, month, verified).catch((error2) => console.warn("Maandoverzicht lokaal bewaren mislukt", error2)), 0);

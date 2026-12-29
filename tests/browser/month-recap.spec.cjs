@@ -46,6 +46,100 @@ const recapLink = page=>page.getByRole('button',{name:'Bekijk maandrecap'});
 const dialog = page=>page.getByRole('dialog',{name:/Maandrecap/});
 const sceneTitles = ['Een terugblik op deze maand.','Deze maand ontvingen jullie','Deze maand uitgegeven','Budgetten','Daadwerkelijk beschikbaar om te sparen','Te verdelen over spaardoelen','Een blik vooruit · Buffer'];
 
+test('trage maandweergave houdt de navigatie en negeert achterhaalde resultaten',async({page},info)=>{
+  await boot(page,{time:'2026-10-14T12:00:00Z'});
+  const key=JSON.stringify(['gezamenlijk','2026-10-14','month','']);
+  await expect.poll(()=>page.evaluate(async key=>
+    (await DataAdapter.store().projections.readPrimaryDashboard('2026-10',key)).status,key)).toBe('verified');
+  await page.reload();
+  await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
+  expect(await page.evaluate(()=>!!window.state)).toBe(false);
+  await page.evaluate(()=>{
+    const store=DataAdapter.store().projections,read=store.readProjection.bind(store);
+    const gate=new Promise(resolve=>window.releaseTransactions=resolve);
+    store.readProjection=async key=>{
+      if(key.kind==='account-month')await gate;
+      return read(key);
+    };
+  });
+  const nav=page.locator('#bottomNav');
+  await nav.locator('[data-tab=transactions]').click();
+  await expect(page.locator('.view-loading .skeleton-rows')).toBeVisible();
+  await expect(page.locator('.wrap.active .account-header')).toBeInViewport();
+  await expect(page.locator('[data-p3-metrics]')).not.toBeVisible();
+  await expect(nav.locator('[data-tab=transactions]')).toHaveAttribute('aria-current','page');
+  await page.screenshot({path:info.outputPath('transacties-laden.png')});
+  await nav.locator('[data-tab=dashboard]').click();
+  await page.evaluate(()=>window.releaseTransactions());
+  await expect(page.locator('.view-loading')).toHaveCount(0);
+  await expect(page.locator('#tab-dashboard.active [data-p3-chart] svg')).toBeVisible();
+  await expect(nav.locator('[data-tab=dashboard]')).toHaveAttribute('aria-current','page');
+});
+
+for(const width of [320,390,430])test('lokale laadstatussen zonder lege pagina op '+width,async({page},info)=>{
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.emulateMedia({reducedMotion:width===320?'reduce':'no-preference'});
+  await boot(page,{width,time:'2026-10-14T12:00:00Z'});
+  const dashboard=page.locator('#tab-dashboard');
+  const chart=dashboard.locator('[data-p3-chart]');
+  await expect(chart.locator('svg')).toBeVisible();
+  const data=()=>page.evaluate(()=>JSON.stringify([state.transactions,state.recurringFixedExpenses,state.spaardoelen]));
+  const before=await data();
+  await page.evaluate(()=>{
+    const api=window.FinizeLiquidity;
+    const pending=new Promise(resolve=>window.releaseSavings=resolve);
+    window.FinizeLiquidity={...api,project:async options=>{await pending;return api.project(options)}};
+  });
+  await page.locator('#bottomNav [data-tab=spaardoelen]').click();
+  const saving=page.locator('.savings-month');
+  await expect(saving.locator('.skeleton-amount')).toBeVisible();
+  await expect(page.locator('.savings-total h2')).toBeVisible();
+  await expect(page.locator('#savingsPlan')).toBeVisible();
+  await page.evaluate(()=>window.releaseSavings());
+  await expect(saving.locator('.ui-skeleton')).toHaveCount(0);
+  await page.evaluate(()=>{
+    const store=DataAdapter.store().projections,read=store.readProjection.bind(store);
+    const gate=new Promise(resolve=>window.releaseDashboard=resolve);
+    store.readProjection=async key=>{
+      if(key.kind==='dashboard')await gate;
+      return read(key);
+    };
+  });
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  await expect(chart.locator('.skeleton-chart')).toBeVisible();
+  await expect(dashboard.locator('.p3-savings-main .skeleton-amount')).toBeVisible();
+  await expect(dashboard.locator('[data-p3-payments] .skeleton-line')).toHaveCount(4);
+  await expect(dashboard.locator('[data-p3-action=expenses]')).toContainText('4.775,00');
+  await expect(dashboard.locator('[data-p3-budgets]')).toContainText('Boodschappen');
+  await expect(page.locator('#bottomNav')).toBeInViewport();
+  if(width===320)expect(await chart.locator('.skeleton-line').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');
+  const height=(await chart.boundingBox()).height;
+  await page.screenshot({path:info.outputPath('laden.png')});
+  await page.evaluate(()=>window.releaseDashboard());
+  await expect(chart.locator('svg')).toBeVisible();
+  await expect(dashboard.locator('.ui-skeleton')).toHaveCount(0);
+  await page.screenshot({path:info.outputPath('gereed.png')});
+  expect(Math.abs((await chart.boundingBox()).height-height)).toBeLessThan(5);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  expect(await data()).toBe(before);
+  expect(errors).toEqual([]);
+});
+
+test('mislukte prognose laat geen actieve skeletons achter',async({page})=>{
+  await boot(page);
+  await expect(page.locator('[data-p3-chart] svg')).toBeVisible();
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  await page.evaluate(()=>{
+    DataAdapter.store().projections.readProjection=async()=>null;
+    window.FinizeLiquidity={...FinizeLiquidity,project:async()=>{throw new Error('Testfout prognose')}};
+  });
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  await expect(page.locator('[data-p3-projection-error]')).toContainText('Testfout prognose');
+  await expect(page.locator('#tab-dashboard .ui-skeleton')).toHaveCount(0);
+  await expect(page.locator('[data-p3-action=expenses]')).toBeVisible();
+});
+
 test('refresh labels retained forecast amounts and preserves the selected period and payment rows',async({page})=>{
   await boot(page,{width:768,time:'2026-10-25T12:00:00Z'});
   const period=page.locator('[data-p3-period]');
