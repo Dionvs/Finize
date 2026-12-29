@@ -67,13 +67,31 @@ vm.runInContext(tests, context, { filename: 'update2-inline.js' });
 
 assert.deepEqual(
   Array.from(context.testNormal, item => item.werkelijkeInleg),
-  [137.5, 612.5, 250],
+  [100, 300, 250],
   'De normale vaste plus ratoverdeling wijkt af'
 );
-assert.equal(context.testNormal[0].berekendeExtraInleg, 137.5);
-assert.equal(context.testNormal[1].berekendeExtraInleg, 412.5);
+assert.equal(context.testNormal[0].berekendeExtraInleg, 100);
+assert.equal(context.testNormal[1].berekendeExtraInleg, 100);
 assert.equal(context.testNormal[2].berekendeExtraInleg, 0);
-assert.equal(context.testNormal[0].onverdeeld, 0);
+assert.equal(context.testNormal[0].onverdeeld, 350);
+
+const dated = {doelbedrag:1000, doeldatum:'2026-12-31', ratoVerdeling:true, rendement:0};
+const free = {...dated, doeldatum:''};
+function checkAllocation(pot, items, amounts, remainder=0){
+  const result=context.calcGroep(items,pot,context.TODAY);
+  assert.deepEqual(Array.from(result,item=>item.werkelijkeInleg),amounts);
+  assert.equal(result[0].onverdeeld,remainder);
+}
+checkAllocation(500,[
+  {...free,vasteInleg:100,ratoVerdeling:false},dated,
+  {...free,doelbedrag:4000,algespaard:1000},free
+],[100,200,150,50]);
+checkAllocation(250,[{...dated,vasteInleg:100},dated,free],[150,100,0]);
+checkAllocation(200,[{...free,vasteInleg:100},free,{...free,algespaard:1000}],[147.37,52.63,0]);
+checkAllocation(0.01,[free,free],[0.01,0]);
+checkAllocation(2500,[free,{...free,ratoVerdeling:false}],[1000,0],1500);
+checkAllocation(500,[dated,free],[200,300]);
+checkAllocation(500,[{...dated,doeldatum:''},free],[250,250]);
 
 assert.ok(context.testLow.every(item => item.onvoldoendeVasteInleg));
 assert.ok(context.testLow.every(item => item.werkelijkeInleg === 0));

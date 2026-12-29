@@ -7567,12 +7567,25 @@ calcGroep = function(doelen, spaarpotDezeMaand, today){
   const extraCents=berekend.map(()=>0);
   let resterendePotCents=onvoldoende ? potCents : Math.max(0,potCents-totaalVasteCents);
   if (!onvoldoende){
-    const candidates=berekend.map((b,index)=>({index,weight:Math.max(0,Number(b.benodigdPerMaand)||0)}))
-      .filter(item=>berekend[item.index].doel.ratoVerdeling && item.weight>0 && capacities[item.index]-vasteCents[item.index]>0);
-    const rooms=capacities.map((capacity,index)=>Math.max(0,capacity-vasteCents[index]));
-    const distributed=u2DistributeCents(resterendePotCents,candidates,rooms);
-    distributed.output.forEach((value,index)=>extraCents[index]=value);
-    resterendePotCents=distributed.remaining;
+    // Eerst de maandelijkse tekorten aanvullen, daarna alleen doelen zonder einddatum.
+    const dated=[],undated=[];
+    const limits=berekend.map((item,index)=>{
+      const room=capacities[index]-vasteCents[index];
+      if(!item.doel.ratoVerdeling||room<=0)return 0;
+      if(!item.doel.doeldatum){
+        undated.push({index,weight:room});
+        return room;
+      }
+      const needed=Math.min(room,Math.round((item.benodigdeExtraInleg??0)*100));
+      if(needed>0)dated.push({index,weight:needed});
+      return needed;
+    });
+    for(const candidates of [dated,undated]){
+      if(!resterendePotCents)break;
+      const distributed=u2DistributeCents(resterendePotCents,candidates,limits);
+      distributed.output.forEach((value,index)=>extraCents[index]=value);
+      resterendePotCents=distributed.remaining;
+    }
   }
   const totalNeeded=round2(berekend.reduce((sum,b)=>sum+(b.benodigdPerMaand||0),0));
   return berekend.map((b,index)=>{
