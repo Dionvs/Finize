@@ -238,7 +238,12 @@ test('00:01, terug, overslaan, scrollen en snelle tikken',async({page})=>{
 
 test('heropenen verrekent uitgevoerde inleg, vaste doelen en saldo zonder dubbeltelling',async({page})=>{
   await page.emulateMedia({reducedMotion:'reduce'});
-  await boot(page);
+  const book=seed();
+  book.savingsGoalLedger=book.spaardoelen.gezamenlijk.map(goal=>({
+    id:'opening-'+goal.id,goalId:goal.id,month:'',source:'legacy-opening',
+    transactionId:'',effectiveAmount:goal.algespaard,status:'uitgevoerd',active:true
+  }));
+  await boot(page,{book});
   const panel=dialog(page);
   const open=async()=>{
     await recapLink(page).click();
@@ -246,23 +251,28 @@ test('heropenen verrekent uitgevoerde inleg, vaste doelen en saldo zonder dubbel
     await expect(panel.locator('[data-scene="5"]')).toBeVisible();
   };
   await open();
-  await expect(panel.getByRole('article').filter({hasText:'Buffer'})).toContainText('€ 350,00');
+  const buffer=panel.getByRole('article').filter({hasText:'Buffer'});
+  const proposal=panel.getByRole('article').filter({hasText:'Te verdelen over spaardoelen'});
+  await expect(buffer.locator('.recap-subamount')).toHaveText('€ 250,00');
+  await expect(proposal).toContainText('€ 585,00');
+  await expect(proposal).toContainText('€ 100,00 blijft onverdeeld.');
   await panel.getByRole('button',{name:'Sluiten'}).click();
   await page.evaluate(async tx=>{
     await commitChange(()=>{
       state.transactions.push(tx);
       state.balanceCheckpoints[0].amountCents-=25000;
-      state.savingsGoalLedger=[
+      state.savingsGoalLedger.push(
         {id:'synthetic-deposit-ledger',goalId:'buffer',month:'2026-10',source:'manual-transaction',
           transactionId:tx.id,actualAmount:250,effectiveAmount:250,status:'uitgevoerd',active:true}
-      ];
-      state.spaardoelen.gezamenlijk[0].algespaard+=250;
+      );
     },{render:true,throwOnError:true});
   },manual('synthetic-deposit','2026-10-13','sparen',250,{savingsGoalId:'buffer'}));
   await open();
-  const buffer=panel.getByRole('article').filter({hasText:'Buffer'});
-  await expect(buffer).toContainText('€ 100,00');
-  await expect(buffer).toContainText('€ 250,00');
+  expect(await page.evaluate(()=>state.spaardoelen.gezamenlijk.find(goal=>goal.id==='buffer').algespaard)).toBe(2250);
+  await expect(buffer.locator('.recap-subamount')).toHaveText('€ 0,00');
+  await expect(buffer).toContainText('Deze maand ingelegd · € 250,00');
+  await expect(proposal).toContainText('€ 335,00');
+  await expect(proposal).toContainText('€ 100,00 blijft onverdeeld.');
   await expect(panel.getByRole('article').filter({hasText:'Vakantie'})).toContainText('€ 235,00');
 });
 
@@ -644,10 +654,26 @@ test('mobiele verdeling sorteert het spaarsaldo en groepeert pas vanaf het vierd
   await page.locator('#bottomNav [data-tab=spaardoelen]').click();
   await expect(page.locator('.savings-legend span')).toHaveText(['Verhuizing','Buffer','Vakantie','Overig']);
   await expect(page.locator('.savings-bar')).toHaveAccessibleName(/Overig €\s1.400,00/);
-  await expect(page.locator('.savings-free')).toHaveCount(0);
+  await expect(page.locator('.savings-free')).toHaveText('€ 15,00 onverdeeld spaargeld');
   await expect(page.locator('.savings-goals .p3-favorite')).toHaveCount(5);
   await page.locator('.savings-goals .p3-favorite').last().click();
   await expect(page.locator('#goalEditName')).toHaveValue('Verhuizing');
+});
+
+test('het restant gaat naar een deelnemend doel zonder einddatum',async({page})=>{
+  const book=seed();
+  const goal=book.spaardoelen.gezamenlijk[2];
+  Object.assign(goal,{naam:'Fiets',vasteInleg:0,vastBedrag:false,ratoVerdeling:true,doeldatum:''});
+  await boot(page,{book,width:320});
+  await page.locator('#bottomNav [data-tab=spaardoelen]').click();
+  await expect(page.locator('#savingsPlan')).toHaveValue('500.00');
+  await expect(page.locator('.savings-free')).toHaveCount(0);
+  await page.locator('.savings-link').click();
+  const amounts=page.locator('.savings-allocation dl');
+  for(const [name,amount] of [['Buffer','250,00'],['Vakantie','235,00'],['Fiets','15,00']]){
+    await expect(amounts.locator('div').filter({hasText:name}).locator('dd')).toHaveText('€ '+amount);
+  }
+  await expect(amounts.getByText('Onverdeeld')).toHaveCount(0);
 });
 
 test('mobiele budgeteditor scheidt ingangsmaand, maanduitzondering en beëindiging',async({page})=>{
