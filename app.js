@@ -13785,19 +13785,21 @@
       salary: personal && !usesLegacyPersonalPlanning(state, month) ? monthlyFinancialForecast(month).owners[owner].salary : void 0
     });
   }
+  function isAllowanceReceipt(row, owner) {
+    return owner !== "gezamenlijk" && row.transactionType === "maandelijkse-bijdrage" && row.financialFor === owner && row.internalTransfer && row.effects.accountCashflow > 0;
+  }
   function dashboardIncomeDisplay(overview, owner, month) {
     const rows = selectTransactionProjections(state, { month, account: owner }).filter((row) => row.internalTransfer && row.effects.accountCashflow > 0);
     if (!rows.length) return overview;
     const incoming = round23(rows.reduce((sum2, row) => sum2 + row.effects.accountCashflow, 0));
     const allowance = overview.items.find((item) => item.label === "Zakgeld");
-    const receivedAllowance = rows.filter((row) => row.transactionType === "maandelijkse-bijdrage" && row.financialFor === owner).reduce((sum2, row) => sum2 + row.effects.accountCashflow, 0);
-    const covered = allowance ? Math.min(allowance.amount, round23(receivedAllowance)) : 0;
-    const items = overview.items.filter((item) => item !== allowance || item.amount > covered).map((item) => item === allowance ? { ...item, amount: round23(item.amount - covered) } : item);
-    return {
-      ...overview,
-      total: round23(overview.total + incoming - covered),
-      items: [...items, { label: "Interne bijschrijvingen", amount: incoming, detailOnly: true }]
-    };
+    const receivedAllowance = round23(rows.filter((row) => isAllowanceReceipt(row, owner)).reduce((sum2, row) => sum2 + row.effects.accountCashflow, 0));
+    const covered = allowance ? Math.min(allowance.amount, receivedAllowance) : 0;
+    const items = overview.items.map((item) => item === allowance ? { ...item, amount: Math.max(item.amount, receivedAllowance) } : item);
+    if (!allowance && receivedAllowance) items.push({ label: "Zakgeld", amount: receivedAllowance });
+    const other = round23(incoming - receivedAllowance);
+    if (other) items.push({ label: "Interne bijschrijvingen", amount: other, detailOnly: true });
+    return { ...overview, total: round23(overview.total + incoming - covered), items };
   }
   function renderIncomeSources(overview, owner = "gezamenlijk") {
     return `<div class="personal-income-sources">${overview.items.map((item) => `<div><span>${item.detailOnly ? textSafe(item.label) : `<button type="button" class="income-source-link" data-income-source="${attrSafe(item.label)}" data-income-owner="${attrSafe(owner)}" data-income-month="${attrSafe(getSelectedMonth())}" aria-label="Transacties bij ${attrSafe(item.label)} bekijken">${textSafe(item.label)}</button>`}</span><strong>${eur(item.amount)}</strong></div>`).join("")}</div>`;
@@ -13812,6 +13814,7 @@
     const legacyOwners = joint ? legacySalaryForecastOwners(state, month, standard) : null;
     return projections.filter((p) => {
       var _a2;
+      if (label === "Zakgeld") return isAllowanceReceipt(p, owner);
       const salary = p.transactionType === "salaris";
       if (joint) {
         const salaryInBase = salary && ["dion", "dara"].includes(legacyOwners.get(p.id) || p.financialFor);
@@ -13833,7 +13836,8 @@
     if (dashboardPreview) return withFinancialBook(() => openIncomeSourceTransactions(owner, label, month, trigger));
     if (owner !== "gezamenlijk" && (!canViewPersonalTab(owner) || !personalKpiVisible(owner, "income"))) return;
     const overview = owner === "gezamenlijk" ? dashboardIncomeBreakdown(month) : personalIncomeOverview(owner, calcScenario(state, month)[owner].zakgeld, month);
-    const item = overview.items.find((row) => row.label === label);
+    const sources = label === "Zakgeld" && (trigger == null ? void 0 : trigger.closest(".income-sheet")) ? dashboardIncomeDisplay(overview, owner, month) : overview;
+    const item = sources.items.find((row) => row.label === label);
     if (!item) return;
     const all = incomeSourceProjectionRows(owner, label, month);
     const rows = all.filter((p) => p.accountContext === "gezamenlijk" || canViewPersonalTab(p.accountContext) && personalKpiVisible(p.accountContext, "income"));
@@ -13847,7 +13851,7 @@
     <div class="modal-head"><div><h2 id="incomeSourceTitle">${textSafe(label)}</h2><p>${textSafe(monthLabel(month))} · ${eur(item.amount)}</p></div><button type="button" class="ghost" data-close-income-source>Sluiten</button></div>
     <div class="budget-transactions-list">${rows.map((p) => `<div class="budget-transaction-row" data-income-transaction-id="${attrSafe(p.transaction.id)}"><span><strong>${textSafe(p.transaction.description || p.category || "Transactie")}</strong><small>${textSafe(formatDateNL(getTransactionDate(p.transaction)))} · ${textSafe(p.accountContext ? ownerLabel(p.accountContext) : "Rekening onbekend")}${p.splitId ? " · deeltransactie" : ""}</small></span><b class="value pos">${eur(p.effects.incomeImpact || p.amount)}</b></div>`).join("")}
     ${hidden ? '<p class="hint">Persoonlijke transactiedetails worden alleen getoond wanneer deze gedeeld zijn.</p>' : ""}
-    ${label === "Zakgeld" ? '<p class="hint">Zakgeld wordt bepaald door de maandplanning. Dit is geen afzonderlijke inkomenstransactie.</p>' : unlinked ? '<p class="hint">Deze bron bevat ook geplande of eerder ingevoerde bedragen zonder gekoppelde transactie.</p>' : !all.length ? '<p class="hint">Geen gekoppelde transacties voor deze bron in deze maand.</p>' : ""}
+    ${label === "Zakgeld" && !all.length ? '<p class="hint">Zakgeld wordt bepaald door de maandplanning. Dit is geen afzonderlijke inkomenstransactie.</p>' : unlinked ? '<p class="hint">Deze bron bevat ook geplande of eerder ingevoerde bedragen zonder gekoppelde transactie.</p>' : !all.length ? '<p class="hint">Geen gekoppelde transacties voor deze bron in deze maand.</p>' : ""}
     </div></div>`;
     const close = () => {
       modal.classList.remove("open");

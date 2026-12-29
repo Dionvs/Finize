@@ -476,6 +476,9 @@ test('mobiel persoonlijk telt ontvangen zakgeld eenmaal',async({page})=>{
   await page.locator('#tab-dashboard [data-p3-context=persoonlijk]').click();
   const income=page.locator('[data-p3-action=income]');
   const total=await income.locator('strong').innerText();
+  const sheet=page.locator('#incomeEditModal');
+  const allowance=sheet.locator('[data-income-source="Zakgeld"]');
+  const allowanceAmount=sheet.locator('.personal-income-sources > div').filter({has:page.locator('[data-income-source="Zakgeld"]')}).locator('strong');
   const receipt=manual('allowance-receipt','2026-10-10','maandelijkse-bijdrage',25,{
     accountProfileId:'personal',accountOwner:'dion',accountContext:'dion',
     financialFor:'dion',budgetOwner:'dion',accountDelta:25
@@ -485,7 +488,21 @@ test('mobiel persoonlijk telt ontvangen zakgeld eenmaal',async({page})=>{
   await expect(income.locator('strong')).toHaveText(total);
   await income.click();
   const details=page.locator('#incomeEditModal .personal-income-sources');
-  await expect(details.locator('div').filter({hasText:'Interne bijschrijvingen'})).toContainText('25,00');
+  await expect(details.getByText('Interne bijschrijvingen')).toHaveCount(0);
+  await expect(allowanceAmount).toHaveText('€ 25,00');
+  await allowance.click();
+  await expect(page.locator('[data-income-transaction-id="allowance-receipt"]')).toContainText('25,00');
+  await page.locator('[data-close-income-source]').click();
+  await sheet.getByRole('button',{name:'Sluiten'}).click();
+  const extra=manual('transfer-personal','2026-10-12','interne-overboeking',15.21,{
+    accountProfileId:'personal',accountOwner:'dion',accountContext:'dion',
+    financialFor:'dion',budgetOwner:'dion',accountDelta:15.21
+  });
+  await page.evaluate(row=>commitChange(target=>target.transactions.push(row)),extra);
+  await income.click();
+  await expect(allowanceAmount).toHaveText('€ 25,00');
+  await expect(details.locator('div').filter({hasText:'Interne bijschrijvingen'})).toContainText('15,21');
+  await expect(sheet.locator('.metric-value')).toHaveText('€ 40,21');
 });
 
 test('mobiele transacties zoeken, filteren en sorteren uitgaven en inkomsten afzonderlijk',async({page})=>{
@@ -881,4 +898,29 @@ test('Handmatig spaardoel houdt ruimte vrij en groeit als subdoelen de grens pas
   await row.click();
   await expect(free).toContainText('Automatisch');
   await expect(page.locator('#goalEditSaved')).toHaveValue('2500');
+});
+
+test('gedeeltelijk ontvangen zakgeld blijft bij de geplande bron zonder dubbeltelling',async({page})=>{
+  const book=seed();
+  book.monthlyIncomeOverrides['2026-10']={dion:3500,dara:3000};
+  book.accountProfiles.push({...book.accountProfiles[0],id:'personal',accountOwner:'dion',identifier:'NL01PERSONAL'});
+  await boot(page,{book});
+  await page.locator('#tab-dashboard [data-p3-context=persoonlijk]').click();
+  const income=page.locator('[data-p3-action=income]');
+  await income.click();
+  const sheet=page.locator('#incomeEditModal');
+  const allowance=sheet.locator('.personal-income-sources > div').filter({hasText:'Zakgeld'}).locator('strong');
+  const planned=await allowance.innerText();
+  expect(Number(planned.replace(/[^0-9,-]/g,'').replace(',','.'))).toBeGreaterThan(25);
+  const total=await sheet.locator('.metric-value').innerText();
+  await sheet.getByRole('button',{name:'Sluiten'}).click();
+  const receipt=manual('part','2026-10-10','maandelijkse-bijdrage',25,{
+    accountProfileId:'personal',accountOwner:'dion',accountContext:'dion',
+    financialFor:'dion',budgetOwner:'dion',accountDelta:25
+  });
+  expect(await page.evaluate(row=>commitChange(target=>target.transactions.push(row)),receipt)).toBe(true);
+  await income.click();
+  await expect(sheet.locator('.metric-value')).toHaveText(total);
+  await expect(allowance).toHaveText(planned);
+  await expect(sheet.getByText('Interne bijschrijvingen')).toHaveCount(0);
 });
