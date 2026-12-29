@@ -189,10 +189,17 @@ test('mobiel Profiel opent de bestaande instellingen en bewaart deelvoorkeuren',
   await open('Bankrekeningen');
   await expect(profile.locator('[data-account-add]')).toBeVisible();
   await profile.locator('[data-accounts-settings]').click();
+  await page.setViewportSize({width:320,height:420});
+  await profile.locator('[data-profile-open=cloud]').evaluate(el=>el.scrollIntoView({block:'center'}));
+  const top=await page.evaluate(()=>scrollY);
+  expect(top).toBeGreaterThan(0);
   await open('Cloudverbinding');
+  await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(0);
   await expect(page.locator('#firebaseConfigInput')).toBeVisible();
   await back();
+  await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(top);
   await open('Synchronisatie');
+  await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(0);
   await expect(page.locator('#btnReloadCloud')).toBeFocused();
   await back();
   await open('Data & back-up');

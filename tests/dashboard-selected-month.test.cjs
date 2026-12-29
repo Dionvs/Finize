@@ -89,3 +89,19 @@ test('eerdere tekorten en ijkpuntcorrecties komen niet in het minimum of de foot
  assert.equal(p.minimumBalanceCents,23478);assert.equal(p.minimumDate,'2026-11-03');assert.deepEqual(p.reconciliations,[]);
  assert.throws(()=>selectDailyLiquidity(s,{accountProfileId:'joint',startDate:'2026-11-01',asOfDate:'2026-10-14',endDate:'2026-11-30',horizonLimitDate:'2026-10-31',scope:scope(s)}),/maandgrens/);
 });
+
+test('grafiek geeft bekende standen voorrang zonder de onderliggende prognose aan te passen',()=>{
+ const s=fixture('2026-10-02',70000);
+ checkpoint(s,'2026-10-10',0);
+ checkpoint(s,'2026-10-14',43478);
+ const p=project(s,'2026-10'),before=copy(p);
+ const days=chartDays(p);
+ assert.equal(days[1].displayBalanceCents,70000);
+ assert.equal(days[9].displayBalanceCents,0);
+ assert.equal(days[13].displayBalanceCents,43478);
+ assert.equal(days[13].expectedBalanceCents,33478);
+ assert.equal(days[14].displayBalanceCents,days[14].expectedBalanceCents);
+ assert.deepEqual(p,before);
+ const currentBalance={source:'external',asOfDate:'2026-10-14',balanceCents:87123};
+ assert.equal(chartDays({...p,currentBalance})[13].displayBalanceCents,87123);
+});

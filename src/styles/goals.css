@@ -1,3 +1,7 @@
+.goal-date-row{display:flex;align-items:flex-end;gap:var(--space-xs);min-width:0}
+.goal-date-row label{flex:1;min-width:0}
+.goal-date-row .icon-button{flex:none;width:44px;height:44px}
+.goal-date-row .icon-button[hidden]{display:none}
 /* Update 2 â€” slimme spaardoelen */
 .u2-savings{display:grid;gap:14px}
 .u2-owner-section{display:grid;gap:8px}

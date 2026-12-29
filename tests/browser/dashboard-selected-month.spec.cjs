@@ -191,3 +191,16 @@ test('dashboardbudgetten volgen de gekozen rekening en blijven mobiel',async({pa
  await page.setViewportSize({width:768,height:900});
  await expect(list).toBeHidden();
 });
+
+for(const width of [390,1280])test('bekend dagsaldo in grafiek en details '+width,async({page})=>{
+ await boot(page,width);
+ const before=await snapshot(page);
+ if(width<768)await page.locator('[data-p3-details]').click();
+ await page.locator('[data-p3-day]').selectOption('2026-10-14');
+ const detail=page.locator('[data-p3-point-detail]');
+ await expect(detail.locator(':scope > strong')).toHaveText('Bekend saldo: € 3.100,00');
+ await expect(page.locator('g[data-p3-point="2026-10-14"]')).toHaveAccessibleName(/3\.100,00/);
+ await detail.locator('summary').click();
+ await expect(detail.locator('details')).toContainText('Berekend eindsaldo');
+ expect(await snapshot(page)).toBe(before);
+});

@@ -295,6 +295,9 @@
   }
   .p3-budgets-section,.p3-dashboard .p3-goals{margin-top:8px;border-top:1px solid var(--border-default)}
   :is(.p3-budgets-section,.p3-goals) .p3-head h2{display:flex;align-items:center;gap:var(--space-xs)}
+  .p3-budgets-section .p3-head{flex-wrap:nowrap}
+  .p3-budgets-section .p3-head h2{flex-wrap:wrap}
+  [data-budget-total]{color:var(--text-secondary);font-size:var(--type-small);font-weight:400;line-height:1.35}
   .p3-budgets-section .p3-budget-row{--budget-color:var(--success-text);grid-template-columns:35px minmax(0,1fr) minmax(46px,max-content);font-size:var(--type-body);line-height:1.25}
   .p3-budget-row.is-over{--budget-color:var(--warning-text)}
   .p3-budget-icon,.p3-favorite .joint-savings-goal-icon,.p3-favorite-total .joint-savings-goal-icon{display:grid;place-items:center;height:35px;background:var(--surface-accent);color:var(--text-secondary);border:1px solid var(--border-default);border-radius:var(--radius-small)}

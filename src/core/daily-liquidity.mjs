@@ -665,7 +665,7 @@ function selectDailyLiquidityForBasis(state,options){
   if(!horizon.endDate)input.reasons.push(issue('missing-reliable-horizon'));
   const result=projectDailyLiquidity(input);
   attachReplacedPlans(result.events);
-  if(origin>=startDate&&result.days[0]?.date===origin)result.days[0]={...result.days[0],openingBalanceCents:null,checkpointId:anchor.id};
+  if(origin>=startDate&&result.days[0]?.date===origin)result.days[0]={...result.days[0],openingBalanceCents:null,checkpointId:anchor.id,observedBalanceCents:anchor.amountCents};
   const reconciliations=result.events.filter(row=>row.type==='checkpoint'&&row.date>=startDate&&row.date<=horizon.endDate).map(row=>{
     return {checkpointId:row.id.slice('checkpoint:'.length),date:row.date,observedCents:row.observedBalanceCents,modeledCents:row.modeledBalanceCents,differenceCents:row.amountCents};
   });

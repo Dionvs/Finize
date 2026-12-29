@@ -38,7 +38,7 @@ function openAccountForm(panel,form,title,cancel){
 export function createBankAccountsUI({iconSvg,bindSettingsMonthPicker,ensureMonthAvailable,getState,getProjection=()=>null,getScope,getSelectedMonth,readOverview,readBudgetProposal,balances,save,ownerLabel,activeOwner,ownerKeys=()=>ACCOUNT_OWNERS,onOpen,hasConflict,openConflicts}) {
   let selected = '', settingsMonth=null, showArchived = false, editing = false;
   const overviewButton = () => '<button type="button" class="ghost" data-accounts-back>← Bankrekeningen</button>';
-  function open(id='') { selected=id;settingsMonth=null;editing=false;onOpen(); }
+  function open(id='') { selected=id;settingsMonth=null;editing=false;onOpen('navigate'); }
   function render() { return '<section class="bank-accounts" data-bank-accounts aria-label="Bankrekeningen"><p role="status">Bankrekeningen laden…</p></section>'; }
   async function bind(container) {
     const panel=container.querySelector('[data-bank-accounts]');
@@ -63,7 +63,7 @@ export function createBankAccountsUI({iconSvg,bindSettingsMonthPicker,ensureMont
         ${mobile?'<div class="bank-account-actions"><div data-liquidity-month></div><button type="button" class="ghost" data-open-liquidity>Bankrekeninginstellingen</button></div>':renderLiquiditySettings(profile,month)}${globalThis.FinizeBank?.render(profile)||''}${balances.render()}`;
       globalThis.FinizeBank?.bind(panel,profile);
       panel.querySelector('[data-accounts-back]').onclick=()=>open();
-      panel.querySelector('[data-account-edit]').onclick=()=>{editing=true;onOpen();};
+      panel.querySelector('[data-account-edit]').onclick=()=>{editing=true;onOpen('navigate');};
       const statusCommand={type:accountIsArchived(profile)?'reactivate':'archive',id:profile.id,expectedProfile:structuredClone(profile),operationId:crypto.randomUUID(),createdAt:new Date().toISOString()};
       let busy=false;
       const changeStatus=async()=>{
@@ -115,7 +115,7 @@ export function createBankAccountsUI({iconSvg,bindSettingsMonthPicker,ensureMont
         return `<button type="button" class="card bank-account-row" data-account-open="${escape(row.id)}"><span><strong>${escape(row.name || 'Bankrekening')}</strong><span>${escape(row.bank || 'Bank onbekend')} · ${escape(maskedIban(row.identifier))}</span><span>${labels[row.accountType] || 'Type nog niet ingesteld'} · ${accountIsArchived(row)?'Gearchiveerd':'Actief'}</span></span><span class="bank-account-row-balance"><strong>${euro(projection.balanceCents)}</strong><span>${projection.checkpoint?statuses[projection.status]:'Nog geen saldo-ijkpunt'}</span></span></button>`;
       }).join('')}</div></section>`:'';}).join('')}`;
     panel.querySelector('[data-accounts-settings]').onclick=()=>{selected='';onOpen('settings');};
-    panel.querySelector('[data-account-add]').onclick=()=>{selected='';editing=true;onOpen();};
+    panel.querySelector('[data-account-add]').onclick=()=>{selected='';editing=true;onOpen('navigate');};
     panel.querySelector('[data-accounts-archived]').onchange=event=>{showArchived=event.target.checked;onOpen();};
     panel.querySelectorAll('[data-account-open]').forEach(button=>button.onclick=()=>open(button.dataset.accountOpen));
     bindConflicts();
