@@ -1,7 +1,17 @@
 const {test,expect}=require('@playwright/test');
 const fs=require('node:fs'),path=require('node:path');
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'../fixtures/v50-visual-state.json'),'utf8'));
-async function nav(page,tab){await page.evaluate(tab=>document.querySelector(`#tabs [data-tab="${tab}"]`).click(),tab);if(tab==='dashboard')await page.getByRole('button',{name:'Hoe is dit verdeeld?',exact:true}).click();}
+const {dashboardAction}=require('./helpers/v118-ux-fixture.cjs');
+const mobileIncome=page=>page.locator('#tab-dashboard [data-p3-action=income]');
+async function nav(page,tab){
+  if(page.viewportSize().width<768){
+    await dashboardAction(page,tab==='dashboard'?'gezamenlijk':tab,'income');
+    await expect(mobileIncome(page)).toBeVisible();
+    return;
+  }
+  await page.evaluate(tab=>document.querySelector('#tabs [data-tab="'+tab+'"]').click(),tab);
+  if(tab==='dashboard')await page.getByRole('button',{name:'Hoe is dit verdeeld?',exact:true}).click();
+}
 async function selectMonth(page,month){
   await page.locator('#monthPickerButton').click();
   if(!await page.locator('[data-month-value="'+month+'"]').count())
@@ -31,11 +41,11 @@ async function boot(page,width,iphone=false){
 test('iPhone 390px retains visible personal breakdown and joint tap overview',async({page})=>{
   const errors=await boot(page,390,true),before=await capture(page);let shared;
   for(const tab of ['dashboard','gezamenlijk']){
-    await nav(page,tab);await page.locator(`[data-open-income-overview="${tab==='dashboard'?'gezamenlijk':tab}"]`).click();const modal=page.locator('#incomeEditModal');const rows=await breakdown(modal);if(shared)expect(rows).toEqual(shared);shared=rows;
+    await nav(page,tab);await mobileIncome(page).click();const modal=page.locator('#incomeEditModal');const rows=await breakdown(modal);if(shared)expect(rows).toEqual(shared);shared=rows;
     await screenshot(page,`income-${tab}-iphone-390`);await modal.getByRole('button',{name:'Sluiten',exact:true}).click();
   }
   for(const owner of ['dion','dara']){
-    await nav(page,owner);const card=page.locator(`#tab-${owner} [data-personal-kpi-mobile="income"]`);await card.click();const sheet=page.locator('#incomeEditModal');await expect(sheet.locator('.personal-income-sources')).toBeVisible();
+    await nav(page,owner);const card=mobileIncome(page);await card.click();const sheet=page.locator('#incomeEditModal');await expect(sheet.locator('.personal-income-sources')).toBeVisible();
     expect(await sheet.locator('.income-sheet').evaluate(card=>{const bounds=card.getBoundingClientRect();return [...card.querySelectorAll('.personal-income-sources > div')].every(row=>{const r=row.getBoundingClientRect();return r.top>=bounds.top&&r.bottom<=bounds.bottom&&r.left>=bounds.left&&r.right<=bounds.right;});})).toBe(true);
     await screenshot(page,`income-${owner}-iphone-390`);await expect(page.locator('#incomeOverviewTitle')).toHaveText(`Totaal inkomen ${owner==='dion'?'Dion':'Dara'}`);await page.locator('[data-edit-overview-income]').click();await expect(page.locator('#incomeEditInput')).toBeVisible();await page.locator('#btnCancelIncomeEdit').click();
   }
@@ -43,7 +53,13 @@ test('iPhone 390px retains visible personal breakdown and joint tap overview',as
 });
 async function capture(page){return page.evaluate(()=>({state:JSON.parse(JSON.stringify(state)),forecast:FinizeTransactions.forecast('2026-10'),income:FinizeTransactions.income('2026-10'),effects:FinizeTransactions.effects({month:'2026-10'}),scenario:FinizeUpdate3.scenarioResult()}));}
 async function storedData(page){
-  return page.evaluate(()=>Object.fromEntries(Object.entries(localStorage).filter(([key])=>!key.startsWith('finize-view:'))));
+  const data=await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage).filter(([key])=>!key.startsWith('finize-view:'))));
+  // Alleen de gekozen rekening en persoon mogen veranderen bij navigatie.
+  const key='finize-dashboard-context';
+  const {context,person,...settings}=JSON.parse(data[key]);
+  expect(['gezamenlijk','persoonlijk']).toContain(context);
+  expect(['dion','dara']).toContain(person);
+  return {...data,[key]:settings};
 }
 function cents(text){return Math.round(Number(text.replace(/[^\d,.-]/g,'').replace(/\./g,'').replace(',','.'))*100);}
 async function breakdown(card){return card.locator('.personal-income-sources > div').evaluateAll(rows=>rows.map(row=>({label:row.querySelector('span').textContent,amount:row.querySelector('strong').textContent})));}
@@ -56,7 +72,7 @@ for(const iphone of [false,true]){
     const errors=await boot(page,390,iphone),before=await capture(page),storage=await storedData(page);
     for(const owner of ['dion','dara']){
       await nav(page,owner);
-      const card=page.locator(`#tab-${owner} [data-personal-kpi-mobile="income"]`),total=await card.locator('strong').innerText();const expectedRows=[{label:'Zakgeld',amount:Math.round(before.scenario[owner].zakgeld*100)},...(owner==='dara'?[{label:'Belastingteruggave',amount:1500}]:[]),{label:'Vaste teruggaven',amount:owner==='dion'?2000:3000}];
+      const card=mobileIncome(page),total=await card.locator('strong').innerText();const expectedRows=[{label:'Zakgeld',amount:Math.round(before.scenario[owner].zakgeld*100)},...(owner==='dara'?[{label:'Belastingteruggave',amount:1500}]:[]),{label:'Vaste teruggaven',amount:owner==='dion'?2000:3000}];
       await card.press('Enter');
       const overview=page.locator('#incomeEditModal');
       await expect(overview.locator('#incomeOverviewTitle')).toHaveText(`Totaal inkomen ${owner==='dion'?'Dion':'Dara'}`);
@@ -95,13 +111,13 @@ for(const width of [390,1440]){
   test(`income source opens relevant transactions without editing ${width}px`,async({page})=>{
     const errors=await boot(page,width,width<768),before=await capture(page),storage=await storedData(page);
     for(const tab of ['dashboard','gezamenlijk']){
-      await nav(page,tab);if(width<768)await page.locator(`[data-open-income-overview="${tab==='dashboard'?'gezamenlijk':tab}"]`).click();const card=width<768?page.locator('#incomeEditModal'):tab==='dashboard'?dashboardCard(page):jointCard(page);
+      await nav(page,tab);if(width<768)await mobileIncome(page).click();const card=width<768?page.locator('#incomeEditModal'):tab==='dashboard'?dashboardCard(page):jointCard(page);
       await card.getByRole('button',{name:'Transacties bij Salarissen bekijken',exact:true}).click();const details=page.locator('#transactionModal');await expect(details).toHaveClass(/open/);await expect(details.locator('[data-income-transaction-id]')).toHaveCount(1);await expect(details.locator('[data-income-transaction-id="salary"]')).toContainText('Gezamenlijk');await expect(details).toContainText('geplande of eerder ingevoerde');await expect(details.locator('input,select,textarea')).toHaveCount(0);
       await details.getByRole('button',{name:'Sluiten',exact:true}).click();if(width<768)await expect(card).toHaveClass(/open/);
       await card.getByRole('button',{name:'Transacties bij Overige inkomsten bekijken',exact:true}).click();await expect(details.locator('[data-income-transaction-id]')).toHaveCount(2);await expect(details.locator('[data-income-transaction-id="other"]')).toBeVisible();await expect(details.locator('[data-income-transaction-id="general"]')).toBeVisible();await expect(details.locator('[data-income-transaction-id="pending"],[data-income-transaction-id="refund"],[data-income-transaction-id="deposit"]')).toHaveCount(0);await screenshot(page,`income-source-${tab}-${width}`);
       await page.keyboard.press('Escape');await expect(details).not.toHaveClass(/open/);if(width<768)await card.getByRole('button',{name:'Sluiten',exact:true}).click();
     }
-    await nav(page,'dara');let personal=page.locator('#tab-dara '+(width<768?'[data-personal-kpi-mobile="income"]':'.overview-kpi-row [data-personal-kpi="income"]'));
+    await nav(page,'dara');let personal=width<768?mobileIncome(page):page.locator('#tab-dara '+'.overview-kpi-row [data-personal-kpi="income"]');
     if(width<768){await personal.click();personal=page.locator('#incomeEditModal');}
     await personal.getByRole('button',{name:'Transacties bij Belastingteruggave bekijken',exact:true}).click();await expect(page.locator('#incomeEditModal')).not.toHaveClass(/open/);await expect(page.locator('[data-income-transaction-id="personal"]')).toContainText('Dara');await screenshot(page,`income-source-dara-${width}`);await page.locator('#transactionModal').getByRole('button',{name:'Sluiten',exact:true}).click();
     await personal.getByRole('button',{name:'Transacties bij Zakgeld bekijken',exact:true}).click();await expect(page.locator('#transactionModal')).toContainText('geen afzonderlijke inkomenstransactie');await expect(page.locator('[data-income-transaction-id]')).toHaveCount(0);await page.locator('#transactionModal').getByRole('button',{name:'Sluiten',exact:true}).click();
@@ -112,15 +128,15 @@ for(const width of [390,1440]){
     const errors=await boot(page,width),before=await capture(page);const storage=await storedData(page);let shared;
     for(const tab of ['dashboard','gezamenlijk']){
       await nav(page,tab);let card;
-      if(width<768){await page.locator(`[data-open-income-overview="${tab==='dashboard'?'gezamenlijk':tab}"]`).click();card=page.locator('#incomeEditModal');await expect(card).toHaveClass(/open/);await expect(card).toContainText('oktober 2026');await expect(card.locator('input,select,textarea')).toHaveCount(0);}
+      if(width<768){await mobileIncome(page).click();card=page.locator('#incomeEditModal');await expect(card).toHaveClass(/open/);await expect(card).toContainText('oktober 2026');await expect(card.locator('input,select,textarea')).toHaveCount(0);}
       else card=tab==='dashboard'?dashboardCard(page):jointCard(page);
       const rows=await breakdown(card);expect(rows.map(r=>r.label)).toEqual(['Salarissen','Vaste teruggaven','Terugbetalingen','Vakantiegeld','Nabetaling','Vergoedingen','Belastingteruggave','Overige inkomsten']);
       expect(rows.reduce((sum,r)=>sum+cents(r.amount),0)).toBe(cents(await card.locator('.metric-value').innerText()));
       expect(cents(rows[0].amount)).toBe(504500);expect(cents(rows.find(r=>r.label==='Terugbetalingen').amount)).toBe(1000); // Actual refund/savings/review proposal stay outside joint income.
       if(shared)expect(rows).toEqual(shared);shared=rows;await screenshot(page,`income-${tab}-${width}`);
-      if(width<768){await card.getByRole('button',{name:'Sluiten',exact:true}).click();await expect(card).not.toHaveClass(/open/);await expect(page.locator(`[data-open-income-overview="${tab==='dashboard'?'gezamenlijk':tab}"]`)).toBeFocused();await page.locator(`[data-open-income-overview="${tab==='dashboard'?'gezamenlijk':tab}"]`).click();await page.keyboard.press('Escape');await expect(card).not.toHaveClass(/open/);}
+      if(width<768){await card.getByRole('button',{name:'Sluiten',exact:true}).click();await expect(card).not.toHaveClass(/open/);await expect(mobileIncome(page)).toBeFocused();await mobileIncome(page).click();await page.keyboard.press('Escape');await expect(card).not.toHaveClass(/open/);}
     }
-    for(const owner of ['dion','dara']){await nav(page,owner);let card=page.locator(`#tab-${owner} `+(width<768?'[data-personal-kpi-mobile="income"]':'.overview-kpi-row [data-personal-kpi="income"]'));if(width<768){await card.click();card=page.locator('#incomeEditModal');}await expect(card).toContainText('Zakgeld');await expect(card).not.toContainText('Salarissen');const rows=await breakdown(card);expect(rows.reduce((sum,r)=>sum+cents(r.amount),0)).toBe(cents(await card.locator('.metric-value').innerText()));await screenshot(page,`income-${owner}-${width}`);if(width<768)await card.getByRole('button',{name:'Sluiten',exact:true}).click();}
+    for(const owner of ['dion','dara']){await nav(page,owner);let card=width<768?mobileIncome(page):page.locator(`#tab-${owner} `+'.overview-kpi-row [data-personal-kpi="income"]');if(width<768){await card.click();card=page.locator('#incomeEditModal');}await expect(card).toContainText('Zakgeld');await expect(card).not.toContainText('Salarissen');const rows=await breakdown(card);expect(rows.reduce((sum,r)=>sum+cents(r.amount),0)).toBe(cents(await card.locator('.metric-value').innerText()));await screenshot(page,`income-${owner}-${width}`);if(width<768)await card.getByRole('button',{name:'Sluiten',exact:true}).click();}
     expect(await capture(page)).toEqual(before);expect(await storedData(page)).toEqual(storage);expect(errors).toEqual([]);
   });
   test(`income fallback, explicit zero, actual salary and historical month ${width}px`,async({page})=>{
@@ -128,10 +144,10 @@ for(const width of [390,1440]){
     for(const [month,override,actual,expected] of [['2026-09',null,false,480000],['2026-10',null,false,500000],['2026-10',0,false,240000],['2026-10',0,true,504500]]){
       await page.evaluate(({override,actual})=>commitChange(()=>{state.monthlyIncomeOverrides={'2026-10':override===null?{}:{dion:override}};state.transactions=state.transactions.filter(t=>t.id!=='salary');if(actual)state.transactions.push({id:'salary',source:'manual',processingStatus:'goedgekeurd',approvalSource:'manual',accountContext:'gezamenlijk',owner:'gezamenlijk',financialFor:'dion',budgetOwner:'dion',transactionType:'salaris',date:'2026-10-03',amount:2645,kind:'inkomen',description:'Salaris Dion'});}),{override,actual});
       if(await page.evaluate(()=>getSelectedMonth())!==month)await selectMonth(page,month);
-      await nav(page,'dashboard');if(width<768)await page.locator('[data-open-income-overview="gezamenlijk"]').click();const card=width<768?page.locator('#incomeEditModal'):dashboardCard(page);const rows=await breakdown(card);expect(cents(rows[0].amount)).toBe(expected);expect(rows.reduce((sum,r)=>sum+cents(r.amount),0)).toBe(cents(await card.locator('.metric-value').innerText()));if(width<768)await card.getByRole('button',{name:'Sluiten',exact:true}).click();
+      await nav(page,'dashboard');if(width<768)await mobileIncome(page).click();const card=width<768?page.locator('#incomeEditModal'):dashboardCard(page);const rows=await breakdown(card);expect(cents(rows[0].amount)).toBe(expected);expect(rows.reduce((sum,r)=>sum+cents(r.amount),0)).toBe(cents(await card.locator('.metric-value').innerText()));if(width<768)await card.getByRole('button',{name:'Sluiten',exact:true}).click();
     }
     // Both explicit zero values retain the salary row rather than hiding it.
-    await page.evaluate(()=>commitChange(()=>{state.transactions=[];state.monthlyIncomeOverrides={'2026-10':{dion:0,dara:0}};}));await nav(page,'dashboard');if(width<768)await page.locator('[data-open-income-overview="gezamenlijk"]').click();const zero=await breakdown(width<768?page.locator('#incomeEditModal'):dashboardCard(page));expect(zero[0].label).toBe('Salarissen');expect(cents(zero[0].amount)).toBe(0);expect(errors).toEqual([]);
+    await page.evaluate(()=>commitChange(()=>{state.transactions=[];state.monthlyIncomeOverrides={'2026-10':{dion:0,dara:0}};}));await nav(page,'dashboard');if(width<768)await mobileIncome(page).click();const zero=await breakdown(width<768?page.locator('#incomeEditModal'):dashboardCard(page));expect(zero[0].label).toBe('Salarissen');expect(cents(zero[0].amount)).toBe(0);expect(errors).toEqual([]);
   });
 }
 test('source transactions preserve physical account isolation, privacy and split projection identity',async({page})=>{
@@ -158,14 +174,14 @@ for(const width of [390,1440])test(`private receipts stay on physical account an
   expect(effects.privateCash.accountContext).toBe('dion');expect(effects.privateCash.effects.accountCashflow).toBe(40);expect(effects.privateCash.effects.incomeImpact).toBe(0);expect(effects.jointBudget).toBe(80);
   expect(effects.jointRows).not.toContain('private-refund-joint-category');expect(effects.jointRows).toContain('joint-receipt-personal-destination');
   for(const tab of ['dashboard','gezamenlijk']){
-    await nav(page,tab);if(width<768)await page.locator(`[data-open-income-overview="${tab==='dashboard'?'gezamenlijk':tab}"]`).click();
+    await nav(page,tab);if(width<768)await mobileIncome(page).click();
     const card=width<768?page.locator('#incomeEditModal'):tab==='dashboard'?dashboardCard(page):jointCard(page);
     const rows=await breakdown(card);expect(cents(rows.find(row=>row.label==='Belastingteruggave').amount)).toBe(5000);expect(cents(rows.find(row=>row.label==='Vergoedingen').amount)).toBe(2000);expect(cents(rows.find(row=>row.label==='Overige inkomsten').amount)).toBe(9000);
     await card.getByRole('button',{name:'Transacties bij Belastingteruggave bekijken',exact:true}).click();await expect(page.locator('[data-income-transaction-id="tax"]')).toBeVisible();await expect(page.locator('[data-income-transaction-id="joint-receipt-personal-destination"]')).toBeVisible();await expect(page.locator('[data-income-transaction-id^="private-"],[data-income-transaction-id="personal"]')).toHaveCount(0);
     await page.locator('#transactionModal').getByRole('button',{name:'Sluiten',exact:true}).click();if(width<768)await card.getByRole('button',{name:'Sluiten',exact:true}).click();
   }
   for(const owner of ['dion','dara']){
-    await nav(page,owner);if(width<768)await page.locator(`[data-open-income-overview="${owner}"]`).click();
+    await nav(page,owner);if(width<768)await mobileIncome(page).click();
     const card=width<768?page.locator('#incomeEditModal'):page.locator(`#tab-${owner} .overview-kpi-row [data-personal-kpi="income"]`);
     for(const label of ['Overige inkomsten','Belastingteruggave','Vergoedingen']){
       await card.getByRole('button',{name:`Transacties bij ${label} bekijken`,exact:true}).click();await expect(page.locator(`[data-income-transaction-id^="private-${owner}-"]`)).not.toHaveCount(0);await expect(page.locator('[data-income-transaction-id="joint-receipt-personal-destination"]')).toHaveCount(0);await page.locator('#transactionModal').getByRole('button',{name:'Sluiten',exact:true}).click();
@@ -180,16 +196,26 @@ for(const width of [390,1440])test(`private receipts stay on physical account an
 
 test('personal overview respects shared-tab privacy and read-only income',async({page})=>{
   const errors=await boot(page,390),before=await capture(page),storage=await storedData(page);
-  await nav(page,'dara');const card=page.locator('#tab-dara [data-personal-kpi-mobile="income"]');
+  await nav(page,'dara');const card=mobileIncome(page);
   // A card already rendered before a privacy change must still recheck permissions on click.
   await page.evaluate(()=>{window.FinizeAuth={...window.FinizeAuth,enabled:true,assignment:{role:'dion'},profile:{hiddenKpis:[]},householdMembers:[{role:'dara',sharePersonalTab:false,hiddenKpis:[]}]};});
+  // The live dashboard resolves the current user at click time.
   await card.click();
+  await expect(page.locator('#incomeOverviewTitle')).toHaveText('Totaal inkomen Dion');
+  await page.locator('[data-close-income-overview]').click();
+  // Exercise an explicit stale request for Dara as well, including both permission gates.
+  await page.setViewportSize({width:1440,height:1000});
+  await nav(page,'gezamenlijk');
+  const stale=page.locator('#tab-gezamenlijk [data-open-income-overview]');
+  await stale.evaluate(button=>button.dataset.openIncomeOverview='dara');
+  const requestDara=()=>stale.click();
+  await requestDara();
   await expect(page.locator('#incomeEditModal')).not.toHaveClass(/open/);
   await page.evaluate(()=>{window.FinizeAuth.householdMembers[0].sharePersonalTab=true;window.FinizeAuth.householdMembers[0].hiddenKpis=['income'];});
-  await card.click();
+  await requestDara();
   await expect(page.locator('#incomeEditModal')).not.toHaveClass(/open/);
   await page.evaluate(()=>{window.FinizeAuth.householdMembers[0].hiddenKpis=[];});
-  await card.click();
+  await requestDara();
   await expect(page.locator('#incomeOverviewTitle')).toHaveText('Totaal inkomen Dara');
   await expect(page.locator('[data-edit-overview-income]')).toHaveCount(0);
   await page.locator('#incomeEditModal').getByRole('button',{name:'Sluiten',exact:true}).click();
