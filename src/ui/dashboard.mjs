@@ -20,9 +20,9 @@ export function forecastPeriod(p){
   const from=start.slice(0,4)===p.horizon.endDate.slice(0,4)?date(start):dated(start);
   return `${from} – ${dated(p.horizon.endDate)} · ${p.horizon.kind==='allowance-window'?'Zakgeldprognose tot einde maand':['manual','month-limit'].includes(p.horizon.kind)?'Einddatum inbegrepen':p.horizon.boundary==='end-of-day'?'Tot volgend salaris · Einddatum inbegrepen':'Tot vóór volgend salaris'}`;
 }
-export function pointMeaning(events,isMinimum){
+export function pointMeaning(events,isMinimum,historical=false){
   const income=events.some(e=>e.amountCents>0),expense=events.some(e=>e.amountCents<0);
-  return {income,expense,isMinimum,label:[isMinimum?'Laagste prognose':'',income?'Inkomst':'',expense?'Uitgave':'',!income&&!expense?'Saldopunt zonder concrete betaling':''].filter(Boolean).join(' · ')};
+  return {income,expense,isMinimum,label:[isMinimum?(historical?'Laagste bekende saldo':'Laagste prognose'):'',income?'Inkomst':'',expense?'Uitgave':'',!income&&!expense?'Saldopunt zonder concrete betaling':''].filter(Boolean).join(' · ')};
 }
 export function horizonEnd(filter,today,custom){
   if(filter==='salary')return undefined;
@@ -174,28 +174,51 @@ function paymentsHtml(p,deps){
     return open?`<li><button type="button" class="p3-payment p3-payment-button" data-p3-event="${escape(e.id)}">${row}</button></li>`:`<li class="p3-payment">${row}</li>`;
   }).join('')||'<li class="p3-empty">Geen toekomstige vaste betalingen of inkomsten binnen deze periode.</li>';
 }
-function chartHtml(p,width=720,compact=false){
+function chartMinimumHtml(day, historical, buffer){
+  if(!day) return '';
+  const balance = day.displayBalanceCents;
+  const tone = balance < 0 ? 'negative' : balance < buffer ? 'low' : 'safe';
+  const difference = balance - buffer;
+  const comparison = difference === 0 ? 'Op buffer' : money(Math.abs(difference)) + (difference < 0 ? ' onder buffer' : ' boven buffer');
+  return `<div class="p3-chart-minimum ${tone}">
+    <span>${historical ? 'Laagste bekende saldo' : 'Laagste verwachte saldo'} · ${date(day.date)}</span>
+    <strong>${money(balance)}</strong>
+    <small>Buffer ${money(buffer)} · ${balance < 0 ? 'Negatief saldo' : comparison}</small>
+  </div>`;
+}
+export function chartHtml(p,width=720,compact=false){
   width=Math.max(210,width);const plotStart=76,plotEnd=width-24;
   if(p&&!p.horizon.endDate)return '<p class="p3-empty">Een betrouwbaar volgend salaris- of zakgeldmoment ontbreekt. Kies een andere periode of controleer de inkomensplanning bij Bankrekeningen.</p>';
   if(!p)return '<p class="p3-empty">Een bruikbaar beginsaldo ontbreekt. Stel een saldo-ijkpunt in.</p>';
   const days=chartDays(p),known=days.filter(d=>Number.isSafeInteger(d.displayBalanceCents)),values=known.map(d=>d.displayBalanceCents),lo=Math.min(0,p.bufferCents,...values),hi=Math.max(p.bufferCents,...values,100),range=hi-lo||1;
-  const chartHeight=compact?(known.length?126:38):width>=440?205:245,baseline=chartHeight-(compact?28:40);
-  const x=i=>plotStart+i*(plotEnd-plotStart)/Math.max(1,days.length-1),y=v=>baseline-(v-lo)/range*(baseline-32);
+  const chartHeight=compact?(known.length?166:38):width>=440?205:245,baseline=chartHeight-(compact?28:40);
+  const x=i=>plotStart+i*(plotEnd-plotStart)/Math.max(1,days.length-1),y=v=>baseline-12-(v-lo)/range*(baseline-44);
   const segments=chartSegments(known,p.asOfDate),pathFor=rows=>rows.map((d,i)=>`${i?'L':'M'}${x(days.indexOf(d)).toFixed(2)},${y(d.displayBalanceCents).toFixed(2)}`).join(' ');
-  const segment=(rows,kind)=>{if(!rows.length)return '';const lineRows=kind==='history'&&segments.future.length?[...rows,segments.future[0]]:rows;const path=pathFor(lineRows),from=x(days.indexOf(lineRows[0])),to=x(days.indexOf(lineRows.at(-1)));return `<path d="${path} L${to},${baseline} L${from},${baseline} Z" class="p3-area p3-${kind}"/><path d="${path}" class="p3-line p3-${kind}" data-from="${rows[0].date}" data-to="${rows.at(-1).date}"/>`;};
+  const segment=(rows,kind)=>{if(!rows.length)return '';const lineRows=kind==='history'&&segments.future.length?[...rows,segments.future[0]]:rows;const path=pathFor(lineRows),from=x(days.indexOf(lineRows[0])),to=x(days.indexOf(lineRows.at(-1)));return `<path d="${path} L${to},${y(0)} L${from},${y(0)} Z" class="p3-area p3-${kind}"/><path d="${path}" class="p3-line p3-${kind}" data-from="${rows[0].date}" data-to="${rows.at(-1).date}"/>`;};
   const todayIndex=days.findIndex(d=>d.date===p.asOfDate),today=segments.past.length&&todayIndex>=0?`<line class="p3-today" x1="${x(todayIndex)}" x2="${x(todayIndex)}" y1="28" y2="${baseline}"/><text class="p3-today-label" x="${Math.max(plotStart,Math.min(plotEnd-48,x(todayIndex)+5))}" y="20">Vandaag</text>`:'';
-  const ticks=(compact?[0,1,2]:[0,1,2,3]).map(i=>{const v=lo+range*i/(compact?2:3),yy=y(v);return `<line x1="${plotStart}" x2="${plotEnd}" y1="${yy}" y2="${yy}" class="p3-gridline"/><text x="${plotStart-5}" y="${yy+4}" text-anchor="end">${money(Math.round(v)).replace(',00','')}</text>`;}).join('');
+  const divisions = compact ? 2 : 3;
+  const ticks = Array.from({length:divisions+1}, (_,i)=>lo+range*i/divisions)
+    .filter(v=>Math.abs(y(v)-y(0)) >= 16)
+    .map(v=>{
+      const yy = y(v);
+      const label = money(range < 1000 ? Math.round(v) : Math.round(v/100)*100).replace(',00','');
+      return `<line x1="${plotStart}" x2="${plotEnd}" y1="${yy}" y2="${yy}" class="p3-gridline"/><text x="${plotStart-5}" y="${yy+4}" text-anchor="end">${label}</text>`;
+    }).join('');
+  const zero = `<line class="p3-zero-line" x1="${plotStart}" x2="${plotEnd}" y1="${y(0)}" y2="${y(0)}"/><text x="${plotStart-5}" y="${y(0)+4}" text-anchor="end">€ 0</text>`;
+  const buffer = p.bufferCents > 0 ? `<line x1="${plotStart}" x2="${plotEnd}" y1="${y(p.bufferCents)}" y2="${y(p.bufferCents)}" class="p3-buffer-line"/>` : '';
   const labels=[...new Set([0,Math.floor((days.length-1)/2),days.length-1])].map(i=>`<text x="${x(i)}" y="${chartHeight-11}" text-anchor="${i===0?'start':i===days.length-1?'end':'middle'}">${date(days[i].date)}</text>`).join('');
-  const minimumDate=known.reduce((lowest,day)=>!lowest||day.displayBalanceCents<lowest.displayBalanceCents?day:lowest,null)?.date;
+  const historical = p.horizon.endDate < p.asOfDate;
+  const minimum = (historical ? segments.past : segments.future).reduce((lowest,day)=>!lowest||day.displayBalanceCents<lowest.displayBalanceCents?day:lowest,null);
+  const minimumDate = minimum?.date;
   const events=chartPaymentEvents(p),points=days.map((d,i)=>({d,i,events:events.filter(e=>e.date===d.date)})).filter(({d,i,events})=>Number.isSafeInteger(d.displayBalanceCents)&&(events.length||d.date===minimumDate||d===known[0]||i===days.length-1));
   const markers=points.map(({d,i,events})=>{
-    const meaning=pointMeaning(events,d.date===minimumDate),cx=x(i),cy=y(d.displayBalanceCents);
+    const meaning=pointMeaning(events,d.date===minimumDate,historical),cx=x(i),cy=y(d.displayBalanceCents);
     const dot=meaning.income?'p3-income':meaning.expense?'p3-expense':'p3-neutral';
-    return `<g role="button" tabindex="0" data-p3-point="${d.date}" aria-label="${meaning.isMinimum?'Minimum · ':''}${date(d.date)}: ${money(d.displayBalanceCents)} · ${meaning.label}" aria-pressed="false"><circle class="p3-hit" cx="${cx}" cy="${cy}" r="22" fill="transparent"/>${meaning.isMinimum?`<rect class="p3-min" x="${cx-7}" y="${cy-7}" width="14" height="14" rx="2" transform="rotate(45 ${cx} ${cy})"/>`:''}<circle cx="${cx}" cy="${cy}" r="${meaning.isMinimum?3:4}" class="${dot}"/>${meaning.income&&meaning.expense?`<circle cx="${cx}" cy="${cy}" r="8" class="p3-mixed"/>`:''}${meaning.isMinimum&&!compact?`<text class="p3-min-label" x="${Math.max(plotStart,Math.min(plotEnd-6,cx))}" y="${Math.max(15,cy-16)}" text-anchor="${cx>(plotStart+plotEnd)/2?'end':'start'}">Minimum · ${date(d.date)}</text>`:''}</g>`;
+    return `<g role="button" tabindex="0" data-p3-point="${d.date}" aria-label="${meaning.isMinimum?'Minimum · ':''}${date(d.date)}: ${money(d.displayBalanceCents)} · ${meaning.label}" aria-pressed="false"><circle class="p3-hit" cx="${cx}" cy="${cy}" r="22" fill="transparent"/>${meaning.isMinimum?`<rect class="p3-min" x="${cx-4}" y="${cy-4}" width="8" height="8" rx="1" transform="rotate(45 ${cx} ${cy})"/>`:''}<circle cx="${cx}" cy="${cy}" r="${meaning.isMinimum?2:4}" class="${dot}"/>${meaning.income&&meaning.expense?`<circle cx="${cx}" cy="${cy}" r="8" class="p3-mixed"/>`:''}${meaning.isMinimum&&!compact?`<text class="p3-min-label" x="${Math.max(plotStart,Math.min(plotEnd-6,cx))}" y="${Math.max(15,cy-16)}" text-anchor="${cx>(plotStart+plotEnd)/2?'end':'start'}">Minimum · ${date(d.date)}</text>`:''}</g>`;
   }).join('');
   const unknown=days.filter(d=>!Number.isSafeInteger(d.displayBalanceCents));
   const gap=unknown.length?`<p class="p3-caption" data-p3-unknown-days>${date(unknown[0].date)} – ${date(unknown.at(-1).date)}: saldo onbekend.<span class="p3-wide"> Een bruikbaar beginsaldo ontbreekt voor deze dagen; de lijn begint bij het eerste bekende saldo.</span></p>`:'';
-  return `<div class="p3-chart">${gap}<svg viewBox="0 0 ${width} ${chartHeight}" role="group" aria-label="Verwachte saldo-ontwikkeling; selecteer een dag voor bedragen en gebeurtenissen">${known.length?ticks:''}${segment(segments.past,'history')}${segment(segments.future,'future')}${known.length?`<line x1="${plotStart}" x2="${plotEnd}" y1="${y(p.bufferCents)}" y2="${y(p.bufferCents)}" class="p3-buffer-line"/>`:''}${today}${markers}${labels}</svg><div class="p3-chart-legend">${segments.past.length?'<span class="p3-history-key p3-wide"><i aria-hidden="true">━</i> Verstreken dagen</span>':''}<span class="p3-wide">━ Vandaag en toekomst</span><span class="p3-mobile">━ Saldo</span><span class="p3-income-key">● Inkomsten</span><span class="p3-expense-key">● Uitgaven</span><span>◇ Minimum</span><span>┄ Buffer ${money(p.bufferCents)}</span></div><div class="p3-chart-controls"><label class="p3-day-select">Bekijk een dag <select data-p3-day aria-label="Dag in saldo-ontwikkeling">${days.map(d=>`<option value="${d.date}">${date(d.date)}${Number.isSafeInteger(d.displayBalanceCents)?'':' · onbekend'}</option>`).join('')}</select></label><div class="p3-point-detail" data-p3-point-detail aria-live="polite" hidden></div></div></div>`;
+  return `<div class="p3-chart">${gap}<svg viewBox="0 0 ${width} ${chartHeight}" role="group" aria-label="Verwachte saldo-ontwikkeling; selecteer een dag voor bedragen en gebeurtenissen">${known.length?ticks+zero+buffer:''}${segment(segments.past,'history')}${segment(segments.future,'future')}${today}${markers}${labels}</svg>${chartMinimumHtml(minimum,historical,p.bufferCents)}<div class="p3-chart-legend">${segments.past.length?'<span class="p3-history-key p3-wide"><i aria-hidden="true">━</i> Verstreken dagen</span>':''}<span class="p3-wide">━ Vandaag en toekomst</span><span class="p3-mobile">━ Saldo</span><span class="p3-income-key">● Inkomsten</span><span class="p3-expense-key">● Uitgaven</span><span>◇ Minimum</span>${buffer?'<span class="p3-buffer-key">┄ Buffer</span>':''}</div><div class="p3-chart-controls"><label class="p3-day-select">Bekijk een dag <select data-p3-day aria-label="Dag in saldo-ontwikkeling">${days.map(d=>`<option value="${d.date}">${date(d.date)}${Number.isSafeInteger(d.displayBalanceCents)?'':' · onbekend'}</option>`).join('')}</select></label><div class="p3-point-detail" data-p3-point-detail aria-live="polite" hidden></div></div></div>`;
 }
 const info=(key,title,content,buttonLabel='ⓘ')=>`<button type="button" class="p3-info-button" data-p3-info="${key}" aria-label="Uitleg over ${escape(title)}" aria-controls="p3-info-${key}" aria-expanded="false">${buttonLabel}</button><div class="p3-info-popover" id="p3-info-${key}" popover="auto" role="dialog" aria-modal="false" aria-label="${escape(title)}" data-p3-info-panel="${key}"><div class="p3-info-heading"><strong>${title}</strong><button type="button" class="text-button small" data-p3-close-info="${key}" aria-label="Sluiten · uitleg over ${escape(title)}">Sluiten</button></div>${content}</div>`;
 const savingDate=value=>value?new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z')):'maandultimo';
@@ -250,7 +273,7 @@ function outlookHtml(p,profile,label,iconSvg,bankMarkup='',hasRecap=false,localB
 function chartStatsHtml(p,iconSvg){
   if(!p)return '';
   const v=liquidityView(p);
-  return `<div class="p3-chart-stat"><span class="p3-chart-stat-icon" aria-hidden="true">${iconSvg('download')}</span><span><small>Laagste prognose</small><strong>${money(v.minimum)}</strong></span>${info('minimum','Laagste prognose',`<p>Het laagste verwachte saldo vanaf vandaag tot vlak vóór je volgende salaris- of zakgeldontvangst, inclusief je huidige saldo. Deze KPI verandert niet wanneer je de grafiekperiode wisselt.</p>${qualityHelp(p)}`)}</div><div class="p3-chart-stat"><span class="p3-chart-stat-icon" aria-hidden="true">${iconSvg('shield')}</span><span><small>Buffer</small><strong>${money(v.buffer)}</strong></span>${info('buffer','Buffer',`<p>De buffer is de veiligheidsmarge die je op deze rekening wilt houden. Veilig te sparen op maandultimo beschermt deze marge. Je buffer is geen aparte bankboeking.</p>${action('settings','Buffer instellen')}`)}</div>`;
+  return `<div class="p3-chart-stat"><span class="p3-chart-stat-icon" aria-hidden="true">${iconSvg('download')}</span><span><small>Minimum tot volgend inkomen</small><strong>${money(v.minimum)}</strong></span>${info('minimum','Laagste saldo tot volgend inkomen',`<p>Het laagste verwachte saldo vanaf vandaag tot vlak vóór je volgende salaris- of zakgeldontvangst, inclusief je huidige saldo. Deze KPI verandert niet wanneer je de grafiekperiode wisselt.</p>${qualityHelp(p)}`)}</div><div class="p3-chart-stat"><span class="p3-chart-stat-icon" aria-hidden="true">${iconSvg('shield')}</span><span><small>Buffer</small><strong>${money(v.buffer)}</strong></span>${info('buffer','Buffer',`<p>De buffer is de veiligheidsmarge die je op deze rekening wilt houden. Veilig te sparen op maandultimo beschermt deze marge. Je buffer is geen aparte bankboeking.</p>${action('settings','Buffer instellen')}`)}</div>`;
 }
 function yearHtml(year,getMonth){
   const v=yearView(year,getMonth),max=Math.max(1,...v.months.filter(m=>!m.missing).flatMap(m=>[m.income,m.spent]));
