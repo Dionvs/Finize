@@ -125,6 +125,8 @@
   .p3-goals.savings-goals{margin-top:8px}
   .savings-heading{justify-content:space-between;flex-wrap:wrap;margin-bottom:4px}
   .savings-heading button.small{font-size:var(--type-body);font-weight:500;gap:4px}
+  .savings-required{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 8px;padding:12px 0 4px;border-top:1px solid var(--border-default);font-size:var(--type-small);color:var(--text-secondary)}
+  .savings-required strong{margin-inline-start:auto;font-size:var(--type-body);color:var(--text-primary);font-variant-numeric:tabular-nums}
   .savings-link{margin-top:8px;color:var(--action-primary);border-color:currentColor}
   .savings-allocation dl{margin:12px 0}
   .savings-allocation dl>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:12px 0;border-bottom:1px solid var(--border-default)}

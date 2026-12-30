@@ -950,3 +950,25 @@ test('gedeeltelijk ontvangen zakgeld blijft bij de geplande bron zonder dubbelte
   await expect(allowance).toHaveText(planned);
   await expect(sheet.getByText('Interne bijschrijvingen')).toHaveCount(0);
 });
+
+for(const width of [360,390,430]) test('maandinleg en één scroll bij twintig doelen '+width,async({page})=>{
+  const book=seed();
+  const base=book.spaardoelen.gezamenlijk[0];
+  book.spaardoelen.gezamenlijk=[
+    {...base,doeldatum:'2027-09-01',doelbedrag:1200,algespaard:0,vasteInleg:40},
+    {...base,id:'fixed',doeldatum:'',doelbedrag:2050,vasteInleg:75},
+    {...base,id:'done',doelbedrag:2000},
+    ...Array.from({length:17},(_,i)=>({...base,id:'free'+i,doeldatum:'',vasteInleg:0}))
+  ];
+  await boot(page,{book,width});
+  await expect(page.locator('.p3-chart-minimum')).toBeVisible();
+  await page.locator('#bottomNav [data-tab=spaardoelen]').click();
+  const list=page.locator('.savings-goals .p3-goal-list');
+  await expect(list.locator('.savings-row')).toHaveCount(20);
+  expect(await list.evaluate(el=>el.scrollHeight<=el.clientHeight+1)).toBe(true);
+  const total=page.locator('.savings-required');
+  await expect(total).toHaveText('Totaal inleg nodig voor doelen: € 150,00 / maand');
+  await total.scrollIntoViewIfNeeded();
+  await expect(total).toBeInViewport({ratio:1});
+  expect((await total.boundingBox()).y+(await total.boundingBox()).height).toBeLessThanOrEqual((await page.locator('#bottomNav').boundingBox()).y);
+});

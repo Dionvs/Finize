@@ -87,7 +87,14 @@
 .p3-gridline{stroke:var(--border-soft);stroke-width:1}
 .p3-area{fill:var(--green);opacity:.1}
 .p3-line{fill:none;stroke:var(--navy-bright);stroke-width:2.5;stroke-linejoin:round}
-.p3-buffer-line{stroke:var(--red);stroke-width:1.3;stroke-dasharray:5 4}
+.p3-zero-line{stroke:var(--text-secondary);stroke-width:1}
+.p3-chart-minimum{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;margin:4px 0 10px;font-size:var(--type-small);color:var(--text-secondary)}
+.p3-chart-minimum strong{margin-inline-start:auto;font-size:var(--type-body);font-variant-numeric:tabular-nums}
+.p3-chart-minimum small{flex-basis:100%;font-size:inherit}
+.p3-chart-minimum.safe strong{color:var(--success-text)}
+.p3-chart-minimum.low strong,.p3-chart-minimum.low small,.p3-buffer-key{color:var(--warning-text)}
+.p3-chart-minimum.negative strong,.p3-chart-minimum.negative small{color:var(--danger-text)}
+.p3-buffer-line{stroke:var(--warning-graphic);stroke-width:1.3;stroke-dasharray:5 4}
 .p3-min{fill:var(--card);stroke:var(--text);stroke-width:2}
 .p3-expense{fill:var(--red);stroke:var(--card);stroke-width:1.5}
 .p3-neutral{fill:var(--navy-bright);stroke:var(--card);stroke-width:1.5}
@@ -260,7 +267,7 @@
 .p3-chart-stat-icon{display:grid;place-items:center;flex:0 0 31px;height:31px;background:#eef3df;color:#478d24;border-radius:50%}
 .p3-chart-stat-icon svg{width:19px;height:19px}
 .p3-chart-stat>span:nth-child(2){display:flex;flex-direction:column;min-width:0}
-.p3-chart-stat small{font-size:var(--type-small);white-space:nowrap}.p3-chart-stat strong{font-size:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.p3-chart-stat small{font-size:var(--type-small)}.p3-chart-stat strong{font-size:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .p3-chart-stat .p3-info-button{font-size:12px;border:0;background:none;padding:0;min-width:20px;min-height:30px;color:#65824d}
 @media(min-width:768px){
 .p3-budgets-section{display:none}

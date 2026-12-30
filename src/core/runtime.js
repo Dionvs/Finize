@@ -4,7 +4,7 @@ import { incomeSourceLabel, personalMonthIncome, personalMonthRemaining } from '
 import { newerProviderBalance, attachCurrentBalance, selectCurrentAccountBalance, selectStoredProviderBalance } from './current-account-balance.mjs';
 import { installBankConnection } from '../ui/bank-connection.mjs';
 import { fixedPaymentDay, fixedCashDate } from './liquidity-settings.mjs';
-import { createDashboard, loadingSkeleton, dashboardPeriod, primaryAccount, mobileGoalRow, dashboardRows, budgetRowsHtml } from '../ui/dashboard.mjs';
+import { createDashboard, loadingSkeleton, dashboardPeriod, primaryAccount, mobileGoalRow, budgetRowsHtml } from '../ui/dashboard.mjs';
 import { prepareHistoricalSavings, readHistoricalSavings, recordHistoricalSavings } from './historical-savings.mjs';
 import { recapAvailable, recapDate, recapMonths, selectMonthRecap } from './month-recap.mjs';
 import { balanceRequiredMonths, checkpointHistory } from './balance-checkpoints.mjs';
@@ -6283,6 +6283,16 @@ function showSavingsAllocation(trigger,items,monthly,unallocated){
   modal.firstElementChild.setAttribute('aria-label','Spaarverdeling');
   modal.firstElementChild.onkeydown=event=>{if(event.key==='Escape')close();};
 }
+function requiredGoalTotal(items){
+  const cents = items.reduce((sum, item)=>{
+    if(item.nogTeGaan <= 0) return sum;
+    // F10 includes the fixed contribution for dated goals.
+    const fixed = Math.max(0, Number(item.doel.vasteInleg) || 0);
+    const required = item.doel.doeldatum ? item.benodigdPerMaand : Math.min(fixed, item.nogTeGaan);
+    return sum + Math.round((required ?? 0) * 100);
+  }, 0);
+  return cents / 100;
+}
 function renderSavingsScreen(root,group){
   const owner=group.key,month=getSelectedMonth(),scope=financialScope();
   const editable=!switchingBook&&manageableGoalOwnerKeys().includes(owner);
@@ -6304,7 +6314,8 @@ function renderSavingsScreen(root,group){
     <section class="p3-goals savings-goals" data-goal-owner="${owner}">
       <div class="savings-heading"><h2>${iconSvg('piggy')}Mijn spaardoelen</h2>
       ${editable?`<button type="button" class="primary small" data-add-goal="${owner}">${iconSvg('plus')}Toevoegen</button>`:''}</div>
-      <div class="p3-goal-list">${dashboardRows(items.map(item=>savingsGoalRow(item,owner,editable)),3)||'<p class="hint">Nog geen spaardoelen.</p>'}</div>
+      <div class="p3-goal-list">${items.map(item=>savingsGoalRow(item,owner,editable)).join('')||'<p class="hint">Nog geen spaardoelen.</p>'}</div>
+      <div class="savings-required">Totaal inleg nodig voor doelen: <strong>${eur(requiredGoalTotal(items))} / maand</strong></div>
       <button type="button" class="savings-link" data-allocation>Spaarverdeling bekijken${iconSvg('next')}</button>
     </section><details class="savings-history"><summary>Spaargeschiedenis${iconSvg('next')}</summary>${savingsHistory([owner])}</details>`;
   const total=root.querySelector('.savings-total');

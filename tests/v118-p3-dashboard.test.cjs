@@ -37,3 +37,21 @@ test('betalingskaart toont uitsluitend toekomstige vaste plannen binnen rekening
  assert.deepEqual(paymentEvents({...p,horizon:{endDate:null}}),[]);
  assert.deepEqual(paymentEvents(null),[]);
 });
+
+test('Grafiek houdt nul, buffer en laagste zichtbare prognose apart',()=>{
+  const {chartHtml}=require('../src/ui/dashboard.mjs');
+  for(const [amount,bufferCents,tone] of [[14088,20000,'low'],[1,20000,'low'],[0,20000,'low'],[-1,20000,'negative'],[0,0,'safe'],[20000,20000,'safe']]){
+    const p={asOfDate:'2027-01-03',displayStartDate:'2027-01-02',horizon:{endDate:'2027-01-04'},bufferCents,
+      days:[-20000,513423,amount].map((expectedBalanceCents,i)=>({date:'2027-01-0'+(i+2),expectedBalanceCents}))};
+    const html=chartHtml(p,335,true);
+    assert.ok(html.includes('p3-chart-minimum '+tone));
+    assert.ok(html.includes('Laagste verwachte saldo · 4 jan'));
+    assert.ok(html.includes('<strong>'+money(amount)+'</strong>'));
+    assert.equal(html.includes('p3-buffer-line'),bufferCents>0);
+    const zero=Number(html.match(/class="p3-zero-line"[^>]* y1="([^"]+)"/)[1]);
+    const marker=Number(html.match(/data-p3-point="2027-01-04"[^>]*><circle[^>]* cy="([^"]+)"/)[1]);
+    assert.equal(Math.sign(zero-marker),Math.sign(amount));
+    if(amount===14088) assert.ok(html.includes(money(5912)+' onder buffer'));
+    assert.match(chartHtml({...p,asOfDate:'2027-02-01'}),/Laagste bekende saldo · 2 jan/);
+  }
+});
