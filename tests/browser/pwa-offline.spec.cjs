@@ -10,7 +10,10 @@ test('PWA start offline en geeft geen HTML terug voor ontbrekende assets', async
   await context.setOffline(true);
   await page.reload();
   await expect(page).toHaveTitle('Finize');
-  await expect(page.locator('#tab-dashboard h1')).toHaveText('Dashboard');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await expect(page.locator('#tab-dashboard.active')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Dashboard',exact:true})).toBeVisible();
+  await expect(page.locator('#saveStatus')).toContainText('Offline');
 
   const missingAsset = await page.evaluate(() =>
     fetch('./niet-bestaand-script.js')
