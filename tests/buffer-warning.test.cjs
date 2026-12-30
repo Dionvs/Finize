@@ -16,3 +16,17 @@ for(const amounts of [[-120],[-60,-60]])test('betaald plan vervalt volledig: '+a
 test('budgetschattingen vóór saldo-observatie worden niet bij latere minima opgeteld',()=>{const {s,o}=scenario({budget:300}),input=buildLiquidityInput(s,o);input.observations=[{id:'next',asOfDate:'2026-11-03',amountCents:50000,boundary:'end-of-bank-day'}];const p=projectDailyLiquidity(input);assert.equal(p.days.find(d=>d.date==='2026-11-03').expectedBalanceCents,50000);});
 
 
+
+test('December toont voor januari alleen de melding zonder geschatte budgetuitgaven',()=>{
+  const {s,o}=scenario({balance:100000,budget:300});
+  const w=selectDailyLiquidity(s,o).bufferWarning;
+  const warning={...w,hard:{...w.hard,date:'2027-01-04'},inclusive:{...w.inclusive,date:'2027-01-05'},
+    obligations:w.obligations.map(e=>({...e,date:'2027-01-04'}))};
+  const render=(kind,month)=>bufferWarningHtml({...warning,kind},e=>e.id,()=>'',month);
+  const summary=render('hard','2026-12').split('</summary>')[0];
+  assert.match(summary,/Vaste lasten · 4 januari 2027/);
+  assert.match(summary,/100,00 onder buffer/);
+  assert.doesNotMatch(summary,/budgetuitgaven/i);
+  assert.equal(render('soft','2026-12'),'');
+  assert.match(render('soft','2027-01'),/Mogelijk/);
+});
