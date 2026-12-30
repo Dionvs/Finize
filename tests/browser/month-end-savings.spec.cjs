@@ -68,3 +68,12 @@ for(const width of [320,390,430,1440])test('coverage is advisory while unavailab
    renderActiveTab();
  });await expect(card.locator('.p3-savings-amount')).toHaveText('—');await expect(card.locator('[data-p3-savings-extra]')).toHaveCount(0);await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 500,00');
 });
+
+test('Mobiel toont afwijkende buffers bij sparen en tekort in volgende maand',async({page})=>{
+ await boot(page,320,{balance:205000,buffer:30000});
+ const warning=page.locator('[data-p3-savings-conflict]');
+ await expect(warning).toBeVisible();
+ await expect(warning).toContainText('200,00');
+ await expect(warning).toContainText('300,00');
+ expect(await warning.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+});

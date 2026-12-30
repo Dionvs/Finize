@@ -22,11 +22,33 @@ test('December toont voor januari alleen de melding zonder geschatte budgetuitga
   const w=selectDailyLiquidity(s,o).bufferWarning;
   const warning={...w,hard:{...w.hard,date:'2027-01-04'},inclusive:{...w.inclusive,date:'2027-01-05'},
     obligations:w.obligations.map(e=>({...e,date:'2027-01-04'}))};
-  const render=(kind,month)=>bufferWarningHtml({...warning,kind},e=>e.id,()=>'',month);
+  const render=(kind,month)=>bufferWarningHtml({...warning,kind},e=>e.id,()=>'',{month});
   const summary=render('hard','2026-12').split('</summary>')[0];
   assert.match(summary,/Vaste lasten · 4 januari 2027/);
   assert.match(summary,/100,00 onder buffer/);
   assert.doesNotMatch(summary,/budgetuitgaven/i);
   assert.equal(render('soft','2026-12'),'');
   assert.match(render('soft','2027-01'),/Mogelijk/);
+});
+
+test('Jaarwissel vergelijkt spaarruimte en tekort zonder budgetschattingen op de cent',()=>{
+  const {fixture,options}=require('./helpers/month-end-savings.cjs');
+  const project=(balance,buffer=20000)=>{
+    const state=fixture({asOf:'2026-12-30',balance,buffer});
+    return selectDailyLiquidity(state,{...options(state),incomeKpis:true,monthEndSavingsMonth:'2026-12'});
+  };
+  const render=p=>bufferWarningHtml(p.bufferWarning,e=>e.id,()=>'',p.monthEndSavings);
+  for(const delta of [-1,0,1,5000]){
+    const p=project(200000+delta);
+    assert.equal(p.monthEndSavings.safeCents,Math.max(0,delta));
+    assert.equal(p.bufferWarning.hard.shortfallCents,Math.max(0,-delta));
+    assert.doesNotMatch(render(p),/data-p3-savings-conflict/);
+  }
+  const p=project(205000,30000);
+  assert.equal(p.monthEndSavings.safeCents,5000);
+  assert.equal(p.bufferWarning.hard.shortfallCents,5000);
+  assert.match(render(p),/data-p3-savings-conflict>[^<]*200,00[^<]*300,00/);
+  const saving={...p.monthEndSavings,bufferCents:30000,safeCents:null,indicativeCents:1};
+  assert.match(render({...p,monthEndSavings:saving}),/spreken elkaar tegen/);
+  assert.doesNotMatch(render({...p,monthEndSavings:{...saving,nextMonth:'2027-02'}}),/data-p3-savings-conflict/);
 });
