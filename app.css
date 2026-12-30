@@ -6197,6 +6197,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
 .p3-chart-minimum.low strong,.p3-chart-minimum.low small,.p3-buffer-key{color:var(--warning-text)}
 .p3-chart-minimum.negative strong,.p3-chart-minimum.negative small{color:var(--danger-text)}
 .p3-buffer-line{stroke:var(--warning-graphic);stroke-width:1.3;stroke-dasharray:5 4}
+.p3-min-pointer{stroke:var(--text);stroke-width:1.5}
 .p3-min{fill:var(--card);stroke:var(--text);stroke-width:2}
 .p3-expense{fill:var(--red);stroke:var(--card);stroke-width:1.5}
 .p3-neutral{fill:var(--navy-bright);stroke:var(--card);stroke-width:1.5}
