@@ -593,3 +593,49 @@ test('Een vertraagde maandweergave overschrijft een latere profielkeuze niet',as
   await expect(page.locator('#tab-settings.active')).toBeVisible();
   expect(await page.evaluate(()=>state.meta.bookOwner)).toBe('switch-house');
 });
+
+test('Koude start na Transacties opent direct Dashboard voor dezelfde rekening en maand',async({page,context})=>{
+  await switchFixture(page,context);
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  await expect(page.locator('.active .ledger-search input')).toBeVisible();
+  await context.setOffline(false);
+  await page.addInitScript(()=>{
+    window.openedTabs=[];
+    new MutationObserver(()=>{
+      const tab=document.body?.dataset.activeTab;
+      if(tab && window.openedTabs.at(-1)!==tab)window.openedTabs.push(tab);
+    }).observe(document,{subtree:true,attributes:true,attributeFilter:['data-active-tab']});
+  });
+  await page.goto('/?launch=home');
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await expect(page.locator('#bottomNav .active')).toHaveAttribute('data-tab','dashboard');
+  await expect(page.locator('.wrap.active [data-p3-context=persoonlijk]')).toHaveAttribute('aria-pressed','true');
+  expect(await page.evaluate(()=>[window.openedTabs,getSelectedMonth(),scrollY,window.__finizeBootstrap.initialRenderCount])).toEqual([['dashboard'],'2026-10',0,1]);
+});
+
+test('Warme terugkeer bewaart de actieve rekening, maand en zoekopdracht zonder herstart',async({page,context})=>{
+  await switchFixture(page,context);
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  const search=page.locator('.active .ledger-search input');
+  await search.fill('Testbetaling');
+  await page.evaluate(()=>{
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(search).toHaveValue('Testbetaling');
+  await expect(page.locator('#bottomNav .active')).toHaveAttribute('data-tab','transactions');
+  expect(await page.evaluate(()=>[window.originalDocument,getSelectedMonth(),FinizeAuth.assignment.book,window.__finizeBootstrap.initialRenderCount])).toEqual([true,'2026-10','personal',1]);
+});
+
+test('Een door Android vrijgegeven pagina start na herladen op Dashboard',async({page,context})=>{
+  await switchFixture(page,context);
+  await page.locator('#bottomNav [data-tab=spaardoelen]').click();
+  await expect(page.locator('#tab-spaardoelen.active')).toBeVisible();
+  await context.setOffline(false);
+  await page.addInitScript(()=>Object.defineProperty(document,'wasDiscarded',{value:true}));
+  await page.reload();
+  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+  await expect(page.locator('#bottomNav .active')).toHaveAttribute('data-tab','dashboard');
+  expect(await page.evaluate(()=>[getSelectedMonth(),FinizeAuth.assignment.book])).toEqual(['2026-10','personal']);
+});

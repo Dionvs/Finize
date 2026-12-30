@@ -92,6 +92,9 @@ test('P3 herstel aandelen gezamenlijk Dion Dara en ongewijzigde bedragen en stat
 test('P3 herstel resize 1440 naar 1200 en terug behoudt dataset selectie focus en doelgrootte',async({page})=>{
  await boot(page,1440);
  await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-25');
+ // Resize with an unchanged horizon must never request a new projection.
+ await page.locator('[data-p3-filter]').selectOption('month');
+ await expect(page.locator('[data-p3-day] option')).toHaveCount(31);
  const financialRequests=[];
  page.on('request',request=>{if(request.url().includes('firestore.googleapis.com'))financialRequests.push(request.url());});
  await page.evaluate(()=>{
@@ -106,14 +109,57 @@ test('P3 herstel resize 1440 naar 1200 en terug behoudt dataset selectie focus e
  await page.locator('[data-p3-day]').selectOption('2026-10-18');const point=page.locator('g[data-p3-point="2026-10-18"]');await point.focus();
  const metrics=[];for(const width of [1440,1200,1440,390,320,1440]){await page.setViewportSize({width,height:1000});await expect.poll(()=>page.evaluate(()=>{const svg=document.querySelector('[data-p3-chart] svg');return Math.abs(svg.viewBox.baseVal.width-svg.getBoundingClientRect().width);})).toBeLessThan(.5);await expect(page.locator('[data-p3-day]')).toHaveValue('2026-10-18');await expect(point).toBeFocused();
  const m=await page.evaluate(()=>{const svg=document.querySelector('[data-p3-chart] svg'),r=svg.getBoundingClientRect(),text=svg.querySelector('text'),hit=svg.querySelector('.p3-hit').getBoundingClientRect();return {viewport:innerWidth,chart:r.width,viewBox:svg.viewBox.baseVal.width,font:parseFloat(getComputedStyle(text).fontSize)*r.width/svg.viewBox.baseVal.width,hitWidth:hit.width,hitHeight:hit.height,pageHeight:document.documentElement.scrollHeight,overflow:document.documentElement.scrollWidth>innerWidth};});metrics.push(m);expect(m.font).toBeGreaterThanOrEqual(11.99);expect(m.hitWidth).toBeGreaterThanOrEqual(43.99);expect(m.hitHeight).toBeGreaterThanOrEqual(43.99);expect(m.overflow).toBe(false);if(width===1200){await page.screenshot({path:'.cache/v118-p3-herstel/dashboard-1200.png',fullPage:true});await point.focus();}}
- expect(await page.evaluate(()=>__p3Calls)).toBe(0);expect(financialRequests).toEqual([]);expect(await page.evaluate(()=>JSON.stringify(state)===__p3State)).toBe(true);await point.click();await expect(page.locator('[data-p3-point-detail]')).toContainText('18 okt');await point.tap();await point.focus();await page.keyboard.press('Space');await expect(page.locator('[data-p3-point-detail]')).toContainText('18 okt');
+ expect(await page.evaluate(()=>__p3Calls)).toBe(0);expect(financialRequests).toEqual([]);expect(await page.evaluate(()=>JSON.stringify(state)===__p3State)).toBe(true);// The adjacent point's transparent target overlaps the centre on this chart.
+ const daySelect=page.locator('[data-p3-day]');
+ await daySelect.selectOption('2026-10-19');
+ await point.scrollIntoViewIfNeeded();
+ const box=await point.locator('.p3-hit').boundingBox();
+ const x=box.x+box.width/2,y=box.y+box.height/2;
+ await page.mouse.move(x,y);
+ await expect(page.locator('[data-p3-point-detail]')).toContainText('18 okt');
+ await page.mouse.click(x,y);
+ await expect(page.locator('[data-p3-point-detail]')).toContainText('18 okt');
+ await daySelect.selectOption('2026-10-19');
+ await point.scrollIntoViewIfNeeded();
+ const tapBox=await point.locator('.p3-hit').boundingBox();
+ await page.touchscreen.tap(tapBox.x+tapBox.width/2,tapBox.y+tapBox.height/2);
+ await expect(page.locator('[data-p3-day]')).toHaveValue('2026-10-18');
+ await point.focus();await page.keyboard.press('Space');await expect(page.locator('[data-p3-point-detail]')).toContainText('18 okt');
  // Observer and delegated listeners must be released on navigation/remount.
  await page.locator('[data-p3-action="goals"]').click();await page.setViewportSize({width:1200,height:1000});expect(await page.evaluate(()=>__p3Calls)).toBe(0);await page.evaluate(()=>document.querySelector('#tabs [data-tab="dashboard"]').click());await expect(page.locator('[data-p3-day]')).toBeVisible();expect(await page.evaluate(()=>__p3Calls)).toBe(2);
  fs.writeFileSync('.cache/v118-p3-herstel/resize-metrics.json',JSON.stringify(metrics,null,2));
 });
+test('Salarisperiode naar mobiele maand behoudt de gekozen dag en focus',async({page})=>{
+ await boot(page,1440);
+ await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-25');
+ const before=await page.evaluate(()=>JSON.stringify(state));
+ const point=page.locator('g[data-p3-point="2026-10-18"]');
+ await page.locator('[data-p3-day]').selectOption('2026-10-18');
+ await point.focus();
+ await page.setViewportSize({width:390,height:900});
+ await expect(page.locator('[data-p3-day] option')).toHaveCount(31);
+ await expect(page.locator('[data-p3-day]')).toHaveValue('2026-10-18');
+ await expect(point).toBeFocused();
+ await expect(point).toHaveAttribute('aria-pressed','true');
+ for(const day of ['2026-10-19','2026-10-18']){
+  const hit=page.locator(`[data-p3-point="${day}"] .p3-hit`);
+  await hit.scrollIntoViewIfNeeded();
+  const box=await hit.boundingBox();
+  await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
+  await expect(page.locator('[data-p3-day]')).toHaveValue(day);
+ }
+ expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
+});
 for(const width of [390,320])test(`P3 herstel ${width}px markeringen minimum periode filters en mobiele 12px tekst`,async({page})=>{
- await boot(page,width);await expect(page.locator('[data-p3-period]')).toContainText('14 okt – 25 okt 2026');await expect(page.locator('[data-p3-period]')).toContainText('Tot volgend salaris · Einddatum inbegrepen');await expect(page.locator('g[data-p3-point="2026-10-14"] .p3-neutral')).toHaveCount(1);await expect(page.locator('g[data-p3-point="2026-10-14"] .p3-expense')).toHaveCount(0);await expect(page.locator('.p3-min')).toHaveCount(1);await expect(page.locator('.p3-min-label')).toContainText('24 okt');
+ await boot(page,width);
+ await expect(page.locator('[data-p3-period]')).toContainText('1 okt – 31 okt 2026');
+ await expect(page.locator('[data-p3-day] option')).toHaveCount(31);
+ await expect(page.locator('g[data-p3-point="2026-10-14"] .p3-neutral')).toHaveCount(1);await expect(page.locator('g[data-p3-point="2026-10-14"] .p3-expense')).toHaveCount(0);await expect(page.locator('.p3-min')).toHaveCount(1);await expect(page.locator('.p3-chart-minimum')).toContainText('24 okt');
  const m=await page.evaluate(()=>{const svg=document.querySelector('[data-p3-chart] svg'),r=svg.getBoundingClientRect(),hit=svg.querySelector('.p3-hit').getBoundingClientRect();return {width:innerWidth,chart:r.width,viewBox:svg.viewBox.baseVal.width,hit:hit.width,fontSizes:[...document.querySelectorAll('.p3-savings-date,.p3-goal>div>span,.p3-quality')].map(e=>parseFloat(getComputedStyle(e).fontSize)),overflow:document.documentElement.scrollWidth>innerWidth};});expect(Math.abs(m.chart-m.viewBox)).toBeLessThan(.5);expect(m.hit).toBeGreaterThanOrEqual(43.99);expect(Math.min(...m.fontSizes)).toBeGreaterThanOrEqual(12);expect(m.overflow).toBe(false);fs.writeFileSync(`.cache/v118-p3-herstel/mobile-metrics-${width}.json`,JSON.stringify(m,null,2));
+ await page.setViewportSize({width:1024,height:1000});
+ await page.locator('[data-p3-filter]').selectOption('salary');
+ await expect(page.locator('[data-p3-period]')).toContainText('14 okt – 25 okt 2026');await expect(page.locator('[data-p3-period]')).toContainText('Tot volgend salaris · Einddatum inbegrepen');
+ await expect(page.locator('.p3-min-label')).toContainText('24 okt');
  for(const [filter,end]of [['7','20 okt 2026'],['14','27 okt 2026'],['month','31 okt 2026']]){await page.locator('[data-p3-filter]').selectOption(filter);await expect(page.locator('[data-p3-period]')).toContainText(end);await expect(page.locator('[data-p3-period]')).toContainText('Einddatum inbegrepen');}await page.locator('[data-p3-filter]').selectOption('custom');await page.locator('[data-p3-custom]').fill('2026-10-30');await page.locator('[data-p3-custom]').dispatchEvent('change');await expect(page.locator('[data-p3-period]')).toContainText('30 okt 2026');
  await page.evaluate(()=>{state.accountProfiles[0].liquidity.salaryDays={};document.querySelector('#tabs [data-tab="dashboard"]').click();});await page.locator('[data-p3-filter]').selectOption('salary');await expect(page.locator('[data-p3-period]')).toContainText('onbekend');await page.evaluate(()=>localStorage.removeItem('finize-dashboard-context'));
 });

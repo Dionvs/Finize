@@ -11,6 +11,19 @@ function fixture(){
 async function boot(page,width){await page.setViewportSize({width,height:1100});await page.clock.setFixedTime(new Date('2026-10-26T12:00:00Z'));await page.route('https://**',r=>r.abort());await page.addInitScript(s=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s));},fixture());await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);}
 for(const width of [320,390,430,1440])test('fixed paid/planned stays visual and owner scoped '+width,async({page},info)=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await boot(page,width);const before=await page.evaluate(()=>JSON.stringify(state));
+ if(width<768){
+  for(const [owner,paid] of [['gezamenlijk',50],['dion',55],['dara',60]]){
+   await openAccount(page,owner);
+   await expect(page.locator(`#tab-${owner}.active .ledger-list`)).toBeVisible();
+   const totals=await page.evaluate(owner=>{
+    const rows=FinizeUpdate3.fixedActuals('2026-10').filter(row=>row.id.startsWith(owner+'-'));
+    return [rows.length,rows.reduce((sum,row)=>sum+row.actual,0),rows.reduce((sum,row)=>sum+row.planned,0)];
+   },owner);
+   expect(totals).toEqual([2,paid,200]);
+   expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
+  }
+  await page.setViewportSize({width:1024,height:1000});
+ }
  for(const [owner,paid]of [['gezamenlijk',50],['dion',55],['dara',60]]){
   await page.locator(`[data-tab="${owner}"]:visible`).first().click();const tab=page.locator('#tab-'+owner),row=tab.locator('[data-fixed-payment-total="'+owner+'"]:visible');await expect(row).toHaveCount(1);await expect(row).toContainText(paid+',00');await expect(row).toContainText('200,00');await expect(row.getByRole('progressbar')).toHaveAttribute('aria-valuenow',String(Math.round(paid/2)));await expect(row.locator('.fixed-payment-percent')).toHaveText(Math.round(paid/2)+'%');await expect(tab.locator('.progress-item .fixed-payment-track:visible')).toHaveCount(0);
   await expect(row.locator('.fixed-payment-label')).toHaveText('Betaald / gepland');
@@ -28,6 +41,8 @@ test('overpayment caps the bar but retains actual amount; zero plan is not NaN',
   state.transactions[0].accountDelta=-125;
   state.recurringFixedExpenses.find(r=>r.id==='gezamenlijk-Entertainment').amountHistory[0].amount=0;
  },{throwOnError:true}));
+ await openAccount(page,'gezamenlijk');
+ await page.setViewportSize({width:1024,height:1000});
  await openAccount(page,'gezamenlijk');
  const row=page.locator('#tab-gezamenlijk [data-fixed-payment-total="gezamenlijk"]:visible');
  await expect(row).toContainText('150,00');

@@ -14242,16 +14242,32 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const replaced = (e) => (e.replacedPlans || []).map((plan) => ` (planning ${money2(Math.abs(plan.amountCents))} vervangen)`).join("");
       detail.innerHTML = `<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0, 4)}</strong><button type="button" class="text-button small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div>${d.measured ? `<strong>Bekend saldo: ${money2(d.displayBalanceCents)}</strong><details><summary>Onderliggende prognose</summary>` : ""}<span>Berekend beginsaldo: ${money2(d.openingBalanceCents)}</span><ul>${rows.map((e) => `<li>${escape3(e.type === "balance-basis" ? "Actuele saldobasis" : e.type === "checkpoint" ? "Handmatig saldo-ijkpunt" : deps.eventLabel(e))}: <strong>${signed(e.amountCents)}</strong>${escape3(replaced(e))} <span>(${e.type === "balance-basis" ? "Aansluiting van historisch model op actueel saldo · alleen in deze grafiek" : e.type === "checkpoint" ? "Saldo ingesteld op " + money2(e.observedBalanceCents) : e.type === "bank" ? e.status === "provisional" ? "Voorlopig verwerkt · geboekt, nog nakijken" : "Werkelijk" : e.type === "fixed" ? "Geplande vaste last" : e.type === "allowance" || e.type === "internal-transfer" ? "Geplande interne overboeking" : "Geplande inkomsten"})</span></li>`).join("") || (d.estimatedBudgetCents ? "" : "<li>Geen mutaties</li>")}${d.estimatedBudgetCents ? `<li>Geschatte resterende budgetuitgaven: <strong>${signed(-d.estimatedBudgetCents)}</strong></li>` : ""}</ul><span>Totaal mutaties: ${signed(d.mutationCents)}</span><strong>Berekend eindsaldo: ${money2(d.expectedBalanceCents)}</strong><span>${d.checkpointId ? "Saldo-ijkpunt aan het einde van deze dag · beginsaldo onbekend" : "Berekend uit planning en beschikbare bankboekingen"} · ${status(projection.status)}</span>${d.measured ? "</details>" : ""}`;
     }
-    function chartDay(root2, e) {
+    function chartDay(e, touch = null) {
       var _a2;
-      if (!chartDays(projection).length) return;
       const svg = e.target.closest("[data-p3-chart] svg");
-      if (!svg) return;
+      if (!svg || !projection) return;
       const point = e.target.closest("[data-p3-point]");
-      if (point) return point.dataset.p3Point;
-      const rect = svg.getBoundingClientRect(), x = (e.clientX - rect.left) * svg.viewBox.baseVal.width / rect.width;
-      const index = Math.round(Math.max(0, Math.min(1, (x - 76) / (svg.viewBox.baseVal.width - 100))) * (chartDays(projection).length - 1));
-      return (_a2 = chartDays(projection)[index]) == null ? void 0 : _a2.date;
+      if (point && !touch && !e.target.matches(".p3-hit")) return point.dataset.p3Point;
+      if (point && e.type === "click" && !e.detail) return point.dataset.p3Point;
+      const transform = svg.getScreenCTM();
+      if (!transform) return;
+      const { clientX, clientY } = touch || e;
+      const { x, y } = new DOMPoint(clientX, clientY).matrixTransform(transform.inverse());
+      if (point && e.target.matches(".p3-hit")) {
+        let nearest = point, distance = Infinity;
+        for (const hit of svg.querySelectorAll(".p3-hit")) {
+          const dx = x - hit.cx.baseVal.value, dy = y - hit.cy.baseVal.value;
+          const squared = dx * dx + dy * dy;
+          if (squared < distance) {
+            distance = squared;
+            nearest = hit.parentElement;
+          }
+        }
+        return nearest.dataset.p3Point;
+      }
+      const days = chartDays(projection);
+      const index = Math.round(Math.max(0, Math.min(1, (x - 76) / (svg.viewBox.baseVal.width - 100))) * (days.length - 1));
+      return (_a2 = days[index]) == null ? void 0 : _a2.date;
     }
     function unmount() {
       ++generation;
@@ -14625,18 +14641,27 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         custom = "";
       }
       mobile.addEventListener("change", (event2) => {
+        var _a3;
         if (lastSummary) renderLower(root2, lastSummary);
         const list2 = root2.querySelector("[data-p3-payments]");
         list2.previousElementSibling.outerHTML = paymentsHead(deps.iconSvg, event2.matches);
         if (projection) list2.innerHTML = paymentsHtml(projection, deps);
         if (!event2.matches || filter === "month" && !custom) return;
+        const focused = document.activeElement;
+        const focusDay = (_a3 = focused == null ? void 0 : focused.dataset) == null ? void 0 : _a3.p3Point;
+        const focusSelect = focused == null ? void 0 : focused.matches("[data-p3-day]");
         filter = "month";
         custom = "";
-        selectedDay = null;
         root2.querySelector("[data-p3-filter]").value = filter;
         root2.querySelector("[data-p3-custom]").value = "";
         root2.querySelector(".p3-custom").hidden = true;
-        load(root2);
+        const update2 = load(root2);
+        const request2 = generation;
+        void update2.then(() => {
+          if (request2 !== generation || !root2.isConnected || document.activeElement !== document.body) return;
+          const target = focusDay ? root2.querySelector(`[data-p3-point="${focusDay}"]`) : focusSelect ? root2.querySelector("[data-p3-day]") : null;
+          target == null ? void 0 : target.focus({ preventScroll: true });
+        });
       }, { signal });
       const selection = deps.navigationContext();
       context = selection.personal ? "persoonlijk" : "gezamenlijk";
@@ -14732,14 +14757,14 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         root2.querySelectorAll("[data-p3-point]").forEach((point) => point.setAttribute("aria-pressed", "false"));
       };
       root2.addEventListener("pointermove", (e) => {
-        var _a3, _b3;
+        var _a3;
         if (e.pointerType !== "mouse" || e.buttons) return;
-        const day = (_a3 = e.target.closest("[data-p3-point]")) == null ? void 0 : _a3.dataset.p3Point;
+        const day = e.target.closest("[data-p3-point]") && chartDay(e);
         if (!day) {
           hideHover();
           return;
         }
-        if (day !== selectedDay || ((_b3 = root2.querySelector("[data-p3-point-detail]")) == null ? void 0 : _b3.hidden)) showDay(root2, day);
+        if (day !== selectedDay || ((_a3 = root2.querySelector("[data-p3-point-detail]")) == null ? void 0 : _a3.hidden)) showDay(root2, day);
         const detail = root2.querySelector("[data-p3-point-detail]");
         detail == null ? void 0 : detail.setAttribute("data-hover-detail", "");
         if (innerWidth >= 768 && detail) {
@@ -14767,9 +14792,15 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           showDay(root2, point.dataset.p3Point);
         }
       }, { signal });
+      let chartTouch = null;
+      root2.addEventListener("pointerup", (e) => {
+        chartTouch = e.pointerType === "touch" && e.target.closest("[data-p3-chart] svg") ? { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY } : null;
+      }, { signal });
       root2.addEventListener("click", (e) => {
         var _a3, _b3, _c2, _d, _e;
-        const day = chartDay(root2, e);
+        const touch = (chartTouch == null ? void 0 : chartTouch.pointerId) === e.pointerId ? chartTouch : null;
+        chartTouch = null;
+        const day = chartDay(e, touch);
         if (day) showDay(root2, day);
         if (e.target.closest("[data-p3-close-detail]")) {
           root2.querySelector("[data-p3-point-detail]").hidden = true;
@@ -22357,10 +22388,12 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     }
   }
   function requestedBookView(session) {
-    var _a2;
+    var _a2, _b2, _c2, _d, _e;
     const view = readBookView(localStorage, bookViewKey());
-    const entry = readBookView(sessionStorage, ((_a2 = session == null ? void 0 : session.user) == null ? void 0 : _a2.uid) && "finize-view:" + session.user.uid);
-    if (entry.book === currentBook() && entry.tab) {
+    const navigationType = (_d = (_b2 = (_a2 = window.navigation) == null ? void 0 : _a2.activation) == null ? void 0 : _b2.navigationType) != null ? _d : (_c2 = performance.getEntriesByType("navigation")[0]) == null ? void 0 : _c2.type;
+    if (document.wasDiscarded || navigationType !== "reload") view.tab = "dashboard";
+    const entry = readBookView(sessionStorage, ((_e = session == null ? void 0 : session.user) == null ? void 0 : _e.uid) && "finize-view:" + session.user.uid);
+    if (!document.wasDiscarded && entry.book === currentBook() && entry.tab) {
       view.tab = entry.tab;
       if (/^\d{4}-(0[1-9]|1[0-2])$/.test(entry.month)) view.month = entry.month;
     }
@@ -31118,7 +31151,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           const entryKey = ((_e = session == null ? void 0 : session.user) == null ? void 0 : _e.uid) && "finize-view:" + session.user.uid;
           const entry = readBookView(sessionStorage, entryKey);
           const tab = view.tab;
-          if (entry.book === currentBook() && window.innerWidth < 768 && ["persoonlijk", "gezamenlijk"].includes(entry.tab)) mobileDestination = "transactions";
+          if (entry.book === currentBook() && window.innerWidth < 768 && ["persoonlijk", "gezamenlijk"].includes(tab)) mobileDestination = "transactions";
           if (tab === "persoonlijk" && currentBook() === "personal") activeTab = update6AccountContext().role;
           else if (["gezamenlijk", "dion", "dara", "dashboard", "settings", "spaardoelen", "data"].includes(tab)) activeTab = tab;
           if (entryKey && entry.tab) sessionStorage.setItem(entryKey, JSON.stringify({ book: entry.book }));

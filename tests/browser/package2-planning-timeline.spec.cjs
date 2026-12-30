@@ -82,9 +82,18 @@ test('Kaartposities en afmetingen behouden op mobiel/tablet/desktop',async({page
   await page.addInitScript(({fixture,key})=>localStorage.setItem(key,JSON.stringify(fixture)),{fixture,key});
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   const reference=require('../fixtures/main-r46-layout.json');
+  await page.evaluate(()=>document.fonts.ready);
   for(const width of [360,390,430,768,1024,1440]){
     await page.setViewportSize({width,height:900});await page.evaluate(()=>renderActiveTab());
-    const bounds=await page.locator('.p3-surface').boundingBox();
+    const surface=page.locator('.p3-surface');
+    await expect(surface).toBeVisible();
+    await expect.poll(()=>surface.evaluate(el=>el.getBoundingClientRect().height)).toBeCloseTo(reference.viewports[width].height,1);
+    const bounds=await surface.boundingBox();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if(width<768){
+      expect(bounds.x).toBe(12);
+      expect(width-bounds.x-bounds.width).toBe(12);
+    }
     for(const key of ['x','y','width','height'])expect(bounds[key]).toBeCloseTo(reference.viewports[width][key],1);
   }
 });

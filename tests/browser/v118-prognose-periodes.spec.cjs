@@ -26,7 +26,12 @@ for(const width of [1440,390,320])test(`periodes ${width}px hele maand planning 
  await page.locator('g[data-p3-point="2026-10-03"] .p3-hit').hover();await expect(page.locator('[data-p3-day]')).toHaveValue('2026-10-03');await expect(page.locator('[data-p3-point-detail]')).toContainText('Hypotheek');
  await expect(page.locator('[data-p3-point-detail]')).toBeVisible();await page.mouse.move(0,0);await expect(page.locator('[data-p3-point-detail]')).toBeHidden();
  await page.locator('g[data-p3-point="2026-10-08"]').tap();await page.mouse.move(0,0);await expect(page.locator('[data-p3-point-detail]')).toBeVisible();
- const colors=await page.evaluate(()=>{const h=document.querySelector('.p3-line.p3-history'),f=document.querySelector('.p3-line.p3-future');return {past:getComputedStyle(h).stroke,future:getComputedStyle(f).stroke,overflow:document.documentElement.scrollWidth>innerWidth};});expect(colors.past).not.toBe(colors.future);expect(colors.overflow).toBe(false);
+ const colors=await page.evaluate(()=>{const h=document.querySelector('.p3-line.p3-history'),f=document.querySelector('.p3-line.p3-future');return {past:getComputedStyle(h).stroke,future:getComputedStyle(f).stroke,overflow:document.documentElement.scrollWidth>innerWidth};});
+ if(width<768){
+  expect(colors.past).toBe('rgb(54, 102, 158)');
+  expect(colors.future).toBe(colors.past);
+ }else expect(colors.past).not.toBe(colors.future);
+ expect(colors.overflow).toBe(false);
  fs.mkdirSync('.cache/v118-periodes',{recursive:true});await page.screenshot({path:`.cache/v118-periodes/maand-${width}.png`,fullPage:true});expect(errors).toEqual([]);
 });
 test('periodes 7 14 eigen datum salaris context en herladen houden juiste horizon',async({page})=>{
