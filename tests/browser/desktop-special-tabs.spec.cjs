@@ -1,4 +1,4 @@
-const {openAccount}=require('./helpers/v118-ux-fixture.cjs');
+const {openAccount,openFixedPlanning,dashboardAction}=require('./helpers/v118-ux-fixture.cjs');
 const { expect, test } = require('@playwright/test');
 
 function parseEuro(text) {
@@ -198,7 +198,7 @@ test('mobiel en desktop beheren vaste lasten via dezelfde canonieke editor',asyn
 
   await openAccount(page,'gezamenlijk');
   await expect(page.locator('#tab-gezamenlijk [data-open-owner-fixed]')).toHaveCount(0);
-  const mobileFixed=page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]');
+  const mobileFixed=await dashboardAction(page,'gezamenlijk','fixed');
   await expect(mobileFixed).toBeVisible();
   await mobileFixed.click();
   const planning=page.getByRole('dialog');
@@ -218,6 +218,7 @@ test('mobiel en desktop beheren vaste lasten via dezelfde canonieke editor',asyn
   for(const width of [768,1024,1280]){
     await page.setViewportSize({width,height:900});
     await page.evaluate(()=>renderActiveTab());
+    if(width===768)await openAccount(page,'gezamenlijk');
     await expect(page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').first()).toBeVisible();
   }
   await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').first().click();
@@ -231,12 +232,12 @@ test('mobiel en desktop beheren vaste lasten via dezelfde canonieke editor',asyn
 
   await page.setViewportSize({width:390,height:844});
   await openAccount(page,'gezamenlijk');
-  await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').click();
+  await openFixedPlanning(page,'gezamenlijk');
   expect(await page.evaluate(()=>FinizePlanning.fixed(getSelectedMonth()).find(x=>x.id==='parity-joint').distributionMode)).toBe('income-ratio');
   await page.getByRole('dialog').getByRole('button',{name:'Sluiten'}).click();
 
   await openAccount(page,'dion');
-  await page.locator('#tab-dion [data-u3-planning-owner="dion"]').click();
+  await openFixedPlanning(page,'dion');
   await page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Pariteit persoonlijk'}).click();await page.getByRole('dialog').locator('summary',{hasText:'Extra instellingen'}).click();
   await expect(page.getByRole('dialog').locator('#u3RecDistributionField')).toBeHidden();
   await expect(page.getByRole('dialog').locator('#u3RecDistribution')).toBeDisabled();
@@ -258,7 +259,7 @@ test('de gedeelde mobiele editor bewaart 50/50 in de normale tijdlijn',async({pa
     renderActiveTab();
   });
   await openAccount(page,'gezamenlijk');
-  await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').click();
+  await openFixedPlanning(page,'gezamenlijk');
   await page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Last na verkoop'}).click();await page.getByRole('dialog').locator('summary',{hasText:'Extra instellingen'}).click();
   const editor=page.getByRole('dialog');
   await expect(editor.locator('#u3RecDistribution')).toHaveValue('income-ratio');
@@ -278,7 +279,7 @@ test('mobiel voegt een canonieke vaste last met maanduitzondering toe en kan die
   const month=await page.evaluate(()=>getSelectedMonth());
   const legacyBefore=await page.evaluate(()=>JSON.stringify(state.planning.gezamenlijk.vasteLasten));
   await openAccount(page,'gezamenlijk');
-  await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').click();
+  await openFixedPlanning(page,'gezamenlijk');
   await page.getByRole('dialog').locator('[data-u3-add-recurring="fixed"]').click();
   const editor=page.getByRole('dialog');
   await editor.locator('summary',{hasText:'Extra instellingen'}).click();
@@ -324,7 +325,7 @@ test('een vaste last kan naast stoppen vanaf de gekozen maand worden verwijderd'
     });
   },{render:false}));
   await openAccount(page,'gezamenlijk');
-  await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').click();
+  await openFixedPlanning(page,'gezamenlijk');
   await page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Te verwijderen last'}).click();await page.getByRole('dialog').locator('summary',{hasText:'Extra instellingen'}).click();
   await expect(page.getByRole('dialog').getByRole('button',{name:'Stoppen na deze maand'})).toBeVisible();
   await page.getByRole('dialog').locator('#u3RecDelete').click();
@@ -423,11 +424,17 @@ test('spaardoelkaarten wijzigen direct van volgorde zonder beheerpop-up',async({
   await ownerSection.getByRole('button',{name:'Tweede doel omlaag'}).click();
   await expect.poll(()=>page.evaluate(()=>state.spaardoelen.dion.map(goal=>goal.id).join(','))).toBe('direct-a,direct-b');
   await ownerSection.getByRole('button',{name:'Toevoegen'}).click();
-  await expect(page.getByRole('heading',{name:'Spaardoel bewerken'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Spaardoel toevoegen'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Spaardoelen beheren'})).toHaveCount(0);
+  expect(await page.evaluate(()=>state.spaardoelen.dion.length)).toBe(2);
+  await page.locator('#goalEditName').fill('Derde doel');
+  await page.locator('[data-goal-next]').click();
+  await page.locator('#goalEditTarget').fill('300');
+  for(let step=1;step<3;step++)await page.locator('[data-goal-next]').click();
+  await page.locator('#goalEditSave').click();
   await expect.poll(()=>page.evaluate(()=>state.spaardoelen.dion.length)).toBe(3);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
-  await page.getByRole('button',{name:'Sluiten'}).click();
+  await expect(page.locator('#goalEditName')).toBeHidden();
 
   await page.setViewportSize({width:768,height:900});
   await page.evaluate(()=>{state.spaardoelen.dion[0].naam='olympische spelen 2032 met een extra lange naam';renderActiveTab();});
@@ -460,29 +467,24 @@ test('budgetten openen op desktop transacties en zijn op mobiel bewerkbaar', asy
   await page.reload();
   await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await openAccount(page,'gezamenlijk');
-  const jointEdit=page.locator('#tab-gezamenlijk [data-open-owner-variable="gezamenlijk"]');
-  await expect(jointEdit).toContainText('Wijzig');
-  await expect(jointEdit).toBeVisible();
-  await expect.poll(async()=> (await jointEdit.boundingBox())?.height??0).toBeGreaterThanOrEqual(44);
-  await jointEdit.click();
-  const jointDialog=page.getByRole('dialog',{name:'Variabele lasten aanpassen'});
-  await expect(jointDialog.getByRole('heading',{name:'Variabele lasten',exact:true})).toBeVisible();
-  await jointDialog.getByRole('button',{name:'Sluiten'}).click();
-
-  await openAccount(page,'dion');
-  const personalEdit=page.locator('#tab-dion [data-open-owner-variable="dion"]');
-  await expect(personalEdit).toContainText('Wijzig');
-  await personalEdit.click();
-  const personalDialog=page.getByRole('dialog',{name:'Variabele lasten aanpassen'});
-  await expect(personalDialog.getByRole('heading',{name:'Dion variabele lasten'})).toBeVisible();
-  await personalDialog.getByRole('button',{name:'Sluiten'}).click();
+  for(const [owner,label] of [['gezamenlijk','Gezamenlijk'],['dion','Dion']]){
+    const edit=await dashboardAction(page,owner,'edit-budgets');
+    await expect(edit).toContainText('Wijzig');
+    await expect(edit).toBeVisible();
+    await expect.poll(async()=> (await edit.boundingBox())?.height??0).toBeGreaterThanOrEqual(44);
+    await edit.click();
+    const modal=page.locator('.budget-editor');
+    await expect(modal.getByRole('heading',{name:'Budgetten',exact:true})).toBeVisible();
+    await expect(modal.locator('.budget-context')).toContainText(label);
+    await modal.locator('.modal-actions [data-u3-close]').click();
+  }
 });
 
 test('mobiele spaardoelbalken volgen de beschikbare kaartbreedte', async ({ page }) => {
   await page.setViewportSize({ width: 430, height: 900 });
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await openAccount(page,'gezamenlijk');
-  await page.locator('#tab-gezamenlijk [data-open-income-overview="gezamenlijk"]').click();
+  await (await dashboardAction(page,'gezamenlijk','income')).click();
   const income=page.getByRole('dialog');
   const total=parseEuro(await income.locator('.metric-value').innerText());
   const sources=await income.locator('.personal-income-sources strong').allTextContents();

@@ -6,6 +6,15 @@ async function boot(page,width=390,asOf='2026-10-10',received=false){
  await page.route('https://**',r=>r.abort());const seed={...visual,...setup(asOf)};if(received)receivedAllowance(seed);
  await page.addInitScript(value=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(value));},seed);
  await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await expect(page.locator('.p3-savings-amount')).toBeVisible();
+ const filter=page.locator('[data-p3-filter]');
+ await page.locator('[data-p3-details]').click();
+ await expect(filter).toBeHidden();
+ await expect(filter).toHaveValue('month');
+ await expect(page.locator('[data-p3-day]')).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ // Prognoseperiodes zijn alleen op grotere schermen instelbaar.
+ await page.setViewportSize({width:1024,height:1000});
+ await expect(filter).toBeVisible();
 }
 const values=page=>page.locator('.p3-savings-amount,.p3-savings-balance [data-p3-action="balance"] strong,.p3-chart-stat:first-child > span > strong').allTextContents();
 for(const width of [320,390,430])test('income KPI values remain fixed through five filters in both contexts '+width,async({page},info)=>{
@@ -29,6 +38,10 @@ for(const width of [320,390,430])test('income KPI values remain fixed through fi
  }
  await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-31');await expect(page.locator('[data-p3-payments]')).toContainText('Zakgeld Dion ontvangen');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);expect(errors).toEqual([]);
+ await page.setViewportSize({width,height:1000});
+ await expect(page.locator('[data-p3-filter]')).toHaveValue('month');
+ await expect(page.locator('[data-p3-filter]')).toBeHidden();
+ await expect(page.locator('.p3-savings-card')).toBeVisible();
  await page.screenshot({path:info.outputPath('income-outlook-'+width+'.png')});
 });
 test('received October 31 allowance makes salary filter include November income while KPI stops before it',async({page})=>{

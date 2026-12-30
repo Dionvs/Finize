@@ -37,7 +37,11 @@ async function inspect(page){return page.evaluate(async()=>{
 for(const width of [390,1440]){
   test(`V117 one confirmation approves all ten savings sources ${width}px`,async({page})=>{
     await page.setViewportSize({width,height:900});await boot(page);const first=await upload(page,true),before=await inspect(page);
-    await first.locator('[data-u4-family]').selectOption('sparen');
+    if(width<768) {
+      await first.getByRole('button',{name:'Overboeking',exact:true}).click();
+      await first.getByRole('combobox',{name:'Soort overboeking'}).selectOption({label:'Sparen'});
+    }
+    else await first.locator('[data-u4-family]').selectOption('sparen');
     await first.locator('[data-u4-field="transactionType"]').selectOption('naar-spaarrekening');
     await first.locator('[data-u4-field="savingsGoalId"]').selectOption('v117-goal');
     await first.locator('[data-u4-approve]').click();
@@ -48,7 +52,7 @@ for(const width of [390,1440]){
     const result=await inspect(page);expect(result.effects).toHaveLength(10);expect(new Set(result.effects.map(r=>r.source)).size).toBe(10);
     expect(result.rows.map(r=>r.original)).toEqual(before.rows.map(r=>r.original));
     expect(result.rows.every(r=>r.type==='naar-spaarrekening')).toBe(true);
-    await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+    await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await page.evaluate(()=>window.__finizeLoadFinancialBook());
     expect(await inspect(page)).toEqual(result);
   });
 }
@@ -128,7 +132,8 @@ async function installCloudDouble(page,entries=[]){
 test('V117 ten savings approvals survive existing cloud protocol and second browser client',async({page,browser})=>{
   page.on('console',message=>{if(message.type()==='error'||message.type()==='warning')console.log('V117 CLOUD',message.text());});
   await boot(page);const first=await upload(page,true);
-  await first.locator('[data-u4-family]').selectOption('sparen');
+  if(width<768)await first.getByRole('button',{name:'Overboeking',exact:true}).click();
+    else await first.locator('[data-u4-family]').selectOption('sparen');
   await first.locator('[data-u4-field="transactionType"]').selectOption('naar-spaarrekening');
   await first.locator('[data-u4-field="savingsGoalId"]').selectOption('v117-goal');
   await first.locator('[data-u4-approve]').click();await page.locator('[data-u4-match-apply]').click();
