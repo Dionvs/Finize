@@ -18256,8 +18256,8 @@
             console.warn("Verwijderde spaardoelfoto kon niet uit IndexedDB worden opgeruimd.", error2);
           }
         }
-        showQuickToast("Spaardoel opgeslagen");
         close();
+        showQuickToast("Spaardoel opgeslagen");
       } catch (error2) {
         try {
           if (previousImage) await GoalImageStore.put(id, previousImage);

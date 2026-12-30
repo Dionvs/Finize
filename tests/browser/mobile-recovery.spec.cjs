@@ -1,5 +1,5 @@
 const {test,expect}=require('@playwright/test');
-const {boot,navigate}=require('./helpers/v118-ux-fixture.cjs');
+const {boot,navigate,dashboardAction}=require('./helpers/v118-ux-fixture.cjs');
 async function start(page,width){await boot(page,width,false,test.info().project.use.baseURL+'/');}
 
 for(const width of [320,390,430])test(`mobiel herstel ${width}: header, geld, laatste actie en state`,async({page},info)=>{
@@ -24,9 +24,12 @@ for(const width of [320,390,430])test(`mobiel herstel ${width}: header, geld, la
   const inputSizes=await page.evaluate(()=>[...document.querySelectorAll('.wrap.active :is(input:not([type=checkbox]):not([type=radio]),select,textarea)')].filter(e=>e.getBoundingClientRect().height&&getComputedStyle(e).visibility!=='hidden').map(e=>parseFloat(getComputedStyle(e).fontSize)));
   for(const size of inputSizes)expect(size).toBeGreaterThanOrEqual(16);
  }
- await navigate(page,'dion');
- await page.locator('#tab-dion .mt-extra').last().locator('summary').click();
- await expect(page.locator('#tab-dion .mt-extra').last()).toHaveAttribute('open','');
+ const income=await dashboardAction(page,'dion','income');
+ await expect(income).toBeVisible();
+ const toggle=page.locator('[data-p3-details]');
+ await toggle.click();
+ await expect(toggle).toHaveAttribute('aria-expanded','true');
+ await expect(page.locator('[data-p3-day]')).toBeVisible();
  const nav=page.locator('#bottomNav');
  for(const button of await nav.locator('button:visible').all()){
   const box=await button.boundingBox();expect(box.width).toBeGreaterThanOrEqual(44);expect(box.height).toBeGreaterThanOrEqual(44);
@@ -57,7 +60,7 @@ for(const width of [320,390,430])test(`grote bedragen en lange namen blijven ber
 
 test('doelbewerker: invoer, toetsenbordfocus, annuleren en liggend scrollen',async({page})=>{
  await start(page,390);await navigate(page,'spaardoelen');const before=await page.evaluate(()=>JSON.stringify(state));
- await page.locator('[data-open-goal-editor]:visible').first().click();
+ await page.locator('.savings-goals .p3-favorite[data-goal-id]:visible').first().click();
  const dialog=page.getByRole('dialog',{name:'Spaardoel bewerken'});
  for(const input of await dialog.locator('input:not([type=checkbox]):visible,select:visible').all())expect(await input.evaluate(e=>parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
  for(let i=0;i<25;i++){await page.keyboard.press('Tab');expect(await dialog.evaluate(e=>e.contains(document.activeElement))).toBe(true);}
@@ -66,11 +69,14 @@ test('doelbewerker: invoer, toetsenbordfocus, annuleren en liggend scrollen',asy
  await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
 });
 
-test('reduced motion behoudt foutnadruk en laat een toast alleen vervagen',async({page})=>{
+test('reduced motion toont de opslagbevestiging zonder beweging na sluiten',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'});await start(page,390);await navigate(page,'spaardoelen');
- await page.locator('[data-open-goal-editor]:visible').first().click();await page.getByRole('dialog').getByRole('button',{name:'Opslaan',exact:true}).click();
+ await page.locator('.savings-goals .p3-favorite[data-goal-id]:visible').first().click();await page.getByRole('dialog').getByRole('button',{name:'Opslaan',exact:true}).click();
  const toast=page.locator('.quick-toast.show');await expect(toast).toBeVisible();
- expect(await toast.evaluate(e=>getComputedStyle(e).transitionProperty)).toBe('opacity');
+ await expect(page.getByRole('dialog',{name:'Spaardoel bewerken'})).toHaveCount(0);
+ await expect(toast.getByRole('status')).toHaveText('Spaardoel opgeslagen');
+ await expect(toast).toHaveCSS('transition-property','none');
+ await expect(toast).toHaveCSS('translate','none');
  expect(await page.locator('.progress-fill').first().evaluate(e=>getComputedStyle(e).transitionProperty)).toBe('none');
 });
 

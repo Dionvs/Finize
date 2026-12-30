@@ -4757,8 +4757,8 @@ function openMobileGoalEditor(owner,id,newGoal){
         try{ await GoalImageStore.remove(id); }
         catch(error){ console.warn('Verwijderde spaardoelfoto kon niet uit IndexedDB worden opgeruimd.', error); }
       }
-      showQuickToast('Spaardoel opgeslagen');
       close();
+      showQuickToast('Spaardoel opgeslagen');
     }catch(error){
       try{
         if (previousImage) await GoalImageStore.put(id, previousImage);
