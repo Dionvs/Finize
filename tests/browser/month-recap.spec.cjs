@@ -484,6 +484,12 @@ test('mobiel persoonlijk telt ontvangen zakgeld eenmaal',async({page})=>{
   book.accountProfiles.push({...book.accountProfiles[0],id:'personal',accountOwner:'dion',identifier:'NL01PERSONAL'});
   await boot(page,{book});
   await page.locator('#tab-dashboard [data-p3-context=persoonlijk]').click();
+  const metrics=page.locator('[data-p3-metrics]');
+  await expect(metrics.locator('button')).toHaveCount(2);
+  await expect(metrics.locator('[data-p3-action=distribution]')).toHaveCount(0);
+  await expect(metrics.locator('[data-p3-action=expenses]')).toBeVisible();
+  const widths=await metrics.locator('button').evaluateAll(buttons=>buttons.map(button=>button.getBoundingClientRect().width));
+  expect(Math.abs(widths[0]-widths[1])).toBeLessThan(1);
   const income=page.locator('[data-p3-action=income]');
   const total=await income.locator('strong').innerText();
   const sheet=page.locator('#incomeEditModal');

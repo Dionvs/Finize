@@ -298,7 +298,7 @@ export function createDashboard(deps){
   let lastSummary=null;
   function renderLower(root,data=deps.summary(owner())){
     const metrics=root.querySelector('[data-p3-metrics]');
-    const showAllowance=deps.book?.()!=='personal'||deps.hasHousehold();
+    const showAllowance=owner()==='gezamenlijk';
     const metric=(action,title,amount)=>`<button type="button" data-p3-action="${action}"><span>${title} <span aria-hidden="true">›</span></span><strong>${Number.isFinite(amount)?deps.eur(amount):'—'}</strong></button>`;
     const figures=[
       data.income===null?'':metric('income','Inkomsten',data.mobileIncome),

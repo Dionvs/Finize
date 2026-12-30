@@ -6850,9 +6850,9 @@
     }
     let lastSummary = null;
     function renderLower(root2, data = deps.summary(owner())) {
-      var _a2, _b2, _c2, _d;
+      var _a2, _b2, _c2;
       const metrics = root2.querySelector("[data-p3-metrics]");
-      const showAllowance = ((_a2 = deps.book) == null ? void 0 : _a2.call(deps)) !== "personal" || deps.hasHousehold();
+      const showAllowance = owner() === "gezamenlijk";
       const metric = (action2, title, amount) => `<button type="button" data-p3-action="${action2}"><span>${title} <span aria-hidden="true">›</span></span><strong>${Number.isFinite(amount) ? deps.eur(amount) : "—"}</strong></button>`;
       const figures = [
         data.income === null ? "" : metric("income", "Inkomsten", data.mobileIncome),
@@ -6863,7 +6863,7 @@
       const budgets = root2.querySelector("[data-p3-budgets]");
       const usage = data.mobileBudgets;
       const total2 = root2.querySelector("[data-budget-total]");
-      const spent = usage == null ? void 0 : usage.rows.reduce((sum2, row) => sum2 + row.amount, (_b2 = usage.unassignedAmount) != null ? _b2 : 0);
+      const spent = usage == null ? void 0 : usage.rows.reduce((sum2, row) => sum2 + row.amount, (_a2 = usage.unassignedAmount) != null ? _a2 : 0);
       total2.textContent = Number.isFinite(spent) && Number.isFinite(data.budget) ? `${deps.eur(spent)} / ${deps.eur(data.budget)}` : "";
       const budgetRows = budgetRowsHtml(usage, deps);
       if (budgets.innerHTML !== budgetRows) budgets.innerHTML = budgetRows;
@@ -6877,7 +6877,7 @@
       const target = root2.querySelector("[data-p3-summary]");
       target.innerHTML = markup;
       lowerMarkup = markup;
-      if (((_c2 = deps.book) == null ? void 0 : _c2.call(deps)) === "personal" && !deps.hasHousehold()) (_d = target.querySelector(".p3-allowance")) == null ? void 0 : _d.remove();
+      if (((_b2 = deps.book) == null ? void 0 : _b2.call(deps)) === "personal" && !deps.hasHousehold()) (_c2 = target.querySelector(".p3-allowance")) == null ? void 0 : _c2.remove();
     }
     function showDay(root2, day) {
       if (!projection) {
