@@ -571,6 +571,17 @@ test('mobiele transacties zoeken, filteren en sorteren uitgaven en inkomsten afz
   await expect(rows).toContainText('Vervoer');
   const chips=ledger.locator('.ledger-chips');
   await expect(chips.locator('button')).toHaveCount(4);
+  const spacing=await chips.evaluate(group=>{
+    const rects=[...group.children].map(button=>button.getBoundingClientRect());
+    const rows=[...new Set(rects.map(rect=>rect.top))];
+    return {
+      height:rects[0].height,
+      above:group.getBoundingClientRect().top-group.previousElementSibling.getBoundingClientRect().bottom,
+      below:group.nextElementSibling.getBoundingClientRect().top-group.getBoundingClientRect().bottom,
+      rowGap:rows[1]-rects[0].bottom
+    };
+  });
+  expect(spacing).toEqual({height:36,above:8,below:8,rowGap:8});
   await chips.locator('[data-ledger-clear=budget]').click();
   await expect(rows).toHaveCount(4);
   await expect(chips.locator('button')).toHaveCount(3);
