@@ -743,7 +743,7 @@ function monthEndSavings(state,options,recapOpening=null){
   const candidateTransferId=options.savingsTransferId||(monthlyTransfers.length===1?monthlyTransfers[0].id:null);
   const candidateIds=new Set(input.events.filter(e=>e.isSavingsPlan&&e.status!=='replaced'&&e.transferId===candidateTransferId&&e.month===month&&e.amountCents<0).map(e=>e.id));
   const boundedIds=new Set(input.reservations.filter(r=>r.type==='undated-obligation'&&validCalendarDate(r.deadlineDate)).map(r=>r.id.replace(/^undated:/,'')));
-  const normalized={...input,bufferCents:20000,
+  const normalized={...input,
     events:input.events.filter(e=>!candidateIds.has(e.id)),reservations:input.reservations.filter(r=>!candidateIds.has(r.id.replace(/^undated:/,''))),
     reasons:input.reasons.filter(r=>!candidateIds.has(r.eventId)&&!(r.code==='unknown-cash-date'&&boundedIds.has(r.eventId)))};
   const projection=projectDailyLiquidity(normalized);
@@ -794,7 +794,7 @@ function monthEndSavings(state,options,recapOpening=null){
   const end=selected.protectedBalanceCents;
   const future=protectionDays.filter(d=>d.date>transferDate);
   // Rebase next month's cashflow at zero, including the zero starting point.
-  // The fixed 200-euro buffer is added once, after finding the daily minimum.
+  // The account buffer is added once, after finding the daily minimum.
   const minimumCumulativeCents=Math.min(0,...future.map(d=>safe(d.protectedBalanceCents-end)));
   const requiredOpeningCents=safe(normalized.bufferCents-minimumCumulativeCents);
   const amount=Math.max(0,safe(end-requiredOpeningCents));

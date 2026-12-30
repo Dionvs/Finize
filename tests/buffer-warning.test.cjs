@@ -45,9 +45,11 @@ test('Jaarwissel vergelijkt spaarruimte en tekort zonder budgetschattingen op de
     assert.doesNotMatch(render(p),/data-p3-savings-conflict/);
   }
   const p=project(205000,30000);
-  assert.equal(p.monthEndSavings.safeCents,5000);
+  assert.equal(p.monthEndSavings.safeCents,0);
   assert.equal(p.bufferWarning.hard.shortfallCents,5000);
-  assert.match(render(p),/data-p3-savings-conflict>[^<]*200,00[^<]*300,00/);
+  assert.doesNotMatch(render(p),/data-p3-savings-conflict/);
+  const mismatch={...p.monthEndSavings,bufferCents:20000,safeCents:5000};
+  assert.match(render({...p,monthEndSavings:mismatch}),/data-p3-savings-conflict>[^<]*200,00[^<]*300,00/);
   const saving={...p.monthEndSavings,bufferCents:30000,safeCents:null,indicativeCents:1};
   assert.match(render({...p,monthEndSavings:saving}),/spreken elkaar tegen/);
   assert.doesNotMatch(render({...p,monthEndSavings:{...saving,nextMonth:'2027-02'}}),/data-p3-savings-conflict/);

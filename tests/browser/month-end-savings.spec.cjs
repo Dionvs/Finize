@@ -69,11 +69,17 @@ for(const width of [320,390,430,1440])test('coverage is advisory while unavailab
  });await expect(card.locator('.p3-savings-amount')).toHaveText('—');await expect(card.locator('[data-p3-savings-extra]')).toHaveCount(0);await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 500,00');
 });
 
-test('Mobiel toont afwijkende buffers bij sparen en tekort in volgende maand',async({page})=>{
- await boot(page,320,{balance:205000,buffer:30000});
- const warning=page.locator('[data-p3-savings-conflict]');
- await expect(warning).toBeVisible();
- await expect(warning).toContainText('200,00');
- await expect(warning).toContainText('300,00');
- expect(await warning.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
-});
+for(const [buffer,amount] of [[30000,'0,00'],[0,'250,00']]){
+ test('Mobiel gebruikt de rekeningbuffer van '+buffer+' cent voor het spaarbedrag',async({page})=>{
+  await boot(page,320,{balance:205000,buffer});
+  await expect(page.locator('.p3-savings-amount')).toHaveText('€ '+amount);
+  await expect(page.locator('[data-p3-savings-conflict]')).toHaveCount(0);
+  const warning=page.locator('[data-p3-buffer-warning="hard"]');
+  if(buffer){
+   await expect(warning.locator('summary')).toContainText('50,00 onder buffer');
+   expect(await warning.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  }else await expect(warning).toHaveCount(0);
+  await page.locator('[data-p3-info="free"]').click();
+  await expect(page.locator('#p3-info-free')).toContainText('Inclusief ingestelde buffer: € '+(buffer?'300,00':'0,00'));
+ });
+}
