@@ -88,8 +88,8 @@ test('M: aggregated estimates match the KPI for every existing graph filter',()=
  const s=budgets(fixture());actuals.forEach((a,i)=>expense(s,a,i));const o=options(s),k=selectDailyLiquidity(s,{...o,incomeKpis:true});
  for(const filter of ['7','14','custom','salary','month']){const p=selectDailyLiquidity(s,{...o,...dashboardPeriod({month:'2026-10',today:o.asOfDate,filter,custom:'2026-10-30'})});for(const d of p.days.filter(d=>d.date>=o.asOfDate&&d.date<=k.horizon.endDate))assert.equal(d.expectedBalanceCents,k.days.find(x=>x.date===d.date).expectedBalanceCents,filter+' '+d.date);}
 });
-test('permanent joint savings buffer is at least 200 without changing saved account settings',()=>{
- const s=fixture({buffer:0}),before=structuredClone(s),p=saving(s);assert.equal(p.bufferCents,20000);assert.equal(p.safeCents,75000);assert.deepEqual(s,before);
+test('explicit zero buffer is respected without changing saved account settings',()=>{
+ const s=fixture({buffer:0}),before=structuredClone(s),p=saving(s);assert.equal(p.bufferCents,0);assert.equal(p.safeCents,95000);assert.deepEqual(s,before);
 });
 test('K: 6100 existing-capital link remains intact and its real bank withdrawal still reduces capacity',()=>{
  const s=fixture({balance:1000000}),a=saving(s);

@@ -974,7 +974,14 @@ for(const width of [360,390,430]) test('maandinleg en één scroll bij twintig d
     ...Array.from({length:17},(_,i)=>({...base,id:'free'+i,doeldatum:'',vasteInleg:0}))
   ];
   await boot(page,{book,width});
-  await expect(page.locator('.p3-chart-minimum')).toBeVisible();
+  const minimum=page.locator('.p3-chart-minimum');
+  const details=page.locator('[data-p3-details]');
+  await expect(minimum).toBeHidden();
+  await details.click();
+  await expect(minimum).toBeVisible();
+  await expect(minimum.locator('small')).toContainText('Buffer');
+  await details.click();
+  await expect(minimum).toBeHidden();
   await page.locator('#bottomNav [data-tab=spaardoelen]').click();
   const list=page.locator('.savings-goals .p3-goal-list');
   await expect(list.locator('.savings-row')).toHaveCount(20);
@@ -985,3 +992,33 @@ for(const width of [360,390,430]) test('maandinleg en één scroll bij twintig d
   await expect(total).toBeInViewport({ratio:1});
   expect((await total.boundingBox()).y+(await total.boundingBox()).height).toBeLessThanOrEqual((await page.locator('#bottomNav').boundingBox()).y);
 });
+
+for(const [balance,expected] of [[190000,'400,00'],[229999,'0,01'],[230000,'0,00'],[230001,'0,01']]){
+ test('Decemberrecap vergelijkt het saldo met de benodigde € 2.300 bij '+balance+' cent',async({page},info)=>{
+  const book={...visual,...fixture({asOf:'2026-12-31',balance,first:2100})};
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await boot(page,{book,width:balance===190000?390:320,time:'2026-12-31T12:00:00Z'});
+  await recapLink(page).click();
+  const stage=dialog(page).locator('.recap-stage');
+  for(let i=0;i<4;i++){
+   await expect(stage.locator('[data-scene="'+i+'"]')).toBeVisible();
+   await page.waitForTimeout(200);
+   await stage.press('Enter');
+  }
+  const scene=stage.locator('[data-scene="4"]');
+  await expect(scene).toContainText('Nodig voor januari');
+  await expect(scene).toContainText('2.300,00');
+  const short=balance<230000;
+  const result=scene.locator(short?'.recap-shortage':'.recap-dark');
+  await expect(result.locator('.recap-amount')).toHaveText('€ '+expected);
+  await expect(scene.locator('.recap-shortage')).toHaveCount(short?1:0);
+  if(short){
+   await expect(scene.locator('h2').first()).toHaveText('Tekort voor januari');
+   await expect(scene).not.toContainText('Daadwerkelijk beschikbaar om te sparen');
+   await expect(scene).not.toContainText('Totaal mogelijk deze maand');
+   await expect(scene).toContainText('Deze maand netto gespaard');
+   expect(await stage.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+   if(balance===190000)await dialog(page).screenshot({path:info.outputPath('tekort.png')});
+  }
+ });
+}

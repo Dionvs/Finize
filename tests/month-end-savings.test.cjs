@@ -12,8 +12,14 @@ test('full next month includes second income on24 and expenses after that receip
 test('only next calendar month is assessed; early December obligations are excluded',()=>{
  const s=fixture({late:2400}),p=project(s);assert.equal(p.requiredOpeningCents,200000);assert.equal(p.safeCents,75000);assert.equal(p.assessmentEndDate,'2026-11-30');
 });
-test('savings buffer is exactly 200 once, independently of the daily graph setting',()=>{
- let s=fixture({balance:200000});assert.equal(project(s).safeCents,0);s=fixture({balance:210000,buffer:30000});assert.equal(project(s).requiredOpeningCents,200000);assert.equal(project(s).safeCents,10000);s=fixture({balance:220000,buffer:30000});assert.equal(project(s).safeCents,20000);
+test('De rekeningbuffer telt precies één keer mee, ook bij nul',()=>{
+ for(const [balance,buffer,expected] of [[200000,20000,0],[210000,30000,0],[220000,30000,10000],[210000,0,30000],[210000,12345,17655]]){
+  const p=project(fixture({balance,buffer}));
+  assert.equal(p.bufferCents,buffer);
+  assert.equal(p.requiredOpeningCents,180000+buffer);
+  assert.equal(p.safeCents,expected);
+  assert.equal(p.expectedEndBalanceCents-p.safeCents+p.minimumCumulativeCents,buffer);
+ }
 });
 test('selected month goal changes the comparison only, never cash capacity or allowances',()=>{
  const s=fixture(),p=project(s),f=financialForecastForMonth(s,'2026-10');s.monthlySavingOverrides={'2026-10':{gezamenlijk:700}};const q=project(s);assert.equal(p.safeCents,q.safeCents);assert.equal(q.plannedCents,70000);assert.equal(q.extraCents,5000);assert.equal(financialForecastForMonth(s,'2026-10').household.income,f.household.income);
@@ -74,4 +80,19 @@ test('opted-in extra income follows existing allowance distribution and creates 
 test('another fixed savings transfer is counted, and ambiguous monthly candidates stay unknown',()=>{
  const s=fixture();s.accountProfiles.push({id:'saving',accountOwner:'gezamenlijk',accountType:'savings'});s.internalTransfers=[{id:'other',type:'naar-spaarrekening',status:'gepland',sourceAccountProfileId:'joint',targetAccountProfileId:'saving',plannedDate:'2026-10-31',month:'2026-10',plannedAmount:500}];assert.equal(project(s).safeCents,25000);
  s.internalTransfers=[{...s.internalTransfers[0],type:'gezamenlijk-sparen',sourceClosingId:'close-a'},{...s.internalTransfers[0],id:'another',type:'gezamenlijk-sparen',sourceClosingId:'close-b'}];assert.equal(project(s).safeCents,null);assert(project(s).reasons.some(r=>r.code==='ambiguous-saving-plan'));
+});
+
+test('Gezamenlijk en beide persoonlijke rekeningen houden elk hun eigen buffer',()=>{
+ const s=fixture();
+ for(const [person,bufferCents] of [['dion',0],['dara',12345]]){
+  s.accountProfiles.push({id:person,accountOwner:person,accountType:'payment',status:'active',
+   liquidity:{version:1,primaryForOwner:true,bufferCents,salaryDays:{},allowanceDays:{[person]:31}}});
+  s.balanceCheckpoints.push({...s.balanceCheckpoints[0],id:person+'-balance',accountProfileId:person});
+ }
+ for(const [accountProfileId,buffer] of [['dion',0],['dara',12345],['joint',20000]]){
+  const p=selectMonthEndSavings(s,{...options(s),accountProfileId});
+  assert.equal(p.bufferCents,buffer);
+  assert.equal(p.requiredOpeningCents,buffer-p.minimumCumulativeCents);
+  assert.equal(p.safeCents,p.expectedEndBalanceCents-p.requiredOpeningCents);
+ }
 });

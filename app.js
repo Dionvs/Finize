@@ -5350,7 +5350,6 @@
     const boundedIds = new Set(input.reservations.filter((r) => r.type === "undated-obligation" && validCalendarDate(r.deadlineDate)).map((r) => r.id.replace(/^undated:/, "")));
     const normalized = {
       ...input,
-      bufferCents: 2e4,
       events: input.events.filter((e) => !candidateIds.has(e.id)),
       reservations: input.reservations.filter((r) => !candidateIds.has(r.id.replace(/^undated:/, ""))),
       reasons: input.reasons.filter((r) => !candidateIds.has(r.eventId) && !(r.code === "unknown-cash-date" && boundedIds.has(r.eventId)))
@@ -6132,6 +6131,8 @@
       <p class="recap-status ${tone}">${difference === null ? "Besteding onbekend" : difference === 0 ? "Exact binnen budget" : money4(Math.abs(difference)) + (difference < 0 ? " overschreden" : " minder uitgegeven")}</p>`, "recap-budget");
     }).join("") + pending;
     const { balance, required, space, shortage } = data.savings;
+    const nextMonth = monthName(nextPlanningMonth(data.month)).toLowerCase();
+    const hasShortage = shortage > 0;
     const dateTime = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" });
     const synced = data.syncedAt && Number.isFinite(Date.parse(data.syncedAt)) ? "Rekeningstand opgehaald op " + dateTime.format(new Date(data.syncedAt)) : "Ophaaltijd rekeningstand onbekend.";
     const observation2 = data.balanceObservation;
@@ -6141,22 +6142,29 @@
       text: "Inleg minus opnames · verwerkte spaartransacties"
     }) + (activity ? card(`${line("Ingelegd", money4(activity.deposited))}
     ${line("Opgenomen", money4(activity.withdrawn))}
-    ${data.current && space !== null ? line("Totaal mogelijk deze maand", money4(activity.net + space)) : ""}
+    ${data.current && space !== null && !hasShortage ? line("Totaal mogelijk deze maand", money4(activity.net + space)) : ""}
     ${pending}`) : "");
-    const savingsScene = savingsActual + hero("Daadwerkelijk beschikbaar om te sparen", space, {
+    const savingsResult = hasShortage ? hero("Tekort voor " + nextMonth, shortage, {
+      style: "recap-shortage",
+      icon: "warning",
+      text: "Dit bedrag kom je tekort om " + nextMonth + " rond te komen met behoud van je buffer."
+    }) : hero("Daadwerkelijk beschikbaar om te sparen", space, {
       style: "recap-dark",
       icon: "wallet",
-      text: space === null ? "De spaarruimte is niet vast te stellen." : shortage ? "Tekort van " + money4(shortage) : data.current ? "Op basis van de laatst beschikbare rekeningstand." : observation2 ? "Op basis van de bankstand bij de maandgrens." : "Op basis van het eindsaldo van deze maand."
-    }) + card(`<h3>Zo is het opgebouwd</h3>
+      text: space === null ? "De spaarruimte is niet vast te stellen." : data.current ? "Op basis van de laatst beschikbare rekeningstand." : observation2 ? "Op basis van de bankstand bij de maandgrens." : "Op basis van het eindsaldo van deze maand."
+    });
+    const breakdown = card(`<h3>Zo is het opgebouwd</h3>
     ${line((data.balanceStatus === "planning" ? "Planningssaldo " : "Saldo ") + month.toLowerCase(), money4(balance))}
-    ${line("Nodig voor " + monthName(nextPlanningMonth(data.month)).toLowerCase(), required === null ? money4(null) : "− " + money4(required))}
-    ${space !== null && balance > 0 ? `<div class="recap-stack" aria-hidden="true">
+    ${line("Nodig voor " + nextMonth, required === null ? money4(null) : "− " + money4(required))}
+    ${hasShortage ? line("Tekort", money4(shortage)) : ""}
+    ${!hasShortage && space !== null && balance > 0 ? `<div class="recap-stack" aria-hidden="true">
       <span class="recap-old" style="--recap-share:${ratio(required, balance)}%"></span>
       <span style="--recap-share:${ratio(space, balance)}%"></span></div>` : ""}
     ${note("Ongebruikt budget van deze maand wordt niet meer gereserveerd.")}
     ${data.current ? note(synced) : observation2 ? note("Bankstand " + observation2.providerType + " · opgehaald op " + dateTime.format(new Date(observation2.fetchedAt))) : ""}
     ${data.messages.length ? `<details class="recap-quality" open><summary>Aandachtspunten bij deze berekening</summary>
       <ul>${data.messages.map((message) => `<li>${escape6(message)}</li>`).join("")}</ul></details>` : ""}`);
+    const savingsScene = hasShortage ? savingsResult + breakdown + savingsActual : savingsActual + savingsResult + breakdown;
     const hasProposal = data.goals.some((row) => row.next !== null);
     const proposed = data.goals.reduce((sum2, row) => sum2 + (row.next || 0), 0);
     const allocation = card(`<h2>${data.current ? "Te verdelen over spaardoelen" : "Ingelegd in " + month.toLowerCase()}</h2>
@@ -6762,25 +6770,34 @@
   var calculationHelp = (p) => {
     var _a2, _b2, _c2, _d, _e;
     const s = p.monthEndSavings;
-    return s ? `${p.forecastNotice ? `<p>${escape3(p.forecastNotice)}</p>` : ""}<p>Het maximaal over te boeken bedrag op ${savingDate(s.transferDate)}. Dit is geen geld dat vandaag vrij besteedbaar is.</p>${((_a2 = p.externalCurrentBalance) == null ? void 0 : _a2.source) === "external" ? "<p>De berekening gebruikt de laatst ontvangen ING-stand met de resterende planning en budgetten. Geïmporteerde bankboekingen worden niet opnieuw op die stand toegepast.</p>" : "<p>De berekening gebruikt het vastgelegde saldo en de aanwezige transacties. Werk zelf je bank bij op de laatste dag van de maand. Onbevestigde bankdekking is informatief en houdt het bedrag niet tegen.</p>"}<p>Gepland sparen: ${money2(s.plannedCents)}<br>Extra ruimte: ${money2(s.extraCents)}</p><p>Verwacht eindsaldo: ${money2(s.expectedEndBalanceCents)}<br>Nodig vanaf volgende maand: ${money2(s.requiredOpeningCents)}<br>Inclusief permanente buffer: ${money2((_b2 = s.bufferCents) != null ? _b2 : p.bufferCents)}.</p><p>Alleen de volledige volgende kalendermaand telt mee (tot en met ${date(s.assessmentEndDate)}). Salarissen en vaste lasten tellen op hun ingestelde betaaldatums. Budget vóór inkomen: ${money2((_c2 = s.budgetBeforeIncomeCents) != null ? _c2 : 0)}. ${s.firstIncomeDate ? `Eerste salaris of zakgeld: ${date(s.firstIncomeDate)}.` : "Geen eerste inkomensdag bekend; de budgetruimte wordt vanaf de 1e gereserveerd."} ${((_d = s.appliedBudgetBeforeIncomeCents) != null ? _d : 0) < ((_e = s.budgetBeforeIncomeCents) != null ? _e : 0) ? `Het maandbudget is lager; toegepast: ${money2(s.appliedBudgetBeforeIncomeCents)}.` : ""} Dit bedrag is onderdeel van het variabele maandbudget en telt mee bij het benodigde beginsaldo op de 1e. Bij inkomen op de 1e is er geen voorafgaande budgetperiode. Het nog benodigde deel wordt vanaf de 1e meegerekend; de rest van het variabele maandbudget wordt alleen op de laatste kalenderdag afgetrokken. Concrete budgetbetalingen verlagen de resterende pot en tellen niet dubbel mee. De simulatie begint bij € 0; het benodigde beginsaldo is € 200 min de laagste cumulatieve kasstroom (inclusief het startpunt € 0). Veilig te sparen is het verwachte eindsaldo min dit beginsaldo, met minimaal € 0. De buffer telt precies één keer mee. De dagelijkse budgetspreiding voor Laagste prognose blijft ongewijzigd. Gepland sparen en Extra ruimte zijn alleen een vergelijking; de bestaande planning wordt niet automatisch gewijzigd.</p>` : "";
+    return s ? `${p.forecastNotice ? `<p>${escape3(p.forecastNotice)}</p>` : ""}<p>Het maximaal over te boeken bedrag op ${savingDate(s.transferDate)}. Dit is geen geld dat vandaag vrij besteedbaar is.</p>${((_a2 = p.externalCurrentBalance) == null ? void 0 : _a2.source) === "external" ? "<p>De berekening gebruikt de laatst ontvangen ING-stand met de resterende planning en budgetten. Geïmporteerde bankboekingen worden niet opnieuw op die stand toegepast.</p>" : "<p>De berekening gebruikt het vastgelegde saldo en de aanwezige transacties. Werk zelf je bank bij op de laatste dag van de maand. Onbevestigde bankdekking is informatief en houdt het bedrag niet tegen.</p>"}<p>Gepland sparen: ${money2(s.plannedCents)}<br>Extra ruimte: ${money2(s.extraCents)}</p><p>Verwacht eindsaldo: ${money2(s.expectedEndBalanceCents)}<br>Nodig vanaf volgende maand: ${money2(s.requiredOpeningCents)}<br>Inclusief ingestelde buffer: ${money2((_b2 = s.bufferCents) != null ? _b2 : p.bufferCents)}.</p><p>Alleen de volledige volgende kalendermaand telt mee (tot en met ${date(s.assessmentEndDate)}). Salarissen en vaste lasten tellen op hun ingestelde betaaldatums. Budget vóór inkomen: ${money2((_c2 = s.budgetBeforeIncomeCents) != null ? _c2 : 0)}. ${s.firstIncomeDate ? `Eerste salaris of zakgeld: ${date(s.firstIncomeDate)}.` : "Geen eerste inkomensdag bekend; de budgetruimte wordt vanaf de 1e gereserveerd."} ${((_d = s.appliedBudgetBeforeIncomeCents) != null ? _d : 0) < ((_e = s.budgetBeforeIncomeCents) != null ? _e : 0) ? `Het maandbudget is lager; toegepast: ${money2(s.appliedBudgetBeforeIncomeCents)}.` : ""} Dit bedrag is onderdeel van het variabele maandbudget en telt mee bij het benodigde beginsaldo op de 1e. Bij inkomen op de 1e is er geen voorafgaande budgetperiode. Het nog benodigde deel wordt vanaf de 1e meegerekend; de rest van het variabele maandbudget wordt alleen op de laatste kalenderdag afgetrokken. Concrete budgetbetalingen verlagen de resterende pot en tellen niet dubbel mee. De simulatie begint bij € 0; het benodigde beginsaldo is de ingestelde rekeningbuffer min de laagste cumulatieve kasstroom (inclusief het startpunt € 0). Veilig te sparen is het verwachte eindsaldo min dit beginsaldo, met minimaal € 0. De buffer telt precies één keer mee. De dagelijkse budgetspreiding voor Laagste prognose blijft ongewijzigd. Gepland sparen en Extra ruimte zijn alleen een vergelijking; de bestaande planning wordt niet automatisch gewijzigd.</p>` : "";
   };
   function qualityHelp(p) {
     var _a2;
     const reasons2 = explainLiquidityReasons({ ...p, reasons: [...p.reasons, ...((_a2 = p.monthEndSavings) == null ? void 0 : _a2.reasons) || []] });
     return reasons2.length ? `<p>${status(p.status)}. De onderstaande punten zijn door de huidige prognose vastgesteld.</p>${reasons2.map((r) => `<section data-p3-reason="${escape3(r.code)}"><strong>${escape3(r.problem)}</strong><p>${escape3(r.why)}</p><p><b>Wat kun je doen?</b> ${escape3(r.solution)}</p>${action(r.action, r.action === "balance" ? "Saldo controleren" : r.action === "payments" ? "Betalingen bekijken" : r.action === "data" ? "Data & back-up openen" : r.action === "accounts" ? "Bankrekeningen openen" : r.action === "budgets" ? "Overzicht openen" : "Prognose instellen")}<details><summary>Technische details</summary><p>${escape3(r.detail)} (${escape3(r.code)})</p></details></section>`).join("")}` : `<p>${status(p.status)}. Er zijn voor deze prognose geen aanvullende oorzaken gemeld. Een prognose blijft een verwachting; bedragen en betaalmomenten kunnen veranderen.</p>`;
   }
-  function bufferWarningHtml(w, label, iconSvg2) {
+  function bufferWarningHtml(w, label, iconSvg2, saving) {
+    var _a2, _b2;
+    const month = saving == null ? void 0 : saving.month;
     if (!w || w.kind === "none") return "";
     const hard = w.kind === "hard", unknown = ["unknown", "uncertain"].includes(w.kind);
-    const both = hard && w.budgetEffectCents > 0 && w.inclusive.shortfallCents > 0;
     const selected = hard ? w.hard : w.inclusive;
+    const outsideMonth = month && (selected == null ? void 0 : selected.date) && !selected.date.startsWith(month + "-");
+    if (w.kind === "soft" && outsideMonth) return "";
+    const when = outsideMonth ? savingDate(selected.date) + " " + selected.date.slice(0, 4) : date(selected == null ? void 0 : selected.date);
+    const fixed = hard && ((_a2 = w.obligations) == null ? void 0 : _a2.some((e) => e.type === "fixed" && e.date <= selected.date));
+    let conflict = "";
+    if (hard && selected.shortfallCents > 0 && (saving == null ? void 0 : saving.nextMonth) && selected.date.startsWith(saving.nextMonth + "-") && ((_b2 = saving.safeCents) != null ? _b2 : saving.indicativeCents) > 0) {
+      conflict = saving.bufferCents !== w.bufferCents ? `Veilig te sparen rekent met ${money2(saving.bufferCents)} buffer. Voor deze rekening geldt ${money2(w.bufferCents)}.` : "De spaarprognose en de buffercontrole spreken elkaar tegen. Controleer het startsaldo en de geplande betalingen.";
+    }
     const title = unknown ? "Buffer nog onzeker" : `${hard ? "" : "Mogelijk "}${money2(selected.shortfallCents)} onder buffer`;
-    const cause = unknown ? "Controleer openstaande verplichtingen" : hard ? both ? "Vaste lasten + budgetuitgaven" : "Vaste lasten" : w.uncertain ? "Budgetuitgaven · verplichtingen onzeker" : "Verwachte budgetuitgaven";
+    const cause = unknown ? "Controleer openstaande verplichtingen" : hard ? fixed ? "Vaste lasten" : "Zonder geschatte budgetuitgaven" : w.uncertain ? "Budgetuitgaven · verplichtingen onzeker" : "Verwachte budgetuitgaven";
     const line = (name, value) => `<div><dt>${name}</dt><dd>${value}</dd></div>`;
     const uncertain = w.uncertain ? "<p>Er zijn onzekere of ongedateerde verplichtingen. Of alle vaste lasten gedekt zijn, is nog niet bevestigd.</p>" : !hard && !unknown ? "<p>De vaste lasten en overige verplichtingen blijven volgens deze prognose boven de buffer.</p>" : "";
     const obligations = (w.obligations || []).slice(0, 5).map((e) => `<li>${escape3(label(e))} · ${date(e.date)} <strong>${money2(-e.amountCents)}</strong></li>`).join("");
     const pending = (w.uncertainties || []).map((e) => `<li>Onzeker: ${escape3(label({ ...e, type: e.planningSourceId ? "fixed" : e.type }))} <strong>${money2(e.amountCents)}</strong> · betaaldatum of afwikkeling onbekend</li>`).join("");
-    return `<details class="p3-buffer-warning ${hard ? "is-hard" : "is-soft"}" data-p3-buffer-warning="${w.kind}"><summary aria-expanded="false"><span class="p3-buffer-icon" aria-hidden="true">${iconSvg2(hard ? "warning" : "info")}</span><span class="p3-buffer-copy"><strong>${title}</strong><small>${cause}${selected ? ` · ${date(selected.date)}` : ""}</small></span><span class="p3-buffer-chevron" aria-hidden="true">⌄</span></summary><div class="p3-buffer-detail">${unknown ? "" : `<dl>${line("Minimum zonder geschatte budgetuitgaven", `${money2(w.hard.balanceCents)} · ${date(w.hard.date)}`)}${line("Minimum inclusief budgetuitgaven", `${money2(w.inclusive.balanceCents)} · ${date(w.inclusive.date)}`)}${line(`Zonder budget op ${date(w.inclusive.date)}`, money2(w.hardBalanceAtInclusiveCents))}${line("Ingestelde buffer", money2(w.bufferCents))}${line("Tekort zonder budgetuitgaven", money2(w.hard.shortfallCents))}${line("Tekort inclusief budgetuitgaven", money2(w.inclusive.shortfallCents))}${line(`Geschatte budgetuitgaven t/m ${date(w.inclusive.date)}`, money2(w.budgetEffectCents))}${line(`Extra tekort door budget op ${date(w.inclusive.date)}`, money2(w.additionalShortfallCents))}</dl><p>Budgetuitgaven zijn geschat en geen geplande bankafschrijving. De tekorten zijn twee vergelijkingen en worden niet bij elkaar opgeteld.</p>`}${uncertain}${obligations || pending ? `<ul>${obligations}${(w.obligations || []).length > 5 ? `<li>En ${w.obligations.length - 5} andere verplichtingen in deze periode.</li>` : ""}${pending}</ul>` : ""}</div></details>`;
+    return `<details class="p3-buffer-warning ${hard ? "is-hard" : "is-soft"}" data-p3-buffer-warning="${w.kind}"><summary aria-expanded="false"><span class="p3-buffer-icon" aria-hidden="true">${iconSvg2(hard ? "warning" : "info")}</span><span class="p3-buffer-copy"><strong>${title}</strong><small>${cause}${selected ? ` · ${when}` : ""}</small>${conflict ? `<small data-p3-savings-conflict>${conflict}</small>` : ""}</span><span class="p3-buffer-chevron" aria-hidden="true">⌄</span></summary><div class="p3-buffer-detail">${unknown ? "" : `<dl>${line("Minimum zonder geschatte budgetuitgaven", `${money2(w.hard.balanceCents)} · ${date(w.hard.date)}`)}${line("Minimum inclusief budgetuitgaven", `${money2(w.inclusive.balanceCents)} · ${date(w.inclusive.date)}`)}${line(`Zonder budget op ${date(w.inclusive.date)}`, money2(w.hardBalanceAtInclusiveCents))}${line("Ingestelde buffer", money2(w.bufferCents))}${line("Tekort zonder budgetuitgaven", money2(w.hard.shortfallCents))}${line("Tekort inclusief budgetuitgaven", money2(w.inclusive.shortfallCents))}${line(`Geschatte budgetuitgaven t/m ${date(w.inclusive.date)}`, money2(w.budgetEffectCents))}${line(`Extra tekort door budget op ${date(w.inclusive.date)}`, money2(w.additionalShortfallCents))}</dl><p>Budgetuitgaven zijn geschat en geen geplande bankafschrijving. De tekorten zijn twee vergelijkingen en worden niet bij elkaar opgeteld.</p>`}${uncertain}${obligations || pending ? `<ul>${obligations}${(w.obligations || []).length > 5 ? `<li>En ${w.obligations.length - 5} andere verplichtingen in deze periode.</li>` : ""}${pending}</ul>` : ""}</div></details>`;
   }
   function bindBufferWarning(root2, signal) {
     root2.addEventListener("toggle", (e) => {
@@ -6809,7 +6826,7 @@
     const saving = p.monthEndSavings, amount = (_b2 = (_a2 = saving == null ? void 0 : saving.safeCents) != null ? _a2 : saving == null ? void 0 : saving.indicativeCents) != null ? _b2 : null;
     const balance = p.externalCurrentBalance || p.currentBalance || p.opening;
     const reasons2 = explainLiquidityReasons({ reasons: ((saving == null ? void 0 : saving.reasons) || []).filter((r) => r.severity === "incomplete") });
-    return `<section class="p3-savings-card"><div class="p3-savings-main"><div class="p3-savings-copy${amount > 0 ? "" : " is-neutral"}"><h2><span class="p3-mobile">${iconSvg2("piggy")}</span>Veilig te sparen</h2><strong class="p3-savings-amount">${amount === null ? "—" : money2(amount)}</strong><span class="p3-savings-date${amount !== null && saving.status !== "provisional" ? " p3-extra" : ""}">${amount === null ? "Bedrag niet vast te stellen" : `Op ${savingDate(saving.transferDate)}${saving.status === "provisional" ? " · Indicatie" : ""}`}</span>${info("free", "Veilig te sparen", calculationHelp(p) + qualityHelp(p), "Bekijk berekening →")}</div><img class="p3-savings-art" src="dashboard-house.webp" alt="" aria-hidden="true"></div>${balanceHtml(balance, iconSvg2, bankMarkup, hasRecap)}</section>${bufferWarningHtml(p.bufferWarning, label, iconSvg2)}${amount === null ? `<div class="p3-warning" role="status">Spaarbedrag nog niet te berekenen.${reasons2.length ? `<ul>${reasons2.map((r) => `<li>${escape3(r.problem)} ${escape3(r.solution)}</li>`).join("")}</ul>` : ""}</div>` : ""}<div class="p3-outlook-footer"><span class="p3-account-name">Rekening: ${escape3(profile.name)}</span>${p.reasons.length ? action("settings", p.reasons.some((r) => r.code === "missing-reliable-horizon") ? "Salarisdatum instellen" : "Prognose instellen") : ""}</div>`;
+    return `<section class="p3-savings-card"><div class="p3-savings-main"><div class="p3-savings-copy${amount > 0 ? "" : " is-neutral"}"><h2><span class="p3-mobile">${iconSvg2("piggy")}</span>Veilig te sparen</h2><strong class="p3-savings-amount">${amount === null ? "—" : money2(amount)}</strong><span class="p3-savings-date${amount !== null && saving.status !== "provisional" ? " p3-extra" : ""}">${amount === null ? "Bedrag niet vast te stellen" : `Op ${savingDate(saving.transferDate)}${saving.status === "provisional" ? " · Indicatie" : ""}`}</span>${info("free", "Veilig te sparen", calculationHelp(p) + qualityHelp(p), "Bekijk berekening →")}</div><img class="p3-savings-art" src="dashboard-house.webp" alt="" aria-hidden="true"></div>${balanceHtml(balance, iconSvg2, bankMarkup, hasRecap)}</section>${bufferWarningHtml(p.bufferWarning, label, iconSvg2, saving)}${amount === null ? `<div class="p3-warning" role="status">Spaarbedrag nog niet te berekenen.${reasons2.length ? `<ul>${reasons2.map((r) => `<li>${escape3(r.problem)} ${escape3(r.solution)}</li>`).join("")}</ul>` : ""}</div>` : ""}<div class="p3-outlook-footer"><span class="p3-account-name">Rekening: ${escape3(profile.name)}</span>${p.reasons.length ? action("settings", p.reasons.some((r) => r.code === "missing-reliable-horizon") ? "Salarisdatum instellen" : "Prognose instellen") : ""}</div>`;
   }
   function chartStatsHtml(p, iconSvg2) {
     if (!p) return "";

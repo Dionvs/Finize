@@ -198,3 +198,15 @@ test('netto gespaard is werkelijke inleg minus opname, niet de beschikbare ruimt
   assert.deepEqual(select(state,{now:new Date('2026-11-03T12:00:00Z')}).savingActivity,result.savingActivity);
   assert.equal(select(fixture({asOf:'2026-10-31'})).savingActivity,null);
 });
+
+test('De terugblik gebruikt dezelfde rekeningbuffer als Veilig te sparen',()=>{
+  for(const buffer of [0,12345,30000]){
+    const state=fixture({balance:205000,buffer});
+    const {savings}=select(state);
+    const dashboard=selectMonthEndSavings(state,options(state));
+    assert.equal(savings.required,180000+buffer);
+    assert.equal(savings.required,dashboard.requiredOpeningCents);
+    assert.equal(savings.space,dashboard.safeCents);
+    assert.equal(savings.shortage,Math.max(0,buffer-25000));
+  }
+});

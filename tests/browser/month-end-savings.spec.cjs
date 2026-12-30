@@ -5,6 +5,26 @@ for(const width of [320,390,430,1440])test('month-end savings replaces first KPI
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await boot(page,width);const before=await page.evaluate(()=>JSON.stringify(state)),card=page.locator('.p3-savings-card').first();await expect(page.locator('.p3-savings-card')).toHaveCount(1);await expect(card).toContainText('Veilig te sparen');await expect(card.locator('.p3-savings-date')).toContainText('31 oktober');await expect(card.locator('.p3-savings-amount')).toHaveText('€ 750,00');await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 500,00');await expect(page.locator('#p3-info-free')).toContainText('Extra ruimte: € 250,00');await expect(page.locator('[data-p3-outlook]')).not.toContainText('Vrij na verplichtingen');
  if(width<768){
   await page.locator('[data-p3-details]').click();
+  const alignment=await card.evaluate(el=>{
+   const title=el.querySelector('.p3-savings-copy h2');
+   const date=el.querySelector('.p3-savings-date');
+   const left=node=>{
+    const range=document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect().left;
+   };
+   return {offset:left(date.firstChild)-left(title.lastChild),color:getComputedStyle(date).color,
+    secondary:getComputedStyle(date).getPropertyValue('--text-secondary').trim()};
+  });
+  expect(Math.abs(alignment.offset)).toBeLessThan(1);
+  expect(alignment.color).toBe(await page.evaluate(color=>{
+   const probe=document.createElement('span');
+   probe.style.color=color;
+   document.body.append(probe);
+   const resolved=getComputedStyle(probe).color;
+   probe.remove();
+   return resolved;
+  },alignment.secondary));
   await expect(page.locator('[data-p3-filter]')).toBeHidden();
   await expect(page.locator('[data-p3-filter]')).toHaveValue('month');
  }
@@ -48,3 +68,18 @@ for(const width of [320,390,430,1440])test('coverage is advisory while unavailab
    renderActiveTab();
  });await expect(card.locator('.p3-savings-amount')).toHaveText('—');await expect(card.locator('[data-p3-savings-extra]')).toHaveCount(0);await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 500,00');
 });
+
+for(const [buffer,amount] of [[30000,'0,00'],[0,'250,00']]){
+ test('Mobiel gebruikt de rekeningbuffer van '+buffer+' cent voor het spaarbedrag',async({page})=>{
+  await boot(page,320,{balance:205000,buffer});
+  await expect(page.locator('.p3-savings-amount')).toHaveText('€ '+amount);
+  await expect(page.locator('[data-p3-savings-conflict]')).toHaveCount(0);
+  const warning=page.locator('[data-p3-buffer-warning="hard"]');
+  if(buffer){
+   await expect(warning.locator('summary')).toContainText('50,00 onder buffer');
+   expect(await warning.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  }else await expect(warning).toHaveCount(0);
+  await page.locator('[data-p3-info="free"]').click();
+  await expect(page.locator('#p3-info-free')).toContainText('Inclusief ingestelde buffer: € '+(buffer?'300,00':'0,00'));
+ });
+}
