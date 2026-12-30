@@ -55,3 +55,21 @@ test('Grafiek houdt nul, buffer en laagste zichtbare prognose apart',()=>{
     assert.match(chartHtml({...p,asOfDate:'2027-02-01'}),/Laagste bekende saldo · 2 jan/);
   }
 });
+
+test('Minimumruit blijft aan de juiste kant van nul en wijst naar het echte saldo',()=>{
+  const {chartHtml}=require('../src/ui/dashboard.mjs');
+  for(const [width,compact] of [[320,true],[390,true],[720,false]]){
+    for(const amount of [14088,1,0,-1,-14088,200000]){
+      const p={asOfDate:'2027-01-03',displayStartDate:'2027-01-03',horizon:{endDate:'2027-01-04'},bufferCents:20000,
+        days:[513423,amount].map((expectedBalanceCents,i)=>({date:'2027-01-0'+(i+3),expectedBalanceCents}))};
+      const html=chartHtml(p,width,compact);
+      const zero=Number(html.match(/class="p3-zero-line"[^>]* y1="([^"]+)"/)[1]);
+      const point=Number(html.match(/data-p3-point="2027-01-04"[^>]*><circle[^>]* cy="([^"]+)"/)[1]);
+      const center=Number(html.match(/class="p3-min"[^>]* y="([^"]+)"/)[1])+4;
+      assert.equal(Math.sign(zero-point),Math.sign(amount));
+      assert.ok(amount<0 ? center-7>zero : center+7<zero);
+      if(amount===200000) assert.equal(center,point);
+      else assert.ok(html.includes('class="p3-min-pointer"') && html.includes('y1="'+point+'" y2="'+center+'"'));
+    }
+  }
+});

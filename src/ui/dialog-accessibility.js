@@ -317,7 +317,7 @@ function prepareForm(dialog) {
   }
   if (!dialog.matches('.modal')) return;
   dialog.dataset.overlay = dialog.matches('.transaction-entry-menu') ? 'compact' :
-    dialog.matches('.income-sheet,.budget-transactions-modal,.u2-process-modal') ? 'standard' : 'full';
+    dialog.matches('.income-sheet,.budget-transactions-modal,.u2-process-modal,.u3-admin-modal:has(> .p3-allowance-grid)') ? 'standard' : 'full';
   head.classList.add('overlay-header');
   const body = document.createElement('div');
   body.className = 'overlay-content';

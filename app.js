@@ -6747,7 +6747,11 @@
     const markers = points.map(({ d, i, events: events2 }) => {
       const meaning = pointMeaning(events2, d.date === minimumDate, historical), cx = x(i), cy = y(d.displayBalanceCents);
       const dot = meaning.income ? "p3-income" : meaning.expense ? "p3-expense" : "p3-neutral";
-      return `<g role="button" tabindex="0" data-p3-point="${d.date}" aria-label="${meaning.isMinimum ? "Minimum · " : ""}${date(d.date)}: ${money2(d.displayBalanceCents)} · ${meaning.label}" aria-pressed="false"><circle class="p3-hit" cx="${cx}" cy="${cy}" r="22" fill="transparent"/>${meaning.isMinimum ? `<rect class="p3-min" x="${cx - 4}" y="${cy - 4}" width="8" height="8" rx="1" transform="rotate(45 ${cx} ${cy})"/>` : ""}<circle cx="${cx}" cy="${cy}" r="${meaning.isMinimum ? 2 : 4}" class="${dot}"/>${meaning.income && meaning.expense ? `<circle cx="${cx}" cy="${cy}" r="8" class="p3-mixed"/>` : ""}${meaning.isMinimum && !compact ? `<text class="p3-min-label" x="${Math.max(plotStart, Math.min(plotEnd - 6, cx))}" y="${Math.max(15, cy - 16)}" text-anchor="${cx > (plotStart + plotEnd) / 2 ? "end" : "start"}">Minimum · ${date(d.date)}</text>` : ""}</g>`;
+      const nearZero = meaning.isMinimum && Math.abs(cy - y(0)) < 10;
+      const markerY = nearZero ? cy + (d.displayBalanceCents < 0 ? 11 : -11) : cy;
+      const pointer = nearZero ? `<line class="p3-min-pointer" x1="${cx}" x2="${cx}" y1="${cy}" y2="${markerY}"/>` : "";
+      const diamond = meaning.isMinimum ? `<rect class="p3-min" x="${cx - 4}" y="${markerY - 4}" width="8" height="8" rx="1" transform="rotate(45 ${cx} ${markerY})"/>` : "";
+      return `<g role="button" tabindex="0" data-p3-point="${d.date}" aria-label="${meaning.isMinimum ? "Minimum · " : ""}${date(d.date)}: ${money2(d.displayBalanceCents)} · ${meaning.label}" aria-pressed="false"><circle class="p3-hit" cx="${cx}" cy="${cy}" r="22" fill="transparent"/>${pointer}${diamond}<circle cx="${cx}" cy="${markerY}" r="${meaning.isMinimum ? 2 : 4}" class="${dot}"/>${meaning.income && meaning.expense ? `<circle cx="${cx}" cy="${markerY}" r="8" class="p3-mixed"/>` : ""}${meaning.isMinimum && !compact ? `<text class="p3-min-label" x="${Math.max(plotStart, Math.min(plotEnd - 6, cx))}" y="${Math.max(15, Math.min(cy, markerY) - 16)}" text-anchor="${cx > (plotStart + plotEnd) / 2 ? "end" : "start"}">Minimum · ${date(d.date)}</text>` : ""}</g>`;
     }).join("");
     const unknown = days.filter((d) => !Number.isSafeInteger(d.displayBalanceCents));
     const gap = unknown.length ? `<p class="p3-caption" data-p3-unknown-days>${date(unknown[0].date)} – ${date(unknown.at(-1).date)}: saldo onbekend.<span class="p3-wide"> Een bruikbaar beginsaldo ontbreekt voor deze dagen; de lijn begint bij het eerste bekende saldo.</span></p>` : "";
@@ -6846,9 +6850,9 @@
     }
     let lastSummary = null;
     function renderLower(root2, data = deps.summary(owner())) {
-      var _a2, _b2, _c2, _d;
+      var _a2, _b2, _c2;
       const metrics = root2.querySelector("[data-p3-metrics]");
-      const showAllowance = ((_a2 = deps.book) == null ? void 0 : _a2.call(deps)) !== "personal" || deps.hasHousehold();
+      const showAllowance = owner() === "gezamenlijk";
       const metric = (action2, title, amount) => `<button type="button" data-p3-action="${action2}"><span>${title} <span aria-hidden="true">›</span></span><strong>${Number.isFinite(amount) ? deps.eur(amount) : "—"}</strong></button>`;
       const figures = [
         data.income === null ? "" : metric("income", "Inkomsten", data.mobileIncome),
@@ -6859,7 +6863,7 @@
       const budgets = root2.querySelector("[data-p3-budgets]");
       const usage = data.mobileBudgets;
       const total2 = root2.querySelector("[data-budget-total]");
-      const spent = usage == null ? void 0 : usage.rows.reduce((sum2, row) => sum2 + row.amount, (_b2 = usage.unassignedAmount) != null ? _b2 : 0);
+      const spent = usage == null ? void 0 : usage.rows.reduce((sum2, row) => sum2 + row.amount, (_a2 = usage.unassignedAmount) != null ? _a2 : 0);
       total2.textContent = Number.isFinite(spent) && Number.isFinite(data.budget) ? `${deps.eur(spent)} / ${deps.eur(data.budget)}` : "";
       const budgetRows = budgetRowsHtml(usage, deps);
       if (budgets.innerHTML !== budgetRows) budgets.innerHTML = budgetRows;
@@ -6873,7 +6877,7 @@
       const target = root2.querySelector("[data-p3-summary]");
       target.innerHTML = markup;
       lowerMarkup = markup;
-      if (((_c2 = deps.book) == null ? void 0 : _c2.call(deps)) === "personal" && !deps.hasHousehold()) (_d = target.querySelector(".p3-allowance")) == null ? void 0 : _d.remove();
+      if (((_b2 = deps.book) == null ? void 0 : _b2.call(deps)) === "personal" && !deps.hasHousehold()) (_c2 = target.querySelector(".p3-allowance")) == null ? void 0 : _c2.remove();
     }
     function showDay(root2, day) {
       if (!projection) {
@@ -29489,7 +29493,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       close.innerHTML = iconSvg("close");
     }
     if (!dialog.matches(".modal")) return;
-    dialog.dataset.overlay = dialog.matches(".transaction-entry-menu") ? "compact" : dialog.matches(".income-sheet,.budget-transactions-modal,.u2-process-modal") ? "standard" : "full";
+    dialog.dataset.overlay = dialog.matches(".transaction-entry-menu") ? "compact" : dialog.matches(".income-sheet,.budget-transactions-modal,.u2-process-modal,.u3-admin-modal:has(> .p3-allowance-grid)") ? "standard" : "full";
     head2.classList.add("overlay-header");
     const body = document.createElement("div");
     body.className = "overlay-content";
