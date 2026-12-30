@@ -13,6 +13,14 @@ const summarize=values=>{const sorted=[...values].sort((a,b)=>a-b);return {runs:
 const metrics=page=>page.evaluate(()=>({...p4.transport.metrics}));
 const difference=(after,before)=>Object.fromEntries(Object.keys(after).map(key=>[key,after[key]-(before[key]||0)]));
 const quotaBytes=384*1024*1024;
+// Verify every stored record in the browser. Only the verified totals and
+// monthly payloads are used by the runner, not the entire decoded import history.
+async function verifiedTotals(page,includePeriods=false){
+  return page.evaluate(async includePeriods=>{
+    const {global,periods}=await p4.cloudStore.verifyIntegrity();
+    return {global,periods:includePeriods?periods.map(({month,payload})=>({month,payload})):[]};
+  },includePeriods);
+}
 async function boundedOrigin(page){
   const session=await page.context().newCDPSession(page);
   await session.send('Storage.overrideQuotaForOrigin',{origin:testOrigin,quotaSize:quotaBytes});
@@ -90,9 +98,9 @@ for(const {months,bankMovements,rounds} of [{months:3,bankMovements:500,rounds:1
         expect(local.sources.map(r=>r.bankOriginal.amount).sort((a,b)=>a-b)).toEqual([-50,-100,-75,-25,-200,-40,-60,-90,-30,-80].sort((a,b)=>a-b));
         for(const r of local.sources){expect(r.processingStatus).toBe('goedgekeurd');expect(r.approvedProcessing.savingsGoalId).toBe('goal');}
         const syncStarted=performance.now();expect((await page.evaluate(()=>p4.sync())).outcome).toBe('committed');
-        const cloudMs=performance.now()-syncStarted,cloud=await page.evaluate(()=>p4.cloudStore.verifyIntegrity());
+        const cloudMs=performance.now()-syncStarted,cloud=await verifiedTotals(page);
         expect(JSON.parse(cloud.global.payload).bankSourceCount).toBe(511);expect(JSON.parse(cloud.global.payload).totalsCents.savingsDeposit).toBe(baseline.totalsCents.savingsDeposit+75100);
-        expect((await page.evaluate(()=>p4.sync())).outcome).toBe('idle');expect((await page.evaluate(()=>p4.cloudStore.verifyIntegrity())).global).toEqual(cloud.global);
+        expect((await page.evaluate(()=>p4.sync())).outcome).toBe('idle');expect((await verifiedTotals(page)).global).toEqual(cloud.global);
         await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await attach(page,f);
         expect(await page.evaluate(()=>FinizeTransactions.total('savingsDeposit',{month:'2026-10'}))).toBe(local.savings);
         const secondContext=await browser.newContext({baseURL:testOrigin,serviceWorkers:'block'});
@@ -107,7 +115,7 @@ for(const {months,bankMovements,rounds} of [{months:3,bankMovements:500,rounds:1
     diagnostic.usage=await page.evaluate(()=>DataAdapter.store().cache.usage()).catch(problem=>({error:String(problem)}));
     fs.writeFileSync(`backups/v117-stabilisatie/${evidencePrefix}-scale-failure-${months}.json`,JSON.stringify({error:String(error),stack:error.stack,completed:traffic.length,timings,traffic,storageTimeline,diagnostic},null,2));throw error;
   }
-  const full=await page.evaluate(()=>p4.cloudStore.verifyIntegrity());expect(full.global.payload).toBeTruthy();
+  const full=await verifiedTotals(page,true);expect(full.global.payload).toBeTruthy();
   expect(JSON.parse(full.global.payload).bankSourceCount).toBe(fixture.bankMovements+rounds*11);
   expect(JSON.parse(full.global.payload).totalsCents.savingsDeposit).toBe(baseline.totalsCents.savingsDeposit+rounds*75100);
   expect(JSON.parse(full.global.payload).totalsCents).toEqual(cumulativeFinancials(canonical).totalsCents);
@@ -119,7 +127,7 @@ for(const {months,bankMovements,rounds} of [{months:3,bankMovements:500,rounds:1
   try{
     const second=await secondContext.newPage();await boundedOrigin(second);await boot(second,f);await attach(second,f);
     const secondProof=await savingsSourceProof(second,approvedSourceIds);assertSavingsSourceProof(secondProof,rounds*11,traffic.flatMap(round=>round.originals));expect(secondProof).toEqual(proof);
-    expect((await second.evaluate(()=>p4.cloudStore.verifyIntegrity())).global).toEqual(full.global);
+    expect((await verifiedTotals(second)).global).toEqual(full.global);
   }finally{await secondContext.close();}
   for(const document of full.periods){const actual=JSON.parse(document.payload),expected=periodFinancials(canonical,document.month);delete actual.application;delete expected.application;expect(actual).toEqual(expected);}
   await page.evaluate(()=>DataAdapter.store().cache.evict({selectedMonth:'2026-10',targetBytes:0}));

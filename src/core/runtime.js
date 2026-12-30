@@ -1824,10 +1824,14 @@ function readBookView(storage,key){
   try{return key ? JSON.parse(storage.getItem(key)) || {} : {};}
   catch{return {};}
 }
+// An ordinary launch starts a new view. Resuming a live page (including
+// bfcache) does not bootstrap again. Keep explicit refresh and account recovery.
 function requestedBookView(session){
   const view=readBookView(localStorage,bookViewKey());
+  const navigationType=window.navigation?.activation?.navigationType??performance.getEntriesByType('navigation')[0]?.type;
+  if(document.wasDiscarded||navigationType!=='reload')view.tab='dashboard';
   const entry=readBookView(sessionStorage,session?.user?.uid&&'finize-view:'+session.user.uid);
-  if(entry.book===currentBook()&&entry.tab){
+  if(!document.wasDiscarded&&entry.book===currentBook()&&entry.tab){
     view.tab=entry.tab;
     if(/^\d{4}-(0[1-9]|1[0-2])$/.test(entry.month))view.month=entry.month;
   }
@@ -9661,7 +9665,7 @@ window.__finizeMaybeFinishBootstrap=function(){
         const entryKey=session?.user?.uid && 'finize-view:'+session.user.uid;
         const entry=readBookView(sessionStorage,entryKey);
         const tab=view.tab;
-        if(entry.book===currentBook()&&window.innerWidth<768&&['persoonlijk','gezamenlijk'].includes(entry.tab))mobileDestination='transactions';
+        if(entry.book===currentBook()&&window.innerWidth<768&&['persoonlijk','gezamenlijk'].includes(tab))mobileDestination='transactions';
         if(tab==='persoonlijk' && currentBook()==='personal')activeTab=update6AccountContext().role;
         else if(['gezamenlijk','dion','dara','dashboard','settings','spaardoelen','data'].includes(tab))activeTab=tab;
         if(entryKey&&entry.tab)sessionStorage.setItem(entryKey,JSON.stringify({book:entry.book}));

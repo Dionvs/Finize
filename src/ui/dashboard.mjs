@@ -326,13 +326,30 @@ export function createDashboard(deps){
     const replaced=e=>(e.replacedPlans || []).map(plan=>` (planning ${money(Math.abs(plan.amountCents))} vervangen)`).join('');
     detail.innerHTML=`<div class="p3-detail-heading"><strong>${date(day)} ${day.slice(0,4)}</strong><button type="button" class="text-button small" data-p3-close-detail aria-label="Sluiten · datumdetails">Sluiten</button></div>${d.measured?`<strong>Bekend saldo: ${money(d.displayBalanceCents)}</strong><details><summary>Onderliggende prognose</summary>`:''}<span>Berekend beginsaldo: ${money(d.openingBalanceCents)}</span><ul>${rows.map(e=>`<li>${escape(e.type==='balance-basis'?'Actuele saldobasis':e.type==='checkpoint'?'Handmatig saldo-ijkpunt':deps.eventLabel(e))}: <strong>${signed(e.amountCents)}</strong>${escape(replaced(e))} <span>(${e.type==='balance-basis'?'Aansluiting van historisch model op actueel saldo · alleen in deze grafiek':e.type==='checkpoint'?('Saldo ingesteld op '+money(e.observedBalanceCents)):e.type==='bank'?(e.status==='provisional'?'Voorlopig verwerkt · geboekt, nog nakijken':'Werkelijk'):e.type==='fixed'?'Geplande vaste last':e.type==='allowance'||e.type==='internal-transfer'?'Geplande interne overboeking':'Geplande inkomsten'})</span></li>`).join('')||(d.estimatedBudgetCents?'':'<li>Geen mutaties</li>')}${d.estimatedBudgetCents?`<li>Geschatte resterende budgetuitgaven: <strong>${signed(-d.estimatedBudgetCents)}</strong></li>`:''}</ul><span>Totaal mutaties: ${signed(d.mutationCents)}</span><strong>Berekend eindsaldo: ${money(d.expectedBalanceCents)}</strong><span>${d.checkpointId?'Saldo-ijkpunt aan het einde van deze dag · beginsaldo onbekend':'Berekend uit planning en beschikbare bankboekingen'} · ${status(projection.status)}</span>${d.measured?'</details>':''}`;
   }
-  function chartDay(root,e){
-    if(!chartDays(projection).length)return;
-    const svg=e.target.closest('[data-p3-chart] svg');if(!svg)return;
-    const point=e.target.closest('[data-p3-point]');if(point)return point.dataset.p3Point;
-    const rect=svg.getBoundingClientRect(),x=(e.clientX-rect.left)*svg.viewBox.baseVal.width/rect.width;
-    const index=Math.round(Math.max(0,Math.min(1,(x-76)/(svg.viewBox.baseVal.width-100)))*(chartDays(projection).length-1));
-    return chartDays(projection)[index]?.date;
+  function chartDay(e,touch=null){
+    const svg=e.target.closest('[data-p3-chart] svg');
+    if(!svg||!projection)return;
+    const point=e.target.closest('[data-p3-point]');
+    if(point&&!touch&&!e.target.matches('.p3-hit'))return point.dataset.p3Point;
+    if(point&&e.type==='click'&&!e.detail)return point.dataset.p3Point;
+    const transform=svg.getScreenCTM();
+    if(!transform)return;
+    const {clientX,clientY}=touch||e;
+    const {x,y}=new DOMPoint(clientX,clientY).matrixTransform(transform.inverse());
+    // Transparent 44px targets overlap on a dense chart. Resolve by distance,
+    // independent of SVG drawing order. Keep the whole time axis selectable.
+    if(point&&e.target.matches('.p3-hit')){
+      let nearest=point,distance=Infinity;
+      for(const hit of svg.querySelectorAll('.p3-hit')){
+        const dx=x-hit.cx.baseVal.value,dy=y-hit.cy.baseVal.value;
+        const squared=dx*dx+dy*dy;
+        if(squared<distance){distance=squared;nearest=hit.parentElement;}
+      }
+      return nearest.dataset.p3Point;
+    }
+    const days=chartDays(projection);
+    const index=Math.round(Math.max(0,Math.min(1,(x-76)/(svg.viewBox.baseVal.width-100)))*(days.length-1));
+    return days[index]?.date;
   }
   function unmount(){
     ++generation;controller?.abort();clearTimeout(recapTimer);chartObserver?.disconnect();chartObserver=null;lastSummary=null;
@@ -665,11 +682,22 @@ export function createDashboard(deps){
       list.previousElementSibling.outerHTML=paymentsHead(deps.iconSvg,event.matches);
       if(projection)list.innerHTML=paymentsHtml(projection,deps);
       if(!event.matches||filter==='month'&&!custom)return;
-      filter='month';custom='';selectedDay=null;
+      // A smaller viewport changes the horizon, not the selected date.
+      const focused=document.activeElement;
+      const focusDay=focused?.dataset?.p3Point;
+      const focusSelect=focused?.matches('[data-p3-day]');
+      filter='month';custom='';
       root.querySelector('[data-p3-filter]').value=filter;
       root.querySelector('[data-p3-custom]').value='';
       root.querySelector('.p3-custom').hidden=true;
-      load(root);
+      const update=load(root);
+      const request=generation;
+      void update.then(()=>{
+        if(request!==generation||!root.isConnected||document.activeElement!==document.body)return;
+        const target=focusDay?root.querySelector(`[data-p3-point="${focusDay}"]`):
+          focusSelect?root.querySelector('[data-p3-day]'):null;
+        target?.focus({preventScroll:true});
+      });
     },{signal});
     const selection=deps.navigationContext();
     context=selection.personal?'persoonlijk':'gezamenlijk';
@@ -709,7 +737,7 @@ export function createDashboard(deps){
       root.querySelectorAll('[data-p3-point]').forEach(point=>point.setAttribute('aria-pressed','false'));
     };
     root.addEventListener('pointermove',e=>{
-      if(e.pointerType!=='mouse'||e.buttons)return;const day=e.target.closest('[data-p3-point]')?.dataset.p3Point;if(!day){hideHover();return;}
+      if(e.pointerType!=='mouse'||e.buttons)return;const day=e.target.closest('[data-p3-point]')&&chartDay(e);if(!day){hideHover();return;}
       if(day!==selectedDay||root.querySelector('[data-p3-point-detail]')?.hidden)showDay(root,day);
       const detail=root.querySelector('[data-p3-point-detail]');
       detail?.setAttribute('data-hover-detail','');
@@ -721,7 +749,19 @@ export function createDashboard(deps){
     },{signal});
     root.addEventListener('pointerout',e=>{if(e.pointerType==='mouse'&&e.target.closest('[data-p3-point]')!==e.relatedTarget?.closest?.('[data-p3-point]'))hideHover();},{signal});
     root.addEventListener('keydown',e=>{if(e.key==='Escape'){const detail=root.querySelector('[data-p3-point-detail]');if(detail)detail.hidden=true;}const point=e.target.closest('g[data-p3-point]');if(point&&['Enter',' '].includes(e.key)){e.preventDefault();showDay(root,point.dataset.p3Point);}},{signal});
-    root.addEventListener('click',e=>{const day=chartDay(root,e);if(day)showDay(root,day);if(e.target.closest('[data-p3-close-detail]')){root.querySelector('[data-p3-point-detail]').hidden=true;selectedDay=null;root.querySelectorAll('[data-p3-point]').forEach(p=>p.setAttribute('aria-pressed','false'));}const button=e.target.closest('button');if(!button)return;if(button.hasAttribute('data-p3-details')){button.setAttribute('aria-expanded',String(button.getAttribute('aria-expanded')!=='true'));return;}if(button.dataset.p3Context){if(deps.book?.() && context!==button.dataset.p3Context){deps.changeBook(button.dataset.p3Context);return;}context=button.dataset.p3Context;deps.rememberOwner(context==='persoonlijk'?localPerson:'gezamenlijk');deps.updateMobileBank();savePreference();root.querySelectorAll('[data-p3-context]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.p3Context===context)));const person=root.querySelector('.p3-person');if(person)person.hidden=context==='gezamenlijk';renderLower(root);load(root);}if(button.dataset.p3Event){const event=paymentEvents(projection).find(e=>e.id===button.dataset.p3Event);if(event)deps.openEvent(event);}if(button.dataset.p3Point)showDay(root,button.dataset.p3Point);if(button.dataset.p3Action){const profile=primaryAccount(deps.profiles(),owner());switch(button.dataset.p3Action){case 'recap':{const month=deps.month(),now=new Date();if(profile&&deps.recap&&recapAvailable(month,now))void openMonthRecap({profile,month,now,trigger:button,deps,escape,money});break;}case 'income':deps.income(owner(),button);break;
+    // Android may shift the synthetic click to a nearby visible marker. Use
+    // the original coordinates only if this gesture actually produced a click.
+    let chartTouch=null;
+    root.addEventListener('pointerup',e=>{
+      chartTouch=e.pointerType==='touch'&&e.target.closest('[data-p3-chart] svg')
+        ? {pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY}:null;
+    },{signal});
+    root.addEventListener('click',e=>{
+      const touch=chartTouch?.pointerId===e.pointerId?chartTouch:null;
+      chartTouch=null;
+      const day=chartDay(e,touch);
+      if(day)showDay(root,day);
+      if(e.target.closest('[data-p3-close-detail]')){root.querySelector('[data-p3-point-detail]').hidden=true;selectedDay=null;root.querySelectorAll('[data-p3-point]').forEach(p=>p.setAttribute('aria-pressed','false'));}const button=e.target.closest('button');if(!button)return;if(button.hasAttribute('data-p3-details')){button.setAttribute('aria-expanded',String(button.getAttribute('aria-expanded')!=='true'));return;}if(button.dataset.p3Context){if(deps.book?.() && context!==button.dataset.p3Context){deps.changeBook(button.dataset.p3Context);return;}context=button.dataset.p3Context;deps.rememberOwner(context==='persoonlijk'?localPerson:'gezamenlijk');deps.updateMobileBank();savePreference();root.querySelectorAll('[data-p3-context]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.p3Context===context)));const person=root.querySelector('.p3-person');if(person)person.hidden=context==='gezamenlijk';renderLower(root);load(root);}if(button.dataset.p3Event){const event=paymentEvents(projection).find(e=>e.id===button.dataset.p3Event);if(event)deps.openEvent(event);}if(button.dataset.p3Point)showDay(root,button.dataset.p3Point);if(button.dataset.p3Action){const profile=primaryAccount(deps.profiles(),owner());switch(button.dataset.p3Action){case 'recap':{const month=deps.month(),now=new Date();if(profile&&deps.recap&&recapAvailable(month,now))void openMonthRecap({profile,month,now,trigger:button,deps,escape,money});break;}case 'income':deps.income(owner(),button);break;
       case 'expenses':deps.expenses(owner());break;
       case 'favorite':{
         const item=lastSummary?.goals.find(g=>g.doel.id===button.dataset.goalId&&g.doel.favoriet);

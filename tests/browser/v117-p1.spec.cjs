@@ -132,8 +132,8 @@ async function installCloudDouble(page,entries=[]){
 test('V117 ten savings approvals survive existing cloud protocol and second browser client',async({page,browser})=>{
   page.on('console',message=>{if(message.type()==='error'||message.type()==='warning')console.log('V117 CLOUD',message.text());});
   await boot(page);const first=await upload(page,true);
-  if(width<768)await first.getByRole('button',{name:'Overboeking',exact:true}).click();
-    else await first.locator('[data-u4-family]').selectOption('sparen');
+  if(page.viewportSize().width<768)await first.getByRole('button',{name:'Overboeking',exact:true}).click();
+  else await first.locator('[data-u4-family]').selectOption('sparen');
   await first.locator('[data-u4-field="transactionType"]').selectOption('naar-spaarrekening');
   await first.locator('[data-u4-field="savingsGoalId"]').selectOption('v117-goal');
   await first.locator('[data-u4-approve]').click();await page.locator('[data-u4-match-apply]').click();

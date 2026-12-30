@@ -82,6 +82,13 @@ function checkAllocation(pot, items, amounts, remainder=0){
   assert.deepEqual(Array.from(result,item=>item.werkelijkeInleg),amounts);
   assert.equal(result[0].onverdeeld,remainder);
 }
+// Five remaining instalments of €150, then the undated goals share €750.
+checkAllocation(1000,[
+  {...free,vasteInleg:100,ratoVerdeling:false},
+  {...dated,doelbedrag:750},
+  {...free,doelbedrag:6000},
+  {...free,doelbedrag:4000}
+],[100,150,450,300]);
 checkAllocation(500,[
   {...free,vasteInleg:100,ratoVerdeling:false},dated,
   {...free,doelbedrag:4000,algespaard:1000},free

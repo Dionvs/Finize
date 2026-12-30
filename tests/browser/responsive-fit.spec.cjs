@@ -114,11 +114,11 @@ test('mobile goal editor has one scroll owner and keeps save and close reachable
 
 test('mobile sheets retain input on resize and guard all dismissals', async ({page}) => {
   await boot(page,390,false);
-  await openAccount(page,'dion');
-  const trigger=page.locator('[data-personal-saving-edit]:visible').first();
+  const trigger=await dashboardAction(page,'dion','income');
   await trigger.click();
+  await page.locator('[data-edit-overview-income]').click();
   const dialog=page.getByRole('dialog');
-  const field=dialog.locator('#personalSavingInput');
+  const field=dialog.locator('#incomeEditInput');
   await field.fill('123.45');
   const handle=dialog.locator('.sheet-handle');
   const ratio=()=>dialog.evaluate(e=>e.getBoundingClientRect().height/innerHeight);
@@ -141,4 +141,24 @@ test('mobile sheets retain input on resize and guard all dismissals', async ({pa
   await dialog.getByRole('button',{name:'Annuleren'}).click();
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();
+});
+
+test('Warme terugkeer behoudt de positie en onopgeslagen doelinvoer',async({page})=>{
+  await boot(page,390,false);
+  await page.locator('#bottomNav [data-tab="spaardoelen"]').click();
+  const goal=page.locator('.savings-goals .p3-favorite[data-goal-id]:visible').first();
+  await goal.click();
+  const dialog=page.getByRole('dialog',{name:'Spaardoel bewerken'});
+  await dialog.locator('#goalEditTarget').fill('1234.56');
+  const before=await page.evaluate(()=>[scrollY,JSON.stringify(state)]);
+  await page.evaluate(()=>{
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(dialog.locator('#goalEditTarget')).toHaveValue('1234.56');
+  expect(await page.evaluate(()=>[scrollY,JSON.stringify(state)])).toEqual(before);
+  page.once('dialog',prompt=>prompt.accept());
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 });

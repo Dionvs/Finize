@@ -1,7 +1,20 @@
+const {openAccount}=require('./helpers/v118-ux-fixture.cjs');
 const {test,expect}=require('@playwright/test'),visual=require('../fixtures/v50-visual-state.json'),{fixture}=require('../helpers/personal-month-summary-fixture.cjs');
 test.setTimeout(60000);
-async function boot(page,width=390,owner='dion',settings){await page.setViewportSize({width,height:1000});await page.clock.setFixedTime(new Date('2026-10-26T12:00:00Z'));await page.route('https://**',r=>r.abort());await page.addInitScript(seed=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(seed));},{...visual,...fixture(owner,settings)});await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await page.locator(`[data-tab="${owner}"]:visible`).first().click();}
-const card=(page,width,owner)=>page.locator(`#tab-${owner} ${width<768?'[data-personal-kpi-mobile="saving"]':'.overview-kpi-row [data-personal-kpi="saving"]'}`);
+async function boot(page,width=390,owner='dion',settings){await page.setViewportSize({width,height:1000});await page.clock.setFixedTime(new Date('2026-10-26T12:00:00Z'));await page.route('https://**',r=>r.abort());await page.addInitScript(seed=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(seed));},{...visual,...fixture(owner,settings)});await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await openAccount(page,owner);
+ if(width<768){
+  const before=await capture(page);
+  await page.locator('#bottomNav [data-tab="spaardoelen"]').click();
+  const goal=page.locator(`.savings-goals[data-goal-owner="${owner}"] [data-goal-id="personal-goal"]`).first();
+  await expect(goal).toContainText('Synthetische buffer');
+  await expect(goal).toContainText(settings?.withdrawal===0?'1.000,00':'700,00');
+  expect(await capture(page)).toEqual(before);
+  // Only the wide account overview offers the explicit one-time copy.
+  await page.setViewportSize({width:1024,height:1000});
+  await openAccount(page,owner);
+ }
+}
+const card=(page,width,owner)=>page.locator(`#tab-${owner} .overview-kpi-row [data-personal-kpi="saving"]`);
 const edit=(page,owner)=>page.locator(`#tab-${owner} .u5-joint-goals-preview [data-personal-saving-edit="${owner}"]`);
 const capture=page=>page.evaluate(()=>JSON.stringify({transactions:state.transactions,ledger:state.savingsGoalLedger,months:state.monthRecords,profiles:state.accountProfiles,distribution:state.planning.verdeling,incomes:state.incomeDefaultsHistory}));
 for(const [width,owner]of [[320,'dion'],[390,'dion'],[430,'dara'],[1440,'dara']])test('personal month formula and explicit savings copy preserve source state '+owner+' '+width,async({page},info)=>{

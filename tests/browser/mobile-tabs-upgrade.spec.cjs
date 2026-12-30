@@ -1,9 +1,10 @@
-const {release,assertReleaseShell}=require('../helpers/release-shell.cjs');
+const {release}=require('../helpers/release-shell.cjs');
+const {openAccount}=require('./helpers/v118-ux-fixture.cjs');
 const {test,expect}=require('@playwright/test'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const visual=require('../fixtures/v50-visual-state.json'),{fixture}=require('../helpers/month-end-savings.cjs');
 test.use({serviceWorkers:'allow'});
 
-test('r40 naar r41, offline herladen en terugrollen bewaren financiële state en importbron',async({page,context})=>{
+test('r40 naar huidige versie, offline herladen en terugrollen bewaren financiële state en importbron',async({page,context})=>{
   test.setTimeout(90000);
   await page.setViewportSize({width:390,height:844});
   let previous=true;const old=path.resolve('.cache/r41-previous-shell');
@@ -34,8 +35,9 @@ test('r40 naar r41, offline herladen en terugrollen bewaren financiële state en
     for(const offline of [false,true]){
       await context.setOffline(offline);await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
       await page.evaluate(()=>window.__finizeLoadFinancialBook());
-      await page.evaluate(()=>document.querySelector('#tabs [data-tab=gezamenlijk]').click());
-      await expect(page.locator('#tab-gezamenlijk .mt-surface')).toBeVisible();
+      await openAccount(page,'gezamenlijk');
+      await expect(page.locator('#tab-gezamenlijk.active .ledger-list')).toBeVisible();
+      await expect(page.locator('#bottomNav .active')).toHaveAttribute('data-tab','transactions');
       expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
       await expect(page.locator('meta[name="finize-inline-release"]')).toHaveAttribute('content',release);
       expect(await page.evaluate(async()=>(await FinizeUpdate4Runtime.ImportStore.getImport('r41-evidence')).rows[0].bankOriginal.amount)).toBe(-10);
