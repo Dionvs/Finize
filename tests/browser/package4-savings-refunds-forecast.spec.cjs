@@ -29,7 +29,17 @@ async function focusRow(page,id){
  await row.locator('[data-u4-focus-open]').click();
 }
 async function sections(page){await page.evaluate(()=>document.querySelectorAll('.u4-section').forEach(node=>node.open=true));}
-async function approve(page,id){await focusRow(page,id);await sections(page);await page.locator(`[data-u4-row="${id}"] [data-u4-approve]`).click();await expect.poll(()=>page.evaluate(id=>state.transactions.some(tx=>tx.importTransactionId===id&&tx.processingStatus==='goedgekeurd'),id)).toBe(true);}
+async function approve(page,id){await focusRow(page,id);await sections(page);await page.locator(`[data-u4-row="${id}"] [data-u4-approve]`).click();await expect.poll(()=>page.evaluate(id=>state.transactions.some(tx=>tx.importTransactionId===id&&tx.processingStatus==='goedgekeurd'),id)).toBe(true);
+ if(page.viewportSize().width<768){
+  await expect(page.locator('#u4ImportModalRoot')).toBeHidden();
+  await page.evaluate(async()=>{
+   const runtime=FinizeUpdate4Runtime;
+   window.__p4Draft=await runtime.ImportStore.getImport(window.__p4Draft.id);
+   runtime.testRenderDraftModal(window,window.__p4Draft);
+  });
+  await expect(page.locator('#u4ImportModalRoot')).toBeVisible();
+ }
+}
 async function process(page){const back=page.locator('.u4-focus-row [data-u4-focus-back]');if(await back.isVisible())await back.click();await page.locator('[data-u4-process]').click();await expect.poll(()=>page.evaluate(()=>__p4Draft.rows.every(row=>['goedgekeurd','niet-meetellen'].includes(row.certainty)))).toBe(true);await page.locator('[data-u4-close]').click();}
 const value=(page,id)=>page.evaluate(id=>FinizeTransactions.project(state.transactions.find(t=>t.id===id)),id);
 for(const width of [390,1440]){
@@ -42,7 +52,16 @@ for(const width of [390,1440]){
   expect((await value(page,e)).effects).toMatchObject({realExpense:300,savingsFunded:300,budgetImpact:0});expect((await value(page,w)).effects.unusedSavings).toBe(200);
   await page.evaluate(id=>FinizeTransactions.openCoverage(id),e);const id=await page.evaluate(w=>state.savingsCoverageAllocations.find(a=>a.withdrawalTransactionId===w&&a.amountCents===20000).id,w);await page.locator(`[data-p4-edit="${id}"]`).click();await page.locator('[data-p4-amount]').fill('150');await page.locator('[data-p4-save]').click();await expect.poll(()=>value(page,e).then(p=>p.effects.budgetImpact)).toBe(50);await page.locator(`[data-p4-remove="${id}"]`).click();
   await page.locator('.remove-confirm .danger-ghost').press('Space',{delay:3200});await expect.poll(()=>value(page,e).then(p=>p.effects.budgetImpact)).toBe(200);expect((await value(page,w)).effects.unusedSavings).toBe(400);await page.locator('[data-p4-close]').click();
-  const beforeCorrection=await page.evaluate(()=>({count:state.transactions.filter(t=>t.recordRole!=='bank-source').length,available:FinizeTransactions.forecast('2026-10').household.available}));await page.evaluate(width=>document.querySelector('#tabs [data-tab="'+(width<768?'gezamenlijk':'spaardoelen')+'"]').click(),width);await page.locator('[data-open-goal-editor="gezamenlijk:p4-goal"]:visible').first().click();await page.locator('#goalEditSaved').fill('750');await page.locator('#goalEditSave').click();await expect.poll(()=>page.evaluate(()=>state.spaardoelen.gezamenlijk[0].algespaard)).toBe(750);expect(await page.evaluate(()=>({count:state.transactions.filter(t=>t.recordRole!=='bank-source').length,available:FinizeTransactions.forecast('2026-10').household.available}))).toEqual(beforeCorrection);
+  const beforeCorrection=await page.evaluate(()=>({count:state.transactions.filter(t=>t.recordRole!=='bank-source').length,available:FinizeTransactions.forecast('2026-10').household.available}));
+  if(width<768){
+   await page.locator('#bottomNav [data-tab=spaardoelen]').click();
+   await page.locator('#tab-spaardoelen [data-p3-context=gezamenlijk]').click();
+   await page.locator('.savings-goals .p3-favorite[data-goal-id="p4-goal"]').click();
+  }else{
+   await page.locator('#tabs [data-tab=spaardoelen]').click();
+   await page.locator('[data-open-goal-editor="gezamenlijk:p4-goal"]:visible').first().click();
+  }
+  await page.locator('#goalEditSaved').fill('750');await page.locator('#goalEditSave').click();await expect.poll(()=>page.evaluate(()=>state.spaardoelen.gezamenlijk[0].algespaard)).toBe(750);expect(await page.evaluate(()=>({count:state.transactions.filter(t=>t.recordRole!=='bank-source').length,available:FinizeTransactions.forecast('2026-10').household.available}))).toEqual(beforeCorrection);
   const saved=await page.evaluate(()=>({tx:state.transactions,ledger:state.savingsGoalLedger,alloc:state.savingsCoverageAllocations,planning:state.planning,closures:state.monthRecords,revision:state.meta.revision}));await page.setViewportSize({width:width===390?1440:390,height:900});await page.locator('#monthPickerButton').click();await page.locator('[data-month-value="2026-09"]').click();expect(await page.evaluate(()=>FinizeTransactions.total('savingsDeposit',{month:'2026-09'}))).toBe(0);
   await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await page.evaluate(()=>window.__finizeLoadFinancialBook());
@@ -54,7 +73,13 @@ for(const width of [390,1440]){
   const w='tx-p4-csv-0',e='tx-p4-csv-1';await allocate(page,w,e,200);const originals=await page.evaluate(()=>state.transactions.map(t=>t.bankOriginal));
   await page.evaluate(()=>FinizeUpdate4Runtime.testRenderDraftModal(window,__p4Draft));await sections(page);await focusRow(page,'p4-csv-0');await page.locator('[data-u4-row="p4-csv-0"] [data-u4-reopen]').click();await expect.poll(()=>value(page,e).then(p=>p.effects.budgetImpact)).toBe(100);expect(await page.evaluate(()=>state.spaardoelen.gezamenlijk[0].algespaard)).toBe(500);await approve(page,'p4-csv-0');expect((await value(page,e)).effects.budgetImpact).toBe(100);expect(await page.evaluate(()=>state.savingsGoalLedger.length)).toBe(2);
   await sections(page);await focusRow(page,'p4-csv-1');await page.locator('[data-u4-row="p4-csv-1"] [data-u4-reopen]').click();await expect.poll(()=>value(page,w).then(p=>p.effects.unusedSavings)).toBe(300);await approve(page,'p4-csv-1');expect((await value(page,w)).effects.unusedSavings).toBe(300);
-  await sections(page);await focusRow(page,'p4-csv-0');await page.locator('[data-u4-row="p4-csv-0"] [data-u4-family]').selectOption('niet-meetellen');await sections(page);await focusRow(page,'p4-csv-0');await page.locator('[data-u4-row="p4-csv-0"] [data-u4-approve]').click();await expect.poll(()=>page.evaluate(()=>FinizeTransactions.total('goalDelta'))).toBe(0);expect((await value(page,e)).effects.budgetImpact).toBe(300);expect(await page.evaluate(()=>state.savingsGoalLedger.length)).toBe(2);expect(await page.evaluate(()=>state.transactions.map(t=>t.bankOriginal))).toEqual(originals);expect(failures).toEqual([]);
+  await sections(page);await focusRow(page,'p4-csv-0');
+  if(width<768){
+   const row=page.locator('[data-u4-row="p4-csv-0"]');
+   await row.getByText('Geavanceerde opties',{exact:true}).click();
+   await row.locator('[data-u4-field="include"]').selectOption('false');
+  }else await page.locator('[data-u4-row="p4-csv-0"] [data-u4-family]').selectOption('niet-meetellen');
+  await sections(page);await focusRow(page,'p4-csv-0');await page.locator('[data-u4-row="p4-csv-0"] [data-u4-approve]').click();await expect.poll(()=>page.evaluate(()=>FinizeTransactions.total('goalDelta'))).toBe(0);expect((await value(page,e)).effects.budgetImpact).toBe(300);expect(await page.evaluate(()=>state.savingsGoalLedger.length)).toBe(2);expect(await page.evaluate(()=>state.transactions.map(t=>t.bankOriginal))).toEqual(originals);expect(failures).toEqual([]);
  });
  test(`P4 split coverage and historical split refund with undo ${width}px`,async({page})=>{
   const failures=errors(page);await boot(page,width);await csv(page,'p4-split',[{amount:-300,label:'Split expense P4',processing:{splits:[{id:'k',amount:100,category:'Kleding',budgetOwner:'gezamenlijk',transactionType:'uitgave'},{id:'o',amount:200,category:'Overig',budgetOwner:'gezamenlijk',transactionType:'uitgave'}]}},{amount:500,label:'Split withdrawal P4',type:'van-spaarrekening',category:'Sparen',processing:{savingsGoalId:'p4-goal'}}]);for(const id of ['p4-split-0','p4-split-1'])await approve(page,id);await process(page);await allocate(page,'tx-p4-split-1','p4-split-0-split-k',60);expect((await value(page,'p4-split-0-split-o')).effects.budgetImpact).toBe(200);

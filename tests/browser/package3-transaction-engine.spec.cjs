@@ -10,7 +10,10 @@ for(const width of [390,1440])test(`V117 vaste last buiten budgetdetail en inter
   state.transactions.push({id:'gym',source:'manual',accountContext:'gezamenlijk',financialFor:'gezamenlijk',date:'2026-10-01',amount:62.83,kind:'vaste-last',transactionType:'vaste-last',category:'Overig',description:'Sportschool test',fixedExpenseId:'p3-hyp',fixedOccurrenceId:'p3-hyp:2026-10-01',fixedOccurrenceMonth:'2026-10'});
  },{render:true}));
  await page.evaluate(()=>document.querySelector('#tabs [data-tab="gezamenlijk"]').click());
- await page.locator('#tab-gezamenlijk').locator('[data-open-budget-transactions="Overig"]').click();
+ if(width<768){
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  await page.locator('[data-p3-action=budget][data-category="Overig"]').click();
+ }else await page.locator('#tab-gezamenlijk [data-open-budget-transactions="Overig"]').click();
  await expect(page.locator('#transactionModal')).not.toContainText('Sportschool test');
  await page.locator('[data-close-budget-transactions]').click();
  const baseline=await page.evaluate(()=>FinizeTransactions.forecast('2026-10'));
@@ -63,20 +66,36 @@ async function focusRow(page,id){
  const row=page.locator(`[data-u4-row="${id}"]`);
  if(await row.evaluate(el=>el.classList.contains('u4-focus-row')))return;
  const back=page.locator('.u4-focus-row [data-u4-focus-back]');if(await back.isVisible())await back.click();
+ await sections(page);
  await row.locator('[data-u4-focus-open]').click();
 }
 async function editPersonalSource(page,width,label){
  if(width>=1000){await page.locator('#tab-dion').locator('[data-open-budget-transactions="Overig"]').click();await page.locator('[data-open-budget-transaction-id]').filter({hasText:label}).first().click();}
- else await page.locator('#tab-dion [data-edit-personal-transaction]').filter({hasText:label}).first().click();
+ else await page.locator('#tab-dion [data-ledger-id]').filter({hasText:label}).first().click();
 }
 async function sections(page){await page.evaluate(()=>document.querySelectorAll('.u4-section-unknown,.u4-section-review,.u4-section-approved').forEach(section=>section.open=true));}
-async function approve(page,id){await sections(page);await focusRow(page,id);await page.locator(`[data-u4-row="${id}"] [data-u4-approve]`).click();await expect.poll(()=>page.evaluate(id=>state.transactions.some(tx=>tx.importTransactionId===id&&['goedgekeurd','niet-meetellen'].includes(tx.processingStatus)),id)).toBe(true);}
+async function approve(page,id){await sections(page);await focusRow(page,id);await page.locator(`[data-u4-row="${id}"] [data-u4-approve]`).click();await expect.poll(()=>page.evaluate(id=>state.transactions.some(tx=>tx.importTransactionId===id&&['goedgekeurd','niet-meetellen'].includes(tx.processingStatus)),id)).toBe(true);
+ if(page.viewportSize().width<768){
+  await expect(page.locator('#u4ImportModalRoot')).toBeHidden();
+  await page.evaluate(async()=>{
+   const runtime=FinizeUpdate4Runtime;
+   window.__p3Draft=await runtime.ImportStore.getImport(window.__p3Draft.id);
+   runtime.testRenderDraftModal(window,window.__p3Draft);
+  });
+  await page.locator("[data-u4-view-month]").selectOption("");
+  await expect(page.locator('#u4ImportModalRoot')).toBeVisible();
+ }
+}
 async function process(page){const back=page.locator('.u4-focus-row [data-u4-focus-back]');if(await back.isVisible())await back.click();await page.locator('[data-u4-process]').click();await expect.poll(()=>page.evaluate(()=>__p3Draft.status)).toBe('verwerkt');await expect(page.getByRole('heading',{name:'Import verwerkt'})).toBeVisible();}
 async function openMore(page,id){await focusRow(page,id);const more=page.locator(`[data-u4-row="${id}"] details`).first();await more.evaluate(node=>node.open=true);}
 for(const width of [390,1440])test(`Pakket 3 transacties, splits, fixed actuals, salaris en reload op ${width}px`,async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});await boot(page,width);
  for(const tab of ['dashboard','gezamenlijk','dion','dara']){await page.evaluate(tab=>document.querySelector(`#tabs [data-tab="${tab}"]`).click(),tab);await expect(page.locator('#tab-'+tab)).not.toBeEmpty();}
- await page.locator('#tab-dara [data-open-personal-transaction]').first().click();await page.locator('#transactionModal').getByRole('button',{name:/Handmatig invoeren/}).click();
+ if(width<768)await page.locator('#tab-dara [data-ledger-add]').click();
+ else{
+  await page.locator('#tab-dara [data-open-personal-transaction]').first().click();
+  await page.locator('#transactionModal').getByRole('button',{name:/Handmatig invoeren/}).click();
+ }
   await page.locator('#personalTxAmount').fill('12.34');await page.locator('#personalTxDescription').fill('Manual pakket 3');await page.locator('#btnSavePersonalTransaction').click();
   await expect(page.locator('#transactionModal')).not.toHaveClass(/open/);
  expect(await page.evaluate(()=>FinizeTransactions.project(state.transactions.at(-1)))).toMatchObject({accountContext:'dara',financialFor:'dara',status:'goedgekeurd',active:true});
@@ -104,8 +123,9 @@ for(const width of [390,1440])test(`Pakket 3 transacties, splits, fixed actuals,
  for(const id of ['p3-income-0','p3-income-1'])await approve(page,id);await process(page);
  expect(await page.evaluate(()=>FinizeUpdate3.actualIncome('2026-10','dion'))).toBe(2745);
  await page.evaluate(()=>document.querySelector('#tabs [data-tab="gezamenlijk"]').click());
- const incomeCard=width===390?page.locator('#tab-gezamenlijk .mt-income'):page.locator('#tab-gezamenlijk .overview-kpi-row .icon-kpi').filter({hasText:'Totaal gezamenlijk inkomen'});await expect(incomeCard).toContainText('5.655,00'); // actual salary and extra income; purchase refund is not salary or income
  await page.locator('[data-u4-close]').first().click();await expect(page.locator('#u4ImportModalRoot')).not.toHaveClass(/open/);
+ if(width<768)await page.locator('#bottomNav [data-tab=dashboard]').click();
+ const incomeCard=width===390?page.locator('#tab-dashboard [data-p3-action=income]'):page.locator('#tab-gezamenlijk .overview-kpi-row .icon-kpi').filter({hasText:'Totaal gezamenlijk inkomen'});await expect(incomeCard).toContainText('5.655,00'); // actual salary and extra income; purchase refund is not salary or income
  const before=await page.evaluate(()=>({tx:structuredClone(state.transactions),ledger:structuredClone(state.savingsGoalLedger),planning:structuredClone(state.planning),revision:state.meta.revision}));
  await page.setViewportSize({width:width===390?1440:390,height:900});await page.locator('#monthPickerButton').click();
  await page.locator('[data-month-value="2026-09"]').click();
@@ -170,6 +190,7 @@ for(const width of [390,430,1440])test('belastingteruggave administratief koppel
  await approve(page,'income-saving-0');await approve(page,'income-saving-1');
  const snapshot=()=>page.evaluate(()=>({forecast:FinizeTransactions.forecast('2026-10'),goal:state.spaardoelen.gezamenlijk.find(g=>g.id==='income-goal').algespaard,effects:FinizeTransactions.effects({month:'2026-10'}).map(p=>p.effects)}));
  const before=await snapshot();
+ if(width<768)await focusRow(page,'income-saving-1');
  await sections(page);await page.locator('[data-u4-row="income-saving-1"] [data-u4-reopen]').click();
  const deposit=page.locator('[data-u4-row="income-saving-1"]');
  await deposit.locator('[data-u4-field="savingsContributionId"]').selectOption('tx-income-saving-0');
@@ -180,6 +201,7 @@ for(const width of [390,430,1440])test('belastingteruggave administratief koppel
  expect(await snapshot()).toEqual(before);
  expect(await page.evaluate(()=>FinizeTransactions.effects({month:'2026-10'}).find(p=>p.id==='tx-income-saving-1').savingsContribution)).toEqual({sourceId:'tx-income-saving-0',amountCents:22500,kind:'income'});
  await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ await page.evaluate(()=>window.__finizeLoadFinancialBook());
  expect(await snapshot()).toEqual(before);
  expect(await page.evaluate(()=>state.transactions.find(t=>t.id==='tx-income-saving-1').processing.savingsContributionId)).toBe('tx-income-saving-0');expect(errors).toEqual([]);
 });
@@ -205,7 +227,7 @@ for(const width of [430,1440])test('extra inkomen kiezen voor gezamenlijk zonder
  await focusRow(page,'allowance-choice-0');await sections(page);await source.locator('[data-u4-reopen]').click();await choice.uncheck();await approve(page,'allowance-choice-0');
  await expect.poll(snapshot).toEqual(result);expect(await page.evaluate(()=>JSON.stringify(__p3Draft.rows.map(r=>r.bankOriginal)))).toBe(originals);
  fs.mkdirSync('.cache/upcoming-payments',{recursive:true});await page.screenshot({path:'.cache/upcoming-payments/allowance-choice-'+width+'.png',fullPage:true});await process(page);
- await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);expect(await snapshot()).toEqual(result);
+ await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await page.evaluate(()=>window.__finizeLoadFinancialBook());expect(await snapshot()).toEqual(result);
  expect(await page.evaluate(()=>state.transactions.find(t=>t.id==='tx-allowance-choice-0').processing.meetellenVoorVerdeling)).toBe(false);
  await page.evaluate(()=>document.querySelector('#tabs [data-tab="dashboard"]').click());await expect(page.locator('[data-p3-retained-income]')).toContainText('blijft bij gezamenlijk');
  expect(errors).toEqual([]);

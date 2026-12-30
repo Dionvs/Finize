@@ -20,7 +20,7 @@ for(const width of [390,1440]){
  });
  test(`P7 Q7 legacy planning identifiers cannot create HTML attributes ${width}px`,async({page})=>{
   await boot(page,width);await page.evaluate(async ()=>{window.__p7PlanningXss=0;await commitChange(()=>{state.recurringFixedExpenses=[{id:'"><img src=x onerror="window.__p7PlanningXss=1"><x a="',naam:'<img src=x onerror="window.__p7PlanningXss=2">',categorie:'Wonen',rekening:'gezamenlijk',financialFor:'gezamenlijk',bedrag:100,begindatum:'2026-01-01',actief:true,frequentieAantal:1,frequentieEenheid:'maanden',amountHistory:[{id:'p7-security-history',effectiveFrom:'2026-01-01',amount:100}],monthOverrides:{}}];},{render:false});document.querySelector('#tabs [data-tab="gezamenlijk"]').click();});
-  await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').first().click();await expect(page.getByRole('dialog').locator('img')).toHaveCount(0);expect(await page.evaluate(()=>window.__p7PlanningXss)).toBe(0);await expect(page.getByRole('dialog')).toContainText('<img src=x onerror="window.__p7PlanningXss=2">');
+  await require('./helpers/v118-ux-fixture.cjs').openFixedPlanning(page);await expect(page.getByRole('dialog').locator('img')).toHaveCount(0);expect(await page.evaluate(()=>window.__p7PlanningXss)).toBe(0);await expect(page.getByRole('dialog')).toContainText('<img src=x onerror="window.__p7PlanningXss=2">');
  });
  test(`P7 Q7/Q8 legacy review and transfer metadata are inert ${width}px`,async({page})=>{
   await boot(page,width);await page.evaluate(async ()=>{window.__p7LegacyXss=0;await commitChange(()=>{const id='"><img src=x onerror="window.__p7LegacyXss=1"><x a="',text='<img src=x onerror="window.__p7LegacyXss=2">';state.transactionReviewQueue=[{id,source:'csv',account:'gezamenlijk',date:getSelectedMonth()+'-03',amount:10,kind:'uitgave',description:text,reviewStatus:'te-controleren'}];state.internalTransfers=[{id,month:getSelectedMonth(),sourceAccount:'dion',targetAccount:'gezamenlijk',destination:text,status:text,calculatedAmount:10}];},{render:false});});
@@ -44,7 +44,9 @@ for(const width of [390,1440]){
   const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});await boot(page,width);
   const invalidDate=await page.evaluate(async ()=>{const before=JSON.stringify(state);try{await FinizeManual.save({id:'future-p7',date:'2026-10-07',amount:1,transactionType:'uitgave',category:'Overig'},'gezamenlijk');}catch(error){return {error:error.message,same:before===JSON.stringify(state)};}return {error:'',same:before===JSON.stringify(state)};});
   expect(invalidDate.error).toContain('verleden');expect(invalidDate.same).toBe(true);
-  await page.evaluate(()=>{document.querySelector('#tabs [data-tab="gezamenlijk"]').click();});await page.locator('#tab-gezamenlijk [data-open-joint-transaction]').first().click();await page.locator('#transactionModal').getByRole('button',{name:/Handmatig invoeren/}).click();
+  await page.evaluate(()=>{document.querySelector('#tabs [data-tab="gezamenlijk"]').click();});
+  if(width<768)await page.locator('#tab-gezamenlijk [data-ledger-add]').click();
+  else{await page.locator('#tab-gezamenlijk [data-open-joint-transaction]').first().click();await page.locator('#transactionModal').getByRole('button',{name:/Handmatig invoeren/}).click();}
   await page.locator('#jointTxDate').fill('2026-10-03');await page.locator('#jointTxAmount').fill('100000000000000');await page.locator('#jointTxDescription').fill('Unrepresentable cents');
   const before=await page.evaluate(()=>JSON.stringify(state));await page.locator('#btnSaveJointTransaction').click();await expect(page.locator('[data-p4-error]')).toContainText('eurocenten');expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
   await page.locator('#btnCancelJointTransaction').click();
