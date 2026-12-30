@@ -36836,7 +36836,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       close.innerHTML = iconSvg("close");
     }
     if (!dialog.matches(".modal")) return;
-    dialog.dataset.overlay = dialog.matches(".transaction-entry-menu") ? "compact" : dialog.matches(".income-sheet,.budget-transactions-modal,.u2-process-modal") ? "standard" : "full";
+    dialog.dataset.overlay = dialog.matches(".transaction-entry-menu") ? "compact" : dialog.matches(".income-sheet,.budget-transactions-modal,.u2-process-modal,.u3-admin-modal:has(> .p3-allowance-grid)") ? "standard" : "full";
     head2.classList.add("overlay-header");
     const body = document.createElement("div");
     body.className = "overlay-content";

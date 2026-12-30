@@ -354,6 +354,13 @@ test('mobiele saldokaart gebruikt de maandbedragen en opent de bijbehorende over
   await page.locator('[data-close-income-overview]').click();
   await action('distribution').click();
   await expect(page.locator('#incomeEditModal .p3-allowance-row')).toHaveCount(2);
+  const distribution=page.getByRole('dialog').filter({hasText:'Zakgeldverdeling'});
+  const heightFraction=()=>distribution.evaluate(dialog=>dialog.getBoundingClientRect().height/visualViewport.height);
+  await expect.poll(heightFraction).toBeCloseTo(0.6,2);
+  await distribution.getByRole('button',{name:'Venster vergroten'}).click();
+  await expect.poll(heightFraction).toBeCloseTo(0.9,2);
+  await distribution.getByRole('button',{name:'Venster verkleinen'}).click();
+  await expect.poll(heightFraction).toBeCloseTo(0.6,2);
   await page.locator('#incomeEditModal [data-u3-close]').click();
   await expect(action('expenses')).toContainText('4.775,00');
   await action('expenses').click();
