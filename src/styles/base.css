@@ -1095,8 +1095,8 @@ button.sheet-handle{display:none}
   .ledger-actions button.text-button{font-size:var(--type-small);text-decoration:underline;text-underline-offset:2px}
   .ledger-actions button.primary{font-size:var(--type-body)}
   .ledger-tools>.text-button{display:flex}
-  .ledger-chips{display:flex;flex-wrap:wrap;gap:4px 8px}
-  .ledger-chips .ghost{max-inline-size:100%;min-block-size:44px;padding:4px 12px;border-radius:999px;white-space:normal;overflow-wrap:anywhere}
+  .ledger-chips{display:flex;flex-wrap:wrap;gap:var(--space-xs);margin-block-start:var(--space-xs)}
+  .ledger-chips .ghost{max-inline-size:100%;min-block-size:36px;padding:2px var(--space-s);border-radius:999px;white-space:normal;overflow-wrap:anywhere}
   .ledger-chips .ghost>.ui-svg{inline-size:16px;block-size:16px}
   .ledger-review-header{
     position:sticky;inset-block-start:0;z-index:20;display:flex;align-items:center;gap:8px;
