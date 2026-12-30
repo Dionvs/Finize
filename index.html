@@ -6644,6 +6644,7 @@ body:has(.finize-recap[open]) { overflow: hidden; }
 .recap-card h3 { font-size: 16px; }
 .recap-hero { text-align: center; padding: 24px; background: var(--recap-green); border-color: transparent; color: #fff; }
 .recap-hero.recap-dark { background: var(--recap-dark); }
+.recap-hero.recap-shortage { background: var(--danger-text); }
 .recap-hero.recap-neutral { color: var(--recap-ink); background: var(--recap-card); border-color: var(--recap-border); }
 .recap-hero:not(.recap-neutral) .recap-note { color: #fff; opacity: .96; }
 .recap-hero:not(.recap-intro) h2 { font-size: 15px; }
@@ -13484,6 +13485,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       <p class="recap-status ${tone}">${difference === null ? "Besteding onbekend" : difference === 0 ? "Exact binnen budget" : money4(Math.abs(difference)) + (difference < 0 ? " overschreden" : " minder uitgegeven")}</p>`, "recap-budget");
     }).join("") + pending;
     const { balance, required, space, shortage } = data.savings;
+    const nextMonth = monthName(nextPlanningMonth(data.month)).toLowerCase();
+    const hasShortage = shortage > 0;
     const dateTime = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" });
     const synced = data.syncedAt && Number.isFinite(Date.parse(data.syncedAt)) ? "Rekeningstand opgehaald op " + dateTime.format(new Date(data.syncedAt)) : "Ophaaltijd rekeningstand onbekend.";
     const observation2 = data.balanceObservation;
@@ -13493,22 +13496,29 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       text: "Inleg minus opnames · verwerkte spaartransacties"
     }) + (activity ? card(`${line("Ingelegd", money4(activity.deposited))}
     ${line("Opgenomen", money4(activity.withdrawn))}
-    ${data.current && space !== null ? line("Totaal mogelijk deze maand", money4(activity.net + space)) : ""}
+    ${data.current && space !== null && !hasShortage ? line("Totaal mogelijk deze maand", money4(activity.net + space)) : ""}
     ${pending}`) : "");
-    const savingsScene = savingsActual + hero("Daadwerkelijk beschikbaar om te sparen", space, {
+    const savingsResult = hasShortage ? hero("Tekort voor " + nextMonth, shortage, {
+      style: "recap-shortage",
+      icon: "warning",
+      text: "Dit bedrag kom je tekort om " + nextMonth + " rond te komen met behoud van je buffer."
+    }) : hero("Daadwerkelijk beschikbaar om te sparen", space, {
       style: "recap-dark",
       icon: "wallet",
-      text: space === null ? "De spaarruimte is niet vast te stellen." : shortage ? "Tekort van " + money4(shortage) : data.current ? "Op basis van de laatst beschikbare rekeningstand." : observation2 ? "Op basis van de bankstand bij de maandgrens." : "Op basis van het eindsaldo van deze maand."
-    }) + card(`<h3>Zo is het opgebouwd</h3>
+      text: space === null ? "De spaarruimte is niet vast te stellen." : data.current ? "Op basis van de laatst beschikbare rekeningstand." : observation2 ? "Op basis van de bankstand bij de maandgrens." : "Op basis van het eindsaldo van deze maand."
+    });
+    const breakdown = card(`<h3>Zo is het opgebouwd</h3>
     ${line((data.balanceStatus === "planning" ? "Planningssaldo " : "Saldo ") + month.toLowerCase(), money4(balance))}
-    ${line("Nodig voor " + monthName(nextPlanningMonth(data.month)).toLowerCase(), required === null ? money4(null) : "− " + money4(required))}
-    ${space !== null && balance > 0 ? `<div class="recap-stack" aria-hidden="true">
+    ${line("Nodig voor " + nextMonth, required === null ? money4(null) : "− " + money4(required))}
+    ${hasShortage ? line("Tekort", money4(shortage)) : ""}
+    ${!hasShortage && space !== null && balance > 0 ? `<div class="recap-stack" aria-hidden="true">
       <span class="recap-old" style="--recap-share:${ratio(required, balance)}%"></span>
       <span style="--recap-share:${ratio(space, balance)}%"></span></div>` : ""}
     ${note("Ongebruikt budget van deze maand wordt niet meer gereserveerd.")}
     ${data.current ? note(synced) : observation2 ? note("Bankstand " + observation2.providerType + " · opgehaald op " + dateTime.format(new Date(observation2.fetchedAt))) : ""}
     ${data.messages.length ? `<details class="recap-quality" open><summary>Aandachtspunten bij deze berekening</summary>
       <ul>${data.messages.map((message) => `<li>${escape6(message)}</li>`).join("")}</ul></details>` : ""}`);
+    const savingsScene = hasShortage ? savingsResult + breakdown + savingsActual : savingsActual + savingsResult + breakdown;
     const hasProposal = data.goals.some((row) => row.next !== null);
     const proposed = data.goals.reduce((sum2, row) => sum2 + (row.next || 0), 0);
     const allocation = card(`<h2>${data.current ? "Te verdelen over spaardoelen" : "Ingelegd in " + month.toLowerCase()}</h2>

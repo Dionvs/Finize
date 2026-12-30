@@ -6628,6 +6628,7 @@ body:has(.finize-recap[open]) { overflow: hidden; }
 .recap-card h3 { font-size: 16px; }
 .recap-hero { text-align: center; padding: 24px; background: var(--recap-green); border-color: transparent; color: #fff; }
 .recap-hero.recap-dark { background: var(--recap-dark); }
+.recap-hero.recap-shortage { background: var(--danger-text); }
 .recap-hero.recap-neutral { color: var(--recap-ink); background: var(--recap-card); border-color: var(--recap-border); }
 .recap-hero:not(.recap-neutral) .recap-note { color: #fff; opacity: .96; }
 .recap-hero:not(.recap-intro) h2 { font-size: 15px; }
