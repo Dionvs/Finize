@@ -34,16 +34,16 @@ for(const width of [390,1440])test(`Historische/future editors en herladen op ${
   const initial=await page.evaluate(()=>({writes:window.__writes,revision:state.meta.revision}));
   for(const tab of ['dashboard','gezamenlijk','dion','dara','spaardoelen','data']){await nav(page,tab);await expect(page.locator(`#tab-${tab}`)).not.toBeEmpty();}
   expect(await page.evaluate(()=>({writes:window.__writes,revision:state.meta.revision}))).toEqual(initial);
+  await nav(page,'dashboard');
   await month(page,'2027-01');
-  if(width<768)await require('./helpers/v118-ux-fixture.cjs').openAccount(page,'gezamenlijk');
-  else await nav(page,'gezamenlijk');
-
-  await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').first().click();
+  const {openFixedPlanning}=require('./helpers/v118-ux-fixture.cjs');
+  await openFixedPlanning(page);
   await page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Historische hypotheek'}).click();
   await page.locator('#u3RecAmount').fill('1900');await page.locator('#u3RecName').fill('Hypotheek januari');await page.locator('#u3RecSave').click();
   await expect(page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Hypotheek januari'})).toContainText('1.900,00');
   await page.getByRole('dialog').getByRole('button',{name:'Sluiten'}).click();
-  await page.locator('#tab-gezamenlijk [data-open-owner-variable="gezamenlijk"]').first().click();
+  if(width<768)await page.locator('[data-p3-action=edit-budgets]').click();
+  else await page.locator('#tab-gezamenlijk [data-open-owner-variable="gezamenlijk"]').first().click();
   if(width<768)await page.locator('[data-variable-edit]').first().click();
   await page.locator('[data-variable-field="bedrag"]').first().fill('600');await page.locator('[data-variable-save]').click();
   if(width<768)await page.locator('.budget-editor .modal-actions [data-u3-close]').click();
@@ -53,7 +53,7 @@ for(const width of [390,1440])test(`Historische/future editors en herladen op ${
   await month(page,'2026-09');
   expect(await fixedValue(page,'2026-09')).toBe(1807);
   expect(await page.evaluate(()=>FinizePlanning.budgets('2026-09','gezamenlijk')[0].bedrag)).toBe(500);
-  await page.locator('#tab-gezamenlijk [data-u3-planning-owner="gezamenlijk"]').first().click();
+  await openFixedPlanning(page);
   await expect(page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:'Historische hypotheek'})).toContainText('1.807,00');
   await page.getByRole('dialog').getByRole('button',{name:'Sluiten'}).click();
   await page.setViewportSize({width:width===390?1440:390,height:900});await page.evaluate(()=>renderActiveTab());

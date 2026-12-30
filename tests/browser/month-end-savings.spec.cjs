@@ -3,8 +3,15 @@ test.setTimeout(60000);
 async function boot(page,width,settings){await page.setViewportSize({width,height:1100});await page.clock.setFixedTime(new Date('2026-10-26T12:00:00Z'));await page.route('https://**',r=>r.abort());await page.addInitScript(seed=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(seed));},{...visual,...fixture(settings)});await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await expect(page.locator('.p3-savings-card')).toBeVisible();}
 for(const width of [320,390,430,1440])test('month-end savings replaces first KPI without changing plans or graph '+width,async({page},info)=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await boot(page,width);const before=await page.evaluate(()=>JSON.stringify(state)),card=page.locator('.p3-savings-card').first();await expect(page.locator('.p3-savings-card')).toHaveCount(1);await expect(card).toContainText('Veilig te sparen');await expect(card.locator('.p3-savings-date')).toContainText('31 oktober');await expect(card.locator('.p3-savings-amount')).toHaveText('€ 750,00');await expect(page.locator('#p3-info-free')).toContainText('Gepland sparen: € 500,00');await expect(page.locator('#p3-info-free')).toContainText('Extra ruimte: € 250,00');await expect(page.locator('[data-p3-outlook]')).not.toContainText('Vrij na verplichtingen');
+ if(width<768){
+  await page.locator('[data-p3-details]').click();
+  await expect(page.locator('[data-p3-filter]')).toBeHidden();
+  await expect(page.locator('[data-p3-filter]')).toHaveValue('month');
+ }
  await expect(card).not.toContainText('Nog uit te voeren');await expect(card).not.toContainText('Al uitgevoerd');await expect(card.locator('.p3-savings-date')).toBeVisible();await expect(card.locator('[data-p3-info="free"]')).toBeVisible();
+ if(width<768)await page.setViewportSize({width:1024,height:1100});
  for(const filter of ['7','14','custom','salary','month']){await page.locator('[data-p3-filter]').selectOption(filter);if(filter==='custom'){await page.locator('[data-p3-custom]').fill('2026-10-30');await page.locator('[data-p3-custom]').dispatchEvent('change');}await expect(card.locator('.p3-savings-amount')).toHaveText('€ 750,00');}
+ if(width<768)await page.setViewportSize({width,height:1100});
  await card.locator('[data-p3-info="free"]').click();await expect(page.locator('#p3-info-free')).toContainText('geen geld dat vandaag vrij besteedbaar is');await expect(page.locator('#p3-info-free')).toContainText('Nodig vanaf volgende maand: € 2.000,00');await page.locator('[data-p3-close-info="free"]').click();await expect(page.locator('#p3-info-free')).not.toBeVisible();expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);expect(errors).toEqual([]);await page.screenshot({path:info.outputPath('month-end-'+width+'.png')});
 });
 test('future shortage and incomplete data are explicit instead of showing old spending capacity',async({page})=>{
