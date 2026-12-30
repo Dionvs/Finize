@@ -108,5 +108,9 @@ for(const width of [390,1440])test(`P4 mixed fixed/variable refund is an explici
  await manual(page,'uitgave',40,'Mixed ordinary P4','gezamenlijk',{category:'Boodschappen'});const id=await manual(page,'terugbetaling',30,'Mixed refund P4','gezamenlijk',{refundCategory:'Boodschappen',refundMonth:'2026-10'});
  expect((await value(page,id)).effects).toMatchObject({refundCorrection:30,categoryOnlyRefundCorrection:30,budgetImpact:0,incomeImpact:0,accountCashflow:30});
  expect(await page.evaluate(()=>FinizeTransactions.total('budgetImpact',{owner:'gezamenlijk',month:'2026-10'}))).toBe(40);const row=await page.evaluate(()=>FinizeUpdate3.budgetSummary('gezamenlijk','2026-10').find(row=>row.category==='Boodschappen'));expect(row).toMatchObject({actual:110,categoryOnlyRefundCorrection:30});
- await page.locator('#tab-gezamenlijk [data-open-budget-transactions]').filter({hasText:/Bood/i}).first().click();await expect(page.locator('.budget-transactions-list')).toContainText('aparte categoriecorrectie');expect(failures).toEqual([]);
+ if(width<768){
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  await page.locator('[data-p3-action=budget][data-category="Boodschappen"]').click();
+ }else await page.locator('#tab-gezamenlijk [data-open-budget-transactions]').filter({hasText:/Bood/i}).first().click();
+ await expect(page.locator('.budget-transactions-list')).toContainText('aparte categoriecorrectie');expect(failures).toEqual([]);
 });
