@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { boot, navigate, openAccount } = require('./helpers/v118-ux-fixture.cjs');
+const { boot, navigate, openAccount, dashboardAction } = require('./helpers/v118-ux-fixture.cjs');
 
 test.setTimeout(60000);
 
@@ -25,12 +25,14 @@ for (const width of [320,390,430,767,768,1024,1199,1200,1440]) {
       await openAccount(page,owner);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
       if (width < 768) {
-        const grid = page.locator(`#tab-${owner} .mt-kpis`);
+        await dashboardAction(page,owner,'income');
+        await page.locator('[data-p3-details]').click();
+        const grid=page.locator('#tab-dashboard .p3-chart-stats');
         expect(await grid.evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ').length)).toBeGreaterThanOrEqual(1);
-        await expect(grid.locator(':scope > .mt-kpi')).toHaveCount(2);
+        await expect(grid.locator(':scope > .p3-chart-stat')).toHaveCount(2);
         expect(await grid.evaluate(e=>e.getBoundingClientRect().right<=document.documentElement.clientWidth+1)).toBe(true);
-        await expectContained(grid.locator(':scope > .mt-kpi'));
-        const cards = await page.locator(`#tab-${owner} .mt-section`).evaluateAll(nodes => nodes.map(e => {
+        await expectContained(grid.locator(':scope > .p3-chart-stat'));
+        const cards = await page.locator('#tab-dashboard .p3-chart-section,#tab-dashboard .p3-payments-section,#tab-dashboard .p3-goals:visible').evaluateAll(nodes => nodes.map(e => {
           const r=e.getBoundingClientRect(); return {top:r.top,bottom:r.bottom};
         }));
         expect(cards.length).toBeGreaterThanOrEqual(2);for(let i=1;i<cards.length;i++)expect(cards[i].top).toBeGreaterThanOrEqual(cards[i-1].bottom);
@@ -71,7 +73,7 @@ for (const iphone of [false,true]) test(`text sizes and info controls retain the
     const baseline = await context.newPage(), current = await context.newPage();
     await baseline.route('**/',route=>route.fulfill({contentType:'text/html',body:baselineHtml}));
     const read = page => page.evaluate(() => {
-      const selector = '.wrap.active :is(.mt-kpi h3,.mt-kpi strong,.mt-income strong,.mt-goal-open,.mobile-kpi-label,.mobile-kpi-value,.mobile-kpi-edit-hint,.mobile-savings-kpis small,.mobile-savings-kpis strong,.mobile-goal-main em,.p3-info-button,.p3-toolbar select)';
+      const selector = '.wrap.active :is(.ledger-list strong,[data-ledger-add],[data-ledger-import],.savings-goals strong,.savings-row strong,.p3-savings-amount,.p3-chart-stat strong,.p3-info-button,.p3-toolbar select)';
       return [...document.querySelectorAll(selector)].filter(e=>e.getBoundingClientRect().width).map(e=>{
         const style=getComputedStyle(e),r=e.getBoundingClientRect();
         return {text:e.textContent,font:style.fontSize,...(e.matches('.p3-info-button')?{width:r.width,height:r.height,hit:getComputedStyle(e,'::after').inset}:{})};

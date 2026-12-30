@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { boot, navigate } = require('./helpers/v118-ux-fixture.cjs');
+const { boot, navigate, dashboardAction } = require('./helpers/v118-ux-fixture.cjs');
 test.setTimeout(60000);
 test.use({ actionTimeout:5000 });
 
@@ -14,7 +14,8 @@ for(const width of [390,1440])test(`gezamenlijke inkomstenbeheerroute toont geen
     }
     renderActiveTab();return names;
   });
-  await navigate(page,'gezamenlijk');await page.locator('[data-open-income-overview="gezamenlijk"]:visible').click();
+  if(width<768)await (await dashboardAction(page,'gezamenlijk','income')).click();
+  else{  await navigate(page,'gezamenlijk');await page.locator('[data-open-income-overview="gezamenlijk"]:visible').click();}
   await page.getByRole('button',{name:'Vaste lasten & inkomsten beheren',exact:true}).click();
   const dialog=page.getByRole('dialog');await expect(dialog.getByRole('button',{name:'+ Inkomstenbron',exact:true})).toBeVisible();
   for(const name of privateNames)await expect(dialog).not.toContainText(name);
@@ -24,7 +25,7 @@ for(const width of [390,1440])test(`gezamenlijke inkomstenbeheerroute toont geen
   await expect(page.getByRole('dialog')).toContainText(name);
   expect(await page.evaluate(name=>Math.round(state.recurringIncomeSources.find(row=>row.naam===name).verwachtBedrag*100),name)).toBe(12345);
   await page.getByRole('dialog').locator('.u3-admin-row').filter({hasText:name}).getByRole('button',{name:'Bewerken',exact:true}).click();
-  await page.getByRole('button',{name:'Terug',exact:true}).click();
+  await page.getByRole('button',{name:width<768?'Terug naar inkomsten':'Terug',exact:true}).click();
   for(const name of privateNames)await expect(page.getByRole('dialog')).not.toContainText(name);
 });
 
@@ -40,12 +41,12 @@ for(const width of [390,1440]) test(`dialogen ${width}px begrenzen focus, sluite
   await boot(page,width);
   const cases=[
     ['gezamenlijk',()=>page.evaluate(()=>openTransactionModal()),'#btnCloseJointTransaction'],
-    ['dion',()=>page.locator('[data-open-owner-variable="dion"]').click(),'[data-close-joint-variable-costs]'],
-    ['spaardoelen',()=>page.locator('[data-open-goal-editor]:visible').first().click(),'[data-close-goal-editor]']
+    ['dion',async()=>width<768?(await dashboardAction(page,'dion','edit-budgets')).click():page.locator('[data-open-owner-variable="dion"]').click(),'[data-close-joint-variable-costs]'],
+    ['spaardoelen',()=>page.locator(width<768?'.savings-goals .p3-favorite[data-goal-id]:visible':'[data-open-goal-editor]:visible').first().click(),'[data-close-goal-editor]']
   ];
   for(const [tab,open,close] of cases){
     await navigate(page,tab);
-    if(tab==='gezamenlijk')await page.locator('[data-open-joint-transaction],.tab-btn.active:visible').first().focus();
+    if(tab==='gezamenlijk')await page.locator(width<768?'#tab-gezamenlijk [data-ledger-add]':'[data-open-joint-transaction],.tab-btn.active:visible').first().focus();
     await open();
     const dialog=page.locator('.modal-backdrop.open > .modal');
     await expect(dialog).toHaveAttribute('role','dialog');
@@ -74,7 +75,7 @@ test('Escape en sluiten bewaren gewijzigde invoer na weigeren',async({page})=>{
 
 test('inkomensbron en primaire kaartactie zijn afzonderlijk bedienbaar',async({page})=>{
   await boot(page);await navigate(page,'dion');
-  const card=page.locator('.mt-income');await expect(card).toHaveRole('button');await expect(card.locator('button')).toHaveCount(0);
+  const card=await dashboardAction(page,'dion','income');await expect(card).toHaveRole('button');await expect(card.locator('button')).toHaveCount(0);
   await card.click();const overview=page.locator('#incomeEditModal');await expect(overview).toContainText('Totaal inkomen Dion');
   await overview.locator('.income-source-link').first().click();await expect(page.locator('.modal-backdrop.open .modal')).toContainText('Zakgeld');
   await page.keyboard.press('Escape');
@@ -83,20 +84,20 @@ test('inkomensbron en primaire kaartactie zijn afzonderlijk bedienbaar',async({p
 test('focusherstel vindt de oorspronkelijke kaart na hertekenen met veranderde tekst',async({page})=>{
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await boot(page);await navigate(page,'dion');
-  await page.locator('.mt-income').click();
-  await page.evaluate(()=>{state.personen.dion.naam='Dion test';document.querySelector('#tabs [data-tab="dion"]').click();});
+  const trigger=await dashboardAction(page,'dion','income');await trigger.click();
+  await page.evaluate(()=>{state.personen.dion.naam='Dion test';document.querySelector('#tabs [data-tab="dashboard"]').click();});
   await page.keyboard.press('Escape');
-  await expect(page.locator('.mt-income')).toBeFocused();
+  await expect(trigger).toBeFocused();
   expect(errors).toEqual([]);
 });
 
 test('vervolgactie uit informatie opent het bestaande venster en herstelt focus',async({page})=>{
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await boot(page);await page.evaluate(()=>{state.recurringFixedExpenses[0].afschrijfdatum='';state.recurringFixedExpenses[0].afschrijfdag=null;});
-  await navigate(page,'dashboard');const opener=page.locator('[data-p3-info="minimum"]');await opener.click();
+  await navigate(page,'dashboard');await page.locator('[data-p3-details]').click();const opener=page.locator('[data-p3-info="minimum"]');await opener.click();
   await page.locator('#p3-info-minimum [data-p3-action="payments"]').first().click();
   await expect(page.locator('#p3-info-minimum')).toBeHidden();
-  await expect(page.locator('.modal-backdrop.open .modal')).toContainText('Betalingen binnen je prognoseperiode');
+  await expect(page.getByRole('dialog')).toContainText('Komende betalingen · oktober 2026');
   await page.keyboard.press('Escape');await expect(opener).toBeFocused();expect(errors).toEqual([]);
 });
 
@@ -110,6 +111,7 @@ test('spaardoel selecteren blijft werken zonder geneste knopsemantiek',async({pa
 
 for(const width of [320,390,768,1440])test(`informatie ${width}px werkt via klik, toetsenbord, Escape en buitenklik`,async({page})=>{
   await boot(page,width);
+  if(width<768)await page.locator('[data-p3-details]').click();
   const before=await page.evaluate(()=>JSON.stringify(state));
   for(const key of ['free','minimum','buffer']){
     const button=page.locator(`[data-p3-info="${key}"]`),panel=page.locator(`#p3-info-${key}`);
@@ -125,7 +127,7 @@ for(const width of [320,390,768,1440])test(`informatie ${width}px werkt via klik
 
 test('onvolledigheidsuitleg volgt de actuele motor en verdwenen oorzaken verdwijnen',async({page})=>{
   await boot(page);
-  await page.evaluate(()=>{state.balanceCheckpoints=[];});await navigate(page,'dashboard');
+  await page.evaluate(()=>{state.balanceCheckpoints=[];});await navigate(page,'dashboard');await page.locator('[data-p3-details]').click();
   await page.locator('[data-p3-info="minimum"]').click();
   const info=page.locator('#p3-info-minimum');await expect(info.locator('[data-p3-reason="missing-checkpoint"]')).toContainText('Vul een banksaldo');
   const actual=await page.evaluate(async()=>{const p=await FinizeLiquidity.project({accountProfileId:'ux-gezamenlijk',asOfDate:'2026-10-14',incomeKpis:true,monthEndSavingsMonth:'2026-10',withFinancialBasis:true});return [...new Set([...p.reasons,...(p.monthEndSavings?.reasons||[])].map(r=>r.code))].sort();});
@@ -134,7 +136,7 @@ test('onvolledigheidsuitleg volgt de actuele motor en verdwenen oorzaken verdwij
   await page.evaluate(()=>openBankAccountDetails('ux-gezamenlijk'));await page.locator('[data-balance-add]').click();
   await page.locator('[data-balance-amount]').fill('3100');await page.locator('[data-balance-date]').fill('2026-10-01');
   await page.locator('[data-balance-check]').click();await page.locator('[data-balance-confirm]').click();
-  await navigate(page,'dashboard');await page.locator('[data-p3-info="minimum"]').click();
+  await navigate(page,'dashboard');await page.locator('[data-p3-details]').click();await page.locator('[data-p3-info="minimum"]').click();
   await expect(info.locator('[data-p3-reason="missing-checkpoint"]')).toHaveCount(0);
 });
 
@@ -160,7 +162,7 @@ test('jaarlegenda gebruikt de reeks-kleuren en bedragen zijn zonder hover uitlee
 });
 
 test('volledig bruikbare prognose krijgt geen verzonnen onvolledigheidsreden',async({page})=>{
-  await boot(page);
+  await boot(page,1024);
   await page.evaluate(()=>{
     state.recurringFixedExpenses=[];state.recurringIncomeSources=[];state.internalTransfers=[];state.transactions=[];
     state.budgetDefaultsHistory=Object.fromEntries(['gezamenlijk','dion','dara'].map(owner=>[owner,[{effectiveFrom:'0000-01',rows:[]}]]));
