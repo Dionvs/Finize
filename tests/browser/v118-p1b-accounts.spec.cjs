@@ -55,11 +55,15 @@ test('P1b verloren ontvangstbevestiging wordt hersteld; kandidaat wacht op duurz
 });
 test('P1b nieuwe rekening in CSV en interne tegenrekeningselectie; oude saldoroute verwijst door',async({page})=>{
   await boot(page);await add(page,{owner:'gezamenlijk',name:'Gezamenlijke rekening',type:'payment'});await page.locator('[data-accounts-back]').click();await add(page,{owner:'dara',name:'Dara tegenrekening',iban:OTHER,type:'payment'});
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
   await page.locator('#monthPickerButton').click();
   await page.locator('[data-month-value="2026-10"]').click();
   await page.evaluate(async()=>{const draft=FinizeUpdate4Runtime.createImportDraft({id:'p1b-transfer',text:'Datum;Omschrijving;Rekening;Tegenrekening;Bedrag\n2026-10-11;Overboeking;NL91ABNA0417164300;NL20INGB0001234567;-10.00',profiles:state.accountProfiles,entryOwner:'gezamenlijk',today:'2026-10-13'});await FinizeUpdate4Runtime.persistImportDraft(window,draft,{syncCloud:false});window.__draft=draft;});
   expect(await page.evaluate(()=>__draft.accountProfileId)).toBe(await page.evaluate(()=>state.accountProfiles.find(p=>p.accountOwner==='gezamenlijk').id));
-  await page.evaluate(()=>FinizeUpdate4.openImportDetails('p1b-transfer'));await page.locator('[data-u4-focus-open]').first().click();await page.locator('[data-u4-family]').selectOption({label:'Interne overboeking'});await expect(page.locator('[data-u4-field="destinationAccountProfileId"]')).toContainText('Dara tegenrekening');await page.locator('[data-u4-close]').click();
+  await page.evaluate(()=>FinizeUpdate4.openImportDetails('p1b-transfer'));await page.locator('[data-u4-focus-open]').first().click();
+  await page.getByRole('button',{name:'Overboeking',exact:true}).click();
+  await page.getByRole('combobox',{name:'Soort overboeking'}).selectOption({label:'Interne overboeking'});
+  await expect(page.locator('[data-u4-field="destinationAccountProfileId"]')).toContainText('Dara tegenrekening');await page.locator('[data-u4-close]').click();
   await page.evaluate(()=>openBankImportForOwner('gezamenlijk'));await expect(page.locator('#u4ImportModalRoot [data-balance-panel]')).toHaveCount(0);await page.locator('[data-u4-bank-accounts]').click();await expect(page.locator('[data-account-add]')).toBeVisible();
 });
 test('P1b werkelijke cloudacceptatie bewaart beide rekeningversies en conflict kan lokaal worden opgelost',async({page})=>{
@@ -115,8 +119,11 @@ test('P1b ingelogde Dion mag volgens lokale afspraak ook Dara toevoegen en saldo
   });
   await boot(page);await add(page,{owner:'dara'});await enterBalance(page,'250');await page.locator('[data-balance-confirm]').click();await expect(page.locator('[data-balance-value]')).toContainText('250,00');expect(await page.evaluate(()=>state.accountProfiles[0].accountOwner)).toBe('dara');expect(await page.evaluate(()=>state.balanceCheckpoints[0].actor)).toBe('uid-dion');
 });
-test('P1b nieuwe rekening vereist expliciete eigenaar en behoudt toetsenbordbediening',async({page},testInfo)=>{
+test('P1b nieuwe rekening volgt de geselecteerde rekening, vereist een eigenaar en behoudt toetsenbordbediening',async({page},testInfo)=>{
   await boot(page,390);await page.locator('[data-account-add]').click();await page.locator('[name="name"]').fill('Nog geen eigenaar');await page.locator('[name="identifier"]').fill(IBAN);await page.locator('[name="accountType"]').selectOption('payment');
-  await expect(page.locator('[name="accountOwner"]')).toHaveValue('');await page.locator('[data-account-form] button[type="submit"]').click();expect(await page.evaluate(()=>state.accountProfiles.length)).toBe(0);expect(await page.locator('[name="accountOwner"]').evaluate(element=>element.validity.valueMissing)).toBe(true);
+  const owner=page.locator('[name="accountOwner"]');
+  await expect(owner).toHaveValue('gezamenlijk');
+  await owner.selectOption('');
+  await expect(owner).toHaveValue('');await page.locator('[data-account-form] button[type="submit"]').click();expect(await page.evaluate(()=>state.accountProfiles.length)).toBe(0);expect(await page.locator('[name="accountOwner"]').evaluate(element=>element.validity.valueMissing)).toBe(true);
   await page.locator('[name="accountOwner"]').selectOption('dion');await page.locator('[data-account-form] button[type="submit"]').focus();await page.keyboard.press('Enter');await expect(page.locator('[data-account-edit]')).toBeVisible();await page.locator('[data-account-edit]').click();await page.screenshot({path:testInfo.outputPath('edit-form-390.png'),fullPage:true});
 });

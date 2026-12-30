@@ -83,6 +83,8 @@ jobs:
       - name: Afzonderlijke emulatorhulpmiddelen, zonder productierechten
         run: npm install --prefix .cache/ci-tools --no-save --ignore-scripts --no-audit --no-fund firebase-tools@15.24.0 firebase-admin@13.6.0
       - run: pnpm exec playwright install --with-deps chromium
+      - name: Gedeelde backendmodules voor de banktests bouwen
+        run: node functions/build.mjs
       - name: Werkelijke Firestore-regels met opslag- en historiefixtures
         run: pnpm run test:emulator
       - name: Native bankretentie op afzonderlijke loopback-emulator

@@ -129,7 +129,8 @@ test('persoonlijke inkomenskaart toont op mobiel en desktop dezelfde totale bron
   const desktopTotal=await desktopCard.locator('.metric-value').innerText();
 
   await page.setViewportSize({width:390,height:844});
-  const mobileCard=page.locator('#tab-dion .mt-income[data-personal-kpi-mobile="income"]');
+  await page.locator('#bottomNav [data-tab=dashboard]').click();
+  const mobileCard=page.locator('#tab-dashboard [data-p3-action=income]');
   await expect(mobileCard).toBeVisible();
   await expect(mobileCard.locator('strong')).toHaveText(desktopTotal);
   await mobileCard.click();
@@ -152,11 +153,16 @@ test('mobiele gedeelde tab bewaart verborgen KPI’s en alleen-lezenbediening',a
   await page.setViewportSize({width:390,height:844});
   await installAccount(page,{otherShared:true,hiddenKpis:['income','saving']});
   await page.locator('.v4-bottom-nav [data-tab="settings"]').click();
+  await page.getByRole('button',{name:'Huishouden',exact:true}).click();
   await page.getByRole('button',{name:'Open gedeeld overzicht van Dara'}).click();
   const root=page.locator('#tab-dara');
-  await expect(root.locator('.mt-surface')).toBeVisible();
+  await expect(root.locator('.ledger-list')).toBeVisible();
   await expect(root.locator('.u6-readonly-banner')).toBeVisible();
-  await expect(root.locator('.mt-income,.mt-remaining')).toHaveCount(0);
-  for(const button of await root.locator('.mt-surface button').all())await expect(button).toBeDisabled();
+  await expect(root.locator('[data-personal-kpi="income"],[data-personal-kpi="saving"],[data-p3-action=income],.p3-savings-amount,.mt-income,.mt-remaining')).toHaveCount(0);
+  await expect(root.locator('[data-ledger-add]')).toBeDisabled();
+  await expect(root.locator('[data-ledger-import]')).toBeDisabled();
+  // De maandknop navigeert alleen. Alle acties op de gedeelde rekening blijven geblokkeerd.
+  await expect(root.locator('button:visible:enabled')).toHaveCount(1);
+  await expect(root.locator('button:visible:enabled')).toHaveAttribute('id','monthPickerButton');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
