@@ -974,7 +974,14 @@ for(const width of [360,390,430]) test('maandinleg en één scroll bij twintig d
     ...Array.from({length:17},(_,i)=>({...base,id:'free'+i,doeldatum:'',vasteInleg:0}))
   ];
   await boot(page,{book,width});
-  await expect(page.locator('.p3-chart-minimum')).toBeVisible();
+  const minimum=page.locator('.p3-chart-minimum');
+  const details=page.locator('[data-p3-details]');
+  await expect(minimum).toBeHidden();
+  await details.click();
+  await expect(minimum).toBeVisible();
+  await expect(minimum.locator('small')).toContainText('Buffer');
+  await details.click();
+  await expect(minimum).toBeHidden();
   await page.locator('#bottomNav [data-tab=spaardoelen]').click();
   const list=page.locator('.savings-goals .p3-goal-list');
   await expect(list.locator('.savings-row')).toHaveCount(20);

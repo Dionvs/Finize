@@ -12,5 +12,15 @@ for(const width of [320,390,430,1440])for(const kind of ['none','hard','soft','u
 
 for(const width of [320,390,430,1440])test(`dashboard-integratie ${width}px`,async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.setViewportSize({width,height:1100});await page.clock.setFixedTime(new Date('2026-11-01T12:00:00Z'));await page.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());
- const visual=require('../fixtures/v50-visual-state.json'),seed={...visual,...warning('soft',true)};await page.addInitScript(seed=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(seed)),seed);await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await expect(page.locator('[data-p3-buffer-warning]')).toHaveCount(1);const summary=page.locator('[data-p3-buffer-warning] summary');await expect(summary).toContainText('Mogelijk');const before=await page.evaluate(()=>JSON.stringify(state));await summary.click();await expect(summary).toHaveAttribute('aria-expanded','true');await expect(page.locator('.p3-buffer-detail')).toContainText('Synthetische vaste last');expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);expect(errors).toEqual([]);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await summary.evaluate(el=>el.blur());await page.screenshot({path:`.cache/buffer-warning/dashboard-${width}-open.png`,fullPage:true});await summary.click();await expect(summary).toHaveAttribute('aria-expanded','false');await summary.evaluate(el=>el.blur());await page.screenshot({path:`.cache/buffer-warning/dashboard-${width}-closed.png`,fullPage:true});
+ const visual=require('../fixtures/v50-visual-state.json'),seed={...visual,...warning('soft',true)};await page.addInitScript(seed=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(seed)),seed);await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await expect(page.locator('[data-p3-buffer-warning]')).toHaveCount(1);const summary=page.locator('[data-p3-buffer-warning] summary');await expect(summary).toContainText('Mogelijk');
+ if(width<768){
+  await expect(summary).toBeHidden();
+  await page.locator('[data-p3-details]').click();
+ }
+ await expect(summary).toBeVisible();
+ const before=await page.evaluate(()=>JSON.stringify(state));await summary.click();await expect(summary).toHaveAttribute('aria-expanded','true');await expect(page.locator('.p3-buffer-detail')).toContainText('Synthetische vaste last');expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);expect(errors).toEqual([]);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await summary.evaluate(el=>el.blur());await page.screenshot({path:`.cache/buffer-warning/dashboard-${width}-open.png`,fullPage:true});await summary.click();await expect(summary).toHaveAttribute('aria-expanded','false');await summary.evaluate(el=>el.blur());await page.screenshot({path:`.cache/buffer-warning/dashboard-${width}-closed.png`,fullPage:true});
+ if(width<768){
+  await page.locator('[data-p3-details]').click();
+  await expect(summary).toBeHidden();
+ }
 });

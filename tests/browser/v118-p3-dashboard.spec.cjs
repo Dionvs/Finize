@@ -160,6 +160,7 @@ for(const width of [390,320])test(`P3 herstel ${width}px markeringen minimum per
  await page.locator('[data-p3-filter]').selectOption('salary');
  await expect(page.locator('[data-p3-period]')).toContainText('14 okt – 25 okt 2026');await expect(page.locator('[data-p3-period]')).toContainText('Tot volgend salaris · Einddatum inbegrepen');
  await expect(page.locator('.p3-min-label')).toContainText('24 okt');
+ await expect(page.locator('.p3-chart-minimum')).toBeVisible();
  for(const [filter,end]of [['7','20 okt 2026'],['14','27 okt 2026'],['month','31 okt 2026']]){await page.locator('[data-p3-filter]').selectOption(filter);await expect(page.locator('[data-p3-period]')).toContainText(end);await expect(page.locator('[data-p3-period]')).toContainText('Einddatum inbegrepen');}await page.locator('[data-p3-filter]').selectOption('custom');await page.locator('[data-p3-custom]').fill('2026-10-30');await page.locator('[data-p3-custom]').dispatchEvent('change');await expect(page.locator('[data-p3-period]')).toContainText('30 okt 2026');
  await page.evaluate(()=>{state.accountProfiles[0].liquidity.salaryDays={};document.querySelector('#tabs [data-tab="dashboard"]').click();});await page.locator('[data-p3-filter]').selectOption('salary');await expect(page.locator('[data-p3-period]')).toContainText('onbekend');await page.evaluate(()=>localStorage.removeItem('finize-dashboard-context'));
 });

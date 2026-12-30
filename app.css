@@ -6482,14 +6482,15 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
   .p3-overview .p3-mobile{display:inline-flex}
   .p3-overview{display:grid;grid-template-columns:minmax(0,1fr);background:var(--surface-card);border:1px solid var(--border-default);border-radius:var(--radius-card);padding:12px}
   .p3-overview [data-p3-outlook],.p3-overview .p3-savings-card{display:contents}
-  .p3-overview .p3-savings-balance{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:0;border:0;padding:0;order:-4}
+  .p3-overview .p3-savings-balance{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:0;border:0;padding:0;order:-5}
   .p3-overview [data-p3-action="balance"]{width:auto;grid-template-columns:auto 1fr;column-gap:5px;max-width:100%}
   .p3-overview [data-p3-action="balance"] span{font-size:14px;color:var(--text-secondary)}
   .p3-overview [data-p3-action="balance"] strong{grid-column:1/-1;font-size:clamp(26px,8.5vw,36px);font-weight:700;letter-spacing:var(--tracking-amount);overflow-wrap:anywhere}
   .p3-overview .p3-savings-balance .p3-balance-arrow{grid-row:1;grid-column:2;justify-self:start;font-size:18px}
   .p3-overview .p3-savings-balance>small{order:1;width:100%}
   .p3-overview .p3-savings-balance>.p3-recap-link{gap:4px;padding:0 7px;border:1px solid var(--action-primary);border-radius:8px;background:var(--success-bg);font-size:14px;font-weight:500}
-  .p3-overview .p3-chart-section{order:-3;margin:0}
+  .p3-overview .p3-chart-section{order:-4;margin:0}
+  .p3-overview [data-p3-buffer-warning="soft"]{order:-3}
   .p3-overview .p3-savings-art{display:none}
   .p3-overview .p3-savings-main{order:-2;min-height:0;padding:0;margin-top:8px;overflow:visible}
   .p3-overview .p3-savings-copy{display:grid;grid-template-columns:minmax(110px,1fr) auto;align-items:center;gap:0 4px;padding:0 12px;border-radius:16px;background:var(--success-bg);color:var(--success-text)}
@@ -6508,7 +6509,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
   .p3-overview [data-p3-details][aria-expanded=true] span{transform:rotate(180deg)}
   .p3-overview .p3-chart-legend{display:flex;color:var(--text-secondary)}
   .p3-overview .p3-chart-legend .p3-mobile{color:var(--info-text)}
-  .p3-overview .p3-chart-section:has([data-p3-details][aria-expanded=false]) :is(.p3-chart-legend,.p3-day-select,.p3-chart-stats){display:none}
+  .p3-overview .p3-chart-section:has([data-p3-details][aria-expanded=false]) :is(.p3-chart-minimum,.p3-chart-legend,.p3-day-select,.p3-chart-stats){display:none}
   .p3-overview .p3-chart-section:has([data-p3-details][aria-expanded=false]) [data-p3-point]:not(:focus,[aria-pressed=true]):not(:only-of-type){opacity:0;pointer-events:none}
   .p3-overview .p3-filter-select,.p3-overview .p3-custom{display:none}
   .p3-overview .p3-chart-section>.p3-head{float:left;gap:0;min-height:44px}
@@ -6516,7 +6517,7 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
   .p3-overview .p3-chart-section>.p3-head button{width:44px;height:44px;padding:0}
   .p3-overview .p3-period{clear:both}
   .p3-overview .p3-chart-section:has(.p3-chart) .p3-period{display:none}
-  .p3-overview:has([data-p3-details][aria-expanded=false]) :is(.p3-extra:not(.has-bank-message),.p3-account-name,.p3-outlook-footer:not(:has(button)),.p3-chart-section>.p3-head){display:none}
+  .p3-overview:has([data-p3-details][aria-expanded=false]) :is([data-p3-buffer-warning="soft"],.p3-extra:not(.has-bank-message),.p3-account-name,.p3-outlook-footer:not(:has(button)),.p3-chart-section>.p3-head){display:none}
   .p3-overview .p3-chart .p3-gridline{stroke:var(--border-default);stroke-dasharray:3 3}
   .p3-overview .p3-chart .p3-hit{pointer-events:none}
   .p3-overview .p3-chart .p3-line{stroke:var(--info-text);stroke-width:2}
