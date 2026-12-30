@@ -53,7 +53,7 @@ async function boot(page, width = 390, enabled = true, balance = false) {
 test('bankkoppelingstransactie opent vanuit overzicht zonder CSV-herstel en zonder mutatie',async({page})=>{
  await boot(page);await page.locator('[data-bank-sync]').click();await expect.poll(()=>page.evaluate(()=>state.transactions.some(tx=>tx.recordRole==='bank-source'))).toBe(true);await page.locator('[data-bank-close]').count().then(async count=>{if(count)await page.locator('[data-bank-close]').click();});
  await page.evaluate(()=>{document.querySelector('#incomeEditModal')?.classList.remove('open');document.querySelector('#u4ImportModalRoot')?.classList.remove('open');});await openAccount(page,'gezamenlijk');
- const before=await page.evaluate(()=>JSON.stringify(state));await page.locator('#tab-gezamenlijk .transaction-overview-row').filter({hasText:'Boodschappen'}).locator('button').click();await expect(page.locator('.u4-focus-head h2:visible')).toHaveText('Transactie aanpassen');await expect(page.getByText('Oorspronkelijke bron herstellen',{exact:true})).toHaveCount(0);await expect(page.locator('[data-u4-repair-file]')).toHaveCount(0);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
+ const before=await page.evaluate(()=>JSON.stringify(state));await page.locator('#tab-gezamenlijk [data-ledger-id]').filter({hasText:'Boodschappen'}).click();await expect(page.locator('.u4-focus-head h2:visible')).toHaveText('Transactie aanpassen');await expect(page.getByText('Oorspronkelijke bron herstellen',{exact:true})).toHaveCount(0);await expect(page.locator('[data-u4-repair-file]')).toHaveCount(0);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
 });
 
 for(const width of [320,390])test('de mobiele vernieuwknop toont het laden en vangt een mislukte bankaanvraag op '+width,async({page})=>{
@@ -285,7 +285,8 @@ for (const width of [390, 1440]) test('P5b ' + width + ' direct cash, existing r
   await page.screenshot({ path: info.outputPath('nakijken.png') });
   await row.locator('[data-u4-approve]').click();
   await expect.poll(() => page.evaluate(() => FinizeTransactions.total('realExpense', { month: '2026-10' }))).toBe(10);
-  await page.locator('[data-u4-close]').click();
+  if(width<768)await expect(page.locator('#u4ImportModalRoot')).toBeHidden();
+  else await page.locator('[data-u4-close]').click();
   await page.evaluate(() => openBankAccountDetails('joint'));
   await page.locator('[data-bank-sync]').click();
   await expect(page.locator('[data-balance-value]')).toContainText('990,00');
@@ -317,7 +318,9 @@ for (const phase of ['request','response','staging','storage']) test('audit bank
 test('audit a concurrent import revision after staging stops without overwriting the newer choice',async({page})=>{
  await boot(page);await page.locator('[data-bank-sync]').click();await expect(page.locator('[data-balance-value]')).toContainText('990,00');
  await page.locator('[data-bank-review]').click();await page.locator('[data-u4-row]').first().locator('[data-u4-focus-open]').click();await page.locator('[data-u4-row]').first().locator('[data-u4-approve]').click();
- await expect(page.locator('[data-u4-group-result]')).toContainText('1 van 1');await page.locator('[data-u4-close]').click();await page.evaluate(()=>openBankAccountDetails('joint'));
+ await expect(page.locator('#u4ImportModalRoot')).toBeHidden();
+ await expect.poll(()=>page.evaluate(()=>state.transactions.filter(t=>t.recordRole!=='bank-source'&&t.processingStatus==='goedgekeurd').length)).toBe(1);
+ await page.evaluate(()=>openBankAccountDetails('joint'));
  const before=await page.evaluate(()=>JSON.stringify(state.transactions));
  await page.evaluate(()=>{const runtime=FinizeUpdate4Runtime,save=runtime.persistImportDraft;runtime.persistImportDraft=async(root,batch)=>{const current=await runtime.ImportStore.getImport(batch.id);current.version++;current.operationId='concurrent-test';current.rows[0].processing.note='newer local choice';await runtime.ImportStore.putImport(current);return save(root,batch);};});
  await page.locator('[data-bank-sync]').click();await expect.poll(()=>page.evaluate(()=>FinizeBank.lastFailure?.code)).toBe('import-conflict');

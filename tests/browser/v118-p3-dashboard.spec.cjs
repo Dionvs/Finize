@@ -10,7 +10,14 @@ async function boot(page,width=390,checkpoint=true){
  // Synthetic fixture only: give existing recurring plans explicit cash dates.
  await page.evaluate(()=>{state.recurringFixedExpenses.forEach((row,i)=>row.afschrijfdatum=`2026-01-${String(16+i%8).padStart(2,'0')}`);});
  if(checkpoint){await page.evaluate(()=>openBankAccountDetails('p3-joint'));await page.locator('[data-balance-add]').click();await page.locator('[data-balance-amount]').fill('3100');await page.locator('[data-balance-date]').fill('2026-10-14');await page.locator('[data-balance-check]').click();await page.locator('[data-balance-confirm]').click();await expect(page.locator('[data-balance-value]')).toContainText('3.100,00');}
- await page.evaluate(()=>{document.querySelector('#tabs [data-tab="dashboard"]').click();});await expect(page.locator('.p3-savings-card')).toBeVisible();await expect(page.locator('[data-p3-outlook]')).not.toContainText('laden');await page.locator('[data-p3-filter]').selectOption('salary');await expect(page.locator('[data-p3-outlook]')).not.toContainText('laden');
+ await page.evaluate(()=>{document.querySelector('#tabs [data-tab="dashboard"]').click();});await expect(page.locator('.p3-savings-card')).toBeVisible();await expect(page.locator('[data-p3-outlook]')).not.toContainText('laden');
+ if(width<768){
+  await page.locator('[data-p3-details]').click();
+  await expect(page.locator('[data-p3-filter]')).toBeHidden();
+  await expect(page.locator('[data-p3-filter]')).toHaveValue('month');
+  await expect(page.locator('[data-p3-day]')).toBeVisible();
+ }else await page.locator('[data-p3-filter]').selectOption('salary');
+ await expect(page.locator('[data-p3-outlook]')).not.toContainText('laden');
 }
 for(const width of [1440,390,320])test(`P3 ${width}px echte P2 waarden, layout, screenshot en navigatie`,async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await boot(page,width);
@@ -24,10 +31,10 @@ for(const width of [1440,390,320])test(`P3 ${width}px echte P2 waarden, layout, 
  const boxes=await page.locator('.p3-savings-card,.p3-chart-section').evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return {top:r.top,bottom:r.bottom};}));expect(boxes).toHaveLength(2);expect(boxes[1].top).toBeGreaterThanOrEqual(boxes[0].bottom);
  await expect(page.locator('.p3-year-chart,.p3-year-kpis')).toHaveCount(0);
  fs.mkdirSync('.cache/v118-p3-herstel',{recursive:true});await page.waitForTimeout(200);await expect(page.locator('.p3-savings-card')).toBeVisible();await expect(page.locator('[data-p3-chart] svg')).toBeVisible();await page.screenshot({path:`.cache/v118-p3-herstel/dashboard-${width}.png`,fullPage:true});
- await page.locator('[data-p3-action="balance"]').click();await expect(page.locator('[data-liquidity-form]')).toBeVisible();expect(await page.evaluate(()=>document.querySelector('.wrap.active')?.id.replace('tab-',''))).toBe('settings');expect(errors).toEqual([]);
+ await page.locator('.p3-savings-balance [data-p3-action="balance"]').click();if(width<768)await page.locator('[data-open-liquidity]').click();await expect(page.locator('[data-liquidity-form]')).toBeVisible();expect(await page.evaluate(()=>document.querySelector('.wrap.active')?.id.replace('tab-',''))).toBe('settings');expect(errors).toEqual([]);
 });
 test('P3 filters, eigen datum, salaris, grafiek toetsenbord/touch en state ongewijzigd',async({page})=>{
- await boot(page);const before=await page.evaluate(()=>JSON.stringify(state));
+ await boot(page,1024);const before=await page.evaluate(()=>JSON.stringify(state));
  await page.locator('[data-p3-filter]').selectOption('7');await expect(page.locator('[data-p3-outlook]')).not.toContainText('laden');await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-20');
  await page.locator('[data-p3-filter]').selectOption('14');await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-27');await expect(page.locator('[data-p3-payments]')).toContainText('Salaris Dion');
  await page.locator('[data-p3-filter]').selectOption('month');await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-31');
@@ -36,7 +43,7 @@ test('P3 filters, eigen datum, salaris, grafiek toetsenbord/touch en state ongew
  expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
 });
 test('P3 context onthouden, persoonlijke rekening en juiste bestaande instellingen',async({page})=>{
- await boot(page);await page.locator('[data-p3-context="persoonlijk"]').click();await expect(page.locator('.p3-savings-balance')).toContainText('Saldo onbekend');expect(await page.evaluate(async()=>(await FinizeLiquidity.project({accountProfileId:'p3-person',asOfDate:'2026-10-14',endDate:'2026-10-31'})).bufferCents)).toBe(0);await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await expect(page.locator('[data-p3-context="persoonlijk"]')).toHaveAttribute('aria-pressed','true');await page.locator('[data-p3-action="settings"]:visible').first().click();await expect(page.locator('[data-liquidity-form]')).toBeVisible();await expect(page.locator('[name="buffer"]')).toHaveValue('0');
+ await boot(page);await page.locator('[data-p3-context="persoonlijk"]').click();await expect(page.locator('.p3-savings-balance')).toContainText('Saldo onbekend');expect(await page.evaluate(async()=>(await FinizeLiquidity.project({accountProfileId:'p3-person',asOfDate:'2026-10-14',endDate:'2026-10-31'})).bufferCents)).toBe(0);await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);await expect(page.locator('[data-p3-context="persoonlijk"]')).toHaveAttribute('aria-pressed','true');await page.locator('[data-p3-action="settings"]:visible').first().click();await page.locator('[data-open-liquidity]').click();await expect(page.locator('[data-liquidity-form]')).toBeVisible();await expect(page.locator('[name="buffer"]')).toHaveValue('0');
 });
 test('P3 bekijk alles, jaarselectie en bestaande budget/zakgeld/doelenroutes',async({page})=>{
  await boot(page,1440);await expect(page.locator('[data-p3-payments]').locator('..').locator('.p3-head button')).toHaveCount(1);
@@ -44,10 +51,12 @@ test('P3 bekijk alles, jaarselectie en bestaande budget/zakgeld/doelenroutes',as
  for(const [action,tab] of [['allowance','gezamenlijk'],['goals','spaardoelen']]){await page.locator(`[data-p3-action="${action}"]`).click();expect(await page.evaluate(()=>document.querySelector('.wrap.active')?.id.replace('tab-',''))).toBe(tab);await page.evaluate(()=>{document.querySelector('#tabs [data-tab="dashboard"]').click();});}
 });
 test('P3 ontbrekend ijkpunt, salarisdatum en ambigue rekening blijven bruikbaar',async({page})=>{
- await boot(page,320,false);await expect(page.locator('.p3-savings-balance')).toContainText('Saldo onbekend');await page.locator('[data-p3-action="balance"]:visible').first().click();await expect(page.locator('[data-balance-add]')).toBeVisible();await page.evaluate(()=>{state.accountProfiles[0].liquidity.primaryForOwner=false;document.querySelector('#tabs [data-tab="dashboard"]').click();});await expect(page.locator('[data-p3-outlook]')).toContainText('geen willekeurige rekening');await expect(page.locator('.p3-allowance')).toBeVisible();await page.locator('[data-p3-action="accounts"]').click();await expect(page.locator('[data-bank-accounts]')).toBeVisible();
+ await boot(page,320,false);await expect(page.locator('.p3-savings-balance')).toContainText('Saldo onbekend');await page.locator('.p3-savings-balance [data-p3-action="balance"]:visible').first().click();await expect(page.locator('[data-balance-add]')).toBeVisible();await page.evaluate(()=>{state.accountProfiles[0].liquidity.primaryForOwner=false;document.querySelector('#tabs [data-tab="dashboard"]').click();});await expect(page.locator('[data-p3-outlook]')).toContainText('geen willekeurige rekening');await page.locator('[data-p3-action=distribution]').click();
+ await expect(page.getByRole('dialog')).toContainText('Zakgeldverdeling');
+ await page.getByRole('dialog').getByRole('button',{name:'Sluiten'}).click();await page.locator('[data-p3-action="accounts"]').click();await expect(page.locator('[data-bank-accounts]')).toBeVisible();
 });
 test('P3 overlap van projecties toont uitsluitend laatste horizon',async({page})=>{
- await boot(page);await page.evaluate(()=>{const original=FinizeLiquidity.project;window.__pending=[];window.FinizeLiquidity={...FinizeLiquidity,project:options=>options.incomeKpis?original(options):new Promise(resolve=>__pending.push(async()=>resolve(await original(options))))};});
+ await boot(page,1024);await page.evaluate(()=>{const original=FinizeLiquidity.project;window.__pending=[];window.FinizeLiquidity={...FinizeLiquidity,project:options=>options.incomeKpis?original(options):new Promise(resolve=>__pending.push(async()=>resolve(await original(options))))};});
  await page.locator('[data-p3-filter]').selectOption('7');await page.waitForFunction(()=>__pending.length===1);await page.locator('[data-p3-filter]').selectOption('14');await page.waitForFunction(()=>__pending.length===2);await page.evaluate(()=>__pending[1]());await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-27');await page.evaluate(()=>__pending[0]());await expect(page.locator('[data-p3-day] option').last()).toHaveAttribute('value','2026-10-27');
 });
 test('P3 budgetten zakgeld en jaarcijfers zijn exact bestaande maandprojecties',async({page})=>{
@@ -70,13 +79,15 @@ test('P3 negatieve prognose meldt onzekerheid; ontbrekende salarisdatum heeft in
   await commitChange(()=>{state.accountProfiles[0].liquidity.salaryDays={};},{throwOnError:true,render:false});
   renderActiveTab();
  });
- await expect(page.getByRole('button',{name:'Salarisdatum instellen',exact:true})).toContainText('Salarisdatum instellen');await page.getByRole('button',{name:'Salarisdatum instellen',exact:true}).click();await expect(page.locator('[name="salary-dion"]')).toBeVisible();
+ await expect(page.getByRole('button',{name:'Salarisdatum instellen',exact:true})).toContainText('Salarisdatum instellen');await page.getByRole('button',{name:'Salarisdatum instellen',exact:true}).click();await page.locator('[data-open-liquidity]').click();
+ await page.locator('[data-liquidity-form] .u2-editor-details summary').click();
+ await expect(page.locator('[name="salary-dion"]')).toBeVisible();
 });
 test('P3 herstel aandelen gezamenlijk Dion Dara en ongewijzigde bedragen en state',async({page})=>{
  await boot(page);const before=await page.evaluate(()=>JSON.stringify(state));const expected=await page.evaluate(()=>{const r=FinizeUpdate3.scenarioResult(),total=r.dion.zakgeld+r.dara.zakgeld;return ['dion','dara'].map(person=>({name:person==='dion'?'Dion':'Dara',amount:new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(r[person].zakgeld),share:new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(r[person].zakgeld/total*100)+'%'}));});
  for(const p of expected){const row=page.locator('.p3-allowance-row').filter({hasText:p.name});await expect(row).toContainText(p.amount);await expect(row).toContainText(p.share);}
  await page.locator('[data-p3-context="persoonlijk"]').click();await expect(page.locator('.p3-allowance-row')).toHaveCount(1);await expect(page.locator('.p3-allowance')).toContainText(expected[0].amount);await expect(page.locator('.p3-allowance')).toContainText(expected[0].share);
- await page.locator('[data-p3-person]').selectOption('dara');await expect(page.locator('.p3-allowance-row')).toHaveCount(1);await expect(page.locator('.p3-allowance')).toContainText(expected[1].amount);await expect(page.locator('.p3-allowance')).toContainText(expected[1].share);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
+ await require('./helpers/v118-ux-fixture.cjs').dashboardAction(page,'dara','income');await expect(page.locator('.p3-allowance-row')).toHaveCount(1);await expect(page.locator('.p3-allowance')).toContainText(expected[1].amount);await expect(page.locator('.p3-allowance')).toContainText(expected[1].share);expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
 });
 test('P3 herstel resize 1440 naar 1200 en terug behoudt dataset selectie focus en doelgrootte',async({page})=>{
  await boot(page,1440);
@@ -108,7 +119,7 @@ for(const width of [390,320])test(`P3 herstel ${width}px markeringen minimum per
 });
 
 test('grafiekfilter behoudt de zichtbare saldokaart terwijl de projectie wacht',async({page})=>{
-  await boot(page,390);
+  await boot(page,1024);
   await page.evaluate(()=>{
     const api=FinizeLiquidity;
     window.__balanceBefore=document.querySelector('.p3-savings-balance');
