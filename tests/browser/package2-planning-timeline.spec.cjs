@@ -87,7 +87,13 @@ test('Kaartposities en afmetingen behouden op mobiel/tablet/desktop',async({page
     await page.setViewportSize({width,height:900});await page.evaluate(()=>renderActiveTab());
     const surface=page.locator('.p3-surface');
     await expect(surface).toBeVisible();
-    await expect.poll(()=>surface.evaluate(el=>el.getBoundingClientRect().height)).toBeCloseTo(reference.viewports[width].height,1);
+    // At 768px the mobile month header moves after the card is already at its
+    // desktop height. All four dimensions must match in the same frame.
+    const expected=reference.viewports[width];
+    await expect.poll(()=>surface.boundingBox()).toEqual({
+      x:expect.closeTo(expected.x,1),y:expect.closeTo(expected.y,1),
+      width:expect.closeTo(expected.width,1),height:expect.closeTo(expected.height,1)
+    });
     const bounds=await surface.boundingBox();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if(width<768){
