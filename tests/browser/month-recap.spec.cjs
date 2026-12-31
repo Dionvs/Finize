@@ -324,6 +324,7 @@ test.describe('aanraakbediening',()=>{
       const panel=dialog(page);
       await expect(panel.locator('.recap-context')).toContainText(name);
       await expect(panel.locator('.recap-context')).toContainText('Oktober 2026');
+      await expect(panel.locator('[data-scene="0"]')).toBeVisible();
       await panel.locator('.recap-stage').tap({position:{x:12,y:12}});
       await expect(panel.locator('[data-scene="1"] .recap-amount')).toHaveText(amount);
       await panel.getByRole('button',{name:'Sluiten'}).tap();
