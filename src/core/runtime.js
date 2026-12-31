@@ -4832,6 +4832,95 @@ function renderMobileSpaardoelen(){
   root.querySelectorAll('[data-u2-process-owner]').forEach(btn=>btn.addEventListener('click',()=>u2OpenProcessModal(btn.dataset.u2ProcessOwner)));
 }
 /* ---------- data & back-up tab ---------- */
+function bindBackupHistory(panel){
+  const key=activeStorageKeys()?.backup;
+  const month=getSelectedMonth();
+  const status=panel.querySelector('[role=status]');
+  const list=panel.querySelector('[data-backup-list]');
+  const format=new Intl.DateTimeFormat('nl-NL',{dateStyle:'medium',timeStyle:'medium',timeZone:'Europe/Amsterdam'});
+  const current=()=>panel.isConnected && panel.open && key && activeStorageKeys()?.backup===key;
+  let generation=0;
+
+  async function read(entry){
+    const copy=entry.legacy ? readLegacyStateBackup(localStorage,key) : await stateBackupStore.read(key,entry.id);
+    const book=copy?.state;
+    const session=normalizeAccountSession(activeAuthSession);
+    if(!current() || !session || !book || !Number.isFinite(Date.parse(copy.savedAt)) ||
+      (session.book && (book.meta?.book!==session.book || book.meta?.bookOwner!==session.bookOwner)) ||
+      !Array.isArray(book.transactions) || (book.importSummaries!=null && !Array.isArray(book.importSummaries))){
+      throw new Error('Back-up niet verifieerbaar');
+    }
+    if(entry.legacy && await backupDigest(JSON.stringify(copy))!==entry.digest)throw new Error('Oude kopie gewijzigd');
+    return copy;
+  }
+  function show(entry,copy){
+    const book=copy.state;
+    const imports=(book.importSummaries||[]).filter(row=>!['deleted','withdrawn'].includes(row.lifecycle));
+    const bank=imports.filter(row=>row.channel==='bank-api').length;
+    const total=administrativeBankTransactionPages(book,{month:null}).length;
+    const count=book.__finizePartialHistory && !book.verifiedPeriods?.includes(month) ? 'onbekend' :
+      administrativeBankTransactionPages(book,{month}).length;
+    const time=new Date(copy.savedAt);
+    const stamp=format.format(time);
+    const row=document.createElement('article');
+    row.innerHTML=`<strong>${textSafe(stamp)}</strong>
+      <span>Transacties: ${total} · ${textSafe(monthLabel(month))}: ${count}</span>
+      <span>Bankimports: ${bank} · CSV-imports: ${imports.length-bank}</span>
+      <p>${entry.legacy?'Oud formaat · geen controlesom':'Bestandscontrole geslaagd'}${book.__finizePartialHistory?' · Deelhistorie':''}</p>
+      <button type="button" class="ghost">Download JSON</button>`;
+    const button=row.querySelector('button');
+    button.setAttribute('aria-label','Download JSON van '+stamp);
+    button.onclick=async()=>{
+      if(!current())return;
+      button.disabled=true;
+      try{
+        const selected=await read(entry);
+        if(!current() || !row.isConnected)return;
+        downloadJson('finize-backup-'+time.toISOString().replaceAll(':','-')+'.json',selected.state);
+      }catch{
+        row.querySelector('p').textContent='Download gestopt. Controleer de kopie opnieuw.';
+      }finally{button.disabled=false;}
+    };
+    list.append(row);
+  }
+  panel.ontoggle=async()=>{
+    const run=++generation;
+    list.replaceChildren();
+    if(!current())return;
+    status.textContent='Back-ups controleren…';
+    const entries=[];
+    let errors=0;
+    try{
+      const ids=await stateBackupStore.listKeys(key);
+      for(const id of ids)entries.push({id});
+    }catch{errors++;}
+    try{
+      const legacy=readLegacyStateBackup(localStorage,key);
+      if(legacy)entries.push({legacy:true,digest:await backupDigest(JSON.stringify(legacy))});
+    }catch{errors++;}
+    for(const entry of entries){
+      if(!current() || generation!==run)return;
+      try{
+        const copy=await read(entry);
+        if(!current() || generation!==run)return;
+        show(entry,copy);
+      }catch{
+        if(!current() || generation!==run)return;
+        errors++;
+        const warning=document.createElement('p');
+        warning.className='backup-error';
+        const date=entry.id?.slice(key.length+1,key.length+25);
+        warning.textContent=(Number.isFinite(Date.parse(date))?format.format(new Date(date)):'Back-up')+' · Beschadigd of niet te controleren. Download geblokkeerd.';
+        list.append(warning);
+      }
+    }
+    if(!current() || generation!==run)return;
+    const available=list.querySelectorAll('article').length;
+    status.textContent=errors ? `${available} beschikbaar. Niet alles kon worden gecontroleerd.` :
+      available ? `${available} beschikbaar · Nederlandse tijd` : 'Geen lokale noodback-ups gevonden.';
+  };
+}
+
 function renderDataTab(){
   document.getElementById('tab-data')?.classList.remove('mobile-data-page');
   const offlineInput=document.getElementById('offlinePeriodMonth'),storageScope=DataAdapter.store().scope;
@@ -4855,6 +4944,12 @@ function renderDataTab(){
     <div class="card">
       <div class="card-head"><h2>Back-up</h2></div>
       <p class="hint" style="margin-top:-4px">Exporteer, importeer of herstel je data. Aanbevolen: maak regelmatig een back-up.</p>
+      <details class="backup-history">
+        <summary>Lokale back-ups bekijken</summary>
+        <p>Alleen noodback-ups van deze administratie op dit apparaat. Downloaden verandert niets. Een kopie kan onvolledig zijn en bevat privégegevens.</p>
+        <p role="status"></p>
+        <div data-backup-list></div>
+      </details>
       <div class="toolbar">
         <button class="ghost" id="btnExport">⬇ Exporteer back-up (JSON)</button>
         <button class="ghost" id="btnImport">⬆ Importeer back-up</button>
@@ -4895,6 +4990,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       </div>
     </div>
   `;
+  bindBackupHistory(document.querySelector('#tab-data .backup-history'));
   document.getElementById('btnExport').addEventListener('click', async ()=>{
     try{
       let exportState = clone(state);

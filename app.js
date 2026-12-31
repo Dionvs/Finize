@@ -8141,13 +8141,24 @@
       }
       return verify(await operation("readonly", (store) => store.get(record.id)), scope, payload);
     }
+    async function listKeys(scope) {
+      if (!scope) return [];
+      const keys = await operation("readonly", (store) => store.index("scope").getAllKeys(scope));
+      return keys.sort().reverse();
+    }
+    async function read2(scope, id) {
+      if (!scope || !id) throw new Error("Back-upcontext ontbreekt.");
+      const record = await verify(await operation("readonly", (store) => store.get(id)), scope);
+      if (record.id !== `${scope}:${record.createdAt}:${record.sha256}`) throw new Error("Back-upkenmerk klopt niet.");
+      return JSON.parse(record.payload);
+    }
     async function latest2(scope) {
       if (!scope) return null;
       const records = await operation("readonly", (store) => store.index("scope").getAll(scope));
       records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       return records.length ? verify(records[0], scope) : null;
     }
-    return Object.freeze({ persist, latest: latest2 });
+    return Object.freeze({ persist, latest: latest2, listKeys, read: read2 });
   }
   function readLegacyStateBackup(storage, key) {
     const raw = key && storage.getItem(key);
@@ -18447,6 +18458,102 @@
     }));
     root2.querySelectorAll("[data-u2-process-owner]").forEach((btn) => btn.addEventListener("click", () => u2OpenProcessModal(btn.dataset.u2ProcessOwner)));
   }
+  function bindBackupHistory(panel) {
+    var _a2;
+    const key = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.backup;
+    const month = getSelectedMonth();
+    const status2 = panel.querySelector("[role=status]");
+    const list2 = panel.querySelector("[data-backup-list]");
+    const format = new Intl.DateTimeFormat("nl-NL", { dateStyle: "medium", timeStyle: "medium", timeZone: "Europe/Amsterdam" });
+    const current = () => {
+      var _a3;
+      return panel.isConnected && panel.open && key && ((_a3 = activeStorageKeys()) == null ? void 0 : _a3.backup) === key;
+    };
+    let generation = 0;
+    async function read2(entry) {
+      var _a3, _b2;
+      const copy11 = entry.legacy ? readLegacyStateBackup(localStorage, key) : await stateBackupStore.read(key, entry.id);
+      const book = copy11 == null ? void 0 : copy11.state;
+      const session = normalizeAccountSession(activeAuthSession);
+      if (!current() || !session || !book || !Number.isFinite(Date.parse(copy11.savedAt)) || session.book && (((_a3 = book.meta) == null ? void 0 : _a3.book) !== session.book || ((_b2 = book.meta) == null ? void 0 : _b2.bookOwner) !== session.bookOwner) || !Array.isArray(book.transactions) || book.importSummaries != null && !Array.isArray(book.importSummaries)) {
+        throw new Error("Back-up niet verifieerbaar");
+      }
+      if (entry.legacy && await backupDigest(JSON.stringify(copy11)) !== entry.digest) throw new Error("Oude kopie gewijzigd");
+      return copy11;
+    }
+    function show(entry, copy11) {
+      var _a3;
+      const book = copy11.state;
+      const imports = (book.importSummaries || []).filter((row2) => !["deleted", "withdrawn"].includes(row2.lifecycle));
+      const bank = imports.filter((row2) => row2.channel === "bank-api").length;
+      const total2 = administrativeBankTransactionPages(book, { month: null }).length;
+      const count = book.__finizePartialHistory && !((_a3 = book.verifiedPeriods) == null ? void 0 : _a3.includes(month)) ? "onbekend" : administrativeBankTransactionPages(book, { month }).length;
+      const time = new Date(copy11.savedAt);
+      const stamp = format.format(time);
+      const row = document.createElement("article");
+      row.innerHTML = `<strong>${textSafe(stamp)}</strong>
+      <span>Transacties: ${total2} · ${textSafe(monthLabel(month))}: ${count}</span>
+      <span>Bankimports: ${bank} · CSV-imports: ${imports.length - bank}</span>
+      <p>${entry.legacy ? "Oud formaat · geen controlesom" : "Bestandscontrole geslaagd"}${book.__finizePartialHistory ? " · Deelhistorie" : ""}</p>
+      <button type="button" class="ghost">Download JSON</button>`;
+      const button = row.querySelector("button");
+      button.setAttribute("aria-label", "Download JSON van " + stamp);
+      button.onclick = async () => {
+        if (!current()) return;
+        button.disabled = true;
+        try {
+          const selected = await read2(entry);
+          if (!current() || !row.isConnected) return;
+          downloadJson("finize-backup-" + time.toISOString().replaceAll(":", "-") + ".json", selected.state);
+        } catch (e) {
+          row.querySelector("p").textContent = "Download gestopt. Controleer de kopie opnieuw.";
+        } finally {
+          button.disabled = false;
+        }
+      };
+      list2.append(row);
+    }
+    panel.ontoggle = async () => {
+      var _a3;
+      const run = ++generation;
+      list2.replaceChildren();
+      if (!current()) return;
+      status2.textContent = "Back-ups controleren…";
+      const entries = [];
+      let errors = 0;
+      try {
+        const ids = await stateBackupStore.listKeys(key);
+        for (const id of ids) entries.push({ id });
+      } catch (e) {
+        errors++;
+      }
+      try {
+        const legacy = readLegacyStateBackup(localStorage, key);
+        if (legacy) entries.push({ legacy: true, digest: await backupDigest(JSON.stringify(legacy)) });
+      } catch (e) {
+        errors++;
+      }
+      for (const entry of entries) {
+        if (!current() || generation !== run) return;
+        try {
+          const copy11 = await read2(entry);
+          if (!current() || generation !== run) return;
+          show(entry, copy11);
+        } catch (e) {
+          if (!current() || generation !== run) return;
+          errors++;
+          const warning = document.createElement("p");
+          warning.className = "backup-error";
+          const date2 = (_a3 = entry.id) == null ? void 0 : _a3.slice(key.length + 1, key.length + 25);
+          warning.textContent = (Number.isFinite(Date.parse(date2)) ? format.format(new Date(date2)) : "Back-up") + " · Beschadigd of niet te controleren. Download geblokkeerd.";
+          list2.append(warning);
+        }
+      }
+      if (!current() || generation !== run) return;
+      const available = list2.querySelectorAll("article").length;
+      status2.textContent = errors ? `${available} beschikbaar. Niet alles kon worden gecontroleerd.` : available ? `${available} beschikbaar · Nederlandse tijd` : "Geen lokale noodback-ups gevonden.";
+    };
+  }
   function renderDataTab() {
     var _a2;
     (_a2 = document.getElementById("tab-data")) == null ? void 0 : _a2.classList.remove("mobile-data-page");
@@ -18468,6 +18575,12 @@
     <div class="card">
       <div class="card-head"><h2>Back-up</h2></div>
       <p class="hint" style="margin-top:-4px">Exporteer, importeer of herstel je data. Aanbevolen: maak regelmatig een back-up.</p>
+      <details class="backup-history">
+        <summary>Lokale back-ups bekijken</summary>
+        <p>Alleen noodback-ups van deze administratie op dit apparaat. Downloaden verandert niets. Een kopie kan onvolledig zijn en bevat privégegevens.</p>
+        <p role="status"></p>
+        <div data-backup-list></div>
+      </details>
       <div class="toolbar">
         <button class="ghost" id="btnExport">⬇ Exporteer back-up (JSON)</button>
         <button class="ghost" id="btnImport">⬆ Importeer back-up</button>
@@ -18508,6 +18621,7 @@ Publiceer regels uitsluitend als afzonderlijk geautoriseerde releasestap.</pre><
       </div>
     </div>
   `;
+    bindBackupHistory(document.querySelector("#tab-data .backup-history"));
     document.getElementById("btnExport").addEventListener("click", async () => {
       try {
         let exportState = cloneState(state);
