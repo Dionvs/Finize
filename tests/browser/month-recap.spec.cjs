@@ -316,6 +316,7 @@ test.describe('aanraakbediening',()=>{
       renderActiveTab();
     },{profile:fixture().accountProfiles[0],rows:[
       manual('dion-income','2026-10-11','inkomen',321,{accountProfileId:'dion-pay',accountOwner:'dion',financialFor:'dion'}),
+      manual('dara-allowance','2026-10-12','maandelijkse-bijdrage',125.75,{accountProfileId:'dara-pay',accountOwner:'dara',financialFor:'dara',budgetOwner:'dara',accountDelta:125.75}),
       manual('dara-income','2026-10-11','inkomen',654,{accountProfileId:'dara-pay',accountOwner:'dara',financialFor:'dara'})
     ]});
     const recap=async(name,amount)=>{
@@ -333,7 +334,7 @@ test.describe('aanraakbediening',()=>{
     await recap('Dion','€ 321,00');
     await page.evaluate(()=>document.querySelector('#tabs [data-tab="dara"]').click());
     await page.locator('#bottomNav [data-tab=dashboard]').tap();
-    await recap('Dara','€ 654,00');
+    await recap('Dara','€ 779,75');
     await expect(page.locator('[data-p3-person]')).toHaveCount(0);
   });
 });
@@ -1032,4 +1033,45 @@ for(const [balance,expected] of [[190000,'400,00'],[229999,'0,01'],[230000,'0,00
    if(balance===190000)await dialog(page).screenshot({path:info.outputPath('tekort.png')});
   }
  });
+}
+
+for(const width of [320,390,1440]){
+  test('F16 per spaardoel toont echte inleg en opnames op '+width+'px',async({page},info)=>{
+    const book=seed();
+    book.spaardoelen.gezamenlijk[0].naam='Huis & tuin';
+    book.transactions.push(
+      manual('garden-out','2026-10-04','van-spaarrekening',4500,{savingsGoalId:'buffer'}),
+      manual('garden-in','2026-10-07','sparen',500,{savingsGoalId:'buffer'}),
+      manual('trip-in','2026-10-10','naar-spaarrekening',1000,{savingsGoalId:'trip'}),
+      manual('unlinked-out','2026-10-14','van-spaarrekening',50),
+      manual('unlinked-in','2026-10-16','sparen',50)
+    );
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await boot(page,{book,width,height:width===320?568:844});
+    const before=await page.evaluate(()=>JSON.stringify(state));
+    await recapLink(page).click();
+    const stage=dialog(page).locator('.recap-stage');
+    for(let i=0;i<4;i++){
+      await expect(stage.locator('[data-scene="'+i+'"]')).toBeVisible();
+      await page.waitForTimeout(200);
+      await stage.press('Enter');
+    }
+    const scene=stage.locator('[data-scene="4"]');
+    const section=scene.locator('.recap-movements');
+    await expect(section.getByRole('heading',{name:'Per spaardoel'})).toBeVisible();
+    const rows=section.locator('.recap-movement');
+    await expect(rows).toHaveCount(3);
+    const garden=rows.filter({hasText:'Huis & tuin'});
+    await expect(garden.locator('strong')).toHaveText('− € 4.000,00');
+    await expect(garden.locator('.recap-note')).toHaveText('€ 500,00 ingelegd · € 4.500,00 opgenomen');
+    await expect(rows.filter({hasText:'Vakantie'}).locator('strong')).toHaveText('+ € 1.000,00');
+    await expect(rows.last()).toContainText('Niet gekoppeld');
+    await expect(rows.last().locator('strong')).toHaveText('€ 0,00');
+    await expect(scene.locator('.recap-card').filter({hasText:'Deze maand netto gespaard'})).toContainText('3.000,00');
+    await section.scrollIntoViewIfNeeded();
+    expect(await stage.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    await dialog(page).screenshot({path:info.outputPath('sparen-'+width+'.png')});
+    await dialog(page).getByRole('button',{name:'Sluiten'}).click();
+    expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
+  });
 }

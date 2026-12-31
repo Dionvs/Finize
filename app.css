@@ -6685,8 +6685,13 @@ body:has(.finize-recap[open]) { overflow: hidden; }
 .recap-status { font-weight: 650; margin-top: 8px; }
 .recap-line { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; }
 .recap-line + .recap-line { border-top: 1px solid var(--border-subtle); }
-.recap-line strong { font-variant-numeric: tabular-nums; text-align: end; }
+.recap-line strong { flex-shrink: 0; max-width: 62%; font-variant-numeric: tabular-nums; text-align: end; }
 .recap-chart { margin-top: 8px; font-size: 12px; }
+.recap-movements { margin-top: 12px; }
+.recap-movement { padding-block: 8px; }
+.recap-movement + .recap-movement { border-top: 1px solid var(--border-subtle); }
+.recap-movement .recap-line { align-items: baseline; padding: 0; }
+.recap-movement strong { flex: none; max-width: 65%; font-weight: 500; }
 .recap-chart .recap-line { padding-bottom: 4px; }
 .recap-track, .recap-stack { display: flex; overflow: hidden; border-radius: 4px; }
 .recap-track { height: 8px; background: var(--recap-accent); margin-top: 4px; }

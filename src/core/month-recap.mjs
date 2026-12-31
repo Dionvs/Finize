@@ -1,3 +1,4 @@
+import { isAllowanceReceipt, personalIncomeAmount } from './personal-month-summary.mjs';
 import { readHistoricalSavings } from './historical-savings.mjs';
 import { selectAccountBalance } from './balance-checkpoints.mjs';
 import { selectCurrentAccountBalance, selectMonthBoundaryBalance } from './current-account-balance.mjs';
@@ -25,6 +26,34 @@ export function recapAvailable(month, now = new Date()) {
   return local >= monthEnd(month) + ' 00:01';
 }
 
+function bookedIncome(rows, owner) {
+  if (owner === 'gezamenlijk') return cents(sumProjectionEffects(rows, 'incomeImpact'));
+  // An allowance uses the single cashflow of the source. Never add a planned amount.
+  return total(rows.map(row => cents(isAllowanceReceipt(row, owner)
+    ? row.effects.accountCashflow : personalIncomeAmount(row))));
+}
+
+function groupSavings(rows, goals, historicalGoals) {
+  const names = new Map(goals.map(goal => [goal.id, goal.naam]));
+  for (const goal of historicalGoals) if (goal.naam) names.set(goal.id, goal.naam);
+  const groups = new Map();
+  for (const row of rows) {
+    const deposited = cents(row.effects.savingsDeposit);
+    const withdrawn = cents(row.effects.savingsWithdrawal);
+    if (!deposited && !withdrawn) continue;
+    const id = row.savingsGoalId || null;
+    if (!groups.has(id)) {
+      const name = id ? names.get(id) || 'Voormalig spaardoel' : 'Niet gekoppeld';
+      groups.set(id, {id, name, deposited: 0, withdrawn: 0, net: 0});
+    }
+    const group = groups.get(id);
+    group.deposited += deposited;
+    group.withdrawn += withdrawn;
+    group.net = group.deposited - group.withdrawn;
+  }
+  return [...groups.values()].sort((a,b) => Number(a.id === null) - Number(b.id === null));
+}
+
 export function selectMonthRecap(state, options) {
   const { month, now, accountProfileId, allocate, goalTarget, goalSaved, expectedDate, distribute, historicalGoals = [] } = options;
   if (!recapAvailable(month, now)) throw new Error('De maandrecap is nog niet beschikbaar.');
@@ -45,7 +74,7 @@ export function selectMonthRecap(state, options) {
     const pending = rows.some(row => ['nakijken', 'onbekend'].includes(row.status));
     if (!known && !pending) return null;
     return {
-      income: known ? cents(sumProjectionEffects(active, 'incomeImpact')) : null,
+      income: known ? bookedIncome(active, owner) : null,
       expense: known ? cents(sumProjectionEffects(active, 'realExpense')) : null,
       pending
     };
@@ -60,6 +89,7 @@ export function selectMonthRecap(state, options) {
     withdrawn: cents(sumProjectionEffects(actualRows, 'savingsWithdrawal'))
   };
   if (savingActivity) savingActivity.net = savingActivity.deposited - savingActivity.withdrawn;
+  const savingsByGoal = savingActivity ? groupSavings(actualRows, state.spaardoelen?.[owner] || [], historicalGoals) : [];
   const earlier = recapMonths(month).map(forMonth).filter(value => value && !value.pending);
   const average = dimension => earlier.length ? Math.round(total(earlier.map(row => row[dimension])) / earlier.length) : null;
   const budgets = resolveVariableBudgetsForMonth(state, month, owner)
@@ -144,7 +174,7 @@ export function selectMonthRecap(state, options) {
   }
   return {
     month, owner, current, actual, averageIncome: average('income'), averageExpense: average('expense'),
-    comparisonCount: earlier.length, budgets, goals, savingActivity, savings: view, balanceStatus, messages,
+    comparisonCount: earlier.length, budgets, goals, savingActivity, savingsByGoal, savings: view, balanceStatus, messages,
     balanceObservation: monthlyObservation, historicalSavings: frozen,
     syncedAt: current ? balance.fetchedAt || sync?.fetchedAt || null : null
   };
