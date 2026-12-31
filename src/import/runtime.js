@@ -1,7 +1,7 @@
 import { CLOUD_STORAGE_VERSION, CLOUD_READ_CONCURRENCY, chunkRows, canonicalValue, rowsChecksum, buildCloudImportEnvelope, assembleCloudImport, cloudImportError, hashText, readImportChunks, mapWithConcurrency } from './cloud-import-codec.mjs';
 import { applyProviderObservations, planPersonalBankRecovery } from './enable-banking-adapter.mjs';
 import { recordHistoricalPlanBasis } from '../core/historical-savings.mjs';
-import { assertProviderRestartState, assertProviderRestartParent } from './bank-import-generation.mjs';
+import { assertProviderRestartState, assertProviderRestartParent, detachRestoredImport } from './bank-import-generation.mjs';
 import { isSavingsIncomeSource, savingsContributionCapacity } from '../core/savings-contributions.mjs';
 import { savingsLinkProposals } from '../core/savings-link-proposals.mjs';
 import { fixedCashDate } from '../core/liquidity-settings.mjs';
@@ -2614,10 +2614,91 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       : 'Synchronisatieconflict: de cloudstand blijft behouden; je lokale keuze is veilig bewaard.',true);
     root.dispatchEvent?.(new CustomEvent('finize:import-conflict',{detail:{id:local.id}}));
   }
+  function restoredBankProof(book,conflict){
+    if(book?.meta?.book!=='personal'||!conflict?.cloudChoice?.recovery)return null;
+    return conflict.cloudChoice.state?.importDeletionProofs?.find(proof=>
+      proof.lifecycle==='deleted'&&book.importSummaries?.some(summary=>summary.id===proof.id&&
+        summary.channel==='bank-api'&&summary.version+1===proof.version))||null;
+  }
+  async function prepareBankRelink(root,book,proof){
+    const cloud=root.CloudAdapter,scope=cloud.importScope(),ref=cloud.docRef;
+    if(scope!=='account:'+book.meta.bookOwner||ImportStore.scope!==scope)throw new Error('Andere administratie geopend.');
+    const server=async id=>{
+      if(cloud.docRef!==ref||scope!==ImportStore.scope)throw new Error('De administratie is gewijzigd.');
+      const snap=await cloud.modules.firestore.getDocFromServer(cloud.importRef(id));
+      return snap.exists()?snap.data():null;
+    };
+    const parent=await server(proof.id);
+    const local=await ImportStore.getImport(proof.id);
+    const summary=book.importSummaries.find(item=>item.id===proof.id);
+    if(parent?.lifecycle==='active'&&sameImportOperation(parent,summary)&&sameImportOperation(local,summary))return {candidate:book};
+    assertProviderRestartParent(proof,parent);
+    if(local)assertProviderRestartParent(proof,local);
+    const candidate=detachRestoredImport(book,proof);
+    assertProviderRestartState(candidate,proof);
+    const {batch,additions}=planPersonalBankRecovery(candidate,book,scope,classifyOriginal);
+    if(await server(batch.id)||await ImportStore.getImport(batch.id))throw new Error('Er bestaat al een opvolgende bankimport. Dubbel herstel geblokkeerd.');
+    const operationId=uid('import-op');
+    Object.assign(batch,{operationId,version:1,baseVersion:0,updatedAt:new Date().toISOString()});
+    // Preserve ordering, including split lines and inactive ledger entries.
+    for(const [key,items] of Object.entries(additions)){
+      const retained=new Map(candidate[key].map(item=>[item.id,item]));
+      let index=0;
+      candidate[key]=book[key].map(item=>retained.get(item.id)||items[index++]);
+      if(index!==items.length||candidate[key].some(item=>!item))throw new Error('De gekoppelde gegevens zijn gewijzigd.');
+    }
+    applyImportSummary(candidate,batch);
+    candidate.activeImportId=book.activeImportId===proof.id?batch.id:book.activeImportId;
+    assertProviderRestartState(candidate,proof);
+    if(cloud.docRef!==ref||scope!==ImportStore.scope)throw new Error('De administratie is gewijzigd.');
+    return {candidate,importMutation:{batch,relink:proof,previousBatch:null,
+      journal:{id:operationId,importId:batch.id,operation:'import-command',commitContractVersion:1,
+        intent:{type:'draft-save',operationId},batch},
+      queue:{...pendingQueueReceipt(batch),queuedAt:batch.updatedAt,attempts:0}}};
+  }
+  async function applyReviewedChoice(root,review,conflict,chosen){
+    const cloud=root.CloudAdapter;
+    const proof=restoredBankProof(chosen,conflict);
+    const {candidate,importMutation}=proof?await prepareBankRelink(root,chosen,proof):{candidate:chosen};
+    if(review.ref!==cloud.docRef||UI.conflicts.get(conflict.importId)!==conflict||UI.conflicts.size!==1)
+      throw new Error('Beoordeel andere openstaande conflicten eerst afzonderlijk.');
+    if(!await cloud.commitConflictChoice(review,conflict,candidate,importMutation))return;
+    if(review.ref!==cloud.docRef)return;
+    UI.conflicts.delete(conflict.importId);
+    cloud.conflict=UI.conflicts.size>0;
+    if(importMutation)ImportStore.bankReadCache.set(importMutation.batch.id,clone(importMutation.batch));
+    cloud.queueSave(root.state,{imports:Boolean(importMutation)});
+    const synced=await cloud.flushQueue();
+    if(review.ref!==cloud.docRef)return;
+    if(synced&&importMutation)root.FinizeBank?.onImportRecovered?.(importMutation.batch.accountProfileId);
+    closeDraft();
+    root.renderActiveTab();
+    root.alert(synced&&!cloud.conflict?'Keuze opgeslagen en door de cloud bevestigd.':
+      'Keuze lokaal bewaard. De cloud heeft de synchronisatie nog niet bevestigd. Controleer de status.');
+  }
   function renderImportConflicts(root){
     const recovery=UI.conflicts.get('compact-state')?.cloudChoice?.recovery;
     const accountPreview=choice=>(choice?.state?.accountProfiles||[]).map(profile=>`<li>${esc(profile.name||'Bankrekening')} · ${esc(profile.identifier||'')} · ${esc(ownerLabel(profile.accountOwner))} · ${profile.status==='archived'?'Gearchiveerd':'Actief'} · ${esc(profile.bank||'Bank onbekend')}</li>`).join('');
     const modal=ensureModalRoot();modal.innerHTML=`<div class="u4-import-modal"><header class="u4-modal-head"><h2>Synchronisatieconflicten</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${[...UI.conflicts.values()].map(conflict=>`<div class="u4-receipt"><strong>${esc(conflict.localChoice?.fileName||conflict.importId)}</strong>${conflict.importId==='account-profiles'?`<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict.cloudChoice)}</ul></details>`:conflict.cloudChoice?.recovery?'<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>':'<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>'}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="cloud">${conflict.importId==='account-profiles'?'Cloudrekeninggegevens gebruiken':conflict.cloudChoice?.recovery?'Cloudstand gebruiken':'Cloudstand behouden'}</button>${conflict.importId==='account-profiles'||!recovery&&(conflict.localChoice?.rows||conflict.localChoice?.lifecycle==='deleted')?`<button class="ghost small" data-u4-resolve="${escAttr(conflict.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>`:'<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`).join('')||'<p>Geen openstaande synchronisatieconflicten.</p>'}</main></div>`;modal.classList.add('open');modal.querySelector('[data-u4-close]').onclick=closeDraft;
+    const conflict=UI.conflicts.get('compact-state');
+    const proof=restoredBankProof(root.state,conflict);
+    if(proof){
+      const choice=modal.querySelector('[data-u4-resolve="compact-state"]');
+      choice.textContent='Herstelde bankimport koppelen';
+      choice.removeAttribute('data-u4-resolve');
+      choice.onclick=async()=>{
+        choice.disabled=true;
+        try{
+          const review=await root.CloudAdapter.inspectConflict();
+          const equal=(a,b)=>JSON.stringify(canonicalValue(a))===JSON.stringify(canonicalValue(b));
+          if(!equal(review.remote,review.local)&&!equal(review.remote,conflict.cloudChoice.state))
+            throw new Error('De cloud bevat andere wijzigingen. Vergelijk eerst beide administraties.');
+          if(!choice.isConnected||!root.confirm('Je persoonlijke transacties behouden en de bankimport opnieuw koppelen? Finize bewaart eerst de lokale en de actuele cloudstand.'))return;
+          await applyReviewedChoice(root,review,conflict,review.local);
+        }catch(error){root.alert(error.message);}
+        finally{choice.disabled=false;}
+      };
+    }
     modal.querySelectorAll('[data-u4-resolve]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await resolveImportConflict(root,button.dataset.u4Resolve,button.dataset.choice);renderImportConflicts(root);root.renderActiveTab();}catch(error){button.disabled=false;alert(error.message);}});
     modal.querySelectorAll('[data-u4-export-conflict]').forEach(button=>button.onclick=async()=>{
       button.disabled=true;

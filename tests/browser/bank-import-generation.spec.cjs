@@ -87,7 +87,7 @@ for(const width of [320,390,430])test('manual bank update shows explicit new-bun
  const result=await page.evaluate(async()=>({imports:(await FinizeUpdate4Runtime.ImportStore.listImports()).length,newSource:state.transactions.find(t=>t.accountProfileId==='joint'),overflow:document.documentElement.scrollWidth>innerWidth+1}));expect(result.imports).toBe(3);expect(result.newSource.processingStatus).toBe('nakijken');expect(result.overflow).toBe(false);
 });
 
-for(const width of [390,1280])test('Persoonlijk bankherstel controleert bron, behoudt keuzes en weigert dubbel herstel '+width,async({page})=>{
+async function bootDeletedPersonal(page,width){
  await page.setViewportSize({width,height:850});
  await page.route('https://**',route=>route.abort());
  await page.addInitScript(()=>{
@@ -102,7 +102,7 @@ for(const width of [390,1280])test('Persoonlijk bankherstel controleert bron, be
  await page.goto('/');
  await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
  await configure(page);
- const info=await page.evaluate(async()=>{
+ await page.evaluate(async()=>{
   const runtime=FinizeUpdate4Runtime;
   await commitChange(s=>s.accountProfiles.push({id:'personal',name:'Test',identifier:'NL20INGB0001234567',accountType:'payment',accountOwner:'dion',status:'active'}),{render:false,throwOnError:true});
   const snapshot=bankSnapshot('personal');
@@ -120,6 +120,13 @@ for(const width of [390,1280])test('Persoonlijk bankherstel controleert bron, be
   remoteBankImports.set(batch.id,await runtime.ImportStore.getImport(batch.id));
   await commitChange(s=>{s.meta.laterChoice='keep';},{render:false,throwOnError:true});
   CloudAdapter.pendingState=null; // Simulate the confirmed deletion and later metadata write.
+ });
+}
+
+for(const width of [390,1280])test('Persoonlijk bankherstel controleert bron, behoudt keuzes en weigert dubbel herstel '+width,async({page})=>{
+ await bootDeletedPersonal(page,width);
+ const info=await page.evaluate(async()=>{
+  const runtime=FinizeUpdate4Runtime;
   const before=JSON.stringify(state);
   const wrong=structuredClone(copyBeforeDelete);
   wrong.meta.bookOwner='other';
@@ -167,4 +174,77 @@ for(const width of [390,1280])test('Persoonlijk bankherstel controleert bron, be
     approved:state.transactions.filter(t=>t.recordRole==='bank-source'&&t.processingStatus==='goedgekeurd').length};
  });
  expect(result).toEqual({blocked:true,unchanged:true,choice:'keep',sources:3,approved:1});
+});
+
+async function restoredConflict(page,width){
+ await bootDeletedPersonal(page,width);
+ await page.evaluate(async()=>{
+  const c=CloudAdapter,r=FinizeUpdate4Runtime;
+  const deleted=structuredClone(state);
+  const proof=deleted.importDeletionProofs.at(-1);
+  window.oldProof=proof;
+  const operation=await r.ImportStore.getImport(proof.id);
+  await r.ImportStore.confirmCloudReceipt({id:proof.id,version:proof.version,operationId:proof.operationId,baseVersion:operation.baseVersion},operation);
+  await DataAdapter.save(copyBeforeDelete,{queueCloud:false,throwOnError:true});
+  DataAdapter.adoptDurableState(copyBeforeDelete);
+  await FinizeImportSync.preserveConflict({id:'compact-state',state:deleted},
+   {id:'compact-state',state:deleted,recovery:true,documentData:{commitId:'before-restore',syncVersion:3}},
+   [{kind:'import-recovery-conflict'}]);
+  clearTimeout(c.saveTimer);
+  const ref={path:'synthetic/book'};
+  window.mockHead={commitId:'after-restore',syncVersion:7,state:structuredClone(state)};
+  const firestore={
+   doc:(_, ...parts)=>parts.at(-1),
+   getDocFromServer:async key=>{
+    const value=key===ref?mockHead:remoteBankImports.get(key);
+    return {exists:()=>!!value,data:()=>structuredClone(value)};
+   }
+  };
+  Object.assign(c,{db:{},recordSession:null,docRef:ref,modules:{firestore},conflict:true,pendingState:null,
+   cloudStore:()=>({hydrate:async data=>data}),importRef:id=>id,flushQueue:async()=>false});
+  FinizeUpdate4.openConflicts();
+ });
+}
+for(const width of [390,1280])test('Eerder herstelde import opnieuw koppelen zonder dubbelingen '+width,async({page})=>{
+ await restoredConflict(page,width);
+ const dialogs=[];
+ page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
+ await page.getByRole('button',{name:'Herstelde bankimport koppelen'}).click();
+ await expect.poll(()=>dialogs.length).toBeGreaterThan(0);
+ expect(dialogs[0]).toContain('bankimport opnieuw koppelen');
+ await expect.poll(()=>dialogs.length).toBe(2);
+ expect(dialogs[1]).toContain('lokaal bewaard');
+ const result=await page.evaluate(async()=>{
+  const r=FinizeUpdate4Runtime,store=r.ImportStore;
+  const batch=await store.getImport(state.importSummaries[0].id);
+  const durable=await DataAdapter.readDurableState();
+  const next=await import('/src/import/enable-banking-adapter.mjs');
+  const repeated=next.stageProviderSnapshot(bankSnapshot('personal'),state,batch,[],r.classifyOriginal);
+  return {count:durable.transactions.length,original:copyBeforeDelete.transactions.length,
+   approval:batch.rows[0].processingStatus,again:repeated.rows.length,
+   proof:batch.providerRestartFrom.operationId===oldProof.operationId,
+   resolved:(await store.getJournal('conflict-compact-state')).status,
+   queued:(await store.listSync()).some(item=>item.importId===batch.id)};
+ });
+ expect(result).toEqual({count:result.original,original:3,approval:'goedgekeurd',again:2,proof:true,resolved:'resolved',queued:true});
+});
+
+test('Een herstelde import blijft intact als de cloud verandert na de vergelijking',async({page})=>{
+ await restoredConflict(page,390);
+ const before=await page.evaluate(()=>JSON.stringify(state));
+ const dialogs=[];
+ page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
+ await page.evaluate(()=>{
+  const backup=DataAdapter.backup.bind(DataAdapter);
+  DataAdapter.backup=async(...args)=>{
+   const saved=await backup(...args);
+   mockHead.commitId='newer-head';
+   return saved;
+  };
+ });
+ await page.getByRole('button',{name:'Herstelde bankimport koppelen'}).click();
+ await expect.poll(()=>dialogs.length).toBe(2);
+ expect(dialogs[1]).toContain('gewijzigd');
+ expect(await page.evaluate(async()=>[JSON.stringify(await DataAdapter.readDurableState()),
+  (await FinizeUpdate4Runtime.ImportStore.getJournal('conflict-compact-state')).status])).toEqual([before,'conflict']);
 });
