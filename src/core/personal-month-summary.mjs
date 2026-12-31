@@ -13,6 +13,15 @@ export function personalMonthRemaining({income,fixed,usedBudget}){
 export function incomeSourceLabel(type){
   return {terugbetaling:'Terugbetalingen',vakantiegeld:'Vakantiegeld',nabetaling:'Nabetaling',vergoeding:'Vergoedingen',belastingteruggave:'Belastingteruggave','overige-inkomsten':'Overige inkomsten'}[type]||'Overige inkomsten';
 }
+export function personalIncomeAmount(row){
+  return row.effects.incomeImpact || (['terugbetaling','refund'].includes(row.transactionType) ? row.amount : 0);
+}
+
+export function isAllowanceReceipt(row,owner){
+  return owner!=='gezamenlijk'&&row.transactionType==='maandelijkse-bijdrage'&&row.financialFor===owner&&
+    row.internalTransfer&&row.effects.accountCashflow>0;
+}
+
 export function personalMonthIncome(state,month,owner,{allowance,showAllowance,salary}){
   const refundOverride=state.monthlyRefundOverrides?.[month]?.[owner];
   const refund=Number.isFinite(Number(refundOverride))?round2(Number(refundOverride)):resolvePlannedIncomeForMonth(state,month,owner).refund;
@@ -23,7 +32,7 @@ export function personalMonthIncome(state,month,owner,{allowance,showAllowance,s
   if(showAllowance)sources.set('Zakgeld',round2(Number(allowance)||0));
   const add=(label,amount)=>{amount=round2(Math.abs(Number(amount)||0));if(amount)sources.set(label,round2((sources.get(label)||0)+amount));};
   selectTransactionProjections(state,{month,account:owner}).forEach(p=>{
-    const type=p.transactionType,amount=p.effects.incomeImpact||(['terugbetaling','refund'].includes(type)?p.amount:0);
+    const type=p.transactionType,amount=personalIncomeAmount(p);
     if(!amount||type==='salaris')return;
     const label=incomeSourceLabel(type);
     add(label,amount);

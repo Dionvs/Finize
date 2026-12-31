@@ -66,11 +66,18 @@ function recapScenes(data, {escape, money, iconSvg, categoryIconName, goalIconNa
     : 'Ophaaltijd rekeningstand onbekend.';
   const observation = data.balanceObservation;
   const activity = data.savingActivity;
+  const goalMovements = data.savingsByGoal.map(({name, net, deposited, withdrawn}) => {
+    const signed = (net > 0 ? '+ ' : net < 0 ? '− ' : '') + money(Math.abs(net));
+    const details = deposited && withdrawn
+      ? note(money(deposited) + ' ingelegd · ' + money(withdrawn) + ' opgenomen') : '';
+    return `<div class="recap-movement">${line(escape(name), signed)}${details}</div>`;
+  }).join('');
   const savingsActual = hero('Deze maand netto gespaard', activity?.net ?? null, {
     icon: 'target', text: 'Inleg minus opnames · verwerkte spaartransacties'
   }) + (activity ? card(`${line('Ingelegd', money(activity.deposited))}
     ${line('Opgenomen', money(activity.withdrawn))}
     ${data.current && space !== null && !hasShortage ? line('Totaal mogelijk deze maand', money(activity.net + space)) : ''}
+    ${goalMovements ? `<section class="recap-movements"><h3>Per spaardoel</h3>${goalMovements}</section>` : ''}
     ${pending}`) : '');
   const savingsResult = hasShortage ? hero('Tekort voor ' + nextMonth, shortage, {
     style: 'recap-shortage', icon: 'warning',

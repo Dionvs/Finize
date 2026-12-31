@@ -210,3 +210,96 @@ test('De terugblik gebruikt dezelfde rekeningbuffer als Veilig te sparen',()=>{
     assert.equal(savings.shortage,Math.max(0,buffer-25000));
   }
 });
+
+const {setup,receivedAllowance}=require('./helpers/income-outlook-fixture.cjs');
+const personalScope={accountOwner:'dion',accountProfileId:'personal',financialFor:'dion',budgetOwner:'dion'};
+const personalRecap=state=>select(state,{accountProfileId:'personal',now:new Date('2026-11-03T12:00:00Z')});
+
+test('F15 echte zakgeldontvangst telt eenmaal, planning en andere rekeningen blijven buiten de recap',()=>{
+  const state=setup('2026-10-31');
+  assert.equal(personalRecap(state).actual,null);
+  receivedAllowance(state);
+  assert.equal(personalRecap(state).actual.income,30000);
+  assert.equal(select(state,{accountProfileId:"personal"}).actual.income,30000);
+  state.transactions.push(
+    transaction('salary','2026-10-03','salaris',1400,personalScope),
+    transaction('extra','2026-10-03','overige-inkomsten',25.41,personalScope),
+    transaction('more','2026-10-15','maandelijkse-bijdrage',50,{...personalScope,accountDelta:50}),
+    transaction('prior','2026-09-10','maandelijkse-bijdrage',80,{...personalScope,accountDelta:80}),
+    transaction('out','2026-10-12','maandelijkse-bijdrage',44,{...personalScope,accountDelta:-44}),
+    transaction('internal','2026-10-12','interne-overboeking',15,{...personalScope,accountDelta:15}),
+    transaction('second','2026-10-12','maandelijkse-bijdrage',45,{...personalScope,accountDelta:45,accountProfileId:'other'}),
+    transaction('excluded','2026-10-12','maandelijkse-bijdrage',55,{...personalScope,accountDelta:55,reviewStatus:'genegeerd'}),
+    transaction('joint','2026-10-10','maandelijkse-bijdrage',400,{accountDelta:400})
+  );
+  const before=structuredClone(state);
+  assert.equal(personalRecap(state).actual.income,177541);
+  assert.equal(personalRecap(state).averageIncome,8000);
+  assert.equal(select(state).actual.income,0);
+  assert.deepEqual(state,before);
+});
+
+test('F15 een heropende bankontvangst telt niet als inkomen',()=>{
+  const state=setup('2026-10-31');
+  receivedAllowance(state);
+  for(const tx of state.transactions)tx.processingStatus='nakijken';
+  state.transactions.push(transaction('food','2026-10-14','uitgave',15,personalScope));
+  assert.deepEqual(personalRecap(state).actual,{income:0,expense:1500,pending:true});
+});
+
+test('F16 geboekte spaarregels sluiten aan op de totalen en behouden historische namen',()=>{
+  const state=fixture({asOf:'2026-10-31'});
+  state.transactions=[
+    transaction('out','2026-10-05','van-spaarrekening',4500,{savingsGoalId:'garden'}),
+    transaction('in','2026-10-07','sparen',500,{savingsGoalId:'garden'}),
+    transaction('trip','2026-10-08','naar-spaarrekening',1000,{processing:{savingsGoalId:'trip'}}),
+    transaction('other','2026-10-02','sparen',99,{accountProfileId:'other'}),
+    transaction('past','2026-09-30','sparen',900),
+    transaction('pending','2026-10-03','sparen',300,{reviewStatus:'genegeerd'})
+  ];
+  state.savingsGoalLedger=[
+    {transactionId:'in',source:'bank-match',goalId:'garden',month:'2026-10',actualAmount:500},
+    {transactionId:'in',source:'planned',goalId:'garden',month:'2026-10',plannedAmount:500},
+    {source:'manual-correction',goalId:'trip',month:'2026-10',effectiveAmount:250}
+  ];
+  state.spaardoelen={gezamenlijk:[{id:'garden',naam:'Nieuwe naam'},{id:'trip',naam:'Reis'}]};
+  const before=structuredClone(state);
+  const recap=selectMonthRecap(state,{...options(state),month:'2026-10',now:new Date('2026-11-03T12:00:00Z'),
+    primary:true,historicalGoals:[{id:'garden',naam:'Huis & tuin'}]});
+  assert.deepEqual(recap.savingActivity,{deposited:150000,withdrawn:450000,net:-300000});
+  assert.deepEqual(recap.savingsByGoal,[
+    {id:'garden',name:'Huis & tuin',deposited:50000,withdrawn:450000,net:-400000},
+    {id:'trip',name:'Reis',deposited:100000,withdrawn:0,net:100000}
+  ]);
+  assert.deepEqual(state,before);
+});
+
+test('F16 splitsingen, verwijderde doelen en ongekoppelde bewegingen blijven afzonderlijk zichtbaar',()=>{
+  const state=fixture({asOf:'2026-10-31'});
+  state.transactions=[
+    transaction('split','2026-10-04','sparen',12.15,{splits:[
+      {id:'a',transactionType:'sparen',savingsGoalId:'gone',amount:10.05},
+      {id:'b',transactionType:'sparen',savingsGoalId:'gone',amount:2.10}]}),
+    transaction('free','2026-10-07','van-spaarrekening',9.87),
+    transaction('back','2026-10-08','sparen',9.87)
+  ];
+  const result=select(state);
+  assert.deepEqual(result.savingsByGoal,[
+    {id:'gone',name:'Voormalig spaardoel',deposited:1215,withdrawn:0,net:1215},
+    {id:null,name:'Niet gekoppeld',deposited:987,withdrawn:987,net:0}
+  ]);
+  for(const key of ['deposited','withdrawn','net'])
+    assert.equal(result.savingsByGoal.reduce((sum,row)=>sum+row[key],0),result.savingActivity[key]);
+});
+
+test('F15 alleen geboekte persoonlijke terugbetaling, geen geplande teruggave of opname',()=>{
+  const state=setup('2026-10-31');
+  state.monthlyRefundOverrides={'2026-10':{dion:250}};
+  state.transactions=[
+    transaction('refund','2026-10-04','terugbetaling',35.32,personalScope),
+    transaction('withdraw','2026-10-04','van-spaarrekening',130,personalScope),
+    transaction('joint-refund','2026-10-04','terugbetaling',72)
+  ];
+  assert.equal(personalRecap(state).actual.income,3532);
+  assert.equal(select(state).actual.income,0);
+});

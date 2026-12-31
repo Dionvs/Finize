@@ -3069,6 +3069,12 @@
   function incomeSourceLabel(type) {
     return { terugbetaling: "Terugbetalingen", vakantiegeld: "Vakantiegeld", nabetaling: "Nabetaling", vergoeding: "Vergoedingen", belastingteruggave: "Belastingteruggave", "overige-inkomsten": "Overige inkomsten" }[type] || "Overige inkomsten";
   }
+  function personalIncomeAmount(row) {
+    return row.effects.incomeImpact || (["terugbetaling", "refund"].includes(row.transactionType) ? row.amount : 0);
+  }
+  function isAllowanceReceipt(row, owner) {
+    return owner !== "gezamenlijk" && row.transactionType === "maandelijkse-bijdrage" && row.financialFor === owner && row.internalTransfer && row.effects.accountCashflow > 0;
+  }
   function personalMonthIncome(state2, month, owner, { allowance, showAllowance, salary }) {
     var _a2, _b2;
     const refundOverride = (_b2 = (_a2 = state2.monthlyRefundOverrides) == null ? void 0 : _a2[month]) == null ? void 0 : _b2[owner];
@@ -3083,7 +3089,7 @@
       if (amount) sources.set(label, round2((sources.get(label) || 0) + amount));
     };
     selectTransactionProjections(state2, { month, account: owner }).forEach((p) => {
-      const type = p.transactionType, amount = p.effects.incomeImpact || (["terugbetaling", "refund"].includes(type) ? p.amount : 0);
+      const type = p.transactionType, amount = personalIncomeAmount(p);
       if (!amount || type === "salaris") return;
       const label = incomeSourceLabel(type);
       add(label, amount);
@@ -6199,8 +6205,32 @@
     const local = dutchClock.format(now);
     return local >= monthEnd(month) + " 00:01";
   }
+  function bookedIncome(rows, owner) {
+    if (owner === "gezamenlijk") return cents4(sumProjectionEffects(rows, "incomeImpact"));
+    return total(rows.map((row) => cents4(isAllowanceReceipt(row, owner) ? row.effects.accountCashflow : personalIncomeAmount(row))));
+  }
+  function groupSavings(rows, goals, historicalGoals) {
+    const names = new Map(goals.map((goal) => [goal.id, goal.naam]));
+    for (const goal of historicalGoals) if (goal.naam) names.set(goal.id, goal.naam);
+    const groups = /* @__PURE__ */ new Map();
+    for (const row of rows) {
+      const deposited = cents4(row.effects.savingsDeposit);
+      const withdrawn = cents4(row.effects.savingsWithdrawal);
+      if (!deposited && !withdrawn) continue;
+      const id = row.savingsGoalId || null;
+      if (!groups.has(id)) {
+        const name = id ? names.get(id) || "Voormalig spaardoel" : "Niet gekoppeld";
+        groups.set(id, { id, name, deposited: 0, withdrawn: 0, net: 0 });
+      }
+      const group = groups.get(id);
+      group.deposited += deposited;
+      group.withdrawn += withdrawn;
+      group.net = group.deposited - group.withdrawn;
+    }
+    return [...groups.values()].sort((a, b) => Number(a.id === null) - Number(b.id === null));
+  }
   function selectMonthRecap(state2, options) {
-    var _a2, _b2, _c2;
+    var _a2, _b2, _c2, _d;
     const { month, now, accountProfileId, allocate, goalTarget, goalSaved, expectedDate, distribute, historicalGoals = [] } = options;
     if (!recapAvailable(month, now)) throw new Error("De maandrecap is nog niet beschikbaar.");
     const profile = state2.accountProfiles.find((row) => row.id === accountProfileId);
@@ -6218,7 +6248,7 @@
       const pending = rows.some((row) => ["nakijken", "onbekend"].includes(row.status));
       if (!known && !pending) return null;
       return {
-        income: known ? cents4(sumProjectionEffects(active2, "incomeImpact")) : null,
+        income: known ? bookedIncome(active2, owner) : null,
         expense: known ? cents4(sumProjectionEffects(active2, "realExpense")) : null,
         pending
       };
@@ -6231,13 +6261,14 @@
       withdrawn: cents4(sumProjectionEffects(actualRows, "savingsWithdrawal"))
     };
     if (savingActivity) savingActivity.net = savingActivity.deposited - savingActivity.withdrawn;
+    const savingsByGoal = savingActivity ? groupSavings(actualRows, ((_a2 = state2.spaardoelen) == null ? void 0 : _a2[owner]) || [], historicalGoals) : [];
     const earlier = recapMonths(month).map(forMonth).filter((value) => value && !value.pending);
     const average = (dimension) => earlier.length ? Math.round(total(earlier.map((row) => row[dimension])) / earlier.length) : null;
     const budgets = resolveVariableBudgetsForMonth(state2, month, owner).filter((row) => row.accountProfileId ? row.accountProfileId === accountProfileId : options.primary).map((row) => {
       const name = row.post || row.categorie;
       return { name, limit: cents4(row.bedrag), used: (actual == null ? void 0 : actual.expense) != null ? cents4(budgetActual(state2, month, owner, name, row.id, { acceptProjection: onAccount })) : null };
     });
-    const sync = (_a2 = state2.bankSyncStatus) == null ? void 0 : _a2[accountProfileId];
+    const sync = (_b2 = state2.bankSyncStatus) == null ? void 0 : _b2[accountProfileId];
     const nextDate = shiftLiquidityDay(toDate, 1);
     const monthlyObservation = current ? null : selectMonthBoundaryBalance(state2, {
       accountProfileId,
@@ -6250,7 +6281,7 @@
       return row.accountProfileId === accountProfileId && row.householdId === ((_a3 = options.scope) == null ? void 0 : _a3.householdId) && row.authority === "enablebanking:ING:NL";
     }));
     const balance = current ? selectCurrentAccountBalance(state2, { ...options, toDate }) : monthlyObservation || selectAccountBalance(state2, { ...options, toDate, historicalClosing: true });
-    const reliable = Number.isSafeInteger(balance.balanceCents) && (current ? balance.source === "external" ? balance.asOfDate === toDate : ["confirmed", "provisional"].includes(balance.status) : !!monthlyObservation || !linkedHistory && balance.quality.coverage === "complete" && balance.quality.storage === "verified" && ["confirmed", "provisional"].includes(balance.status) && ((_b2 = balance.checkpoint) == null ? void 0 : _b2.boundary) === "end-of-bank-day");
+    const reliable = Number.isSafeInteger(balance.balanceCents) && (current ? balance.source === "external" ? balance.asOfDate === toDate : ["confirmed", "provisional"].includes(balance.status) : !!monthlyObservation || !linkedHistory && balance.quality.coverage === "complete" && balance.quality.storage === "verified" && ["confirmed", "provisional"].includes(balance.status) && ((_c2 = balance.checkpoint) == null ? void 0 : _c2.boundary) === "end-of-bank-day");
     const frozen = current ? null : readHistoricalSavings(state2, month, accountProfileId, options.scope);
     const view = current ? selectRecapSavings(state2, { ...options, toDate, balance: reliable ? balance : null, historical: false }) : frozen ? {
       balance: frozen.balanceCents,
@@ -6272,7 +6303,7 @@
       ...(balance.reasons || []).map(liquidityReasonMessage),
       ...view.reasons.map(liquidityReasonMessage)
     ])];
-    const goalRows = current ? ((_c2 = state2.spaardoelen) == null ? void 0 : _c2[owner]) || [] : historicalGoals;
+    const goalRows = current ? ((_d = state2.spaardoelen) == null ? void 0 : _d[owner]) || [] : historicalGoals;
     const recorded = state2.savingsGoalLedger || [];
     const goals = goalRows.map((goal) => {
       var _a3;
@@ -6321,6 +6352,7 @@
       budgets,
       goals,
       savingActivity,
+      savingsByGoal,
       savings: view,
       balanceStatus,
       messages: messages2,
@@ -6393,12 +6425,18 @@
     const synced = data.syncedAt && Number.isFinite(Date.parse(data.syncedAt)) ? "Rekeningstand opgehaald op " + dateTime.format(new Date(data.syncedAt)) : "Ophaaltijd rekeningstand onbekend.";
     const observation2 = data.balanceObservation;
     const activity = data.savingActivity;
+    const goalMovements = data.savingsByGoal.map(({ name, net, deposited, withdrawn }) => {
+      const signed = (net > 0 ? "+ " : net < 0 ? "− " : "") + money4(Math.abs(net));
+      const details = deposited && withdrawn ? note(money4(deposited) + " ingelegd · " + money4(withdrawn) + " opgenomen") : "";
+      return `<div class="recap-movement">${line(escape6(name), signed)}${details}</div>`;
+    }).join("");
     const savingsActual = hero("Deze maand netto gespaard", (_b2 = activity == null ? void 0 : activity.net) != null ? _b2 : null, {
       icon: "target",
       text: "Inleg minus opnames · verwerkte spaartransacties"
     }) + (activity ? card(`${line("Ingelegd", money4(activity.deposited))}
     ${line("Opgenomen", money4(activity.withdrawn))}
     ${data.current && space !== null && !hasShortage ? line("Totaal mogelijk deze maand", money4(activity.net + space)) : ""}
+    ${goalMovements ? `<section class="recap-movements"><h3>Per spaardoel</h3>${goalMovements}</section>` : ""}
     ${pending}`) : "");
     const savingsResult = hasShortage ? hero("Tekort voor " + nextMonth, shortage, {
       style: "recap-shortage",
@@ -14150,9 +14188,6 @@
       salary: personal && !usesLegacyPersonalPlanning(state, month) ? monthlyFinancialForecast(month).owners[owner].salary : void 0
     });
   }
-  function isAllowanceReceipt(row, owner) {
-    return owner !== "gezamenlijk" && row.transactionType === "maandelijkse-bijdrage" && row.financialFor === owner && row.internalTransfer && row.effects.accountCashflow > 0;
-  }
   function dashboardIncomeDisplay(overview, owner, month) {
     const rows = selectTransactionProjections(state, { month, account: owner }).filter((row) => row.internalTransfer && row.effects.accountCashflow > 0);
     if (!rows.length) return overview;
@@ -14185,7 +14220,7 @@
         const salaryInBase = salary && ["dion", "dara"].includes(legacyOwners.get(p.id) || p.financialFor);
         return p.effects.incomeImpact !== 0 && (salaryInBase ? label === "Salarissen" : incomeSourceLabel(p.transactionType) === label);
       }
-      const amount = p.effects.incomeImpact || (["terugbetaling", "refund"].includes(p.transactionType) ? p.amount : 0);
+      const amount = personalIncomeAmount(p);
       if (salary && ((_a2 = state.meta) == null ? void 0 : _a2.book) === "personal") return label === "Salarissen";
       return !salary && !!amount && incomeSourceLabel(p.transactionType) === label;
     });
@@ -23769,7 +23804,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       accountProfileId: profile.id,
       month,
       kind: "month-recap",
-      variant: JSON.stringify([today.slice(0, 7) === month ? today : "historical", audience])
+      variant: JSON.stringify(["booked-income-and-goals-v2", today.slice(0, 7) === month ? today : "historical", audience])
     };
     const cached = await store.projections.readProjection(projectionKey).catch(() => null);
     if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth())

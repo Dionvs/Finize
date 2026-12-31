@@ -1,6 +1,6 @@
 import { usesLegacyPersonalPlanning, allowanceDivision, setAllowanceDivision, resolveRecurringAmount, resolveRecurringConfig, resolveFixedExpensesForMonth, resolveIncomeSourcesForMonth, resolveVariableBudgetsForMonth, resolvePlannedIncomeForMonth, setRecurringFromMonth, endRecurringFromMonth, nextPlanningMonth, setBudgetItemForMonth, setBudgetForMonth, setPlannedIncomeFromMonth, validateTimelineState, expenseCategoriesForMonth, setSavingsPlanForMonth, setIncomeSourceForMonth, endIncomeSourceFromMonth } from './planning-timeline.mjs';
 import { historicalAccountBalances, applyAccountProfileCommand, assertAccountProfileMutation } from './account-profiles.mjs';
-import { incomeSourceLabel, personalMonthIncome, personalMonthRemaining } from './personal-month-summary.mjs';
+import { incomeSourceLabel, isAllowanceReceipt, personalIncomeAmount, personalMonthIncome, personalMonthRemaining } from './personal-month-summary.mjs';
 import { newerProviderBalance, attachCurrentBalance, selectCurrentAccountBalance, selectStoredProviderBalance } from './current-account-balance.mjs';
 import { installBankConnection } from '../ui/bank-connection.mjs';
 import { fixedPaymentDay, fixedCashDate } from './liquidity-settings.mjs';
@@ -661,10 +661,6 @@ function personalIncomeOverview(owner,allowance,month=getSelectedMonth()){
     salary:personal&&!usesLegacyPersonalPlanning(state,month)?monthlyFinancialForecast(month).owners[owner].salary:undefined
   });
 }
-function isAllowanceReceipt(row,owner){
-  return owner!=='gezamenlijk'&&row.transactionType==='maandelijkse-bijdrage'&&row.financialFor===owner&&
-    row.internalTransfer&&row.effects.accountCashflow>0;
-}
 function dashboardIncomeDisplay(overview,owner,month){
   const rows=selectTransactionProjections(state,{month,account:owner})
     .filter(row=>row.internalTransfer&&row.effects.accountCashflow>0);
@@ -697,7 +693,7 @@ function incomeSourceProjectionRows(owner,label,month){
       const salaryInBase=salary&&['dion','dara'].includes(legacyOwners.get(p.id)||p.financialFor);
       return p.effects.incomeImpact!==0&&(salaryInBase?label==='Salarissen':incomeSourceLabel(p.transactionType)===label);
     }
-    const amount=p.effects.incomeImpact||(['terugbetaling','refund'].includes(p.transactionType)?p.amount:0);
+    const amount=personalIncomeAmount(p);
     if(salary && state.meta?.book==='personal')return label==='Salarissen';
     return !salary&&!!amount&&incomeSourceLabel(p.transactionType)===label;
   });
@@ -9336,7 +9332,7 @@ async function loadDashboardRecap(profile,month,now){
   if(!recapAvailable(month,now))throw new Error('De maandrecap is nog niet beschikbaar.');
   const store=DataAdapter.store(),today=recapDate(now),audience=projectionAudience();
   const projectionKey={scope:householdId,accountProfileId:profile.id,month,kind:'month-recap',
-    variant:JSON.stringify([today.slice(0,7)===month?today:'historical',audience])};
+    variant:JSON.stringify(['booked-income-and-goals-v2',today.slice(0,7)===month?today:'historical',audience])};
   const cached=await store.projections.readProjection(projectionKey).catch(()=>null);
   if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||month!==getSelectedMonth())
     throw new Error('De maand of rekening is gewijzigd. Open de maandrecap opnieuw.');
