@@ -55,3 +55,21 @@ export function assertProviderRestartState(state,deletion,{journals=[],queue=[]}
   if(queue.some(entry=>(entry.importId||entry.id)===proof.id&&(entry.version!==proof.version||entry.operationId!==proof.operationId)))fail('bank-import-restart-blocked');
   return proof;
 }
+
+// A full JSON restore can put a deleted header back into the financial book.
+// Isolate only this proven predecessor. All unrelated references still block a restart.
+export function detachRestoredImport(book,proof){
+  const copy=structuredClone(book);
+  const summary=copy.importSummaries.find(item=>item.id===proof.id);
+  if(!summary)return copy;
+  if(copy.meta?.book!=='personal'||summary.channel!=='bank-api'||summary.version+1!==proof.version||
+    (copy.importDeletionProofs||[]).some(item=>item.id===proof.id))fail('bank-import-restart-blocked');
+  const removed=new Set(copy.transactions.filter(row=>row.importBatchId===proof.id).map(row=>row.id));
+  copy.transactions=copy.transactions.filter(row=>!removed.has(row.id));
+  copy.savingsGoalLedger=copy.savingsGoalLedger.filter(row=>row.importBatchId!==proof.id&&!removed.has(row.transactionId));
+  copy.internalTransferPairs=copy.internalTransferPairs.filter(pair=>!pair.transactionIds.some(id=>removed.has(id)));
+  copy.importSummaries=copy.importSummaries.filter(item=>item.id!==proof.id);
+  copy.importDeletionProofs=[...(copy.importDeletionProofs||[]),structuredClone(proof)];
+  if(copy.activeImportId===proof.id)copy.activeImportId='';
+  return copy;
+}

@@ -4,7 +4,7 @@ import { assertOriginalBankDataUnchanged } from '../core/transaction-model.mjs';
 import { assertHistoricalSavingsRetained } from '../core/historical-savings.mjs';
 import { getTransactionFinancialMonth } from '../core/transaction-engine.mjs';
 import { manualExpenseDependencies } from '../core/transaction-processing.mjs';
-import { assertProviderRestartState, assertProviderRestartParent } from '../import/bank-import-generation.mjs';
+import { assertProviderRestartState, assertProviderRestartParent, detachRestoredImport } from '../import/bank-import-generation.mjs';
 import { createFinancialProjections, FINANCIAL_CHANGE_CHANNEL, recordProjectionTransition } from './financial-projections.mjs';
 import { createPeriodCache } from './period-cache.mjs';
 import { PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE, migratePayloadRepresentation, payloadDatabase, preparationSignature } from './payload-parts.mjs';
@@ -456,7 +456,9 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
               read.onsuccess=()=>{
                 const current=read.result;
                 if(current?.status!=='conflict'||current.createdAt!==generationResolution.createdAt
-                  ||current.cloudChoice?.documentData?.commitId!==generationBase.commitId){
+                  ||(generationResolution.reviewed
+                    ? JSON.stringify(current)!==generationResolution.reviewed
+                    : current.cloudChoice?.documentData?.commitId!==generationBase.commitId)){
                   abort(fail('storage-conflict','Het synchronisatieconflict is gewijzigd. Beoordeel eerst de actuele stand.'));
                   return;
                 }
@@ -534,8 +536,19 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
               const parent=imports.get(proof.id),financial=tx.objectStore('financialRecords').getAll(),journals=tx.objectStore('journal').getAll(),queue=tx.objectStore('syncQueue').getAll();
               queue.onsuccess=()=>{try{
                 if(get.result?.partialHistory)throw fail('bank-import-restart-blocked','Volledige historie is vereist voor een nieuwe importbundel.');
-                assertProviderRestartParent(proof,parent.result);
-                assertProviderRestartState(decodeHouseholdState(get.result,financial.result),proof,{journals:journals.result.filter(row=>row.id!==operationId),queue:queue.result});
+                let previous=decodeHouseholdState(get.result,financial.result);
+                if(generationResolution?.reviewed&&importMutation.relink){
+                  if(scope!=='account:'+previous.meta?.bookOwner||previous.meta.book!=='personal'||queue.result.some(row=>row.importId===importBatch.id))
+                    throw fail('storage-conflict','De persoonlijke import is gewijzigd.');
+                  const deletion=importMutation.relink;
+                  assertProviderRestartParent(proof,deletion);
+                  if(parent.result)assertProviderRestartParent(proof,parent.result);
+                  else imports.put(clone(deletion));
+                  previous=detachRestoredImport(previous,deletion);
+                  assertProviderRestartState(state,proof);
+                }else assertProviderRestartParent(proof,parent.result);
+                assertProviderRestartState(previous,proof,{journals:journals.result.filter(row=>row.id!==operationId&&
+                  !(generationResolution?.reviewed&&row.id===generationResolution.id)),queue:queue.result});
                 publish();
               }catch(error){abort(error);}};
               return;

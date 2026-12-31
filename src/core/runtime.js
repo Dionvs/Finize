@@ -2430,6 +2430,60 @@ const CloudAdapter = {
     await this.preserveImportStateConflict(local,remote,[{kind}],{documentData:proof,recovery:true});
     this.pendingState=this.pendingState||clone(local);
   },
+  async inspectConflict(){
+    if(dashboardPreview)await ensureFinancialBook();
+    const ref=this.docRef,local=committedStateSnapshot;
+    if(!ref||this.recordSession||!local||local.__finizePartialHistory||!navigator.onLine)
+      throw new Error('Maak verbinding met de cloud en open de volledige administratie.');
+    const snap=await this.modules.firestore.getDocFromServer(ref);
+    if(ref!==this.docRef||!snap.exists())throw new Error('De actuele cloudstand ontbreekt.');
+    const data=await this.cloudStore().hydrate(snap.data());
+    const remote=migrateBudgetState(data.state);
+    if(ref!==this.docRef||local!==committedStateSnapshot||!validateScopedBudgetState(remote).ok||
+      !data.commitId||remote.meta?.bookOwner!==local.meta?.bookOwner||remote.meta?.book!==local.meta?.book)
+      throw new Error('De administratie is gewijzigd. Open de vergelijking opnieuw.');
+    return {ref,local:clone(local),remote,data,version:cloudDocumentVersion(data),commitId:data.commitId};
+  },
+  async commitConflictChoice(review,conflict,candidate,importMutation){
+    return coordinateFinancialWrite(async()=>{
+      const snapshot=committedStateSnapshot;
+      const unchanged=()=>review.ref===this.docRef&&snapshot===committedStateSnapshot&&!this.writeInFlight&&
+        !this.applyingRemote&&!switchingBook&&JSON.stringify(snapshot)===JSON.stringify(review.local)&&
+        (!this.pendingState||JSON.stringify(this.pendingState)===JSON.stringify(snapshot));
+      if(!unchanged())throw new Error('De lokale stand is gewijzigd. Vergelijk opnieuw.');
+      const next=clone(candidate);
+      assertNoDuplicateSources(snapshot,next);
+      assertFinancialMutationSafe(snapshot,next);
+      for(const previous of [snapshot,review.remote]){
+        assertCheckpointHistoryPreserved(previous,next);
+        assertAccountProfilesPreserved(previous,next);
+      }
+      next.meta=revisedFinancialMeta({...next.meta,revision:Math.max(snapshot.meta.revision,review.remote.meta.revision,next.meta.revision)});
+      const validation=validateScopedBudgetState(next);
+      if(!validation.ok)throw new Error(validation.errors.join(' '));
+      await window.FinizeImportSync.assertRecoveryImports(next);
+      if(!unchanged()||!await DataAdapter.backup(snapshot,'lokale stand vóór conflictkeuze'))
+        throw new Error('De lokale herstelkopie kon niet worden bevestigd.');
+      if(!unchanged()||!await DataAdapter.backup(review.remote,'cloudstand vóór conflictkeuze'))
+        throw new Error('De cloudkopie kon niet worden bevestigd.');
+      const generationBase=await this.generationBase(review.data,review.remote);
+      const fresh=await this.modules.firestore.getDocFromServer(review.ref);
+      if(!unchanged()||!fresh.exists()||fresh.data().commitId!==review.commitId||cloudDocumentVersion(fresh.data())!==review.version)
+        throw new Error('De cloud of lokale stand is gewijzigd. Vergelijk opnieuw.');
+      clearTimeout(this.saveTimer);
+      this.writeInFlight=true;
+      try{
+        await DataAdapter.save(next,{throwOnError:true,generationBase,importMutation,operationId:importMutation?.batch.operationId,
+          generationResolution:{id:conflict.id,createdAt:conflict.createdAt,reviewed:JSON.stringify(conflict)}});
+        if(review.ref!==this.docRef)return false;
+        this.useGenerationBase(review.data,review.remote);
+        this.remoteStateWaiting=null;
+        this.recoveringPending=true;
+        DataAdapter.adoptDurableState(next);
+        return true;
+      }finally{if(review.ref===this.docRef)this.writeInFlight=false;}
+    });
+  },
   async resolveGenerationRecovery(conflict){
     const ref=this.docRef;
     if(!ref||this.writeInFlight)throw new Error('Wacht op de cloudverbinding en probeer opnieuw.');
