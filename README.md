@@ -47,6 +47,8 @@ De transactiesemantiek en source-verwerking gebruiken één gedeelde pure engine
 
 Importbatches ondersteunen individuele beoordeling, meerdere open batches, Terugtrekken, Herstellen en permanent Verwijderen. Cloudheaders en de financiële snapshot worden samen versiegecontroleerd gepubliceerd. Bij koude heropening vergelijkt Finize een openstaande lokale wijziging met de laatst bevestigde cloudbasis van dat boek. Een bewezen ongewijzigde basis laat Finize de synchronisatie hervatten. Bij een conflict of een ontbrekende basis blijven beide versies beschikbaar voor herstel en wordt de lokale stand als voorlopig getoond. Zie [Pakket 5](docs/package-5-import-lifecycle.md) voor het protocol, tests en resterende legacygrenzen. P4-actuals, prognose en volledig planningsgedreven zakgeld blijven dezelfde centrale engine gebruiken.
 
+Gericht bankherstel gebruikt alleen een gecontroleerde lokale noodkopie van hetzelfde persoonlijke boek. Een geselecteerd JSON-bestand moet overeenkomen met zo’n lokale kopie. De verwijderregistratie blijft bestaan. De directe opvolger kan als nieuwe bankimport worden opgeslagen met dezelfde bankidentiteiten, transactieverwerkingen en gekoppelde spaarboekingen en overboekingsvoorstellen. De app controleert de lokale en cloudversie, maakt eerst een noodkopie en gebruikt de bestaande atomaire importopslag en synchronisatiewachtrij. Onvolledige historie, afwijkende versies en conflicterende koppelingen blokkeren dit herstel. De opslagstructuur blijft gelijk.
+
 ## Belangrijke bestanden
 
 - `index.html`: actieve GitHub Pages-app.

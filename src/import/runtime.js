@@ -1,5 +1,5 @@
 import { CLOUD_STORAGE_VERSION, CLOUD_READ_CONCURRENCY, chunkRows, canonicalValue, rowsChecksum, buildCloudImportEnvelope, assembleCloudImport, cloudImportError, hashText, readImportChunks, mapWithConcurrency } from './cloud-import-codec.mjs';
-import { applyProviderObservations } from './enable-banking-adapter.mjs';
+import { applyProviderObservations, planPersonalBankRecovery } from './enable-banking-adapter.mjs';
 import { recordHistoricalPlanBasis } from '../core/historical-savings.mjs';
 import { assertProviderRestartState, assertProviderRestartParent } from './bank-import-generation.mjs';
 import { isSavingsIncomeSource, savingsContributionCapacity } from '../core/savings-contributions.mjs';
@@ -845,7 +845,66 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     return root.coordinateImportCommit ? root.coordinateImportCommit(operation)
       : operation((change,options)=>root.commitChange(change,options));
   }
-  function persistImportDraftImmediate(root,draft,{syncCloud=true,updateSummary=true}={}){
+  async function recoverPersonalBankImport(root,backup,confirm){
+    const cloud=root.CloudAdapter;
+    const scope=cloud.importScope();
+    const before=JSON.stringify(root.state);
+    const version=cloud.cloudVersion;
+    const current=()=>scope===cloud.importScope()&&scope===ImportStore.scope&&
+      JSON.stringify(root.state)===before&&cloud.cloudVersion===version;
+    const {batch,additions}=planPersonalBankRecovery(root.state,backup,scope,classifyOriginal);
+    if(scope!=='account:'+root.state.meta.bookOwner)throw new Error('De persoonlijke administratie is gewijzigd.');
+    const proof=batch.providerRestartFrom;
+    const inactive=additions.savingsGoalLedger.filter(row=>row.active===false).length;
+    const proposed=additions.internalTransferPairs.filter(row=>row.status==='voorgesteld').length;
+    const preview=[
+      'Persoonlijk · '+batch.periodFrom+' t/m '+batch.periodTo,
+      batch.rows.length+' banktransacties, waarvan '+batch.rows.filter(row=>row.processingStatus==='goedgekeurd').length+' goedgekeurd.',
+      additions.savingsGoalLedger.length+' spaarboekingen, waarvan '+inactive+' inactief.',
+      additions.internalTransferPairs.length+' overboekingskoppelingen, waarvan '+proposed+' voorgesteld.',
+      'Andere gegevens blijven staan. Er wordt eerst een lokale noodkopie gemaakt.'
+    ].join('\n');
+    if(!cloud.isConnected()||root.navigator?.onLine===false)throw new Error('Maak eerst verbinding met de cloud.');
+    if(cloud.conflict){
+      const conflict=await ImportStore.getJournal('conflict-compact-state');
+      const canonical=JSON.stringify(canonicalValue(root.state));
+      if(!current()||!conflict?.cloudChoice?.recovery||conflict.status!=='conflict'||
+        JSON.stringify(canonicalValue(conflict.localChoice.state))!==canonical||
+        JSON.stringify(canonicalValue(conflict.cloudChoice.state))!==canonical||
+        conflict.conflicts?.[0]?.kind!=='import-recovery-conflict'){
+        throw new Error('De standen verschillen of er is een ander conflict. Controleer eerst de synchronisatieconflicten.');
+      }
+      if(!confirm(preview+'\n\nDe lokale en cloudstand zijn gelijk. Eerst dit conflict sluiten? Kies daarna de back-up opnieuw om het herstel te bevestigen.'))return;
+      if(!current()||!await resolveImportConflict(root,'compact-state','cloud'))throw new Error('De stand is gewijzigd. Controleer de synchronisatie opnieuw.');
+      return 'Het gelijke conflict is afgehandeld. Wacht tot de cloud is bijgewerkt en kies daarna opnieuw de back-up. Er is nog niets hersteld.';
+    }
+    const ready=()=>current()&&cloud.isConnected()&&cloud.initialSyncComplete&&!cloud.conflict&&
+      !cloud.pendingState&&!cloud.writeInFlight&&root.DataAdapter.supportsAtomicImports&&root.navigator?.onLine!==false;
+    if(!ready())throw new Error('Wacht tot de administratie volledig is gesynchroniseerd.');
+    assertProviderRestartState(root.state,proof,{journals:await ImportStore.listJournal(),queue:await ImportStore.listSync()});
+    const parent=await resolveProviderImportBase(root,proof.id);
+    assertProviderRestartParent(proof,parent);
+    assertProviderRestartParent(proof,await fetchImportFromCloud(root,proof.id));
+    if(await resolveProviderImportBase(root,batch.id))throw new Error('Er is al een nieuwe bankimport. Dubbel herstel geblokkeerd.');
+    if(!ready())throw new Error('De administratie is intussen gewijzigd. Controleer de back-up opnieuw.');
+    if(!confirm(preview+'\n\nDeze bankimport herstellen en synchroniseren?'))return;
+    if(!ready()||!await root.DataAdapter.backup(root.state,'vóór gericht herstel bankimport')||!ready()){
+      throw new Error('Geen actuele noodkopie bevestigd. Herstel gestopt.');
+    }
+    await persistImportDraftImmediate(root,batch,{syncCloud:false,recovery:{ready,additions}});
+    if(scope!==cloud.importScope())return;
+    let synced=false;
+    try{
+      await flushImportSync(root);
+      synced=!(await ImportStore.listSync()).some(item=>item.importId===batch.id)&&!cloud.conflict;
+    }catch{ /* The durable outbox retains the local operation for retry. */ }
+    if(scope!==cloud.importScope())return;
+    root.FinizeBank?.onImportRecovered?.(batch.accountProfileId);
+    root.renderActiveTab?.();
+    return synced?'Bankimport hersteld en gesynchroniseerd. Werk daarna de bank bij voor nieuwere boekingen.':
+      'Bankimport lokaal hersteld. Cloudbevestiging ontbreekt nog. Controleer de synchronisatie en herstel niet opnieuw.';
+  }
+  function persistImportDraftImmediate(root,draft,{syncCloud=true,updateSummary=true,recovery=null}={}){
     if(!plain(draft)||!draft.id)return Promise.reject(new Error('Importconcept mist een geldig ID.'));
     const id=String(draft.id);
     const restartScope=draft.providerRestartFrom?root.CloudAdapter?.importScope?.():null;
@@ -854,6 +913,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       if(updateSummary)updateDraftSummary(draft,{touch:false});
       else draft.updatedAt=new Date().toISOString();
       const stored=await ImportStore.getImport(id);
+      if(recovery&&(stored||!recovery.ready()))throw new Error('De import is intussen gewijzigd. Herstel gestopt.');
       if(draft.providerRestartFrom&&!stored){
         if(draft.householdId!==restartScope||ImportStore.scope!==restartScope||root.CloudAdapter?.importScope?.()!==restartScope||!root.DataAdapter?.supportsAtomicImports||!root.CloudAdapter?.isConnected?.()||root.CloudAdapter.conflict||root.state.__finizePartialHistory)throw cloudImportError('bank-import-restart-blocked','Nieuwe bankimport vereist gecontroleerde atomaire opslag en een volledige cloudbasis.');
         assertProviderRestartState(root.state,draft.providerRestartFrom,{journals:await ImportStore.listJournal(),queue:await ImportStore.listSync()});
@@ -863,8 +923,24 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       if(stored){const left=clone(stored),right=clone(draft);for(const value of [left,right]){delete value.confirmedBatch;delete value.syncConflict;delete value.updatedAt;delete value.baseVersion;}if(draft.operationId&&JSON.stringify(left)===JSON.stringify(right))return draft;}
       if(stored&&draft.version!==undefined&&importVersion(stored)!==importVersion(draft))throw cloudImportError('import-conflict','Deze import is intussen gewijzigd. Heropen de actuele importdetails.');
       draft.updatedAt=new Date().toISOString();draft.baseVersion=Number(stored?.baseVersion??draft.baseVersion??draft.version??0);draft.version=importVersion(stored||draft)+1;draft.operationId=uid('import-op');
-      const baseSignature=JSON.stringify(root.state),candidate=clone(root.state);applyImportSummary(candidate,draft);
+      const baseSignature=JSON.stringify(root.state),candidate=clone(root.state);
+      if(recovery){
+        if(!recovery.ready())throw new Error('De stand is intussen gewijzigd. Herstel gestopt.');
+        for(const [key,items] of Object.entries(recovery.additions))candidate[key].push(...clone(items));
+      }
+      applyImportSummary(candidate,draft);
+      if(recovery){
+        if(root.state.activeImportId)candidate.activeImportId=root.state.activeImportId;
+        const ledger=JSON.stringify(candidate.savingsGoalLedger);
+        synchronizeChangedSavings(candidate,root.state);
+        if(ledger!==JSON.stringify(candidate.savingsGoalLedger))throw new Error('Spaarboekingen zouden veranderen. Controleer eerst de gekoppelde doelen.');
+        assertFinancialMutationSafe(root.state,candidate);
+        assertNoDuplicateSources(root.state,candidate);
+        const validation=validateCore(candidate);
+        if(!validation.ok)throw new Error(validation.errors.join(' '));
+      }
       const previousQueue=(await ImportStore.listSync()).find(item=>item.importId===id);
+      if(recovery&&(previousQueue||!recovery.ready()))throw new Error('De administratie is intussen gewijzigd. Herstel gestopt.');
       const scope=ImportStore.scope;
       const journal={id:draft.operationId,importId:id,operation:'import-command',commitContractVersion:1,durableBaseSignature:root.DataAdapter?.commitBaseSignature?.()??JSON.stringify(root.state),status:'pending',intent:{type:'draft-save',operationId:draft.operationId},baseSignature,candidate,batch:clone(draft),previousBatch:stored?clone(stored):null,previousQueue};
       await ImportStore.putJournal(journal);
@@ -873,6 +949,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       try{
         if(root.DataAdapter?.supportsAtomicImports){
           if(ImportStore.scope!==scope)throw new Error('Het huishouden is tijdens opslaan gewijzigd.');
+          if(recovery&&!recovery.ready())throw new Error('De cloudstand is intussen gewijzigd. Herstel gestopt.');
           if(draft.providerRestartFrom&&(scope!==restartScope||root.CloudAdapter?.importScope?.()!==restartScope))throw cloudImportError('import-conflict','Het huishouden is tijdens de bevestigde bankimport gewijzigd.');
           const ok=await commit(()=>applyFinancialCandidate(root.state,candidate),{render:false,throwOnError:true,operationId:journal.id,importMutation:{batch:clone(draft),previousBatch:stored?clone(stored):null,journal,queue:{...pendingQueueReceipt(draft),queuedAt:new Date().toISOString(),attempts:0}}});
           if(!ok)throw new Error('De atomaire importopslag is afgewezen.');
@@ -936,8 +1013,8 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     }
     return persistImportDraftImmediate(root,draft,{syncCloud,updateSummary});
   }
-  async function persistImportDraft(root,draft,options={}){
-    return persistImportDraftImmediate(root,draft,options);
+  async function persistImportDraft(root,draft,{syncCloud,updateSummary}={}){
+    return persistImportDraftImmediate(root,draft,{syncCloud,updateSummary});
   }
   async function saveDraft(root,draft,{sync=false}={}){
     return persistImportDraftImmediate(root,draft,{syncCloud:sync,updateSummary:true});
@@ -994,9 +1071,24 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     }
   }
 
+  function deletionImpact(state,batch){
+    const sources=(state.transactions||[]).filter(tx=>isBankSource(tx)&&tx.importReferences?.some(ref=>ref.batchId===batch.id));
+    const dates=sources.length?sources.map(tx=>tx.bankOriginal.bankDate):(batch.rows||[]).map(row=>row.bankOriginal?.bankDate);
+    const months=[...new Set(dates.filter(Boolean).map(date=>date.slice(0,7)))].sort();
+    const count=dates.length||Number(batch.newCount);
+    const period=months.length?months.join(', '):[batch.periodFrom,batch.periodTo].filter(Boolean).join(' t/m ');
+    return (count?count+(count===1?' banktransactie':' banktransacties'):'Aantal banktransacties onbekend')+
+      (period?' in '+period:'')+'.';
+  }
+  function protectedConcept(state,summary){
+    return summary.channel==='bank-api'||summary.id.startsWith('bank-api-')||
+      (state.transactions||[]).some(tx=>tx.importBatchId===summary.id&&(!isBankSource(tx)||tx.approvedProcessing));
+  }
   async function discardImportConcept(root,id){
     const summary=(root.state.importSummaries||[]).find(row=>row.id===id);if(!summary||summary.status!=='concept')throw new Error('Alleen een onverwerkt concept kan hier worden verwijderd.');
+    if(protectedConcept(root.state,summary))throw new Error('Deze import bevat bankgegevens of verwerkte transacties. Verwijderen als concept is geblokkeerd.');
     let draft=await ImportStore.getImport(id);
+    if(draft?.channel==='bank-api'||draft?.rows?.some(isExplicitlyApproved))throw new Error('Deze import is beschermd tegen verwijderen als concept.');
     if(!draft){const dependencies=(root.state.transactions||[]).some(tx=>tx.importBatchId===id)||(root.state.savingsGoalLedger||[]).some(row=>row.importBatchId===id)||(root.state.manualTransactionReplacements||[]).some(row=>row.importBatchId===id||row.id?.startsWith(`replacement-${id}-`));if(dependencies)throw new Error('Betrouwbare importdetails ontbreken. Herstel eerst de bron voordat je deze batch verwijdert.');draft={...clone(summary),rows:[],lifecycle:'active',version:Number(summary.version)||0};}
     await commitImportCommand(root,draft,{type:'delete'});root.renderActiveTab?.();return {ok:true,localCleanup:true,cloudCleanup:false};
   }
@@ -2027,7 +2119,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
   function renderCloudImportState(root,id,error=null,month=selectedImportMonth(root)){
     const modal=ensureModalRoot();
     const summary=(root.state.importSummaries||[]).find(item=>String(item.id)===String(id));
-    const canDiscard=String(root.state.activeImportId||'')===String(id)&&summary?.status==='concept';
+    const canDiscard=String(root.state.activeImportId||'')===String(id)&&summary?.status==='concept'&&!protectedConcept(root.state,summary);
     modal.innerHTML=`<div class="u4-import-modal u4-cloud-import-state" role="dialog" aria-modal="true" aria-label="Import uit cloud ophalen">
       <header class="u4-modal-head"><div><h2>${error?'Import niet beschikbaar':'Import uit cloud ophalen…'}</h2><p>${error?'De lokale kopie ontbreekt. Finize probeert de veilig bewaarde importdetails te herstellen.':'De bankregels worden veilig op dit apparaat opgeslagen.'}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header>
       <main class="u4-modal-body"><div class="u4-cloud-message">${error?`<strong>Ophalen mislukt</strong><p>${esc(cloudImportMessage(error))}</p><div class="u4-cloud-actions"><button type="button" class="ghost" data-u4-cloud-retry>Opnieuw proberen</button>${canDiscard?'<button type="button" class="danger-ghost" data-u4-discard-concept>Concept verwijderen en nieuwe import toestaan</button>':''}</div>`:'<span class="u4-cloud-spinner" aria-hidden="true"></span><strong>Even geduld…</strong><p>Het oorspronkelijke CSV-bestand is niet nodig.</p>'}</div></main>
@@ -2037,7 +2129,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     modal.querySelector('[data-u4-cloud-retry]')?.addEventListener('click',()=>openDraft(root,id,{month}));
     modal.querySelector('[data-u4-discard-concept]')?.addEventListener('click',async event=>{
       const button=event.currentTarget;
-      if(!await root.confirmRemoval('Dit onverwerkte importconcept verwijderen? De financiële administratie en verwerkte imports blijven behouden.'))return;
+      if(!await root.confirmRemoval('Dit onverwerkte importconcept verwijderen? '+deletionImpact(root.state,summary)))return;
       button.disabled=true;
       try{
         await discardImportConcept(root,id);
@@ -2387,13 +2479,34 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
         return;
       }
       if(event.target.closest('[data-u4-conflict-cloud],[data-u4-conflict-local]')){try{await resolveImportConflict(root,draft.id,event.target.closest('[data-u4-conflict-local]')?'local':'cloud');await openDraft(root,draft.id,{month:importViewMonths.get(draft)??selectedImportMonth(root)});}catch(error){alert(error.message);}return;}
-      if(event.target.closest('[data-u4-withdraw],[data-u4-restore],[data-u4-delete-batch]')){const type=event.target.closest('[data-u4-delete-batch]')?'delete':event.target.closest('[data-u4-restore]')?'restore':'withdraw';if(type==='delete'&&!await root.confirmRemoval('Deze batch permanent verwijderen? Alleen technisch verwijderbewijs blijft bewaard.'))return;try{await sessionWrite(draft);const stored=await ImportStore.getImport(draft.id);const result=await commitImportCommand(root,stored||draft,{type});applyFinancialCandidate(draft,clone(result.batch));ImportEditors.delete(String(draft.id));if(type==='delete')closeDraft();else renderDraftModal(root,draft);root.renderActiveTab();}catch(error){alert(error.message);}return;}
+      if(event.target.closest('[data-u4-withdraw],[data-u4-restore],[data-u4-delete-batch]')){
+        const type=event.target.closest('[data-u4-delete-batch]')?'delete':event.target.closest('[data-u4-restore]')?'restore':'withdraw';
+        const impact=deletionImpact(root.state,draft);
+        const scope=ImportStore.scope;
+        const version=importVersion(draft);
+        if(type==='withdraw'&&!confirm('De hele import terugtrekken? '+impact))return;
+        if(type==='delete'&&!await root.confirmRemoval('De hele import permanent verwijderen? '+impact+
+          ' Ook gekoppelde verwerkingen en spaarboekingen kunnen verdwijnen.'))return;
+        try{
+          await sessionWrite(draft);
+          const stored=await ImportStore.getImport(draft.id)||draft;
+          if(scope!==ImportStore.scope||version!==importVersion(stored)||impact!==deletionImpact(root.state,stored)){
+            throw new Error('De import is gewijzigd. Open de actuele import opnieuw.');
+          }
+          const result=await commitImportCommand(root,stored,{type});
+          applyFinancialCandidate(draft,clone(result.batch));
+          ImportEditors.delete(String(draft.id));
+          if(type==='delete')closeDraft();else renderDraftModal(root,draft);
+          root.renderActiveTab();
+        }catch(error){alert(error.message);}
+        return;
+      }
       if(event.target.closest('[data-u4-process]')){
         if(typeof root.FinizeUpdate4Process!=='function'){alert('De verwerkingslaag wordt in de volgende fase geactiveerd. Het concept blijft bewaard.');return;}
         await root.FinizeUpdate4Process(draft);
       }
       if(event.target.closest('[data-u4-undo]')){
-        if(confirm('Deze import terugtrekken?'))await commitImportCommand(root,draft,{type:'withdraw'});
+        if(confirm('Deze import terugtrekken? '+deletionImpact(root.state,draft)))await commitImportCommand(root,draft,{type:'withdraw'});
       }
       if(event.target.closest('[data-u4-reconcile]')){
         if(confirm('De bestaande import vervangen door deze aangepaste verwerking?'))await reconcileImport(root,draft);
@@ -3057,7 +3170,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       });
   }
 
-  return {resolveProviderImportBase,applySuggestionAlternative,applyBulkCategory,copiedProcessing,suggestionHtml,approveSelectedSources,inspectSourceAvailability,sourceRepairCandidates,planSourceRepair,commitSourceRepair,openTransactionSource,addProcessingSplit,removeProcessingSplit,redistributeProcessing,splitDifference,getTransactionAccountContext,getTransactionSource,getTransactionProcessingStatus,isTransactionFinanciallyActive,getTransactionOriginalBankData,beginImportEditor,persistLocalImportEditor,commitImportEditor,setProcessingType,selectFixedOccurrence,SCHEMA_VERSION,CLOUD_STORAGE_VERSION,CLOUD_READ_CONCURRENCY,OWNERS,IMPORT_STATUSES,normalizeIban,normalizeRule,normalizeTransaction,normalizeCore,validateCore,calculateGoalSavedAmount,reconcileGoalSavedAmounts,chunkRows,canonicalValue,rowsChecksum,buildCloudImportEnvelope,assembleCloudImport,mapWithConcurrency,classifyCloudError,fetchImportFromCloud,resolveImportDetails,reconcileActiveImportReference,deleteCloudImportBestEffort,discardImportConcept,rowProcessingValidation,reopenStoredSource,approveStoredSource,normalizeText,matchIdentity,matchCandidates,detectDelimiter,parseDelimited,parseDate,parseAmount,detectFormat,inferMapping,hashText,fingerprint,organizationName,proposeType,recognitionProposal,fixedAmountAt,fixedRecognition,isExplicitlyApproved,importReviewState,markExplicitlyApproved,classifyOriginal,parseBankCsv,findProfile,createImportDraft,updateDraftSummary,compactSummary,validateDraft,transactionKind,expenseImpact,financialRows,advanceForTransaction,savingsForTransaction,detectInternalPairs,directionalBalances,proposeRepaymentAllocations,planImportCommand,commitImportCommand,deriveBatchReviewStatus,stageImportCloudWrites,preserveImportConflict,resolveImportConflict,preservePendingImportsBeforeRemote,planImportEffects,applyImportPlan,learnedRecognitionRules,rememberRecognitionRules,effectManifest,undoImportEffects,transactionFamily,applyTransactionFamily,ImportStore,persistImportDraft,scheduleImportDraftPersist,flushScheduledImportDraft,queueImportSync,flushImportSync,recoverJournal,install,round2,uid,clone,testRenderDraftModal:renderDraftModal};
+  return {recoverPersonalBankImport,resolveProviderImportBase,applySuggestionAlternative,applyBulkCategory,copiedProcessing,suggestionHtml,approveSelectedSources,inspectSourceAvailability,sourceRepairCandidates,planSourceRepair,commitSourceRepair,openTransactionSource,addProcessingSplit,removeProcessingSplit,redistributeProcessing,splitDifference,getTransactionAccountContext,getTransactionSource,getTransactionProcessingStatus,isTransactionFinanciallyActive,getTransactionOriginalBankData,beginImportEditor,persistLocalImportEditor,commitImportEditor,setProcessingType,selectFixedOccurrence,SCHEMA_VERSION,CLOUD_STORAGE_VERSION,CLOUD_READ_CONCURRENCY,OWNERS,IMPORT_STATUSES,normalizeIban,normalizeRule,normalizeTransaction,normalizeCore,validateCore,calculateGoalSavedAmount,reconcileGoalSavedAmounts,chunkRows,canonicalValue,rowsChecksum,buildCloudImportEnvelope,assembleCloudImport,mapWithConcurrency,classifyCloudError,fetchImportFromCloud,resolveImportDetails,reconcileActiveImportReference,deleteCloudImportBestEffort,discardImportConcept,rowProcessingValidation,reopenStoredSource,approveStoredSource,normalizeText,matchIdentity,matchCandidates,detectDelimiter,parseDelimited,parseDate,parseAmount,detectFormat,inferMapping,hashText,fingerprint,organizationName,proposeType,recognitionProposal,fixedAmountAt,fixedRecognition,isExplicitlyApproved,importReviewState,markExplicitlyApproved,classifyOriginal,parseBankCsv,findProfile,createImportDraft,updateDraftSummary,compactSummary,validateDraft,transactionKind,expenseImpact,financialRows,advanceForTransaction,savingsForTransaction,detectInternalPairs,directionalBalances,proposeRepaymentAllocations,planImportCommand,commitImportCommand,deriveBatchReviewStatus,stageImportCloudWrites,preserveImportConflict,resolveImportConflict,preservePendingImportsBeforeRemote,planImportEffects,applyImportPlan,learnedRecognitionRules,rememberRecognitionRules,effectManifest,undoImportEffects,transactionFamily,applyTransactionFamily,ImportStore,persistImportDraft,scheduleImportDraftPersist,flushScheduledImportDraft,queueImportSync,flushImportSync,recoverJournal,install,round2,uid,clone,testRenderDraftModal:renderDraftModal};
 });
 
 const FinizeImportRuntime=globalThis.FinizeUpdate4Runtime;

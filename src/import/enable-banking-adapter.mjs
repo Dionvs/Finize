@@ -220,3 +220,106 @@ export function applyProviderObservations(state, batch) {
   if (batch.providerSync && !batch.providerSync.balanceOnly && (!previous?.fetchedAt || Date.parse(batch.providerSync.fetchedAt) >= Date.parse(previous.fetchedAt)))
     state.bankSyncStatus = { ...(state.bankSyncStatus || {}), [batch.accountProfileId]: copy(batch.providerSync) };
 }
+
+// A deleted import stays deleted. Only its direct successor may receive the verified
+// source rows. Preserve financial row IDs so existing ledger and pair links still work.
+export function planPersonalBankRecovery(state, backup, householdId, classify) {
+  function requireMatch(ok, message = 'De back-up past niet bij deze persoonlijke administratie.') {
+    if (!ok) throw new Error(message);
+  }
+  requireMatch(householdId && state.meta?.book === 'personal' && state.meta.bookOwner &&
+    backup.meta?.book === 'personal' && backup.meta.bookOwner === state.meta.bookOwner &&
+    !state.__finizePartialHistory && !backup.__finizePartialHistory);
+  const matches = backup.importSummaries.filter(item => item.channel === 'bank-api' && item.lifecycle === 'active' &&
+    state.importDeletionProofs?.some(proof => proof.id === item.id && proof.version === item.version + 1));
+  requireMatch(matches.length === 1, 'Geen eenduidige bankimport van direct vóór de verwijdering gevonden.');
+  const summary = matches[0], oldId = summary.id;
+  const proof = state.importDeletionProofs.find(item => item.id === oldId);
+  const identity = providerImportIdentity(oldId, null, proof);
+  const profile = state.accountProfiles.find(item => item.id === summary.accountProfileId);
+  requireMatch(profile?.status === 'active' && profile.accountOwner === summary.accountOwner &&
+    profile.accountOwner === (state.meta.personalRole || 'dion') && profile.identifier &&
+    !state.importSummaries.some(item => item.id === oldId || item.id === identity.id ||
+      (item.channel === 'bank-api' && item.accountProfileId === profile.id)) &&
+    !state.importDeletionProofs.some(item => item.id === identity.id),
+    'De rekening is gewijzigd of er bestaat al een opvolgende import. Herstel gestopt.');
+  const transactions = copy(backup.transactions.filter(tx => tx.importBatchId === oldId));
+  const sources = transactions.filter(tx => tx.recordRole === 'bank-source');
+  requireMatch(sources.length && sources.length === summary.newCount && !summary.duplicateCount,
+    'De back-up bevat niet alle afzonderlijke bankbronnen.');
+  const existing = new Set(state.transactions.map(tx => tx.sourceIdentityProof?.id).filter(Boolean));
+  const ids = new Set(transactions.map(tx => tx.id));
+  const links = new Map();
+  const scope = { householdId, accountProfiles: state.accountProfiles };
+  const rows = sources.map(source => {
+    const original = source.bankOriginal, key = source.sourceIdentityProof;
+    requireMatch(key?.kind === 'bank-id' && key.authority === authority && original?.valid &&
+      original.bankStatus === 'booked' && original.bookingDate === original.bankDate &&
+      iban(original.accountIdentifier) === iban(profile.identifier));
+    const [accountHash, reference] = JSON.parse(key.id);
+    const rowId = 'api-row-' + csvFileDigest(key.id);
+    requireMatch(reference && providerBatchId(profile.id, accountHash) === oldId &&
+      rowId === source.importTransactionId && source.importReferences?.length === 1 &&
+      source.importReferences[0].batchId === oldId && source.importReferences[0].rowId === rowId);
+    requireMatch(!existing.has(key.id) && !links.has(source.bankSourceId),
+      'Een banktransactie is al aanwezig. Dubbel herstel geblokkeerd.');
+    existing.add(key.id);
+    const bankSourceId = 'bank-' + identity.id + ':' + rowId;
+    links.set(source.bankSourceId, {bankSourceId, rowId});
+    source.id = 'source-' + bankSourceId;
+    source.importReferences[0].batchId = identity.id;
+    const input = normalizeBankInput({
+      version:1, recordType:'bank-transaction', householdId, accountProfileId:profile.id,
+      channel:'bank-api', authority, identity:key,
+      facts:{amountCents:Math.round(original.amount * 100), currency:original.currency,
+        transactionDate:original.bookingDate, bookingDate:original.bookingDate, valueDate:original.valueDate,
+        bankStatus:original.bankStatus, description:original.description,
+        counterpartyAccount:original.counterpartyAccount, reference:original.reference},
+      provenance:{payload:{bankOriginal:copy(original)}, accountHash}
+    }, scope);
+    requireMatch(input.ok && input.disposition === 'ready');
+    const proposal = classify(original, profile, state.recognitionRules, state.accountProfiles,
+      state.recurringFixedExpenses, state.transactions, state);
+    return {...proposal, id:rowId, source:'bank-api', bankSourceId, bankOriginal:original,
+      accountProfileId:profile.id, accountOwner:profile.accountOwner, providerInput:input.record,
+      sourceIdentityProof:key, duplicate:false, processing:source.approvedProcessing || proposal.processing,
+      processingStatus:source.processingStatus, certainty:source.certainty || source.processingStatus,
+      approvalSource:source.approvalSource || '', approvedAt:source.approvedAt || '',
+      approvalHistory:source.approvalHistory || []};
+  });
+  for (const tx of transactions) {
+    const link = links.get(tx.bankSourceId);
+    requireMatch(link && tx.accountProfileId === profile.id && tx.accountOwner === profile.accountOwner &&
+      tx.importTransactionId === link.rowId && tx.bankOriginal?.importBatchId === oldId);
+    tx.bankSourceId = link.bankSourceId;
+    tx.importBatchId = identity.id;
+    tx.bankOriginal.importBatchId = identity.id;
+  }
+  const savingsGoalLedger = copy(backup.savingsGoalLedger.filter(item => item.importBatchId === oldId || ids.has(item.transactionId)));
+  for (const entry of savingsGoalLedger) {
+    requireMatch(ids.has(entry.transactionId) && entry.source === 'bank-import' &&
+      (entry.active === false || Object.values(state.spaardoelen).some(goals => goals.some(goal => goal.id === entry.goalId))),
+      'Een gekoppeld spaardoel of een spaarboeking is gewijzigd.');
+    entry.importBatchId = identity.id;
+  }
+  const internalTransferPairs = copy(backup.internalTransferPairs.filter(pair => pair.transactionIds.some(id => ids.has(id))));
+  requireMatch(internalTransferPairs.every(pair => pair.transactionIds.every(id => ids.has(id))));
+  for (const key of ['advanceLedger','advanceRepayments','manualTransactionReplacements','savingsCoverageAllocations']) {
+    requireMatch(!backup[key]?.some(entry => entry.importBatchId === oldId || Object.values(entry).some(id => ids.has(id))),
+      'Deze import heeft aanvullende koppelingen die afzonderlijke controle vereisen.');
+  }
+  const additions = {transactions, savingsGoalLedger, internalTransferPairs};
+  for (const [key, items] of Object.entries(additions)) {
+    const used = new Set(state[key].map(item => item.id));
+    for (const item of items) {
+      requireMatch(item.id && !used.has(item.id), 'Een koppeling bestaat al. Herstel gestopt.');
+      used.add(item.id);
+    }
+  }
+  const dates = rows.map(row => row.bankOriginal.bankDate).sort();
+  const batch = {...identity, channel:'bank-api', provider:'enablebanking', format:'bank-api',
+    bank:summary.bank, fileName:summary.fileName, householdId, accountProfileId:profile.id,
+    accountOwner:profile.accountOwner, lifecycle:'active', version:0, status:'concept',
+    createdAt:summary.importDate, periodFrom:dates[0], periodTo:dates.at(-1), rows};
+  return {batch, additions};
+}

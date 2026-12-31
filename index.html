@@ -10798,6 +10798,156 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     if (batch.providerSync && !batch.providerSync.balanceOnly && (!(previous == null ? void 0 : previous.fetchedAt) || Date.parse(batch.providerSync.fetchedAt) >= Date.parse(previous.fetchedAt)))
       state2.bankSyncStatus = { ...state2.bankSyncStatus || {}, [batch.accountProfileId]: copy4(batch.providerSync) };
   }
+  function planPersonalBankRecovery(state2, backup, householdId, classify) {
+    var _a2, _b2, _c2, _d;
+    function requireMatch(ok, message = "De back-up past niet bij deze persoonlijke administratie.") {
+      if (!ok) throw new Error(message);
+    }
+    requireMatch(householdId && ((_a2 = state2.meta) == null ? void 0 : _a2.book) === "personal" && state2.meta.bookOwner && ((_b2 = backup.meta) == null ? void 0 : _b2.book) === "personal" && backup.meta.bookOwner === state2.meta.bookOwner && !state2.__finizePartialHistory && !backup.__finizePartialHistory);
+    const matches = backup.importSummaries.filter((item) => {
+      var _a3;
+      return item.channel === "bank-api" && item.lifecycle === "active" && ((_a3 = state2.importDeletionProofs) == null ? void 0 : _a3.some((proof2) => proof2.id === item.id && proof2.version === item.version + 1));
+    });
+    requireMatch(matches.length === 1, "Geen eenduidige bankimport van direct vóór de verwijdering gevonden.");
+    const summary = matches[0], oldId = summary.id;
+    const proof = state2.importDeletionProofs.find((item) => item.id === oldId);
+    const identity = providerImportIdentity(oldId, null, proof);
+    const profile = state2.accountProfiles.find((item) => item.id === summary.accountProfileId);
+    requireMatch(
+      (profile == null ? void 0 : profile.status) === "active" && profile.accountOwner === summary.accountOwner && profile.accountOwner === (state2.meta.personalRole || "dion") && profile.identifier && !state2.importSummaries.some((item) => item.id === oldId || item.id === identity.id || item.channel === "bank-api" && item.accountProfileId === profile.id) && !state2.importDeletionProofs.some((item) => item.id === identity.id),
+      "De rekening is gewijzigd of er bestaat al een opvolgende import. Herstel gestopt."
+    );
+    const transactions = copy4(backup.transactions.filter((tx) => tx.importBatchId === oldId));
+    const sources = transactions.filter((tx) => tx.recordRole === "bank-source");
+    requireMatch(
+      sources.length && sources.length === summary.newCount && !summary.duplicateCount,
+      "De back-up bevat niet alle afzonderlijke bankbronnen."
+    );
+    const existing = new Set(state2.transactions.map((tx) => {
+      var _a3;
+      return (_a3 = tx.sourceIdentityProof) == null ? void 0 : _a3.id;
+    }).filter(Boolean));
+    const ids = new Set(transactions.map((tx) => tx.id));
+    const links = /* @__PURE__ */ new Map();
+    const scope = { householdId, accountProfiles: state2.accountProfiles };
+    const rows = sources.map((source) => {
+      var _a3;
+      const original2 = source.bankOriginal, key = source.sourceIdentityProof;
+      requireMatch((key == null ? void 0 : key.kind) === "bank-id" && key.authority === authority && (original2 == null ? void 0 : original2.valid) && original2.bankStatus === "booked" && original2.bookingDate === original2.bankDate && iban2(original2.accountIdentifier) === iban2(profile.identifier));
+      const [accountHash, reference] = JSON.parse(key.id);
+      const rowId = "api-row-" + csvFileDigest(key.id);
+      requireMatch(reference && providerBatchId(profile.id, accountHash) === oldId && rowId === source.importTransactionId && ((_a3 = source.importReferences) == null ? void 0 : _a3.length) === 1 && source.importReferences[0].batchId === oldId && source.importReferences[0].rowId === rowId);
+      requireMatch(
+        !existing.has(key.id) && !links.has(source.bankSourceId),
+        "Een banktransactie is al aanwezig. Dubbel herstel geblokkeerd."
+      );
+      existing.add(key.id);
+      const bankSourceId = "bank-" + identity.id + ":" + rowId;
+      links.set(source.bankSourceId, { bankSourceId, rowId });
+      source.id = "source-" + bankSourceId;
+      source.importReferences[0].batchId = identity.id;
+      const input = normalizeBankInput({
+        version: 1,
+        recordType: "bank-transaction",
+        householdId,
+        accountProfileId: profile.id,
+        channel: "bank-api",
+        authority,
+        identity: key,
+        facts: {
+          amountCents: Math.round(original2.amount * 100),
+          currency: original2.currency,
+          transactionDate: original2.bookingDate,
+          bookingDate: original2.bookingDate,
+          valueDate: original2.valueDate,
+          bankStatus: original2.bankStatus,
+          description: original2.description,
+          counterpartyAccount: original2.counterpartyAccount,
+          reference: original2.reference
+        },
+        provenance: { payload: { bankOriginal: copy4(original2) }, accountHash }
+      }, scope);
+      requireMatch(input.ok && input.disposition === "ready");
+      const proposal = classify(
+        original2,
+        profile,
+        state2.recognitionRules,
+        state2.accountProfiles,
+        state2.recurringFixedExpenses,
+        state2.transactions,
+        state2
+      );
+      return {
+        ...proposal,
+        id: rowId,
+        source: "bank-api",
+        bankSourceId,
+        bankOriginal: original2,
+        accountProfileId: profile.id,
+        accountOwner: profile.accountOwner,
+        providerInput: input.record,
+        sourceIdentityProof: key,
+        duplicate: false,
+        processing: source.approvedProcessing || proposal.processing,
+        processingStatus: source.processingStatus,
+        certainty: source.certainty || source.processingStatus,
+        approvalSource: source.approvalSource || "",
+        approvedAt: source.approvedAt || "",
+        approvalHistory: source.approvalHistory || []
+      };
+    });
+    for (const tx of transactions) {
+      const link = links.get(tx.bankSourceId);
+      requireMatch(link && tx.accountProfileId === profile.id && tx.accountOwner === profile.accountOwner && tx.importTransactionId === link.rowId && ((_c2 = tx.bankOriginal) == null ? void 0 : _c2.importBatchId) === oldId);
+      tx.bankSourceId = link.bankSourceId;
+      tx.importBatchId = identity.id;
+      tx.bankOriginal.importBatchId = identity.id;
+    }
+    const savingsGoalLedger = copy4(backup.savingsGoalLedger.filter((item) => item.importBatchId === oldId || ids.has(item.transactionId)));
+    for (const entry of savingsGoalLedger) {
+      requireMatch(
+        ids.has(entry.transactionId) && entry.source === "bank-import" && (entry.active === false || Object.values(state2.spaardoelen).some((goals) => goals.some((goal) => goal.id === entry.goalId))),
+        "Een gekoppeld spaardoel of een spaarboeking is gewijzigd."
+      );
+      entry.importBatchId = identity.id;
+    }
+    const internalTransferPairs = copy4(backup.internalTransferPairs.filter((pair) => pair.transactionIds.some((id) => ids.has(id))));
+    requireMatch(internalTransferPairs.every((pair) => pair.transactionIds.every((id) => ids.has(id))));
+    for (const key of ["advanceLedger", "advanceRepayments", "manualTransactionReplacements", "savingsCoverageAllocations"]) {
+      requireMatch(
+        !((_d = backup[key]) == null ? void 0 : _d.some((entry) => entry.importBatchId === oldId || Object.values(entry).some((id) => ids.has(id)))),
+        "Deze import heeft aanvullende koppelingen die afzonderlijke controle vereisen."
+      );
+    }
+    const additions = { transactions, savingsGoalLedger, internalTransferPairs };
+    for (const [key, items] of Object.entries(additions)) {
+      const used = new Set(state2[key].map((item) => item.id));
+      for (const item of items) {
+        requireMatch(item.id && !used.has(item.id), "Een koppeling bestaat al. Herstel gestopt.");
+        used.add(item.id);
+      }
+    }
+    const dates = rows.map((row) => row.bankOriginal.bankDate).sort();
+    const batch = {
+      ...identity,
+      channel: "bank-api",
+      provider: "enablebanking",
+      format: "bank-api",
+      bank: summary.bank,
+      fileName: summary.fileName,
+      householdId,
+      accountProfileId: profile.id,
+      accountOwner: profile.accountOwner,
+      lifecycle: "active",
+      version: 0,
+      status: "concept",
+      createdAt: summary.importDate,
+      periodFrom: dates[0],
+      periodTo: dates.at(-1),
+      rows
+    };
+    return { batch, additions };
+  }
 
   // src/core/provider-balances.mjs
   function providerBalanceAnchor(state2, accountProfileId, toDate, scope, checkpointId = null, historicalClosing = false) {
@@ -11288,7 +11438,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   var escape = (value) => String(value != null ? value : "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   var messages = {
     "provider-batch-conflict": "De bankimport hoort niet bij de verwachte actieve bundel. Bestaande gegevens blijven behouden.",
-    "bank-import-deleted": "De eerdere bankimport is verwijderd. Een nieuwe importbundel vereist jouw bevestiging.",
+    "bank-import-deleted": "De eerdere bankimport is verwijderd. Controleer eerst je lokale back-ups bij Profiel → Data & back-up.",
     "bank-import-restart-cancelled": "Geen nieuwe importbundel gestart. Het verwijderbewijs blijft behouden.",
     "bank-import-restart-blocked": "Een nieuwe importbundel kan nog niet veilig starten. Synchroniseer eerst de administratie en laat bestaande verwijzingen controleren.",
     "backend-not-configured": "De bankkoppeling is nog niet geactiveerd.",
@@ -11328,7 +11478,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const busyAccounts = /* @__PURE__ */ new Set();
     const panels = /* @__PURE__ */ new Map();
     const automaticReads = /* @__PURE__ */ new Map(), latestBalances = /* @__PURE__ */ new Map();
-    const retries = /* @__PURE__ */ new Map(), failedAccounts = /* @__PURE__ */ new Set(), deferredScopes = /* @__PURE__ */ new Set(), manualPulls = /* @__PURE__ */ new Set();
+    const retries = /* @__PURE__ */ new Map(), failedAccounts = /* @__PURE__ */ new Map(), deferredScopes = /* @__PURE__ */ new Set(), manualPulls = /* @__PURE__ */ new Set();
     let lastFailure = null;
     const profiles = () => {
       var _a3;
@@ -11565,7 +11715,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         }
         return changed;
       })().catch(async (error2) => {
-        failedAccounts.add(key);
+        failedAccounts.set(key, messages[error2.code] || "De opgehaalde gegevens konden niet volledig worden verwerkt. Probeer opnieuw.");
         if (["import-read", "staging", "storage"].includes(error2.bankPhase))
           await saveBalanceAfterImportFailure(profile, key, householdId).catch(() => {
           });
@@ -11574,7 +11724,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           code: Object.hasOwn(messages, error2.code) ? error2.code : "bank-unavailable",
           httpStatus: Number.isInteger(error2.httpStatus) && error2.httpStatus >= 400 && error2.httpStatus <= 599 ? error2.httpStatus : null
         };
-        if (![400, 401, 403, 404].includes(error2.httpStatus) && root2.CloudAdapter.importScope() === householdId && !cloud.conflict) retry(profile, key, householdId);
+        if (!["bank-import-deleted", "bank-import-restart-blocked", "import-conflict"].includes(error2.code) && ![400, 401, 403, 404].includes(error2.httpStatus) && root2.CloudAdapter.importScope() === householdId && !cloud.conflict) retry(profile, key, householdId);
         return changed;
       }).finally(() => {
         automaticReads.delete(key);
@@ -11636,9 +11786,12 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         if (accountKey3(profile.id) !== actionKey) throw Object.assign(new Error("scope-changed"), { code: "scope-changed" });
       };
       const controls = () => element.querySelectorAll("button").forEach((item) => {
-        item.disabled = busyAccounts.has(actionKey) || checking && !item.hasAttribute("data-bank-review") || !eligible && !item.hasAttribute("data-bank-review") || activationBlocked && (item.hasAttribute("data-bank-authorize") || item.hasAttribute("data-bank-sync")) || item.hasAttribute("data-bank-sync") && (!connected || automaticReads.has(actionKey) || retries.has(actionKey));
+        item.disabled = busyAccounts.has(actionKey) || checking && !item.hasAttribute("data-bank-review") || !eligible && !item.hasAttribute("data-bank-review") || activationBlocked && (item.hasAttribute("data-bank-authorize") || item.hasAttribute("data-bank-sync")) || item.hasAttribute("data-bank-sync") && (!connected || automaticReads.has(actionKey));
       });
-      panels.set(element, controls);
+      panels.set(element, () => {
+        controls();
+        if (failedAccounts.has(actionKey) && !busyAccounts.has(actionKey)) status2.textContent = failedAccounts.get(actionKey) + lastSync(profile);
+      });
       const failureMessage = (error2) => {
         const rawCode = error2.code || error2.message;
         const code = Object.hasOwn(messages, rawCode) ? rawCode : "bank-unavailable";
@@ -11664,6 +11817,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           const consent = new Date(result2.validUntil), lastSuccessful = new Date((_a3 = result2.lastSuccessfulSync) == null ? void 0 : _a3.fetchedAt);
           const sameSuccessfulFetch = !compact && Number.isFinite(lastSuccessful.getTime()) && result2.lastSuccessfulSync.fetchedAt === ((_d = (_c2 = (_b2 = root2.state) == null ? void 0 : _b2.bankSyncStatus) == null ? void 0 : _c2[profile.id]) == null ? void 0 : _d.fetchedAt);
           status2.textContent = (result2.bootstrapReviewRequired ? messages["bootstrap-review-required"] : bootstrapCandidate ? "Toestemming ontvangen. Deze rekening wacht nog op activering. Je kunt de banktoegang alvast controleren." : bootstrapAvailable ? "Je kunt voor deze gezamenlijke rekening afzonderlijk toestemming geven bij ING." : activationBlocked ? messages["provider-access-blocked"] : connected ? compact ? "" : "Verbonden. Je kunt de bank handmatig bijwerken." : "Geen geldige bankverbinding. Geef toestemming bij ING om deze rekening te koppelen.") + (!compact && result2.validUntil && Number.isFinite(consent.getTime()) ? " Toestemming geldig tot " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short" }).format(consent) + "." : "") + (!compact && Number.isFinite(lastSuccessful.getTime()) ? " Laatste volledige synchronisatie: " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short" }).format(lastSuccessful) + "." : "") + (result2.revocationPending ? " Eerdere banktoegang is nog niet volledig ingetrokken. Kies Banktoegang intrekken om het opnieuw te proberen." : "") + (sameSuccessfulFetch ? "" : lastSync(profile)) + automaticStatus(result2);
+          if (connected && failedAccounts.has(actionKey)) status2.textContent = failedAccounts.get(actionKey) + lastSync(profile);
         } catch (error2) {
           connected = false;
           activationBlocked = ["forbidden-user", "forbidden-account", "provider-access-blocked", "bank-registry-migration-required", "account-identity-changed", "session-owner-missing"].includes(error2.code);
@@ -11679,17 +11833,33 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         if (!button || button.disabled || busyAccounts.has(actionKey) || checking && !button.hasAttribute("data-bank-review")) return;
         const updating = button.hasAttribute("data-bank-sync");
         busyAccounts.add(actionKey);
-        if (updating) manualPulls.add(actionKey);
+        const resumeAutomatic = updating && retries.has(actionKey);
+        if (updating) {
+          clearTimeout(retries.get(actionKey));
+          retries.delete(actionKey);
+          manualPulls.add(actionKey);
+        }
         notifySync();
         try {
           sameScope();
           if (!root2.state) await loadBook();
           sameScope();
+          if (updating && root2.CloudAdapter.conflict) throw Object.assign(new Error("import-conflict"), { code: "import-conflict" });
           if (button.hasAttribute("data-bank-review")) {
             const imports = await root2.FinizeUpdate4Runtime.ImportStore.listImports();
             sameScope();
             const batch = imports.find((item) => item.channel === "bank-api" && item.accountProfileId === profile.id && !["deleted", "withdrawn"].includes(item.lifecycle));
-            if (!batch) throw Object.assign(new Error("no-bank-transactions"), { code: "no-bank-transactions" });
+            if (!batch) {
+              const deleted = imports.some((item) => {
+                var _a3, _b2;
+                return item.lifecycle === "deleted" && ((_a3 = item.id) == null ? void 0 : _a3.startsWith("bank-api-")) && ((_b2 = root2.state.bankBalanceObservations) == null ? void 0 : _b2.some((row) => {
+                  var _a4;
+                  return row.accountProfileId === profile.id && ((_a4 = row.provenance) == null ? void 0 : _a4.accountHash) && providerBatchId(profile.id, row.provenance.accountHash) === item.id;
+                }));
+              });
+              const code = deleted ? "bank-import-deleted" : "no-bank-transactions";
+              throw Object.assign(new Error(code), { code });
+            }
             await root2.FinizeUpdate4.openImportDetails(batch.id);
           } else if (button.hasAttribute("data-bank-authorize")) {
             if (bootstrapCandidate) {
@@ -11721,7 +11891,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
             sameScope();
             showLatest(snapshot2, profile, householdId);
             const previous = root2.state;
-            await ingest(snapshot2, householdId, profile.id, { confirmRestart: () => root2.confirm("De eerdere bankimport is bewust verwijderd. Wil je een nieuwe importbundel starten? Het oude verwijderbewijs blijft bewaard. Nieuwe transacties staan opnieuw bij Nakijken en zijn niet goedgekeurd.") });
+            await ingest(snapshot2, householdId, profile.id, { confirmRestart: () => root2.confirm("De eerdere bankimport is verwijderd. Wil je een nieuwe importbundel starten zonder de oude verwerkingen te herstellen? Controleer bij twijfel eerst je lokale back-ups. Het oude verwijderbewijs blijft bewaard. Nieuwe transacties staan opnieuw bij Nakijken en zijn niet goedgekeurd.") });
             status2.textContent = snapshot2.complete ? "Bank bijgewerkt. Financiële verwerking staat klaar bij Nakijken." : "Gedeeltelijk opgehaald. Eerdere transacties blijven behouden; probeer later opnieuw.";
             failedAccounts.delete(actionKey);
             latestBalances.delete(actionKey);
@@ -11729,7 +11899,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           }
         } catch (error2) {
           if (updating) {
-            failedAccounts.add(actionKey);
+            failedAccounts.set(actionKey, failureMessage(error2));
             if (["import-read", "staging", "storage"].includes(error2.bankPhase))
               await saveBalanceAfterImportFailure(profile, actionKey, householdId).catch(() => {
               });
@@ -11739,6 +11909,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         } finally {
           busyAccounts.delete(actionKey);
           manualPulls.delete(actionKey);
+          if (resumeAutomatic && accountKey3(profile.id) === actionKey && !root2.CloudAdapter.conflict) retry(profile, actionKey, householdId);
           notifySync();
         }
       });
@@ -11749,6 +11920,10 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       ingest,
       catchUpBook,
       resumeCatchUp,
+      onImportRecovered(id) {
+        failedAccounts.delete(accountKey3(id));
+        notifySync();
+      },
       latestObservations: (id) => {
         var _a3, _b2;
         return ((_b2 = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b2.bankAccess) === true ? latestBalances.get(accountKey3(id)) : null;
@@ -25844,6 +26019,55 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       if (entry.legacy && await backupDigest(JSON.stringify(copy11)) !== entry.digest) throw new Error("Oude kopie gewijzigd");
       return copy11;
     }
+    let checking = false;
+    async function review(load) {
+      var _a3, _b2;
+      if (checking || !current()) return;
+      checking = true;
+      status2.textContent = "Bankimport controleren…";
+      try {
+        const book = await load();
+        if (!current()) return;
+        const result2 = await window.FinizeUpdate4Runtime.recoverPersonalBankImport(
+          window,
+          book,
+          (message) => current() && window.confirm(message)
+        );
+        if (key !== ((_a3 = activeStorageKeys()) == null ? void 0 : _a3.backup)) return;
+        if (result2) window.alert(result2);
+        if (current()) status2.textContent = result2 || "Herstel geannuleerd.";
+      } catch (error2) {
+        if (key !== ((_b2 = activeStorageKeys()) == null ? void 0 : _b2.backup)) return;
+        const message = error2.code === "bank-import-restart-blocked" || error2.code === "import-conflict" ? "Er zijn nog verwijzingen naar de oude import of openstaande wijzigingen. Controleer de synchronisatie." : error2.message || "Herstel kon niet worden bevestigd. Controleer de lokale en cloudstand.";
+        if (current()) status2.textContent = message;
+        window.alert(message);
+      } finally {
+        checking = false;
+      }
+    }
+    const file = panel.querySelector("[data-bank-backup-file]");
+    if (file) {
+      panel.querySelector("[data-bank-backup-choose]").onclick = () => file.click();
+      file.onchange = () => {
+        const selected = file.files[0];
+        file.value = "";
+        if (!selected) return;
+        review(async () => {
+          const json2 = JSON.stringify(JSON.parse(await selected.text()));
+          for (const id of await stateBackupStore.listKeys(key)) {
+            if (!current()) return;
+            let copy11;
+            try {
+              copy11 = await read2({ id });
+            } catch (e) {
+              continue;
+            }
+            if (JSON.stringify(copy11.state) === json2) return copy11.state;
+          }
+          throw new Error("Bestand niet herkend als gecontroleerde lokale back-up van deze administratie.");
+        });
+      };
+    }
     function show(entry, copy11) {
       var _a3;
       const book = copy11.state;
@@ -25874,6 +26098,17 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
           button.disabled = false;
         }
       };
+      if (file && !entry.legacy && imports.some((item) => {
+        var _a4;
+        return item.channel === "bank-api" && ((_a4 = state.importDeletionProofs) == null ? void 0 : _a4.some((proof) => proof.id === item.id && proof.version === item.version + 1));
+      })) {
+        const recover = document.createElement("button");
+        recover.className = "ghost";
+        recover.type = "button";
+        recover.textContent = "Bankherstel bekijken";
+        recover.onclick = () => review(async () => (await read2(entry)).state);
+        row.append(recover);
+      }
       list2.append(row);
     }
     panel.ontoggle = async () => {
@@ -25918,7 +26153,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     };
   }
   function renderDataTab() {
-    var _a2;
+    var _a2, _b2, _c2;
     (_a2 = document.getElementById("tab-data")) == null ? void 0 : _a2.classList.remove("mobile-data-page");
     const offlineInput = document.getElementById("offlinePeriodMonth"), storageScope = DataAdapter.store().scope;
     const offlineMonth = (offlineInput == null ? void 0 : offlineInput.dataset.storageScope) === storageScope ? offlineInput.value : getSelectedMonth();
@@ -25942,6 +26177,13 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         <summary>Lokale back-ups bekijken</summary>
         <p>Alleen noodback-ups van deze administratie op dit apparaat. Downloaden verandert niets. Een kopie kan onvolledig zijn en bevat privégegevens.</p>
         <p role="status"></p>
+        ${((_b2 = normalizeAccountSession(activeAuthSession)) == null ? void 0 : _b2.book) === "personal" && ((_c2 = state.importDeletionProofs) == null ? void 0 : _c2.some((proof) => {
+      var _a3;
+      return (_a3 = proof.id) == null ? void 0 : _a3.startsWith("bank-api-");
+    })) ? `
+          <p>Een verwijderde bankimport herstellen? Kies een lokale kopie of het bijbehorende JSON-bestand. Je ziet eerst wat er terugkomt.</p>
+          <button type="button" class="ghost" data-bank-backup-choose>Kies JSON voor bankherstel</button>
+          <input type="file" accept=".json,application/json" hidden data-bank-backup-file>` : ""}
         <div data-backup-list></div>
       </details>
       <div class="toolbar">
@@ -33094,7 +33336,65 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     function coordinateImportCommit(root2, operation) {
       return root2.coordinateImportCommit ? root2.coordinateImportCommit(operation) : operation((change, options) => root2.commitChange(change, options));
     }
-    function persistImportDraftImmediate(root2, draft, { syncCloud = true, updateSummary = true } = {}) {
+    async function recoverPersonalBankImport(root2, backup, confirm2) {
+      var _a2, _b2, _c2, _d, _e, _f, _g;
+      const cloud = root2.CloudAdapter;
+      const scope = cloud.importScope();
+      const before = JSON.stringify(root2.state);
+      const version2 = cloud.cloudVersion;
+      const current = () => scope === cloud.importScope() && scope === ImportStore.scope && JSON.stringify(root2.state) === before && cloud.cloudVersion === version2;
+      const { batch, additions } = planPersonalBankRecovery(root2.state, backup, scope, classifyOriginal);
+      if (scope !== "account:" + root2.state.meta.bookOwner) throw new Error("De persoonlijke administratie is gewijzigd.");
+      const proof = batch.providerRestartFrom;
+      const inactive = additions.savingsGoalLedger.filter((row) => row.active === false).length;
+      const proposed = additions.internalTransferPairs.filter((row) => row.status === "voorgesteld").length;
+      const preview = [
+        "Persoonlijk · " + batch.periodFrom + " t/m " + batch.periodTo,
+        batch.rows.length + " banktransacties, waarvan " + batch.rows.filter((row) => row.processingStatus === "goedgekeurd").length + " goedgekeurd.",
+        additions.savingsGoalLedger.length + " spaarboekingen, waarvan " + inactive + " inactief.",
+        additions.internalTransferPairs.length + " overboekingskoppelingen, waarvan " + proposed + " voorgesteld.",
+        "Andere gegevens blijven staan. Er wordt eerst een lokale noodkopie gemaakt."
+      ].join("\n");
+      if (!cloud.isConnected() || ((_a2 = root2.navigator) == null ? void 0 : _a2.onLine) === false) throw new Error("Maak eerst verbinding met de cloud.");
+      if (cloud.conflict) {
+        const conflict = await ImportStore.getJournal("conflict-compact-state");
+        const canonical5 = JSON.stringify(canonicalValue(root2.state));
+        if (!current() || !((_b2 = conflict == null ? void 0 : conflict.cloudChoice) == null ? void 0 : _b2.recovery) || conflict.status !== "conflict" || JSON.stringify(canonicalValue(conflict.localChoice.state)) !== canonical5 || JSON.stringify(canonicalValue(conflict.cloudChoice.state)) !== canonical5 || ((_d = (_c2 = conflict.conflicts) == null ? void 0 : _c2[0]) == null ? void 0 : _d.kind) !== "import-recovery-conflict") {
+          throw new Error("De standen verschillen of er is een ander conflict. Controleer eerst de synchronisatieconflicten.");
+        }
+        if (!confirm2(preview + "\n\nDe lokale en cloudstand zijn gelijk. Eerst dit conflict sluiten? Kies daarna de back-up opnieuw om het herstel te bevestigen.")) return;
+        if (!current() || !await resolveImportConflict(root2, "compact-state", "cloud")) throw new Error("De stand is gewijzigd. Controleer de synchronisatie opnieuw.");
+        return "Het gelijke conflict is afgehandeld. Wacht tot de cloud is bijgewerkt en kies daarna opnieuw de back-up. Er is nog niets hersteld.";
+      }
+      const ready = () => {
+        var _a3;
+        return current() && cloud.isConnected() && cloud.initialSyncComplete && !cloud.conflict && !cloud.pendingState && !cloud.writeInFlight && root2.DataAdapter.supportsAtomicImports && ((_a3 = root2.navigator) == null ? void 0 : _a3.onLine) !== false;
+      };
+      if (!ready()) throw new Error("Wacht tot de administratie volledig is gesynchroniseerd.");
+      assertProviderRestartState(root2.state, proof, { journals: await ImportStore.listJournal(), queue: await ImportStore.listSync() });
+      const parent = await resolveProviderImportBase(root2, proof.id);
+      assertProviderRestartParent(proof, parent);
+      assertProviderRestartParent(proof, await fetchImportFromCloud(root2, proof.id));
+      if (await resolveProviderImportBase(root2, batch.id)) throw new Error("Er is al een nieuwe bankimport. Dubbel herstel geblokkeerd.");
+      if (!ready()) throw new Error("De administratie is intussen gewijzigd. Controleer de back-up opnieuw.");
+      if (!confirm2(preview + "\n\nDeze bankimport herstellen en synchroniseren?")) return;
+      if (!ready() || !await root2.DataAdapter.backup(root2.state, "vóór gericht herstel bankimport") || !ready()) {
+        throw new Error("Geen actuele noodkopie bevestigd. Herstel gestopt.");
+      }
+      await persistImportDraftImmediate(root2, batch, { syncCloud: false, recovery: { ready, additions } });
+      if (scope !== cloud.importScope()) return;
+      let synced = false;
+      try {
+        await flushImportSync(root2);
+        synced = !(await ImportStore.listSync()).some((item) => item.importId === batch.id) && !cloud.conflict;
+      } catch (e) {
+      }
+      if (scope !== cloud.importScope()) return;
+      (_f = (_e = root2.FinizeBank) == null ? void 0 : _e.onImportRecovered) == null ? void 0 : _f.call(_e, batch.accountProfileId);
+      (_g = root2.renderActiveTab) == null ? void 0 : _g.call(root2);
+      return synced ? "Bankimport hersteld en gesynchroniseerd. Werk daarna de bank bij voor nieuwere boekingen." : "Bankimport lokaal hersteld. Cloudbevestiging ontbreekt nog. Controleer de synchronisatie en herstel niet opnieuw.";
+    }
+    function persistImportDraftImmediate(root2, draft, { syncCloud = true, updateSummary = true, recovery = null } = {}) {
       var _a2, _b2;
       if (!plain4(draft) || !draft.id) return Promise.reject(new Error("Importconcept mist een geldig ID."));
       const id = String(draft.id);
@@ -33106,6 +33406,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         if (updateSummary) updateDraftSummary(draft, { touch: false });
         else draft.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
         const stored = await ImportStore.getImport(id);
+        if (recovery && (stored || !recovery.ready())) throw new Error("De import is intussen gewijzigd. Herstel gestopt.");
         if (draft.providerRestartFrom && !stored) {
           if (draft.householdId !== restartScope || ImportStore.scope !== restartScope || ((_b3 = (_a3 = root2.CloudAdapter) == null ? void 0 : _a3.importScope) == null ? void 0 : _b3.call(_a3)) !== restartScope || !((_c2 = root2.DataAdapter) == null ? void 0 : _c2.supportsAtomicImports) || !((_e = (_d = root2.CloudAdapter) == null ? void 0 : _d.isConnected) == null ? void 0 : _e.call(_d)) || root2.CloudAdapter.conflict || root2.state.__finizePartialHistory) throw cloudImportError("bank-import-restart-blocked", "Nieuwe bankimport vereist gecontroleerde atomaire opslag en een volledige cloudbasis.");
           assertProviderRestartState(root2.state, draft.providerRestartFrom, { journals: await ImportStore.listJournal(), queue: await ImportStore.listSync() });
@@ -33128,8 +33429,23 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         draft.version = importVersion(stored || draft) + 1;
         draft.operationId = uid2("import-op");
         const baseSignature = JSON.stringify(root2.state), candidate = cloneState(root2.state);
+        if (recovery) {
+          if (!recovery.ready()) throw new Error("De stand is intussen gewijzigd. Herstel gestopt.");
+          for (const [key, items] of Object.entries(recovery.additions)) candidate[key].push(...cloneState(items));
+        }
         applyImportSummary(candidate, draft);
+        if (recovery) {
+          if (root2.state.activeImportId) candidate.activeImportId = root2.state.activeImportId;
+          const ledger = JSON.stringify(candidate.savingsGoalLedger);
+          synchronizeChangedSavings(candidate, root2.state);
+          if (ledger !== JSON.stringify(candidate.savingsGoalLedger)) throw new Error("Spaarboekingen zouden veranderen. Controleer eerst de gekoppelde doelen.");
+          assertFinancialMutationSafe(root2.state, candidate);
+          assertNoDuplicateSources(root2.state, candidate);
+          const validation = validateCore(candidate);
+          if (!validation.ok) throw new Error(validation.errors.join(" "));
+        }
         const previousQueue = (await ImportStore.listSync()).find((item) => item.importId === id);
+        if (recovery && (previousQueue || !recovery.ready())) throw new Error("De administratie is intussen gewijzigd. Herstel gestopt.");
         const scope = ImportStore.scope;
         const journal = { id: draft.operationId, importId: id, operation: "import-command", commitContractVersion: 1, durableBaseSignature: (_k = (_j = (_i = root2.DataAdapter) == null ? void 0 : _i.commitBaseSignature) == null ? void 0 : _j.call(_i)) != null ? _k : JSON.stringify(root2.state), status: "pending", intent: { type: "draft-save", operationId: draft.operationId }, baseSignature, candidate, batch: cloneState(draft), previousBatch: stored ? cloneState(stored) : null, previousQueue };
         await ImportStore.putJournal(journal);
@@ -33143,6 +33459,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         try {
           if ((_l = root2.DataAdapter) == null ? void 0 : _l.supportsAtomicImports) {
             if (ImportStore.scope !== scope) throw new Error("Het huishouden is tijdens opslaan gewijzigd.");
+            if (recovery && !recovery.ready()) throw new Error("De cloudstand is intussen gewijzigd. Herstel gestopt.");
             if (draft.providerRestartFrom && (scope !== restartScope || ((_n = (_m = root2.CloudAdapter) == null ? void 0 : _m.importScope) == null ? void 0 : _n.call(_m)) !== restartScope)) throw cloudImportError("import-conflict", "Het huishouden is tijdens de bevestigde bankimport gewijzigd.");
             const ok = await commit(() => applyFinancialCandidate(root2.state, candidate), { render: false, throwOnError: true, operationId: journal.id, importMutation: { batch: cloneState(draft), previousBatch: stored ? cloneState(stored) : null, journal, queue: { ...pendingQueueReceipt(draft), queuedAt: (/* @__PURE__ */ new Date()).toISOString(), attempts: 0 } } });
             if (!ok) throw new Error("De atomaire importopslag is afgewezen.");
@@ -33220,8 +33537,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       }
       return persistImportDraftImmediate(root2, draft, { syncCloud, updateSummary });
     }
-    async function persistImportDraft(root2, draft, options = {}) {
-      return persistImportDraftImmediate(root2, draft, options);
+    async function persistImportDraft(root2, draft, { syncCloud, updateSummary } = {}) {
+      return persistImportDraftImmediate(root2, draft, { syncCloud, updateSummary });
     }
     async function saveDraft(root2, draft, { sync = false } = {}) {
       return persistImportDraftImmediate(root2, draft, { syncCloud: sync, updateSummary: true });
@@ -33283,11 +33600,30 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         return false;
       }
     }
+    function deletionImpact(state2, batch) {
+      const sources = (state2.transactions || []).filter((tx) => {
+        var _a2;
+        return isBankSource(tx) && ((_a2 = tx.importReferences) == null ? void 0 : _a2.some((ref) => ref.batchId === batch.id));
+      });
+      const dates = sources.length ? sources.map((tx) => tx.bankOriginal.bankDate) : (batch.rows || []).map((row) => {
+        var _a2;
+        return (_a2 = row.bankOriginal) == null ? void 0 : _a2.bankDate;
+      });
+      const months = [...new Set(dates.filter(Boolean).map((date2) => date2.slice(0, 7)))].sort();
+      const count = dates.length || Number(batch.newCount);
+      const period = months.length ? months.join(", ") : [batch.periodFrom, batch.periodTo].filter(Boolean).join(" t/m ");
+      return (count ? count + (count === 1 ? " banktransactie" : " banktransacties") : "Aantal banktransacties onbekend") + (period ? " in " + period : "") + ".";
+    }
+    function protectedConcept(state2, summary) {
+      return summary.channel === "bank-api" || summary.id.startsWith("bank-api-") || (state2.transactions || []).some((tx) => tx.importBatchId === summary.id && (!isBankSource(tx) || tx.approvedProcessing));
+    }
     async function discardImportConcept(root2, id) {
-      var _a2;
+      var _a2, _b2;
       const summary = (root2.state.importSummaries || []).find((row) => row.id === id);
       if (!summary || summary.status !== "concept") throw new Error("Alleen een onverwerkt concept kan hier worden verwijderd.");
+      if (protectedConcept(root2.state, summary)) throw new Error("Deze import bevat bankgegevens of verwerkte transacties. Verwijderen als concept is geblokkeerd.");
       let draft = await ImportStore.getImport(id);
+      if ((draft == null ? void 0 : draft.channel) === "bank-api" || ((_a2 = draft == null ? void 0 : draft.rows) == null ? void 0 : _a2.some(isExplicitlyApproved))) throw new Error("Deze import is beschermd tegen verwijderen als concept.");
       if (!draft) {
         const dependencies = (root2.state.transactions || []).some((tx) => tx.importBatchId === id) || (root2.state.savingsGoalLedger || []).some((row) => row.importBatchId === id) || (root2.state.manualTransactionReplacements || []).some((row) => {
           var _a3;
@@ -33297,7 +33633,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         draft = { ...cloneState(summary), rows: [], lifecycle: "active", version: Number(summary.version) || 0 };
       }
       await commitImportCommand(root2, draft, { type: "delete" });
-      (_a2 = root2.renderActiveTab) == null ? void 0 : _a2.call(root2);
+      (_b2 = root2.renderActiveTab) == null ? void 0 : _b2.call(root2);
       return { ok: true, localCleanup: true, cloudCleanup: false };
     }
     function goalExists(state2, id) {
@@ -34711,7 +35047,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       var _a2, _b2, _c2;
       const modal = ensureModalRoot();
       const summary = (root2.state.importSummaries || []).find((item) => String(item.id) === String(id));
-      const canDiscard = String(root2.state.activeImportId || "") === String(id) && (summary == null ? void 0 : summary.status) === "concept";
+      const canDiscard = String(root2.state.activeImportId || "") === String(id) && (summary == null ? void 0 : summary.status) === "concept" && !protectedConcept(root2.state, summary);
       modal.innerHTML = `<div class="u4-import-modal u4-cloud-import-state" role="dialog" aria-modal="true" aria-label="Import uit cloud ophalen">
       <header class="u4-modal-head"><div><h2>${error2 ? "Import niet beschikbaar" : "Import uit cloud ophalen…"}</h2><p>${error2 ? "De lokale kopie ontbreekt. Finize probeert de veilig bewaarde importdetails te herstellen." : "De bankregels worden veilig op dit apparaat opgeslagen."}</p></div><button type="button" class="ghost" data-u4-close>Sluiten</button></header>
       <main class="u4-modal-body"><div class="u4-cloud-message">${error2 ? `<strong>Ophalen mislukt</strong><p>${esc(cloudImportMessage(error2))}</p><div class="u4-cloud-actions"><button type="button" class="ghost" data-u4-cloud-retry>Opnieuw proberen</button>${canDiscard ? '<button type="button" class="danger-ghost" data-u4-discard-concept>Concept verwijderen en nieuwe import toestaan</button>' : ""}</div>` : '<span class="u4-cloud-spinner" aria-hidden="true"></span><strong>Even geduld…</strong><p>Het oorspronkelijke CSV-bestand is niet nodig.</p>'}</div></main>
@@ -34721,7 +35057,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       (_b2 = modal.querySelector("[data-u4-cloud-retry]")) == null ? void 0 : _b2.addEventListener("click", () => openDraft(root2, id, { month }));
       (_c2 = modal.querySelector("[data-u4-discard-concept]")) == null ? void 0 : _c2.addEventListener("click", async (event2) => {
         const button = event2.currentTarget;
-        if (!await root2.confirmRemoval("Dit onverwerkte importconcept verwijderen? De financiële administratie en verwerkte imports blijven behouden.")) return;
+        if (!await root2.confirmRemoval("Dit onverwerkte importconcept verwijderen? " + deletionImpact(root2.state, summary))) return;
         button.disabled = true;
         try {
           await discardImportConcept(root2, id);
@@ -35359,11 +35695,18 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         }
         if (event2.target.closest("[data-u4-withdraw],[data-u4-restore],[data-u4-delete-batch]")) {
           const type = event2.target.closest("[data-u4-delete-batch]") ? "delete" : event2.target.closest("[data-u4-restore]") ? "restore" : "withdraw";
-          if (type === "delete" && !await root2.confirmRemoval("Deze batch permanent verwijderen? Alleen technisch verwijderbewijs blijft bewaard.")) return;
+          const impact = deletionImpact(root2.state, draft);
+          const scope = ImportStore.scope;
+          const version2 = importVersion(draft);
+          if (type === "withdraw" && !confirm("De hele import terugtrekken? " + impact)) return;
+          if (type === "delete" && !await root2.confirmRemoval("De hele import permanent verwijderen? " + impact + " Ook gekoppelde verwerkingen en spaarboekingen kunnen verdwijnen.")) return;
           try {
             await sessionWrite(draft);
-            const stored = await ImportStore.getImport(draft.id);
-            const result2 = await commitImportCommand(root2, stored || draft, { type });
+            const stored = await ImportStore.getImport(draft.id) || draft;
+            if (scope !== ImportStore.scope || version2 !== importVersion(stored) || impact !== deletionImpact(root2.state, stored)) {
+              throw new Error("De import is gewijzigd. Open de actuele import opnieuw.");
+            }
+            const result2 = await commitImportCommand(root2, stored, { type });
             applyFinancialCandidate(draft, cloneState(result2.batch));
             ImportEditors.delete(String(draft.id));
             if (type === "delete") closeDraft();
@@ -35382,7 +35725,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
           await root2.FinizeUpdate4Process(draft);
         }
         if (event2.target.closest("[data-u4-undo]")) {
-          if (confirm("Deze import terugtrekken?")) await commitImportCommand(root2, draft, { type: "withdraw" });
+          if (confirm("Deze import terugtrekken? " + deletionImpact(root2.state, draft))) await commitImportCommand(root2, draft, { type: "withdraw" });
         }
         if (event2.target.closest("[data-u4-reconcile]")) {
           if (confirm("De bestaande import vervangen door deze aangepaste verwerking?")) await reconcileImport(root2, draft);
@@ -36435,7 +36778,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         flushImportSync(root2).catch((error2) => console.warn("Importsynchronisatie uitgesteld.", error2));
       });
     }
-    return { resolveProviderImportBase, applySuggestionAlternative, applyBulkCategory, copiedProcessing, suggestionHtml, approveSelectedSources, inspectSourceAvailability, sourceRepairCandidates, planSourceRepair, commitSourceRepair, openTransactionSource, addProcessingSplit, removeProcessingSplit, redistributeProcessing, splitDifference, getTransactionAccountContext, getTransactionSource, getTransactionProcessingStatus, isTransactionFinanciallyActive, getTransactionOriginalBankData, beginImportEditor, persistLocalImportEditor, commitImportEditor, setProcessingType, selectFixedOccurrence, SCHEMA_VERSION, CLOUD_STORAGE_VERSION, CLOUD_READ_CONCURRENCY, OWNERS: OWNERS2, IMPORT_STATUSES, normalizeIban: normalizeIban2, normalizeRule, normalizeTransaction, normalizeCore, validateCore, calculateGoalSavedAmount, reconcileGoalSavedAmounts, chunkRows, canonicalValue, rowsChecksum, buildCloudImportEnvelope, assembleCloudImport, mapWithConcurrency, classifyCloudError, fetchImportFromCloud, resolveImportDetails, reconcileActiveImportReference, deleteCloudImportBestEffort, discardImportConcept, rowProcessingValidation, reopenStoredSource, approveStoredSource, normalizeText, matchIdentity, matchCandidates, detectDelimiter, parseDelimited, parseDate, parseAmount, detectFormat, inferMapping, hashText, fingerprint, organizationName, proposeType, recognitionProposal, fixedAmountAt, fixedRecognition, isExplicitlyApproved, importReviewState, markExplicitlyApproved, classifyOriginal, parseBankCsv, findProfile, createImportDraft, updateDraftSummary, compactSummary, validateDraft, transactionKind, expenseImpact, financialRows, advanceForTransaction, savingsForTransaction, detectInternalPairs, directionalBalances, proposeRepaymentAllocations, planImportCommand, commitImportCommand, deriveBatchReviewStatus, stageImportCloudWrites, preserveImportConflict, resolveImportConflict, preservePendingImportsBeforeRemote, planImportEffects, applyImportPlan, learnedRecognitionRules, rememberRecognitionRules, effectManifest, undoImportEffects, transactionFamily, applyTransactionFamily, ImportStore, persistImportDraft, scheduleImportDraftPersist, flushScheduledImportDraft, queueImportSync, flushImportSync, recoverJournal, install, round2: round24, uid: uid2, clone: cloneState, testRenderDraftModal: renderDraftModal };
+    return { recoverPersonalBankImport, resolveProviderImportBase, applySuggestionAlternative, applyBulkCategory, copiedProcessing, suggestionHtml, approveSelectedSources, inspectSourceAvailability, sourceRepairCandidates, planSourceRepair, commitSourceRepair, openTransactionSource, addProcessingSplit, removeProcessingSplit, redistributeProcessing, splitDifference, getTransactionAccountContext, getTransactionSource, getTransactionProcessingStatus, isTransactionFinanciallyActive, getTransactionOriginalBankData, beginImportEditor, persistLocalImportEditor, commitImportEditor, setProcessingType, selectFixedOccurrence, SCHEMA_VERSION, CLOUD_STORAGE_VERSION, CLOUD_READ_CONCURRENCY, OWNERS: OWNERS2, IMPORT_STATUSES, normalizeIban: normalizeIban2, normalizeRule, normalizeTransaction, normalizeCore, validateCore, calculateGoalSavedAmount, reconcileGoalSavedAmounts, chunkRows, canonicalValue, rowsChecksum, buildCloudImportEnvelope, assembleCloudImport, mapWithConcurrency, classifyCloudError, fetchImportFromCloud, resolveImportDetails, reconcileActiveImportReference, deleteCloudImportBestEffort, discardImportConcept, rowProcessingValidation, reopenStoredSource, approveStoredSource, normalizeText, matchIdentity, matchCandidates, detectDelimiter, parseDelimited, parseDate, parseAmount, detectFormat, inferMapping, hashText, fingerprint, organizationName, proposeType, recognitionProposal, fixedAmountAt, fixedRecognition, isExplicitlyApproved, importReviewState, markExplicitlyApproved, classifyOriginal, parseBankCsv, findProfile, createImportDraft, updateDraftSummary, compactSummary, validateDraft, transactionKind, expenseImpact, financialRows, advanceForTransaction, savingsForTransaction, detectInternalPairs, directionalBalances, proposeRepaymentAllocations, planImportCommand, commitImportCommand, deriveBatchReviewStatus, stageImportCloudWrites, preserveImportConflict, resolveImportConflict, preservePendingImportsBeforeRemote, planImportEffects, applyImportPlan, learnedRecognitionRules, rememberRecognitionRules, effectManifest, undoImportEffects, transactionFamily, applyTransactionFamily, ImportStore, persistImportDraft, scheduleImportDraftPersist, flushScheduledImportDraft, queueImportSync, flushImportSync, recoverJournal, install, round2: round24, uid: uid2, clone: cloneState, testRenderDraftModal: renderDraftModal };
   });
   var FinizeImportRuntime = globalThis.FinizeUpdate4Runtime;
 
