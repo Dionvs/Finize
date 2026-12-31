@@ -100,7 +100,8 @@ test('Conflictbackup bewaart beide versies zonder keuzes of financiën te wijzig
   expect(exported.conflict).toEqual(before.journal);
   expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before.state);
   expect(await page.evaluate(async()=>await FinizeUpdate4.importStore.getJournal('conflict-compact-state'))).toEqual(before.journal);
-  await expect(page.getByRole('button',{name:'Cloudstand behouden',exact:true})).toBeVisible();
+  await expect(page.locator('[data-conflict-comparison]')).toContainText('Maak verbinding met de cloud');
+  await expect(page.locator('[data-use-cloud],[data-use-current],[data-u4-resolve]')).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1)).toBe(false);
   await page.reload();await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   expect(await page.evaluate(async()=>await FinizeUpdate4.importStore.getJournal('conflict-compact-state'))).toEqual(before.journal);

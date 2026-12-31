@@ -325,3 +325,21 @@
 .u4-suggestion ul{margin:0;padding-inline-start:20px}
 .u4-suggestion[data-suggestion-status=conflict]>strong{color:var(--red)}
 .u4-dependent-grid [data-u4-savings-proposals]{grid-column:1/-1;overflow-wrap:anywhere}
+
+.account-bank .sync-warning,#saveStatus.sync-warning{
+  display:flex;align-items:center;gap:var(--space-xs);color:var(--danger-text);
+  background:transparent;border:0;text-align:left;cursor:pointer;font-weight:600;
+}
+.account-bank .sync-warning{font-size:var(--type-small);padding:0;min-height:44px}
+#saveStatus.sync-warning .ui-svg{width:18px;height:18px;flex:none}
+.u4-receipt.conflict-comparison{display:grid;gap:var(--space-s);min-width:0;width:100%;max-width:640px;margin:auto}
+.conflict-comparison [data-choices],.conflict-comparison article,.conflict-comparison [data-selected-backup]:not(:empty){
+  display:grid;gap:var(--space-xs);min-width:0;overflow-wrap:anywhere;
+}
+.conflict-comparison article{border-top:1px solid var(--border-default);padding-block:var(--space-s)}
+.conflict-comparison p{margin:0;color:var(--text-secondary);font-size:var(--type-small)}
+.conflict-comparison .comparison-change{color:var(--text-primary);font-weight:600}
+.conflict-comparison label,.conflict-comparison select{width:100%;min-width:0;max-width:100%}
+.conflict-comparison summary{cursor:pointer;color:var(--action-primary);padding-block:var(--space-xs)}
+.conflict-comparison ul{padding-inline-start:var(--space-s);font-size:var(--type-small)}
+#saveStatus.sync-warning::before{content:none}
