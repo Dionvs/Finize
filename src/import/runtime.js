@@ -1,7 +1,7 @@
 import { CLOUD_STORAGE_VERSION, CLOUD_READ_CONCURRENCY, chunkRows, canonicalValue, rowsChecksum, buildCloudImportEnvelope, assembleCloudImport, cloudImportError, hashText, readImportChunks, mapWithConcurrency } from './cloud-import-codec.mjs';
 import { applyProviderObservations, planPersonalBankRecovery } from './enable-banking-adapter.mjs';
 import { recordHistoricalPlanBasis } from '../core/historical-savings.mjs';
-import { assertProviderRestartState, assertProviderRestartParent, detachRestoredImport } from './bank-import-generation.mjs';
+import { assertProviderRestartState, assertProviderRestartParent, detachRestoredImport, verifyRestoredCache } from './bank-import-generation.mjs';
 import { isSavingsIncomeSource, savingsContributionCapacity } from '../core/savings-contributions.mjs';
 import { savingsLinkProposals } from '../core/savings-link-proposals.mjs';
 import { fixedCashDate } from '../core/liquidity-settings.mjs';
@@ -2628,7 +2628,17 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       proof.lifecycle==='deleted'&&book.importSummaries?.some(summary=>summary.id===proof.id&&
         summary.channel==='bank-api'&&summary.version+1===proof.version))||null;
   }
-  async function prepareBankRelink(root,book,proof){
+  function bankVersion(record){
+    if(!record)return 'ontbreekt';
+    const label={deleted:'verwijderd',active:'actief',withdrawn:'teruggetrokken'}[record.lifecycle]||'onbekend';
+    return label+' v'+importVersion(record);
+  }
+  function bankOverview(book,proof,local,parent){
+    const summary=book.importSummaries.find(item=>item.id===proof.id);
+    return 'Administratie '+bankVersion(summary)+' · lokale import '+bankVersion(local)+
+      ' · cloudimport '+bankVersion(parent)+' · verwijderbewijs v'+proof.version+'.';
+  }
+  async function prepareBankRelink(root,book,proof,review){
     const cloud=root.CloudAdapter,scope=cloud.importScope(),ref=cloud.docRef;
     if(scope!=='account:'+book.meta.bookOwner||ImportStore.scope!==scope)throw new Error('Andere administratie geopend.');
     const server=async id=>{
@@ -2637,15 +2647,36 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       return snap.exists()?snap.data():null;
     };
     const parent=await server(proof.id);
-    const local=await ImportStore.getImport(proof.id);
+    const local=await ImportStore.request(IMPORT_STORE,'readonly',store=>store.get(proof.id));
+    if(cloud.docRef!==ref||scope!==ImportStore.scope)throw new Error('De administratie is gewijzigd.');
+    review.bankOverview=bankOverview(book,proof,local,parent);
     const summary=book.importSummaries.find(item=>item.id===proof.id);
-    if(parent?.lifecycle==='active'&&sameImportOperation(parent,summary)&&sameImportOperation(local,summary))return {candidate:book};
+    if(parent?.lifecycle==='active'&&parent.id===proof.id&&sameImportOperation(parent,summary)){
+      if(!local||local.lifecycle!=='active')throw new Error('De actieve cloudimport heeft geen overeenkomende lokale kopie.');
+      verifyRestoredCache(book,local,proof,scope);
+      const remoteSummary=review.remote.importSummaries.find(item=>item.id===proof.id);
+      if(!sameImportOperation(remoteSummary,summary)||parent.accountProfileId!==summary.accountProfileId||
+        parent.householdId!==scope||!parent.rowsSha256||parent.rowsSha256!==buildCloudImportEnvelope(local).header.rowsSha256)
+        throw new Error('De inhoud van de actieve cloudimport kon niet worden bevestigd.');
+      return {candidate:book};
+    }
+    if(!parent||parent.lifecycle!=='deleted'||!sameImportOperation(parent,proof))
+      throw new Error('De cloud bevestigt deze verwijdering niet.');
     assertProviderRestartParent(proof,parent);
-    if(local)assertProviderRestartParent(proof,local);
+    let reviewedCache;
+    if(local?.lifecycle==='active'){
+      verifyRestoredCache(book,local,proof,scope);
+      if((await ImportStore.listSync()).some(item=>(item.importId||item.id)===proof.id))
+        throw new Error('De lokale bankimport heeft nog een openstaande wijziging.');
+      reviewedCache=JSON.stringify(local);
+    }else if(local){
+      if(!sameImportOperation(local,proof))throw new Error('Het lokale verwijderbewijs wijkt af.');
+      assertProviderRestartParent(proof,local);
+    }
     const candidate=detachRestoredImport(book,proof);
     assertProviderRestartState(candidate,proof);
     const {batch,additions}=planPersonalBankRecovery(candidate,book,scope,classifyOriginal);
-    if(await server(batch.id)||await ImportStore.getImport(batch.id))throw new Error('Er bestaat al een opvolgende bankimport. Dubbel herstel geblokkeerd.');
+    if(await server(batch.id)||await ImportStore.request(IMPORT_STORE,'readonly',store=>store.get(batch.id)))throw new Error('Er bestaat al een opvolgende bankimport. Dubbel herstel geblokkeerd.');
     const operationId=uid('import-op');
     Object.assign(batch,{operationId,version:1,baseVersion:0,updatedAt:new Date().toISOString()});
     // Preserve ordering, including split lines and inactive ledger entries.
@@ -2659,13 +2690,14 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     candidate.activeImportId=book.activeImportId===proof.id?batch.id:book.activeImportId;
     assertProviderRestartState(candidate,proof);
     if(cloud.docRef!==ref||scope!==ImportStore.scope)throw new Error('De administratie is gewijzigd.');
-    return {candidate,importMutation:{batch,relink:proof,previousBatch:null,
+    return {candidate,importMutation:{batch,relink:proof,reviewedCache,previousBatch:null,
       journal:{id:operationId,importId:batch.id,operation:'import-command',commitContractVersion:1,
         intent:{type:'draft-save',operationId},batch},
       queue:{...pendingQueueReceipt(batch),queuedAt:batch.updatedAt,attempts:0}}};
   }
   async function applyReviewedChoice(root,review,conflict,chosen){
     const cloud=root.CloudAdapter;
+    review.bankOverview='';
     const proof=restoredBankProof(chosen,conflict)||restoredBankProof(chosen,{cloudChoice:{state:review.remote,recovery:true}});
     // A compact snapshot alone cannot recreate arbitrary CSV batches or later bank operations.
     const headers=(book,exclude)=>JSON.stringify([book.importSummaries||[],book.importDeletionProofs||[]].map(rows=>
@@ -2676,18 +2708,25 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       headers(chosen,proof?.id)!==headers(review.remote,proof?.id)){
       throw new Error('Andere importversies zijn gewijzigd. Beoordeel eerst de betrokken imports om verlies te voorkomen.');
     }
-    const {candidate,importMutation}=proof?await prepareBankRelink(root,chosen,proof):{candidate:chosen};
+    const {candidate,importMutation}=proof?await prepareBankRelink(root,chosen,proof,review):{candidate:chosen};
     if(review.ref!==cloud.docRef||UI.conflicts.get(conflict.importId)!==conflict||UI.conflicts.size!==1)
       throw new Error('Beoordeel andere openstaande conflicten eerst afzonderlijk.');
     if(!await cloud.commitConflictChoice(review,conflict,candidate,importMutation))return;
     if(review.ref!==cloud.docRef)return;
     forgetConflict(root,conflict.importId);
     cloud.conflict=UI.conflicts.size>0;
-    if(importMutation)ImportStore.bankReadCache.set(importMutation.batch.id,clone(importMutation.batch));
+    if(importMutation){
+      ImportStore.bankReadCache.delete(proof.id);
+      if(UI.draft?.id===proof.id)UI.draft=null;
+      ImportStore.bankReadCache.set(importMutation.batch.id,clone(importMutation.batch));
+    }
     cloud.queueSave(root.state,{imports:Boolean(importMutation)});
     const synced=await cloud.flushQueue();
     if(review.ref!==cloud.docRef)return;
-    if(synced&&importMutation)root.FinizeBank?.onImportRecovered?.(importMutation.batch.accountProfileId);
+    if(synced&&!cloud.conflict&&proof){
+      const profileId=chosen.importSummaries.find(item=>item.id===proof.id)?.accountProfileId;
+      if(profileId)root.FinizeBank?.onImportRecovered?.(profileId);
+    }
     closeDraft();
     root.renderActiveTab();
     root.alert(synced&&!cloud.conflict?'Keuze opgeslagen en door de cloud bevestigd.':
@@ -2746,9 +2785,18 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       const month=selectedImportMonth(root);
       const local=review.local,remote=review.remote;
       const backups=cloud.conflictBackups();
-      const relink=restoredBankProof(local,conflict)||restoredBankProof(local,{cloudChoice:{state:remote,recovery:true}});
-      const context=section.querySelector('[data-choices]');
       status.textContent='Vergeleken met de huidige lokale stand. Tijden in Nederland.';
+      const relink=restoredBankProof(local,conflict)||restoredBankProof(local,{cloudChoice:{state:remote,recovery:true}});
+      if(relink){
+        const [localBatch,serverBatch]=await Promise.all([
+          ImportStore.request(IMPORT_STORE,'readonly',store=>store.get(relink.id)),
+          cloud.modules.firestore.getDocFromServer(cloud.importRef(relink.id))
+        ]).catch(()=>[]);
+        if(!current()||review.ref!==cloud.docRef)return;
+        status.textContent+=' '+(serverBatch?bankOverview(local,relink,localBatch,serverBatch.exists()?serverBatch.data():null):
+          'De importversies konden niet worden opgehaald.');
+      }
+      const context=section.querySelector('[data-choices]');
       context.innerHTML='<article>'+comparisonCard('Nu op dit apparaat',local,month)+
         '<button class="ghost" data-use-current>'+ (relink?'Herstelde bankimport koppelen':'Lokale stand behouden')+'</button></article>'+
         '<article>'+comparisonCard('Laatste cloudstand',remote,month,bookDifference(local,remote))+
@@ -2771,8 +2819,8 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
           await applyReviewedChoice(root,review,conflict,book);
         }catch(error){
           if(!current())return;
-          const message=error.code==='bank-import-restart-blocked'||error.code==='import-conflict'
-            ?'De bankimport past niet bij deze stand. Controleer de importversies voordat je verdergaat.':error.message;
+          const reason=error.reason||(error.message===error.code?'De importversie kon niet worden bevestigd.':error.message);
+          const message=[reason,review.bankOverview].filter(Boolean).join('\n');
           status.textContent=message;
           root.alert(message);
         }finally{saving=false;context.inert=false;}

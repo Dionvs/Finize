@@ -115,6 +115,7 @@ async function bootDeletedPersonal(page,width){
    if(!error.message.includes('geblokkeerd'))throw error;
   });
   window.copyBeforeDelete=structuredClone(state);
+  window.activeBeforeDelete=await runtime.ImportStore.getImport(batch.id);
   if(!await DataAdapter.backup(state,'synthetic'))throw Error('backup failed');
   await runtime.commitImportCommand(window,batch,{type:'delete'});
   remoteBankImports.set(batch.id,await runtime.ImportStore.getImport(batch.id));
@@ -281,3 +282,68 @@ for(const width of [320,390,1280])test('Conflict vanuit header vergelijkt actuel
  await expect(header).toHaveCount(0);
  expect(await page.evaluate(()=>state.transactions.some(row=>row.id==='extra'))).toBe(width!==390);
 });
+
+for(const scenario of ['herstel','andere bron','latere wijziging','andere cloudversie','wachtrij','beide actief','andere cloudinhoud']){
+ test('Bankversies 120 en 121 · '+scenario,async({page})=>{
+  await restoredConflict(page,390);
+  await page.locator('[data-u4-close]').first().click();
+  const before=await page.evaluate(async scenario=>{
+    const store=FinizeUpdate4Runtime.ImportStore;
+    const previous=structuredClone(activeBeforeDelete);
+    previous.version=120;
+    const chosen=structuredClone(copyBeforeDelete);
+    chosen.importSummaries[0].version=120;
+    const journal=await store.getJournal('conflict-compact-state');
+    const deleted=journal.cloudChoice.state;
+    const proof=deleted.importDeletionProofs.at(-1);
+    proof.version=121;
+    const server=['beide actief','andere cloudinhoud'].includes(scenario)
+      ?FinizeUpdate4.buildCloudImportEnvelope(previous).header:structuredClone(proof);
+    if(scenario==='andere cloudinhoud')server.rowsSha256='changed';
+    if(scenario==='andere cloudversie')server.version=122;
+    remoteBankImports.set(previous.id,server);
+    if(scenario==='andere bron')previous.rows[0].bankOriginal.amount+=5;
+    await store.deleteImport(previous.id);
+    await store.putImport(previous);
+    if(scenario==='wachtrij')await store.putSync({id:previous.id,importId:previous.id,version:120,operationId:previous.operationId});
+    await DataAdapter.save(chosen,{queueCloud:false,throwOnError:true});
+    DataAdapter.adoptDurableState(chosen);
+    mockHead.state=structuredClone(state);
+    await FinizeImportSync.preserveConflict(journal.localChoice,journal.cloudChoice,journal.conflicts);
+    if(scenario==='latere wijziging'){
+      const backup=DataAdapter.backup.bind(DataAdapter);
+      DataAdapter.backup=async(...args)=>{
+        const saved=await backup(...args);
+        await store.putImport({...previous,version:121,operationId:'changed'});
+        return saved;
+      };
+    }
+    FinizeUpdate4.openConflicts();
+    return JSON.stringify(await DataAdapter.readDurableState());
+  },scenario);
+  const panel=page.locator('[data-conflict-comparison]');
+  await expect(panel).toContainText('lokale import actief v120');
+  await expect(panel).toContainText('verwijderbewijs v121');
+  const dialogs=[];
+  page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
+  await panel.getByRole('button',{name:'Herstelde bankimport koppelen'}).click();
+  await expect.poll(()=>dialogs.length).toBe(2);
+  const result=await page.evaluate(async()=>{
+    const store=FinizeUpdate4Runtime.ImportStore;
+    const parent=await store.getImport(oldProof.id);
+    return {durable:JSON.stringify(await DataAdapter.readDurableState()),count:state.transactions.length,
+      status:(await store.getJournal('conflict-compact-state')).status,parent:parent.lifecycle,
+      queued:(await store.listSync()).map(row=>row.importId===oldProof.id)};
+  });
+  if(['herstel','beide actief'].includes(scenario)){
+    expect(dialogs[1]).toContain('lokaal bewaard');
+    expect(result).toMatchObject({count:3,status:'resolved',parent:scenario==='herstel'?'deleted':'active',
+      queued:scenario==='herstel'?[false]:[]});
+  }else{
+    expect(dialogs[1]).toContain('verwijderbewijs v121');
+    expect(dialogs[1]).toContain({'andere bron':'originele bankgegevens','latere wijziging':'gewijzigd',
+      'andere cloudversie':'cloudimport verwijderd v122','wachtrij':'openstaande wijziging','andere cloudinhoud':'inhoud van de actieve cloudimport'}[scenario]);
+    expect(result).toMatchObject({durable:before,status:'conflict',parent:'active',queued:scenario==='wachtrij'?[true]:[]});
+  }
+ });
+}
