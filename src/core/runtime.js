@@ -4853,6 +4853,47 @@ function bindBackupHistory(panel){
     if(entry.legacy && await backupDigest(JSON.stringify(copy))!==entry.digest)throw new Error('Oude kopie gewijzigd');
     return copy;
   }
+  let checking=false;
+  async function review(load){
+    if(checking||!current())return;
+    checking=true;
+    status.textContent='Bankimport controleren…';
+    try{
+      const book=await load();
+      if(!current())return;
+      const result=await window.FinizeUpdate4Runtime.recoverPersonalBankImport(window,book,
+        message=>current()&&window.confirm(message));
+      if(key!==activeStorageKeys()?.backup)return;
+      if(result)window.alert(result);
+      if(current())status.textContent=result||'Herstel geannuleerd.';
+    }catch(error){
+      if(key!==activeStorageKeys()?.backup)return;
+      const message=error.code==='bank-import-restart-blocked'||error.code==='import-conflict'
+        ?'Er zijn nog verwijzingen naar de oude import of openstaande wijzigingen. Controleer de synchronisatie.'
+        :error.message||'Herstel kon niet worden bevestigd. Controleer de lokale en cloudstand.';
+      if(current())status.textContent=message;
+      window.alert(message);
+    }finally{checking=false;}
+  }
+  const file=panel.querySelector('[data-bank-backup-file]');
+  if(file){
+    panel.querySelector('[data-bank-backup-choose]').onclick=()=>file.click();
+    file.onchange=()=>{
+      const selected=file.files[0];
+      file.value='';
+      if(!selected)return;
+      review(async()=>{
+        const json=JSON.stringify(JSON.parse(await selected.text()));
+        for(const id of await stateBackupStore.listKeys(key)){
+          if(!current())return;
+          let copy;
+          try{copy=await read({id});}catch{continue;}
+          if(JSON.stringify(copy.state)===json)return copy.state;
+        }
+        throw new Error('Bestand niet herkend als gecontroleerde lokale back-up van deze administratie.');
+      });
+    };
+  }
   function show(entry,copy){
     const book=copy.state;
     const imports=(book.importSummaries||[]).filter(row=>!['deleted','withdrawn'].includes(row.lifecycle));
@@ -4881,6 +4922,15 @@ function bindBackupHistory(panel){
         row.querySelector('p').textContent='Download gestopt. Controleer de kopie opnieuw.';
       }finally{button.disabled=false;}
     };
+    if(file&&!entry.legacy&&imports.some(item=>item.channel==='bank-api'&&
+      state.importDeletionProofs?.some(proof=>proof.id===item.id&&proof.version===item.version+1))){
+      const recover=document.createElement('button');
+      recover.className='ghost';
+      recover.type='button';
+      recover.textContent='Bankherstel bekijken';
+      recover.onclick=()=>review(async()=>(await read(entry)).state);
+      row.append(recover);
+    }
     list.append(row);
   }
   panel.ontoggle=async()=>{
@@ -4948,6 +4998,10 @@ function renderDataTab(){
         <summary>Lokale back-ups bekijken</summary>
         <p>Alleen noodback-ups van deze administratie op dit apparaat. Downloaden verandert niets. Een kopie kan onvolledig zijn en bevat privégegevens.</p>
         <p role="status"></p>
+        ${normalizeAccountSession(activeAuthSession)?.book==='personal'&&state.importDeletionProofs?.some(proof=>proof.id?.startsWith('bank-api-'))?`
+          <p>Een verwijderde bankimport herstellen? Kies een lokale kopie of het bijbehorende JSON-bestand. Je ziet eerst wat er terugkomt.</p>
+          <button type="button" class="ghost" data-bank-backup-choose>Kies JSON voor bankherstel</button>
+          <input type="file" accept=".json,application/json" hidden data-bank-backup-file>`:''}
         <div data-backup-list></div>
       </details>
       <div class="toolbar">

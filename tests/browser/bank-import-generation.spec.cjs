@@ -86,3 +86,85 @@ for(const width of [320,390,430])test('manual bank update shows explicit new-bun
  await expect(page.locator('[data-bank-sync]')).toBeEnabled();await page.locator('[data-bank-sync]').click();await expect.poll(()=>page.evaluate(async()=>(await FinizeUpdate4Runtime.ImportStore.listImports()).length)).toBe(3);await expect(page.locator('[data-bank-sync]')).toBeEnabled();expect(confirmations).toBe(1);
  const result=await page.evaluate(async()=>({imports:(await FinizeUpdate4Runtime.ImportStore.listImports()).length,newSource:state.transactions.find(t=>t.accountProfileId==='joint'),overflow:document.documentElement.scrollWidth>innerWidth+1}));expect(result.imports).toBe(3);expect(result.newSource.processingStatus).toBe('nakijken');expect(result.overflow).toBe(false);
 });
+
+for(const width of [390,1280])test('Persoonlijk bankherstel controleert bron, behoudt keuzes en weigert dubbel herstel '+width,async({page})=>{
+ await page.setViewportSize({width,height:850});
+ await page.route('https://**',route=>route.abort());
+ await page.addInitScript(()=>{
+  const user={uid:'synthetic-alex',email:'alex@example.invalid',emailVerified:true};
+  window.__FINIZE_AUTH_ENABLED__=true;
+  window.__FINIZE_AUTH_TEST_DRIVER__={
+   initialize:callback=>callback(user),
+   loadAssignment:()=>({kind:'account',displayName:'Alex',role:'dion',householdId:null,book:'personal'}),
+   getHouseholdMembers:()=>[],getProfile:()=>({displayName:'Alex'}),invitations:async()=>[]
+  };
+ });
+ await page.goto('/');
+ await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ await configure(page);
+ const info=await page.evaluate(async()=>{
+  const runtime=FinizeUpdate4Runtime;
+  await commitChange(s=>s.accountProfiles.push({id:'personal',name:'Test',identifier:'NL20INGB0001234567',accountType:'payment',accountOwner:'dion',status:'active'}),{render:false,throwOnError:true});
+  const snapshot=bankSnapshot('personal');
+  snapshot.transactions.push({...snapshot.transactions[0],entry_reference:'second',booking_date:'2026-10-24'});
+  let batch=await FinizeBank.ingest(snapshot,CloudAdapter.importScope());
+  await runtime.commitImportCommand(window,batch,{type:'source-approve',rowId:batch.rows[0].id});
+  snapshot.runId="synthetic-repeat";
+  batch=await FinizeBank.ingest(snapshot,CloudAdapter.importScope());
+  await runtime.discardImportConcept(window,batch.id).then(()=>{throw Error('discard succeeded');},error=>{
+   if(!error.message.includes('geblokkeerd'))throw error;
+  });
+  window.copyBeforeDelete=structuredClone(state);
+  if(!await DataAdapter.backup(state,'synthetic'))throw Error('backup failed');
+  await runtime.commitImportCommand(window,batch,{type:'delete'});
+  remoteBankImports.set(batch.id,await runtime.ImportStore.getImport(batch.id));
+  await commitChange(s=>{s.meta.laterChoice='keep';},{render:false,throwOnError:true});
+  CloudAdapter.pendingState=null; // Simulate the confirmed deletion and later metadata write.
+  const before=JSON.stringify(state);
+  const wrong=structuredClone(copyBeforeDelete);
+  wrong.meta.bookOwner='other';
+  let rejected=false;
+  try{await runtime.recoverPersonalBankImport(window,wrong,()=>true);}catch{rejected=true;}
+  CloudAdapter.conflict=true;
+  let conflictBlocked=false;
+  try{await runtime.recoverPersonalBankImport(window,copyBeforeDelete,()=>true);}catch(error){conflictBlocked=error.message.includes('conflict');}
+  if(!conflictBlocked)throw Error('unverified conflict accepted');
+  const journal={id:'conflict-compact-state',operation:'conflict',status:'conflict',importId:'compact-state',
+   conflicts:[{kind:'import-recovery-conflict'}],localChoice:{state:structuredClone(state)},
+   cloudChoice:{state:structuredClone(state),recovery:true}};
+  await runtime.ImportStore.putJournal(journal);
+  let asked=false;
+  await runtime.recoverPersonalBankImport(window,copyBeforeDelete,message=>{asked=message.includes('conflict sluiten');return false;});
+  if(!asked)throw Error('missing separate conflict confirmation');
+  await runtime.ImportStore.deleteJournal(journal.id);
+  CloudAdapter.conflict=false;
+  await runtime.recoverPersonalBankImport(window,copyBeforeDelete,()=>false);
+  return {rejected,same:JSON.stringify(state)===before};
+ });
+ expect(info).toEqual({rejected:true,same:true});
+ if(width<768){
+  await page.locator('#bottomNav [data-tab=settings]').click();
+  await page.locator('[data-profile-open=backup]').click();
+ }else await page.evaluate(()=>document.querySelector('#tabs [data-tab=data]').click());
+ await page.locator('.backup-history summary').click();
+ const messages=[];
+ page.on('dialog',async dialog=>{messages.push(dialog.message());await dialog.accept();});
+ if(width===390)await page.getByRole('button',{name:'Bankherstel bekijken'}).first().click();
+ else await page.locator('[data-bank-backup-file]').setInputFiles({name:'test.json',mimeType:'application/json',buffer:Buffer.from(await page.evaluate(()=>JSON.stringify(copyBeforeDelete)))});
+ await expect.poll(()=>messages.length).toBeGreaterThan(0);
+ expect(messages[0]).toContain('2 banktransacties');
+ await expect.poll(()=>messages.length).toBe(2);
+ expect(messages[1]).toContain('lokaal hersteld');
+ const result=await page.evaluate(async()=>{
+  const before=JSON.stringify(state);
+  let blocked=false;
+  try{await FinizeUpdate4Runtime.recoverPersonalBankImport(window,copyBeforeDelete,()=>true);}catch{blocked=true;}
+  const unchanged=JSON.stringify(state)===before;
+  const snapshot=bankSnapshot('personal');
+  snapshot.transactions.push({...snapshot.transactions[0],entry_reference:'third',booking_date:'2026-10-25'});
+  await FinizeBank.ingest(snapshot,CloudAdapter.importScope());
+  return {blocked,unchanged,choice:state.meta.laterChoice,sources:state.transactions.filter(t=>t.recordRole==='bank-source').length,
+    approved:state.transactions.filter(t=>t.recordRole==='bank-source'&&t.processingStatus==='goedgekeurd').length};
+ });
+ expect(result).toEqual({blocked:true,unchanged:true,choice:'keep',sources:3,approved:1});
+});

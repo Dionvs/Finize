@@ -595,3 +595,24 @@ test('P3 meetproef verwerkt zeven snapshots per rekening en toont het saldo vÃ³Ã
   expect(result.counts.commits).toBe(baseline?14:2);
   expect(acknowledged.size).toBe(14);
 });
+
+test('Handmatige refresh blijft bruikbaar tijdens wachttijd na mislukte automatische poging',async({page})=>{
+ await boot(page);
+ await page.route('http://127.0.0.1:4999/bank/auto/next',route=>route.fulfill({
+  status:503,contentType:'application/json',body:JSON.stringify({error:'provider-unavailable'})
+ }));
+ await page.evaluate(async()=>{
+  CloudAdapter.initialSyncComplete=true;
+  CloudAdapter.isConnected=()=>true;
+  FinizeAuth.assignment={bankAccess:true,householdId:CloudAdapter.importScope()};
+  await FinizeBank.catchUpBook();
+ });
+ const sync=page.locator('[data-bank-sync]:visible');
+ await expect(sync).toBeEnabled();
+ await expect(page.locator('[data-bank-status]:visible')).toContainText('tijdelijk niet bereikbaar');
+ await expect(page.locator('[data-bank-status]:visible')).not.toContainText('Automatisch opgehaald');
+ const request=page.waitForRequest('http://127.0.0.1:4999/bank/sync');
+ await sync.click();
+ await request;
+ await expect(sync).toBeEnabled();
+});

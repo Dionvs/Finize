@@ -63,3 +63,42 @@ test('record cloud preserves restart identity and tombstone; missing or changed 
  const encoded=await buildRecordSnapshot(s,imports),decoded=await decodeRecordSnapshot(encoded,encoded.records);assert.deepEqual(decoded.imports,imports);assert.deepEqual(decoded.state,s);
  await assert.rejects(()=>buildRecordSnapshot(s,[batch]),{code:'import-conflict'});await assert.rejects(()=>buildRecordSnapshot({...s,importDeletionProofs:[{...proof,version:99}]},imports),{code:'import-conflict'});
 });
+
+test('Personal recovery preserves inactive savings and proposed pair, rejects changed account, collisions and partial history',()=>{
+ const {planPersonalBankRecovery}=require('../src/import/enable-banking-adapter.mjs');
+ const {ensureImportBankSources}=require('../src/core/bank-sources.mjs');
+ const s=state();
+ Object.assign(s.meta,{book:'personal',bookOwner:'test-user',personalRole:'dion'});
+ s.accountProfiles=[{id:'p',accountOwner:'dion',identifier:'NL20INGB0001234567',status:'active'}];
+ const snapshot={version:1,runId:'synthetic',householdId:'account:test-user',accountProfileId:'p',
+  account:{iban:s.accountProfiles[0].identifier,identificationHash:'synthetic-hash'},fromDate:'2026-09-01',toDate:'2026-10-25',
+  fetchedAt:'2026-10-26T12:00:00Z',balances:[],transactions:Array.from({length:55},(_,n)=>({
+   entry_reference:'synthetic-'+n,status:'BOOK',booking_date:n<20?'2026-09-03':'2026-10-01',
+   transaction_amount:{amount:'15.00',currency:'EUR'},credit_debit_indicator:'DBIT',remittance_information:['Synthetic']
+  }))};
+ const batch=stageProviderSnapshot(snapshot,s,null,[],u.classifyOriginal);
+ batch.version=10;
+ s.importSummaries.push(u.compactSummary(batch));
+ ensureImportBankSources(s,batch);
+ const tx={...structuredClone(s.transactions[0]),id:'split',recordRole:undefined,importReferences:undefined};
+ s.transactions.push(tx);
+ s.savingsGoalLedger.push({id:'s',transactionId:tx.id,goalId:'old-goal',importBatchId:batch.id,active:false,status:'inactief',source:'bank-import'});
+ s.internalTransferPairs.push({id:'pair',transactionIds:[tx.id],status:'voorgesteld'});
+ const current=structuredClone(s);
+ current.transactions=[];current.internalTransferPairs=[];current.savingsGoalLedger.pop();current.importSummaries=[];
+ current.importDeletionProofs=[{...proof,id:batch.id,version:11}];
+ const before=structuredClone(current);
+ const plan=()=>planPersonalBankRecovery(current,s,snapshot.householdId,u.classifyOriginal);
+ const result=plan();
+ assert.deepEqual(current,before);
+ assert.equal(result.batch.rows.length,55);
+ assert.equal(result.additions.savingsGoalLedger[0].active,false);
+ assert.equal(result.additions.savingsGoalLedger[0].importBatchId,result.batch.id);
+ assert.deepEqual(result.additions.internalTransferPairs,s.internalTransferPairs);
+ assert.equal(stageProviderSnapshot(snapshot,current,result.batch,[],u.classifyOriginal).rows.length,55);
+ for(const change of [()=>current.meta.book='household',()=>current.meta.bookOwner='other',()=>current.__finizePartialHistory=true,
+   ()=>current.accountProfiles[0].identifier='other',()=>current.transactions.push(s.transactions[0]),
+   ()=>current.importDeletionProofs[0].version++,()=>current.internalTransferPairs.push(s.internalTransferPairs[0])]){
+  change();assert.throws(plan);delete current.__finizePartialHistory;Object.assign(current,structuredClone(before));
+ }
+});
