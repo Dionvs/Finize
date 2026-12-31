@@ -4,7 +4,7 @@ import { assertOriginalBankDataUnchanged } from '../core/transaction-model.mjs';
 import { assertHistoricalSavingsRetained } from '../core/historical-savings.mjs';
 import { getTransactionFinancialMonth } from '../core/transaction-engine.mjs';
 import { manualExpenseDependencies } from '../core/transaction-processing.mjs';
-import { assertProviderRestartState, assertProviderRestartParent, detachRestoredImport } from '../import/bank-import-generation.mjs';
+import { assertProviderRestartState, assertProviderRestartParent, detachRestoredImport, verifyRestoredCache } from '../import/bank-import-generation.mjs';
 import { createFinancialProjections, FINANCIAL_CHANGE_CHANNEL, recordProjectionTransition } from './financial-projections.mjs';
 import { createPeriodCache } from './period-cache.mjs';
 import { PAYLOAD_STORE, PAYLOAD_PROTECTION, REPRESENTATION_META, REPRESENTATION_BACKUP, REPRESENTATION_STAGE, migratePayloadRepresentation, payloadDatabase, preparationSignature } from './payload-parts.mjs';
@@ -542,7 +542,13 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
                     throw fail('storage-conflict','De persoonlijke import is gewijzigd.');
                   const deletion=importMutation.relink;
                   assertProviderRestartParent(proof,deletion);
-                  if(parent.result)assertProviderRestartParent(proof,parent.result);
+                  if(importMutation.reviewedCache){
+                    if(JSON.stringify(parent.result)!==importMutation.reviewedCache||
+                      queue.result.some(row=>(row.importId||row.id)===proof.id))
+                      throw fail('storage-conflict','De lokale bankimport is gewijzigd. Vergelijk opnieuw.');
+                    verifyRestoredCache(previous,parent.result,deletion,scope);
+                    imports.put(clone(deletion));
+                  }else if(parent.result)assertProviderRestartParent(proof,parent.result);
                   else imports.put(clone(deletion));
                   previous=detachRestoredImport(previous,deletion);
                   assertProviderRestartState(state,proof);
