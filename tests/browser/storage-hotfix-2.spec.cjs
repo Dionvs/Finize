@@ -42,3 +42,86 @@ test('in-flight backup cannot adopt old household after sign-out',async({page})=
 test('restore rejects a newer local choice made during async backup',async({page})=>{
  await boot(page);const result=await page.evaluate(async()=>{const restored=structuredClone(state),cloud=CloudAdapter;cloud.db={};cloud.docRef={path:'isolated'};cloud.initialSyncComplete=true;cloud.cloudVersion=1;cloud.pendingState=null;let release,writes=0;DataAdapter.backup=async()=>await new Promise(r=>{release=r;});cloud.saveNow=async()=>{writes++;return true;};const pending=cloud.restoreBackup(restored,'isolated restore');await new Promise(r=>setTimeout(r,10));state.unknownNewerLocalChoice='preserved';release(true);let error='';try{await pending;}catch(e){error=e.message;}return {error,writes,preserved:state.unknownNewerLocalChoice};});expect(result.error).toContain('stand veranderde');expect(result.writes).toBe(0);expect(result.preserved).toBe('preserved');
 });
+
+for(const width of [320,390,1440])test('Lokale back-ups bekijken en afzonderlijk downloaden '+width,async({page},info)=>{
+ await page.setViewportSize({width,height:820});
+ await page.route('https://**',route=>route.abort());
+ await boot(page);
+ const before=await page.evaluate(async key=>{
+  const backupKey=key+'-last-good-backup';
+  const module=await import('/src/storage/state-backups.mjs');
+  const store=module.createStateBackupStore();
+  const savedAt='2026-12-31T14:35:12.000Z';
+  const copy={...state,transactions:[{id:'one',date:getSelectedMonth()+'-03',amount:3,accountOwner:'gezamenlijk'}],
+    importSummaries:[{channel:'bank-api',id:'bank-test'},{channel:'csv',id:'csv-test'}]};
+  await store.persist(backupKey,{savedAt,state:copy});
+  await store.persist(backupKey+':account:personal:other',{savedAt,state:copy});
+  const bad=await store.persist(backupKey,{savedAt,state:{...copy,transactions:[]}});
+  await new Promise((resolve,reject)=>{
+    const open=indexedDB.open(module.STATE_BACKUP_DB);
+    open.onsuccess=()=>{
+      const db=open.result,tx=db.transaction('snapshots','readwrite');
+      tx.objectStore('snapshots').put({...bad,payload:'corrupt'});
+      tx.oncomplete=()=>{db.close();resolve();};
+      tx.onerror=()=>reject(tx.error);
+    };
+  });
+  localStorage.setItem(backupKey,JSON.stringify({savedAt:'2026-12-30T12:00:00Z',state:{...copy,transactions:[]}}));
+  return {state:JSON.stringify(state),copy,keys:await store.listKeys(backupKey)};
+ },key);
+ if(width<768){
+  await page.locator('#bottomNav [data-tab=settings]').click();
+  await page.locator('[data-profile-open=backup]').click();
+  expect((await page.locator('.mobile-profile-return').boundingBox()).y).toBeGreaterThanOrEqual(12);
+ }else await page.evaluate(()=>document.querySelector('#tabs [data-tab=data]').click());
+ const history=page.locator('.backup-history');
+ await history.locator('summary').click();
+ await expect(history.locator('article')).toHaveCount(2);
+ await expect(history.locator('.backup-error')).toHaveCount(1);
+ const first=history.locator('article').first();
+ await expect(first).toContainText('15:35:12');
+ await expect(first).toContainText('Bankimports: 1 · CSV-imports: 1');
+ await expect(history.locator('article').last()).toContainText('Oud formaat');
+ await expect(first).toContainText('Transacties: 1');
+ await page.screenshot({path:info.outputPath('history.png')});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ const pending=page.waitForEvent('download');
+ await first.getByRole('button').click();
+ const download=await pending;
+ expect(JSON.parse(require('node:fs').readFileSync(await download.path(),'utf8'))).toEqual(before.copy);
+ const after=await page.evaluate(async key=>{
+   const module=await import('/src/storage/state-backups.mjs');
+   return {state:JSON.stringify(state),keys:await module.createStateBackupStore().listKeys(key+'-last-good-backup')};
+ },key);
+ expect(after.state).toBe(before.state);
+ expect(after.keys).toEqual(before.keys);
+});
+
+test('Lokale back-ups scheiden persoonlijke en gezamenlijke administratie',async({page})=>{
+ await page.route('https://**',route=>route.abort());
+ await page.addInitScript(()=>{
+  const user={uid:'synthetic-alex',email:'alex@example.invalid',emailVerified:true};
+  window.__FINIZE_AUTH_ENABLED__=true;
+  window.__FINIZE_AUTH_TEST_DRIVER__={
+   initialize:callback=>callback(user),
+   loadAssignment:()=>({kind:'account',displayName:'Alex',role:'dion',householdId:null,book:'personal'}),
+   getHouseholdMembers:()=>[],getProfile:()=>({displayName:'Alex'}),invitations:async()=>[]
+  };
+ });
+ await page.goto('/');
+ await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
+ await page.evaluate(async key=>{
+  if(state.meta.book!=='personal'||!await DataAdapter.backup(state,'own'))throw Error('personal backup failed');
+  const store=(await import('/src/storage/state-backups.mjs')).createStateBackupStore();
+  const foreign={savedAt:'2026-12-29T10:00:00Z',state:{...state,meta:{...state.meta,bookOwner:'other'}}};
+  await store.persist(key+'-last-good-backup:account:personal:synthetic-alex',foreign);
+  await store.persist(key+'-last-good-backup:account:household:synthetic-house:synthetic-alex',
+    {...foreign,state:{...state,meta:{...state.meta,book:'household',bookOwner:'synthetic-house'}}});
+  document.querySelector('#tabs [data-tab=data]').click();
+ },key);
+ const panel=page.locator('.backup-history');
+ await panel.locator('summary').click();
+ await expect(panel.locator('[role=status]')).toContainText('1 beschikbaar');
+ await expect(panel.locator('.backup-error')).toHaveCount(1);
+ await expect(panel.locator('article')).toHaveCount(1);
+});

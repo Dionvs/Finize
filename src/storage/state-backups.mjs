@@ -40,13 +40,25 @@ export function createStateBackupStore({ indexedDB = globalThis.indexedDB, crypt
     if (!previous) { try { await operation('readwrite', store => store.add(record)); } catch (error) { if (error?.name !== 'ConstraintError') throw error; } }
     return verify(await operation('readonly', store => store.get(record.id)), scope, payload);
   }
+  // Read only keys first so a long history never loads every backup into memory at once.
+  async function listKeys(scope) {
+    if (!scope) return [];
+    const keys = await operation('readonly', store => store.index('scope').getAllKeys(scope));
+    return keys.sort().reverse();
+  }
+  async function read(scope, id) {
+    if (!scope || !id) throw new Error('Back-upcontext ontbreekt.');
+    const record = await verify(await operation('readonly', store => store.get(id)), scope);
+    if (record.id !== `${scope}:${record.createdAt}:${record.sha256}`) throw new Error('Back-upkenmerk klopt niet.');
+    return JSON.parse(record.payload);
+  }
   async function latest(scope) {
     if (!scope) return null;
     const records = await operation('readonly', store => store.index('scope').getAll(scope));
     records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return records.length ? verify(records[0], scope) : null;
   }
-  return Object.freeze({ persist, latest });
+  return Object.freeze({ persist, latest, listKeys, read });
 }
 
 export function readLegacyStateBackup(storage, key) {

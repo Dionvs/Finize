@@ -110,6 +110,15 @@ html body.v4-app .v4-sidebar .tab-btn[hidden],html body.v4-app .v4-bottom-nav .b
   }
   #tab-settings>[data-u6-signout]{margin-top:16px;width:100%}
   .profile-back,.mobile-profile-return{margin-bottom:12px}
+  .mobile-profile-return{margin-top:calc(var(--space-s) + env(safe-area-inset-top,0px))}
   #tab-settings :is([data-profile-section],.u6-sharing-card)>.card-head{display:none}
   #tab-data :is(.card,#btnReloadCloud){scroll-margin-top:12px}
 }
+
+.backup-history{margin-bottom:var(--space-s);border-block:1px solid var(--border-default)}
+.backup-history summary{cursor:pointer;line-height:1.5;padding:var(--space-s) 0;color:var(--action-primary);font-weight:600}
+.backup-history p{font-size:var(--type-small);line-height:1.5;color:var(--text-secondary);margin:0 0 var(--space-xs)}
+.backup-history article{display:grid;gap:var(--space-xxs);padding-block:var(--space-s);border-top:1px solid var(--border-default)}
+.backup-history article strong{font-size:var(--type-body);font-variant-numeric:tabular-nums}
+.backup-history .backup-error{color:var(--danger-text)}
+.backup-history button{justify-self:start}
