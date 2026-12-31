@@ -15963,6 +15963,22 @@
       await this.preserveImportStateConflict(local, remote, [{ kind }], { documentData: proof, recovery: true });
       this.pendingState = this.pendingState || cloneState(local);
     },
+    conflictBackups() {
+      var _a2;
+      const key = (_a2 = activeStorageKeys()) == null ? void 0 : _a2.backup;
+      const valid = () => {
+        var _a3;
+        return key && key === ((_a3 = activeStorageKeys()) == null ? void 0 : _a3.backup);
+      };
+      return {
+        keys: () => stateBackupStore.listKeys(key),
+        async read(id) {
+          const copy11 = await stateBackupStore.read(key, id);
+          if (!valid() || !Number.isFinite(Date.parse(copy11.savedAt)) || copy11.state.__finizePartialHistory || !validateScopedBudgetState(copy11.state).ok) throw new Error("Deze kopie kan niet worden gecontroleerd.");
+          return copy11;
+        }
+      };
+    },
     async inspectConflict() {
       var _a2, _b2, _c2, _d;
       if (dashboardPreview) await ensureFinancialBook();
@@ -17133,15 +17149,19 @@
     }
   }
   function renderCloudStatus() {
+    var _a2, _b2;
     const cloud = document.getElementById("cloudStatus");
     if (cloud) cloud.textContent = CloudAdapter.statusText();
     const save = document.getElementById("saveStatus");
-    const status2 = CloudAdapter.statusText();
+    const warning = ((_b2 = (_a2 = window.FinizeImportSync) == null ? void 0 : _a2.conflictCount) == null ? void 0 : _b2.call(_a2)) > 0;
+    const status2 = warning ? "Synchronisatieconflict" : CloudAdapter.statusText();
     document.querySelectorAll("[data-profile-status]").forEach((label) => label.textContent = status2);
     const online = CloudAdapter.isConnected() && status2 !== "Synchronisatie mislukt" && !CloudAdapter.conflict;
     if (save) {
       save.textContent = status2;
-      save.title = status2 + " · klik voor back-up en cloud";
+      save.title = warning ? "Synchronisatieconflict bekijken" : status2 + " · klik voor back-up en cloud";
+      save.classList.toggle("sync-warning", warning);
+      if (warning) save.insertAdjacentHTML("afterbegin", iconSvg("circleAlert"));
       save.dataset.storageStatus = status2;
       save.classList.toggle("offline", !online);
     }
@@ -20311,20 +20331,31 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     slot.innerHTML = loadingSkeleton("amount", "Bankgegevens laden");
   }
   function updateMobileBank() {
-    var _a2, _b2, _c2;
+    var _a2, _b2, _c2, _d, _e;
     const slot = document.querySelector(".wrap.active .account-bank");
     if (!slot) return;
     if (switchingBook && slot.closest(".wrap").querySelector(":scope > .view-loading")) {
       showBankLoading(slot);
       return;
     }
+    const conflicts = ((_b2 = (_a2 = window.FinizeImportSync) == null ? void 0 : _a2.conflictCount) == null ? void 0 : _b2.call(_a2)) || 0;
+    if (conflicts) {
+      delete slot.dataset.profile;
+      if (slot.dataset.conflicts !== String(conflicts) || !slot.querySelector("[data-open-conflicts]")) {
+        slot.dataset.conflicts = String(conflicts);
+        slot.innerHTML = '<button type="button" class="sync-warning" data-open-conflicts>' + iconSvg("circleAlert") + "<span>" + (conflicts === 1 ? "Synchronisatieconflict" : conflicts + " synchronisatieconflicten") + " · Bekijken</span></button>";
+        slot.querySelector("button").onclick = () => window.FinizeUpdate4.openConflicts();
+      }
+      return;
+    }
+    delete slot.dataset.conflicts;
     const profile = headerBankProfile();
     const bank = window.FinizeBank;
     const status2 = profile && (bank == null ? void 0 : bank.syncStatus(profile.id));
     const markup = profile && (bank == null ? void 0 : bank.render(profile, { compact: true }));
     if (!markup) {
       delete slot.dataset.profile;
-      const allowed = (profile == null ? void 0 : profile.id) && profile.status !== "archived" && ((_b2 = (_a2 = window.FinizeAuth) == null ? void 0 : _a2.assignment) == null ? void 0 : _b2.bankAccess) === true;
+      const allowed = (profile == null ? void 0 : profile.id) && profile.status !== "archived" && ((_d = (_c2 = window.FinizeAuth) == null ? void 0 : _c2.assignment) == null ? void 0 : _d.bankAccess) === true;
       const balance = allowed && localBankBalance(profile.id, localTransactionToday(), bank == null ? void 0 : bank.latestObservations(profile.id));
       const stamp2 = (balance == null ? void 0 : balance.source) === "external" && balance.accountProfileId === profile.id && Number.isFinite(Date.parse(balance.fetchedAt)) ? new Date(balance.fetchedAt).toLocaleString("nl-NL", { timeZone: "Europe/Amsterdam", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
       const message = status2 === "refreshing" ? "Bankgegevens bijwerken…" : status2 === "failed" ? "Bankgegevens bijwerken mislukt" : stamp2 ? "Saldo opgehaald op " + stamp2 : "";
@@ -20358,7 +20389,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       connection.replaceChildren(details, sync2);
       window.FinizeBank.bind(slot, profile);
     }
-    const record = (_c2 = state == null ? void 0 : state.bankSyncStatus) == null ? void 0 : _c2[profile.id];
+    const record = (_e = state == null ? void 0 : state.bankSyncStatus) == null ? void 0 : _e[profile.id];
     const date2 = new Date(record == null ? void 0 : record.fetchedAt);
     const summary = slot.querySelector("summary");
     const sync = slot.querySelector("[data-bank-sync]");
@@ -20375,6 +20406,10 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     summary.innerHTML = iconSvg(ok ? "circleCheck" : "info") + textSafe(label + previous);
   }
   window.addEventListener("finize:bank-sync-status", updateMobileBank);
+  window.addEventListener("finize:conflicts-changed", () => {
+    renderCloudStatus();
+    updateMobileBank();
+  });
   var mobileDestination = null;
   function positionMobilePage() {
     if (!mobileDestination) return;
@@ -21703,7 +21738,18 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     activeTab = btn.dataset.tab;
     renderActiveTab();
   });
-  document.getElementById("saveStatus").addEventListener("click", () => {
+  var saveStatusControl = document.getElementById("saveStatus");
+  saveStatusControl.setAttribute("role", "button");
+  saveStatusControl.tabIndex = 0;
+  saveStatusControl.addEventListener("keydown", (event2) => {
+    if (event2.key === "Enter" || event2.key === " ") {
+      event2.preventDefault();
+      saveStatusControl.click();
+    }
+  });
+  saveStatusControl.addEventListener("click", () => {
+    var _a2, _b2;
+    if ((_b2 = (_a2 = window.FinizeImportSync) == null ? void 0 : _a2.conflictCount) == null ? void 0 : _b2.call(_a2)) return window.FinizeUpdate4.openConflicts();
     activeTab = "data";
     renderActiveTab();
   });
@@ -27086,7 +27132,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         <label class="ghost">Bank-CSV importeren<input type="file" accept=".csv,text/csv" data-u4-file></label>
         <button type="button" class="ghost small" data-u4-manage-rules>Herkenningsregels</button>
       </div>
-      ${UI.conflicts.size ? `<div class="u4-original">${UI.conflicts.size} synchronisatieconflict(en). Cloudstand behouden; lokale keuzes veilig bewaard.<button type="button" class="ghost small" data-u4-conflicts>Keuzes bekijken</button></div>` : ""}
+      ${UI.conflicts.size ? `<div class="u4-original">${UI.conflicts.size} synchronisatieconflict(en). Vergelijk de bewaarde versies.<button type="button" class="ghost small" data-u4-conflicts>Keuzes bekijken</button></div>` : ""}
       ${current && summaryIncludesMonth(current, selectedMonth) ? `<button type="button" class="u4-concept-banner" data-u4-open-concept="${esc(current.id)}"><strong>Bankimport nog niet verwerkt</strong><br>Transacties in ${esc(importMonthLabel(selectedMonth))} controleren</button>` : '<p class="hint">ING wordt automatisch herkend. Andere CSV-bestanden kunnen via kolomherkenning worden ingelezen.</p>'}
       <div class="u4-import-receipts">${selectedSummaries.map((summary) => renderReceipt(root2, summary, selectedMonth)).join("") || `<div class="u4-empty">Geen imports in ${esc(importMonthLabel(selectedMonth))}.</div>`}</div>
       ${summaries.length ? '<button type="button" class="ghost small" data-u4-all-imports>Alle imports bekijken</button>' : ""}
@@ -28582,6 +28628,14 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       }).catch(() => {
       });
     }
+    function notifyConflicts(root2) {
+      var _a2;
+      (_a2 = root2.dispatchEvent) == null ? void 0 : _a2.call(root2, new CustomEvent("finize:conflicts-changed"));
+    }
+    function forgetConflict(root2, id) {
+      UI.conflicts.delete(id);
+      notifyConflicts(root2);
+    }
     async function preserveImportConflict(root2, local, remote, conflicts = []) {
       var _a2, _b2, _c2;
       const id = `conflict-${local.id}`;
@@ -28605,6 +28659,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       UI.conflicts.set(local.id, conflict);
       if (((_b2 = UI.draft) == null ? void 0 : _b2.id) === local.id) UI.draft.syncConflict = true;
       updateImportSaveStatus(remote.recovery ? "Beide versies zijn bewaard. De lokale stand blijft voorlopig." : "Synchronisatieconflict: de cloudstand blijft behouden; je lokale keuze is veilig bewaard.", true);
+      notifyConflicts(root2);
       (_c2 = root2.dispatchEvent) == null ? void 0 : _c2.call(root2, new CustomEvent("finize:import-conflict", { detail: { id: local.id } }));
     }
     function restoredBankProof(book, conflict) {
@@ -28663,13 +28718,19 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
     async function applyReviewedChoice(root2, review, conflict, chosen) {
       var _a2, _b2;
       const cloud = root2.CloudAdapter;
-      const proof = restoredBankProof(chosen, conflict);
+      const proof = restoredBankProof(chosen, conflict) || restoredBankProof(chosen, { cloudChoice: { state: review.remote, recovery: true } });
+      const headers = (book, exclude) => JSON.stringify([book.importSummaries || [], book.importDeletionProofs || []].map((rows) => rows.filter((item) => item.id !== exclude).map((item) => [item.id, item.version, item.operationId, item.lifecycle]).sort()));
+      const remoteParent = proof && [...review.remote.importSummaries || [], ...review.remote.importDeletionProofs || []].find((row) => row.id === proof.id);
+      const original2 = proof && chosen.importSummaries.find((row) => row.id === proof.id);
+      if (remoteParent && !sameImportOperation(remoteParent, proof) && !sameImportOperation(remoteParent, original2) || headers(chosen, proof == null ? void 0 : proof.id) !== headers(review.remote, proof == null ? void 0 : proof.id)) {
+        throw new Error("Andere importversies zijn gewijzigd. Beoordeel eerst de betrokken imports om verlies te voorkomen.");
+      }
       const { candidate, importMutation } = proof ? await prepareBankRelink(root2, chosen, proof) : { candidate: chosen };
       if (review.ref !== cloud.docRef || UI.conflicts.get(conflict.importId) !== conflict || UI.conflicts.size !== 1)
         throw new Error("Beoordeel andere openstaande conflicten eerst afzonderlijk.");
       if (!await cloud.commitConflictChoice(review, conflict, candidate, importMutation)) return;
       if (review.ref !== cloud.docRef) return;
-      UI.conflicts.delete(conflict.importId);
+      forgetConflict(root2, conflict.importId);
       cloud.conflict = UI.conflicts.size > 0;
       if (importMutation) ImportStore.bankReadCache.set(importMutation.batch.id, cloneState(importMutation.batch));
       cloud.queueSave(root2.state, { imports: Boolean(importMutation) });
@@ -28680,41 +28741,155 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       root2.renderActiveTab();
       root2.alert(synced && !cloud.conflict ? "Keuze opgeslagen en door de cloud bevestigd." : "Keuze lokaal bewaard. De cloud heeft de synchronisatie nog niet bevestigd. Controleer de status.");
     }
+    function comparisonRows(book) {
+      const pages = administrativeBankTransactionPages(book, { month: null });
+      return pages.slice(0, pages.length);
+    }
+    function bookDifference(local, book) {
+      const rows = (book2) => new Map(comparisonRows(book2).map((row) => [row.id, row]));
+      const before = rows(local), after = rows(book);
+      const changes = [];
+      for (const [id, row] of before) {
+        if (!after.has(id)) changes.push(["Verdwijnt", row]);
+        else if (JSON.stringify(canonicalValue(row)) !== JSON.stringify(canonicalValue(after.get(id))))
+          changes.push(["Gewijzigd", after.get(id)]);
+      }
+      for (const [id, row] of after) if (!before.has(id)) changes.push(["Nieuw", row]);
+      const count = (label) => changes.filter(([type]) => type === label).length;
+      const summary = changes.length ? count("Nieuw") + " erbij · " + count("Verdwijnt") + " weg · " + count("Gewijzigd") + " gewijzigd" : "Geen verschil in zichtbare transacties";
+      const other = [
+        ["spaardoelen", "spaardoelen"],
+        ["savingsGoalLedger", "spaarboekingen"],
+        ["internalTransferPairs", "overboekingen"],
+        ["recurringFixedExpenses", "vaste lasten"],
+        ["monthlyBudgets", "maandbudgetten"],
+        ["budgetDefaultsHistory", "budgetten"],
+        ["recognitionRules", "herkenningsregels"],
+        ["importSummaries", "imports"],
+        ["bankBalanceObservations", "bankstanden"],
+        ["accountProfiles", "rekeningen"],
+        ["monthlyIncome", "inkomsten"],
+        ["transactions", "transactiegegevens"]
+      ];
+      const different = other.filter(([key]) => JSON.stringify(canonicalValue(local[key])) !== JSON.stringify(canonicalValue(book[key])));
+      return { summary, changes, other: different.map(([, label]) => label).join(", ") };
+    }
+    function conflictTime(value) {
+      const date2 = new Date(value);
+      return Number.isFinite(date2.getTime()) ? date2.toLocaleString("nl-NL", { timeZone: "Europe/Amsterdam", dateStyle: "medium", timeStyle: "medium" }) : "Tijd onbekend";
+    }
+    function comparisonCard(label, book, month, diff) {
+      const rows = comparisonRows(book);
+      const monthly = rows.filter((row) => {
+        var _a2;
+        return (_a2 = row.date) == null ? void 0 : _a2.startsWith(month);
+      }).length;
+      const imports = book.importSummaries.filter((item) => item.channel === "bank-api" && item.lifecycle === "active").length;
+      const period = (/* @__PURE__ */ new Date(month + "-01T12:00Z")).toLocaleDateString("nl-NL", { month: "long", year: "numeric" });
+      const details = diff == null ? void 0 : diff.changes.slice(0, 30).map(([type, row]) => "<li>" + esc(type) + " · " + esc(row.date) + " · " + esc(row.description || "Transactie") + (Number.isFinite(row.bankAmount) ? " · " + esc(euro4(row.bankAmount)) : "") + "</li>").join("");
+      return "<strong>" + esc(label) + "</strong><p>" + esc(conflictTime(book.meta.updatedAt)) + "</p><p>Transacties: " + rows.length + " · " + esc(period) + ": " + monthly + " · Bankimports: " + imports + "</p>" + (diff ? '<p class="comparison-change">' + esc(diff.summary) + "</p>" : "") + ((diff == null ? void 0 : diff.other) ? "<p>Verschillen in " + esc(diff.other) + ".</p>" : "") + (details ? "<details><summary>Bekijk " + (diff.changes.length > 30 ? "de eerste 30 " : "") + "verschillen</summary><ul>" + details + "</ul></details>" : "");
+    }
+    async function showConflictComparison(root2, modal, conflict) {
+      const cloud = root2.CloudAdapter, scope = ImportStore.scope;
+      const section = modal.querySelector("[data-conflict-comparison]");
+      const current = () => section.isConnected && modal.classList.contains("open") && ImportStore.scope === scope && UI.conflicts.get(conflict.importId) === conflict;
+      const status2 = section.querySelector("[role=status]");
+      try {
+        const review = await cloud.inspectConflict();
+        if (!current()) return;
+        const month = selectedImportMonth(root2);
+        const local = review.local, remote = review.remote;
+        const backups = cloud.conflictBackups();
+        const relink = restoredBankProof(local, conflict) || restoredBankProof(local, { cloudChoice: { state: remote, recovery: true } });
+        const context = section.querySelector("[data-choices]");
+        status2.textContent = "Vergeleken met de huidige lokale stand. Tijden in Nederland.";
+        context.innerHTML = "<article>" + comparisonCard("Nu op dit apparaat", local, month) + '<button class="ghost" data-use-current>' + (relink ? "Herstelde bankimport koppelen" : "Lokale stand behouden") + "</button></article><article>" + comparisonCard("Laatste cloudstand", remote, month, bookDifference(local, remote)) + '<button class="ghost" data-use-cloud>Cloudstand gebruiken</button></article><article><label>Lokale back-up<select data-backup-choice><option value="">Kies een back-up</option></select></label><p data-options-status>Back-ups controleren…</p><div data-selected-backup></div></article>';
+        let saving = false;
+        async function choose(book, label) {
+          if (!current() || saving) return;
+          const diff = book === local ? bookDifference(remote, local) : bookDifference(local, book);
+          const prompt2 = book === local && relink ? "Je persoonlijke transacties behouden en de bankimport opnieuw koppelen?" : label + " gebruiken voor deze administratie?";
+          const warning = book === local ? "De lokale gegevens vervangen de cloudstand." : "Dit vervangt de huidige administratie, inclusief latere wijzigingen.";
+          if (!root2.confirm([prompt2, diff.summary, warning, "Finize bewaart eerst beide standen als lokale back-up."].join("\n"))) return;
+          saving = true;
+          context.inert = true;
+          status2.textContent = "Keuze controleren en opslaan…";
+          try {
+            await applyReviewedChoice(root2, review, conflict, book);
+          } catch (error2) {
+            if (!current()) return;
+            const message = error2.code === "bank-import-restart-blocked" || error2.code === "import-conflict" ? "De bankimport past niet bij deze stand. Controleer de importversies voordat je verdergaat." : error2.message;
+            status2.textContent = message;
+            root2.alert(message);
+          } finally {
+            saving = false;
+            context.inert = false;
+          }
+        }
+        context.querySelector("[data-use-current]").onclick = () => choose(local, "Lokale stand");
+        context.querySelector("[data-use-cloud]").onclick = () => choose(remote, "Laatste cloudstand");
+        const select = context.querySelector("select"), selected = context.querySelector("[data-selected-backup]");
+        const keys = [];
+        select.onchange = async () => {
+          selected.replaceChildren();
+          const value = select.value;
+          if (!value) return;
+          try {
+            const copy11 = await backups.read(keys[Number(value)]);
+            if (!current() || value !== select.value) return;
+            selected.innerHTML = comparisonCard("Gekozen back-up", copy11.state, month, bookDifference(local, copy11.state)) + '<button class="ghost" type="button">Deze back-up gebruiken</button>';
+            selected.querySelector("button").onclick = () => choose(copy11.state, "Back-up van " + conflictTime(copy11.savedAt));
+          } catch (e) {
+            selected.textContent = "Deze back-up kan niet meer worden gecontroleerd.";
+          }
+        };
+        const progress = context.querySelector("[data-options-status]");
+        let skipped = 0;
+        for (const id of await backups.keys()) {
+          if (!current()) return;
+          try {
+            const copy11 = await backups.read(id);
+            const title = conflictTime(copy11.savedAt) + " · " + comparisonRows(copy11.state).length + " transacties";
+            select.add(new Option(title, String(keys.length)));
+            keys.push(id);
+          } catch (e) {
+            skipped++;
+          }
+        }
+        progress.textContent = (keys.length ? keys.length + " beschikbaar" : "Geen gecontroleerde lokale back-ups") + (skipped ? " · " + skipped + " niet verifieerbaar" : "");
+      } catch (error2) {
+        if (current()) status2.textContent = "Vergelijken mislukt. " + error2.message + " Sluit dit venster en probeer opnieuw.";
+      }
+    }
     function renderImportConflicts(root2) {
-      var _a2, _b2;
+      var _a2, _b2, _c2, _d, _e;
       const recovery = (_b2 = (_a2 = UI.conflicts.get("compact-state")) == null ? void 0 : _a2.cloudChoice) == null ? void 0 : _b2.recovery;
       const accountPreview = (choice) => {
         var _a3;
         return (((_a3 = choice == null ? void 0 : choice.state) == null ? void 0 : _a3.accountProfiles) || []).map((profile) => `<li>${esc(profile.name || "Bankrekening")} · ${esc(profile.identifier || "")} · ${esc(ownerLabel2(profile.accountOwner))} · ${profile.status === "archived" ? "Gearchiveerd" : "Actief"} · ${esc(profile.bank || "Bank onbekend")}</li>`).join("");
       };
       const modal = ensureModalRoot();
-      modal.innerHTML = `<div class="u4-import-modal"><header class="u4-modal-head"><h2>Synchronisatieconflicten</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${[...UI.conflicts.values()].map((conflict2) => {
-        var _a3, _b3, _c2, _d, _e;
-        return `<div class="u4-receipt"><strong>${esc(((_a3 = conflict2.localChoice) == null ? void 0 : _a3.fileName) || conflict2.importId)}</strong>${conflict2.importId === "account-profiles" ? `<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict2.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict2.cloudChoice)}</ul></details>` : ((_b3 = conflict2.cloudChoice) == null ? void 0 : _b3.recovery) ? "<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>" : "<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>"}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict2.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict2.importId)}" data-choice="cloud">${conflict2.importId === "account-profiles" ? "Cloudrekeninggegevens gebruiken" : ((_c2 = conflict2.cloudChoice) == null ? void 0 : _c2.recovery) ? "Cloudstand gebruiken" : "Cloudstand behouden"}</button>${conflict2.importId === "account-profiles" || !recovery && (((_d = conflict2.localChoice) == null ? void 0 : _d.rows) || ((_e = conflict2.localChoice) == null ? void 0 : _e.lifecycle) === "deleted") ? `<button class="ghost small" data-u4-resolve="${escAttr(conflict2.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>` : '<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`;
+      modal.innerHTML = `<div class="u4-import-modal"><header class="u4-modal-head"><h2>Syncconflicten</h2><button class="ghost" data-u4-close>Sluiten</button></header><main class="u4-modal-body">${[...UI.conflicts.values()].map((conflict2) => {
+        var _a3, _b3, _c3, _d2, _e2;
+        return `<div class="u4-receipt"><strong>${esc(((_a3 = conflict2.localChoice) == null ? void 0 : _a3.fileName) || conflict2.importId)}</strong>${conflict2.importId === "account-profiles" ? `<p>Beide rekeningversies zijn bewaard. De lokale stand blijft actief totdat je een keuze maakt. Historie en ontbrekende rekeningen worden behouden.</p><details><summary>Lokale rekeninggegevens</summary><ul>${accountPreview(conflict2.localChoice)}</ul></details><details><summary>Cloudrekeninggegevens</summary><ul>${accountPreview(conflict2.cloudChoice)}</ul></details>` : ((_b3 = conflict2.cloudChoice) == null ? void 0 : _b3.recovery) ? "<p>Beide versies zijn bewaard. De lokale stand blijft voorlopig. De cloudkeuze vervangt de lokale stand van vóór deze melding. Die lokale stand blijft beschikbaar als herstelbewijs. Latere wijzigingen worden alleen meegenomen als ze veilig kunnen worden samengevoegd.</p>" : "<p>Cloudstand blijft actief. Lokale keuze is veilig opgeslagen.</p>"}<button class="ghost small" data-u4-export-conflict="${escAttr(conflict2.importId)}">Beide versies downloaden</button><button class="ghost small" data-u4-resolve="${escAttr(conflict2.importId)}" data-choice="cloud">${conflict2.importId === "account-profiles" ? "Cloudrekeninggegevens gebruiken" : ((_c3 = conflict2.cloudChoice) == null ? void 0 : _c3.recovery) ? "Cloudstand gebruiken" : "Cloudstand behouden"}</button>${conflict2.importId === "account-profiles" || !recovery && (((_d2 = conflict2.localChoice) == null ? void 0 : _d2.rows) || ((_e2 = conflict2.localChoice) == null ? void 0 : _e2.lifecycle) === "deleted") ? `<button class="ghost small" data-u4-resolve="${escAttr(conflict2.importId)}" data-choice="local">Lokale keuze opnieuw toetsen</button>` : '<p class="u4-muted">De lokale snapshot is bewaard. Beoordeel de betrokken imports afzonderlijk.</p>'}</div>`;
       }).join("") || "<p>Geen openstaande synchronisatieconflicten.</p>"}</main></div>`;
       modal.classList.add("open");
       modal.querySelector("[data-u4-close]").onclick = closeDraft;
       const conflict = UI.conflicts.get("compact-state");
-      const proof = restoredBankProof(root2.state, conflict);
-      if (proof) {
+      if (conflict && UI.conflicts.size === 1 && ((_c2 = conflict.cloudChoice) == null ? void 0 : _c2.state) && ((_d = conflict.localChoice) == null ? void 0 : _d.state)) {
         const choice = modal.querySelector('[data-u4-resolve="compact-state"]');
-        choice.textContent = "Herstelde bankimport koppelen";
-        choice.removeAttribute("data-u4-resolve");
-        choice.onclick = async () => {
-          choice.disabled = true;
-          try {
-            const review = await root2.CloudAdapter.inspectConflict();
-            const equal3 = (a, b) => JSON.stringify(canonicalValue(a)) === JSON.stringify(canonicalValue(b));
-            if (!equal3(review.remote, review.local) && !equal3(review.remote, conflict.cloudChoice.state))
-              throw new Error("De cloud bevat andere wijzigingen. Vergelijk eerst beide administraties.");
-            if (!choice.isConnected || !root2.confirm("Je persoonlijke transacties behouden en de bankimport opnieuw koppelen? Finize bewaart eerst de lokale en de actuele cloudstand.")) return;
-            await applyReviewedChoice(root2, review, conflict, review.local);
-          } catch (error2) {
-            root2.alert(error2.message);
-          } finally {
-            choice.disabled = false;
-          }
-        };
+        const card = choice.closest(".u4-receipt");
+        const download = card.querySelector("[data-u4-export-conflict]");
+        download.title = "Download de twee versies van het oorspronkelijke conflict";
+        card.classList.add("conflict-comparison");
+        card.innerHTML = '<p role="status">Actuele cloudstand ophalen…</p><div data-choices></div>';
+        card.dataset.conflictComparison = "";
+        if (conflict.cloudChoice.recovery && ((_e = conflict.conflicts) == null ? void 0 : _e.some((item) => item.kind === "financial-recovery-conflict"))) {
+          choice.textContent = "Cloud met latere lokale wijzigingen samenvoegen";
+          card.append(choice);
+        }
+        card.append(download);
+        void showConflictComparison(root2, modal, conflict);
       }
       modal.querySelectorAll("[data-u4-resolve]").forEach((button) => button.onclick = async () => {
         button.disabled = true;
@@ -28784,7 +28959,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         conflict.resolvedChoice = choice;
         conflict.resolvedAt = (/* @__PURE__ */ new Date()).toISOString();
         await ImportStore.putJournal(conflict);
-        UI.conflicts.delete(id);
+        forgetConflict(root2, id);
         adapter.conflict = UI.conflicts.size > 0;
         adapter.lastFailureRetryable = true;
         (_a2 = adapter.queueSave) == null ? void 0 : _a2.call(adapter, root2.state);
@@ -28793,7 +28968,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       if (id === "compact-state" && ((_b2 = conflict.cloudChoice) == null ? void 0 : _b2.recovery)) {
         if (choice !== "cloud" || !conflict.cloudChoice.state) throw new Error("Download beide versies voor herstel. Er is geen bevestigde cloudstand om te gebruiken.");
         if (!await root2.CloudAdapter.resolveGenerationRecovery(conflict)) return false;
-        UI.conflicts.delete(id);
+        forgetConflict(root2, id);
         root2.CloudAdapter.conflict = UI.conflicts.size > 0;
         (_d = (_c2 = root2.CloudAdapter).queueSave) == null ? void 0 : _d.call(_c2, root2.state);
         (_f = (_e = root2.CloudAdapter).flushQueue) == null ? void 0 : _f.call(_e);
@@ -28805,7 +28980,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         delete conflict.localChoice;
         delete conflict.cloudChoice;
         await ImportStore.putJournal(conflict);
-        UI.conflicts.delete(id);
+        forgetConflict(root2, id);
         root2.CloudAdapter.conflict = UI.conflicts.size > 0;
         return true;
       }
@@ -28841,7 +29016,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       await ImportStore.putJournal(conflict);
       await ImportStore.deleteJournal(`editor-draft-${id}`);
       ImportEditors.delete(String(id));
-      UI.conflicts.delete(id);
+      forgetConflict(root2, id);
       if (root2.CloudAdapter) {
         root2.CloudAdapter.conflict = UI.conflicts.size > 0;
         (_m = (_l = root2.CloudAdapter).queueSave) == null ? void 0 : _m.call(_l, root2.state);
@@ -29566,6 +29741,10 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
           });
         });
       }
+      root2.FinizeImportSync.conflictCount = () => {
+        var _a3, _b3;
+        return ImportStore.scope === ((_b3 = (_a3 = root2.CloudAdapter) == null ? void 0 : _a3.importScope) == null ? void 0 : _b3.call(_a3)) ? UI.conflicts.size : 0;
+      };
       root2.FinizeImportSync.activateBook = async () => {
         root2.FinizeImportSync.setScope();
         UI.conflicts.clear();
@@ -29573,7 +29752,9 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         ImportEditors.clear();
         ImportPerformance.syncDiagnostics = [];
         ImportPerformance.diagnosticSignature = "";
+        const activeScope = ImportStore.scope;
         const conflicts = await ImportStore.listJournal({ status: "conflict", operation: "conflict" });
+        if (ImportStore.scope !== activeScope) return;
         for (const entry of conflicts) {
           if (entry.status !== "conflict" || entry.operation !== "conflict") continue;
           UI.conflicts.set(entry.importId, entry);
@@ -29583,6 +29764,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
             root2.CloudAdapter.status = "Rekeningconflict — beide versies bewaard";
           }
         }
+        notifyConflicts(root2);
         await recoverJournal(root2);
         await reconcileActiveImportReference(root2);
       };

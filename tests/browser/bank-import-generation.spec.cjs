@@ -248,3 +248,36 @@ test('Een herstelde import blijft intact als de cloud verandert na de vergelijki
  expect(await page.evaluate(async()=>[JSON.stringify(await DataAdapter.readDurableState()),
   (await FinizeUpdate4Runtime.ImportStore.getJournal('conflict-compact-state')).status])).toEqual([before,'conflict']);
 });
+
+for(const width of [320,390,1280])test('Conflict vanuit header vergelijkt actuele cloud en gekozen kopie '+width,async({page},info)=>{
+ await restoredConflict(page,width);
+ await page.locator('[data-u4-close]').first().click();
+ await page.evaluate(async()=>{
+  mockHead.state.transactions.push({id:'extra',amount:3,date:'2026-10-25',accountOwner:'dion',description:'Nieuwe testtransactie'});
+  await DataAdapter.backup({...state,meta:{...state.meta,bookOwner:'foreign'}},'verkeerde eigenaar');
+  renderActiveTab();
+ });
+ const header=page.locator(width<768?'.wrap.active [data-open-conflicts]':'#saveStatus.sync-warning');
+ await expect(header).toBeVisible();
+ await expect(header).toContainText('Synchronisatieconflict');
+ await expect(header.locator('svg')).toHaveCount(1);
+ await page.screenshot({path:info.outputPath('header.png')});
+ await header.click();
+ const panel=page.locator('[data-conflict-comparison]');
+ await expect(panel).toContainText('1 erbij');
+ await expect(panel).toContainText('1 niet verifieerbaar');
+ const select=panel.locator('[data-backup-choice]');
+ await select.selectOption('0');
+ await expect(panel.locator('[data-selected-backup]')).toContainText('Gekozen back-up');
+ await expect(panel.locator('[data-selected-backup]')).toContainText('Transacties: 2');
+ expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ await page.screenshot({path:info.outputPath('comparison.png')});
+ const dialogs=[];
+ page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
+ if(width===390)await panel.getByRole('button',{name:'Deze back-up gebruiken'}).click();
+ else await panel.getByRole('button',{name:'Cloudstand gebruiken'}).click();
+ await expect.poll(()=>dialogs.length).toBe(2);
+ expect(dialogs[1]).toContain('lokaal bewaard');
+ await expect(header).toHaveCount(0);
+ expect(await page.evaluate(()=>state.transactions.some(row=>row.id==='extra'))).toBe(width!==390);
+});

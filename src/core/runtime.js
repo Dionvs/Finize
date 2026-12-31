@@ -2430,6 +2430,19 @@ const CloudAdapter = {
     await this.preserveImportStateConflict(local,remote,[{kind}],{documentData:proof,recovery:true});
     this.pendingState=this.pendingState||clone(local);
   },
+  conflictBackups(){
+    const key=activeStorageKeys()?.backup;
+    const valid=()=>key&&key===activeStorageKeys()?.backup;
+    return {
+      keys:()=>stateBackupStore.listKeys(key),
+      async read(id){
+        const copy=await stateBackupStore.read(key,id);
+        if(!valid()||!Number.isFinite(Date.parse(copy.savedAt))||copy.state.__finizePartialHistory||
+          !validateScopedBudgetState(copy.state).ok)throw new Error('Deze kopie kan niet worden gecontroleerd.');
+        return copy;
+      }
+    };
+  },
   async inspectConflict(){
     if(dashboardPreview)await ensureFinancialBook();
     const ref=this.docRef,local=committedStateSnapshot;
@@ -3467,14 +3480,17 @@ function renderCloudStatus(){
   const cloud = document.getElementById('cloudStatus');
   if (cloud) cloud.textContent = CloudAdapter.statusText();
   const save = document.getElementById('saveStatus');
-  const status = CloudAdapter.statusText();
+  const warning=window.FinizeImportSync?.conflictCount?.()>0;
+  const status = warning?'Synchronisatieconflict':CloudAdapter.statusText();
   document.querySelectorAll('[data-profile-status]').forEach(label=>label.textContent=status);
   const online = CloudAdapter.isConnected()
     && status !== 'Synchronisatie mislukt'
     && !CloudAdapter.conflict;
   if (save){
     save.textContent = status;
-    save.title = status + ' · klik voor back-up en cloud';
+    save.title = warning?'Synchronisatieconflict bekijken':status+' · klik voor back-up en cloud';
+    save.classList.toggle('sync-warning',warning);
+    if(warning)save.insertAdjacentHTML('afterbegin',iconSvg('circleAlert'));
     save.dataset.storageStatus = status;
     save.classList.toggle('offline', !online);
   }
@@ -6318,6 +6334,18 @@ function updateMobileBank(){
     showBankLoading(slot);
     return;
   }
+  const conflicts=window.FinizeImportSync?.conflictCount?.()||0;
+  if(conflicts){
+    delete slot.dataset.profile;
+    if(slot.dataset.conflicts!==String(conflicts)||!slot.querySelector('[data-open-conflicts]')){
+      slot.dataset.conflicts=String(conflicts);
+      slot.innerHTML='<button type="button" class="sync-warning" data-open-conflicts>'+iconSvg('circleAlert')+
+        '<span>'+(conflicts===1?'Synchronisatieconflict':conflicts+' synchronisatieconflicten')+' · Bekijken</span></button>';
+      slot.querySelector('button').onclick=()=>window.FinizeUpdate4.openConflicts();
+    }
+    return;
+  }
+  delete slot.dataset.conflicts;
   const profile=headerBankProfile();
   const bank=window.FinizeBank;
   const status=profile&&bank?.syncStatus(profile.id);
@@ -6379,6 +6407,10 @@ function updateMobileBank(){
   summary.innerHTML=iconSvg(ok?'circleCheck':'info')+textSafe(label+previous);
 }
 window.addEventListener('finize:bank-sync-status',updateMobileBank);
+window.addEventListener('finize:conflicts-changed',()=>{
+  renderCloudStatus();
+  updateMobileBank();
+});
 
 let mobileDestination=null;
 function positionMobilePage(){
@@ -7649,7 +7681,17 @@ document.getElementById('tabs').addEventListener('click', (e)=>{
   activeTab = btn.dataset.tab;
   renderActiveTab();
 });
-document.getElementById('saveStatus').addEventListener('click', ()=>{
+const saveStatusControl=document.getElementById('saveStatus');
+saveStatusControl.setAttribute('role','button');
+saveStatusControl.tabIndex=0;
+saveStatusControl.addEventListener('keydown',event=>{
+  if(event.key==='Enter'||event.key===' '){
+    event.preventDefault();
+    saveStatusControl.click();
+  }
+});
+saveStatusControl.addEventListener('click', ()=>{
+  if(window.FinizeImportSync?.conflictCount?.())return window.FinizeUpdate4.openConflicts();
   activeTab = 'data';
   renderActiveTab();
 });
