@@ -347,3 +347,75 @@ for(const scenario of ['herstel','andere bron','latere wijziging','andere cloudv
   }
  });
 }
+
+for(const scenario of ['gelijk','extra regel','ander bedrag','gewijzigde server','open wijziging']){
+ test('Actieve import v119 met administratie v120 en oud conflict v121 · '+scenario,async({page})=>{
+  await restoredConflict(page,390);
+  await page.locator('[data-u4-close]').first().click();
+  const before=await page.evaluate(async scenario=>{
+    const store=FinizeUpdate4Runtime.ImportStore;
+    const previous=structuredClone(activeBeforeDelete);
+    previous.version=119;
+    previous.operationId='base-119';
+    if(scenario==='extra regel')previous.rows.pop();
+    if(scenario==='ander bedrag')previous.rows[0].bankOriginal.amount+=5;
+    const chosen=structuredClone(copyBeforeDelete);
+    chosen.importSummaries[0].version=120;
+    const journal=await store.getJournal('conflict-compact-state');
+    journal.cloudChoice.state.importDeletionProofs.at(-1).version=121;
+    remoteBankImports.set(previous.id,FinizeUpdate4.buildCloudImportEnvelope(previous).header);
+    await store.deleteImport(previous.id);
+    await store.putImport(previous);
+    await DataAdapter.save(chosen,{queueCloud:false,throwOnError:true});
+    DataAdapter.adoptDurableState(chosen);
+    mockHead.state=structuredClone(state);
+    await FinizeImportSync.preserveConflict(journal.localChoice,journal.cloudChoice,journal.conflicts);
+    if(scenario==='open wijziging'){
+      const backup=DataAdapter.backup.bind(DataAdapter);
+      DataAdapter.backup=async(...args)=>{
+        const saved=await backup(...args);
+        await store.putSync({id:previous.id,importId:previous.id,version:119,operationId:'queued'});
+        return saved;
+      };
+    }
+    FinizeUpdate4.openConflicts();
+    return JSON.stringify(state.transactions);
+  },scenario);
+  const panel=page.locator('[data-conflict-comparison]');
+  await expect(panel).toContainText('Administratie actief v120 · lokale import actief v119 · cloudimport actief v119 · verwijderbewijs v121');
+  const dialogs=[];
+  page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
+  await panel.getByRole('button',{name:'Herstelde bankimport koppelen'}).click();
+  await expect.poll(()=>dialogs.length).toBe(2);
+  expect(dialogs[0]).toContain('De actieve bankimport controleren');
+  expect(await page.evaluate(()=>JSON.stringify(state.transactions))).toBe(before);
+  if(['ander bedrag','open wijziging'].includes(scenario)){
+    expect(dialogs[1]).toContain(scenario==='ander bedrag'?'originele bankgegevens':'openstaande wijziging');
+    expect(await page.evaluate(async()=>[
+      (await FinizeUpdate4Runtime.ImportStore.getImport(oldProof.id)).version,
+      (await FinizeUpdate4Runtime.ImportStore.getJournal('conflict-compact-state')).status])).toEqual([119,'conflict']);
+    return;
+  }
+  expect(dialogs[1]).toContain('lokaal bewaard');
+  const result=await page.evaluate(async scenario=>{
+    const c=CloudAdapter,store=FinizeUpdate4Runtime.ImportStore;
+    const batch=await store.getImport(oldProof.id);
+    c.importChunkRef=(_,key)=>key;
+    c.modules.firestore.setDoc=async()=>{};
+    c.modules.firestore.runTransaction=async()=>{};
+    const staged=await FinizeImportSync.prepareCloudSnapshot(state);
+    const header=remoteBankImports.get(oldProof.id);
+    if(scenario==='gewijzigde server')header.operationId='competing';
+    const tx={get:async()=>({exists:()=>true,data:()=>header}),set:(id,data)=>remoteBankImports.set(id,data)};
+    try{await staged.readAndValidate(tx);}catch(e){return e.code;}
+    staged.publish(tx);
+    await staged.acknowledge();
+    const adapter=await import('/src/import/enable-banking-adapter.mjs');
+    const next=adapter.stageProviderSnapshot(bankSnapshot('personal'),state,batch,[],FinizeUpdate4Runtime.classifyOriginal);
+    return [batch.version,batch.baseVersion,batch.rows.length,remoteBankImports.get(oldProof.id).version,
+      state.importSummaries[0].operationId===batch.operationId,(state.importDeletionProofs||[]).some(p=>p.id===batch.id),
+      (await store.listSync()).length,next.rows.length,next.id===batch.id];
+  },scenario);
+  expect(result).toEqual(scenario==='gewijzigde server'?'import-conflict':[120,119,2,120,true,false,0,2,true]);
+ });
+}

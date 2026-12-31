@@ -221,34 +221,12 @@ export function applyProviderObservations(state, batch) {
     state.bankSyncStatus = { ...(state.bankSyncStatus || {}), [batch.accountProfileId]: copy(batch.providerSync) };
 }
 
-// A deleted import stays deleted. Only its direct successor may receive the verified
-// source rows. Preserve financial row IDs so existing ledger and pair links still work.
-export function planPersonalBankRecovery(state, backup, householdId, classify) {
-  function requireMatch(ok, message = 'De back-up past niet bij deze persoonlijke administratie.') {
-    if (!ok) throw new Error(message);
-  }
-  requireMatch(householdId && state.meta?.book === 'personal' && state.meta.bookOwner &&
-    backup.meta?.book === 'personal' && backup.meta.bookOwner === state.meta.bookOwner &&
-    !state.__finizePartialHistory && !backup.__finizePartialHistory);
-  const matches = backup.importSummaries.filter(item => item.channel === 'bank-api' && item.lifecycle === 'active' &&
-    state.importDeletionProofs?.some(proof => proof.id === item.id && proof.version === item.version + 1));
-  requireMatch(matches.length === 1, 'Geen eenduidige bankimport van direct vóór de verwijdering gevonden.');
-  const summary = matches[0], oldId = summary.id;
-  const proof = state.importDeletionProofs.find(item => item.id === oldId);
-  const identity = providerImportIdentity(oldId, null, proof);
-  const profile = state.accountProfiles.find(item => item.id === summary.accountProfileId);
-  requireMatch(profile?.status === 'active' && profile.accountOwner === summary.accountOwner &&
-    profile.accountOwner === (state.meta.personalRole || 'dion') && profile.identifier &&
-    !state.importSummaries.some(item => item.id === oldId || item.id === identity.id ||
-      (item.channel === 'bank-api' && item.accountProfileId === profile.id)) &&
-    !state.importDeletionProofs.some(item => item.id === identity.id),
-    'De rekening is gewijzigd of er bestaat al een opvolgende import. Herstel gestopt.');
-  const transactions = copy(backup.transactions.filter(tx => tx.importBatchId === oldId));
-  const sources = transactions.filter(tx => tx.recordRole === 'bank-source');
-  requireMatch(sources.length && sources.length === summary.newCount && !summary.duplicateCount,
-    'De back-up bevat niet alle afzonderlijke bankbronnen.');
-  const existing = new Set(state.transactions.map(tx => tx.sourceIdentityProof?.id).filter(Boolean));
-  const ids = new Set(transactions.map(tx => tx.id));
+function requireMatch(ok, message = 'De back-up past niet bij deze persoonlijke administratie.') {
+  if (!ok) throw new Error(message);
+}
+
+function recoverSourceRows(state,sources,oldId,identity,profile,householdId,classify){
+  const existing = new Set(state.transactions.filter(tx=>identity.id!==oldId||tx.importBatchId!==oldId).map(tx => tx.sourceIdentityProof?.id).filter(Boolean));
   const links = new Map();
   const scope = { householdId, accountProfiles: state.accountProfiles };
   const rows = sources.map(source => {
@@ -287,6 +265,74 @@ export function planPersonalBankRecovery(state, backup, householdId, classify) {
       approvalSource:source.approvalSource || '', approvedAt:source.approvedAt || '',
       approvalHistory:source.approvalHistory || []};
   });
+  return {rows,links};
+}
+
+// A restored financial snapshot may be one revision ahead of both active detail copies.
+// Keep every existing bank original and draft. Never replay financial postings.
+export function reconcileActiveBankRows(book,summary,local,scope,classify){
+  const profile=book.accountProfiles.find(item=>item.id===summary.accountProfileId);
+  requireMatch(profile?.status==='active'&&profile.identifier&&profile.accountOwner===summary.accountOwner&&
+    profile.accountOwner===(book.meta.personalRole||'dion')&&!summary.duplicateCount&&
+    !(book.importDeletionProofs||[]).some(item=>item.id===summary.id));
+  const sources=book.transactions.filter(tx=>tx.recordRole==='bank-source'&&tx.importBatchId===summary.id);
+  requireMatch(sources.every(source=>source.accountProfileId===profile.id&&source.accountOwner===profile.accountOwner&&
+    source.bankOriginal?.importBatchId===summary.id&&source.bankSourceId==='bank-'+summary.id+':'+source.importTransactionId),
+    'Een bankregel hoort niet bij deze rekening of import.');
+  const {rows}=recoverSourceRows(book,copy(sources),summary.id,summary,profile,scope,classify);
+  const pending=new Map(rows.map(row=>[row.id,row]));
+  const merged=local.rows.map(previous=>{
+    const row=pending.get(previous.id);
+    requireMatch(row&&row.bankSourceId===previous.bankSourceId);
+    pending.delete(previous.id);
+    const approved=['goedgekeurd','niet-meetellen'].includes(row.processingStatus);
+    const result=copy(previous);
+    if(approved){
+      requireMatch(row.approvalSource==='manual'&&row.approvedAt);
+      result.processing=row.processing;
+    }
+    if(approved||previous.processingStatus!==row.processingStatus){
+      result.processingStatus=row.processingStatus;
+      result.approvalSource=row.approvalSource;
+      result.approvedAt=row.approvedAt;
+      result.certainty=row.certainty;
+      if(row.approvalHistory.length)result.approvalHistory=row.approvalHistory;
+    }
+    return result;
+  });
+  for(const row of pending.values()){
+    requireMatch(!row.approvalSource&&!row.approvedAt&&row.processingStatus==='nakijken',
+      'Een ontbrekende bankregel is al verwerkt. Controleer de import afzonderlijk.');
+    merged.push(row);
+  }
+  return merged;
+}
+
+// A deleted import stays deleted. Only its direct successor may receive the verified
+// source rows. Preserve financial row IDs so existing ledger and pair links still work.
+export function planPersonalBankRecovery(state, backup, householdId, classify) {
+  requireMatch(householdId && state.meta?.book === 'personal' && state.meta.bookOwner &&
+    backup.meta?.book === 'personal' && backup.meta.bookOwner === state.meta.bookOwner &&
+    !state.__finizePartialHistory && !backup.__finizePartialHistory);
+  const matches = backup.importSummaries.filter(item => item.channel === 'bank-api' && item.lifecycle === 'active' &&
+    state.importDeletionProofs?.some(proof => proof.id === item.id && proof.version === item.version + 1));
+  requireMatch(matches.length === 1, 'Geen eenduidige bankimport van direct vóór de verwijdering gevonden.');
+  const summary = matches[0], oldId = summary.id;
+  const proof = state.importDeletionProofs.find(item => item.id === oldId);
+  const identity = providerImportIdentity(oldId, null, proof);
+  const profile = state.accountProfiles.find(item => item.id === summary.accountProfileId);
+  requireMatch(profile?.status === 'active' && profile.accountOwner === summary.accountOwner &&
+    profile.accountOwner === (state.meta.personalRole || 'dion') && profile.identifier &&
+    !state.importSummaries.some(item => item.id === oldId || item.id === identity.id ||
+      (item.channel === 'bank-api' && item.accountProfileId === profile.id)) &&
+    !state.importDeletionProofs.some(item => item.id === identity.id),
+    'De rekening is gewijzigd of er bestaat al een opvolgende import. Herstel gestopt.');
+  const transactions = copy(backup.transactions.filter(tx => tx.importBatchId === oldId));
+  const sources = transactions.filter(tx => tx.recordRole === 'bank-source');
+  requireMatch(sources.length && sources.length === summary.newCount && !summary.duplicateCount,
+    'De back-up bevat niet alle afzonderlijke bankbronnen.');
+  const ids = new Set(transactions.map(tx => tx.id));
+  const {rows,links}=recoverSourceRows(state,sources,oldId,identity,profile,householdId,classify);
   for (const tx of transactions) {
     const link = links.get(tx.bankSourceId);
     requireMatch(link && tx.accountProfileId === profile.id && tx.accountOwner === profile.accountOwner &&

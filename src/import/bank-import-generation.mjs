@@ -23,19 +23,20 @@ export function assertProviderRestartParent(expected,actual){
 }
 // An active local cache can predate an already confirmed server deletion.
 // Only the exact source set named by the selected financial snapshot is replaceable.
-export function verifyRestoredCache(book,batch,proof,scope){
+export function verifyRestoredCache(book,batch,proof,scope,{previous=false}={}){
   const summary=book.importSummaries.find(item=>item.id===proof.id);
   const reject=reason=>fail('import-conflict',reason);
   if(!summary||batch?.id!==proof.id||batch.channel!=='bank-api'||batch.lifecycle!=='active'||
     batch.householdId!==scope||scope!=='account:'+book.meta.bookOwner||book.meta.book!=='personal'||
     batch.accountProfileId!==summary.accountProfileId||batch.accountOwner!==summary.accountOwner||
-    batch.version+1!==proof.version||batch.version!==summary.version||
-    !summary.operationId||summary.operationId!==batch.operationId)
+    summary.version+1!==proof.version||!summary.operationId||!batch.operationId||
+    (previous?batch.version+1!==summary.version||batch.operationId===summary.operationId:
+      batch.version!==summary.version||summary.operationId!==batch.operationId))
     reject('De lokale import hoort niet bij deze versie of rekening.');
   const sources=book.transactions.filter(tx=>tx.recordRole==='bank-source'&&tx.importBatchId===proof.id);
   const remaining=new Map(sources.map(tx=>[tx.importTransactionId,tx]));
   if(!remaining.size||remaining.size!==sources.length||remaining.size!==summary.newCount||
-    remaining.size!==batch.rows?.length)reject('Het aantal oorspronkelijke bankregels wijkt af.');
+    !batch.rows?.length||(previous?remaining.size<batch.rows.length:remaining.size!==batch.rows.length))reject('Het aantal oorspronkelijke bankregels wijkt af.');
   for(const row of batch.rows){
     const source=remaining.get(row.id);
     if(!source||!source.sourceIdentityProof?.id||source.sourceIdentityProof.id!==row.sourceIdentityProof?.id||
