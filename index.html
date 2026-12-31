@@ -10499,15 +10499,15 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   function assertProviderRestartParent(expected, actual) {
     if ((actual == null ? void 0 : actual.lifecycle) !== "deleted" || actual.id !== expected.id || actual.version !== expected.version || actual.operationId !== expected.operationId) fail2("import-conflict");
   }
-  function verifyRestoredCache(book, batch, proof, scope) {
+  function verifyRestoredCache(book, batch, proof, scope, { previous = false } = {}) {
     var _a2, _b2, _c2, _d, _e;
     const summary = book.importSummaries.find((item) => item.id === proof.id);
     const reject = (reason) => fail2("import-conflict", reason);
-    if (!summary || (batch == null ? void 0 : batch.id) !== proof.id || batch.channel !== "bank-api" || batch.lifecycle !== "active" || batch.householdId !== scope || scope !== "account:" + book.meta.bookOwner || book.meta.book !== "personal" || batch.accountProfileId !== summary.accountProfileId || batch.accountOwner !== summary.accountOwner || batch.version + 1 !== proof.version || batch.version !== summary.version || !summary.operationId || summary.operationId !== batch.operationId)
+    if (!summary || (batch == null ? void 0 : batch.id) !== proof.id || batch.channel !== "bank-api" || batch.lifecycle !== "active" || batch.householdId !== scope || scope !== "account:" + book.meta.bookOwner || book.meta.book !== "personal" || batch.accountProfileId !== summary.accountProfileId || batch.accountOwner !== summary.accountOwner || summary.version + 1 !== proof.version || !summary.operationId || !batch.operationId || (previous ? batch.version + 1 !== summary.version || batch.operationId === summary.operationId : batch.version !== summary.version || summary.operationId !== batch.operationId))
       reject("De lokale import hoort niet bij deze versie of rekening.");
     const sources = book.transactions.filter((tx) => tx.recordRole === "bank-source" && tx.importBatchId === proof.id);
     const remaining = new Map(sources.map((tx) => [tx.importTransactionId, tx]));
-    if (!remaining.size || remaining.size !== sources.length || remaining.size !== summary.newCount || remaining.size !== ((_a2 = batch.rows) == null ? void 0 : _a2.length)) reject("Het aantal oorspronkelijke bankregels wijkt af.");
+    if (!remaining.size || remaining.size !== sources.length || remaining.size !== summary.newCount || !((_a2 = batch.rows) == null ? void 0 : _a2.length) || (previous ? remaining.size < batch.rows.length : remaining.size !== batch.rows.length)) reject("Het aantal oorspronkelijke bankregels wijkt af.");
     for (const row of batch.rows) {
       const source = remaining.get(row.id);
       if (!source || !((_b2 = source.sourceIdentityProof) == null ? void 0 : _b2.id) || source.sourceIdentityProof.id !== ((_c2 = row.sourceIdentityProof) == null ? void 0 : _c2.id) || source.bankSourceId !== row.bankSourceId || source.accountProfileId !== batch.accountProfileId || !((_d = source.bankOriginal) == null ? void 0 : _d.valid) || !((_e = row.bankOriginal) == null ? void 0 : _e.valid) || row.duplicate || row.importError)
@@ -10852,45 +10852,23 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     if (batch.providerSync && !batch.providerSync.balanceOnly && (!(previous == null ? void 0 : previous.fetchedAt) || Date.parse(batch.providerSync.fetchedAt) >= Date.parse(previous.fetchedAt)))
       state2.bankSyncStatus = { ...state2.bankSyncStatus || {}, [batch.accountProfileId]: copy4(batch.providerSync) };
   }
-  function planPersonalBankRecovery(state2, backup, householdId, classify) {
-    var _a2, _b2, _c2, _d;
-    function requireMatch(ok, message = "De back-up past niet bij deze persoonlijke administratie.") {
-      if (!ok) throw new Error(message);
-    }
-    requireMatch(householdId && ((_a2 = state2.meta) == null ? void 0 : _a2.book) === "personal" && state2.meta.bookOwner && ((_b2 = backup.meta) == null ? void 0 : _b2.book) === "personal" && backup.meta.bookOwner === state2.meta.bookOwner && !state2.__finizePartialHistory && !backup.__finizePartialHistory);
-    const matches = backup.importSummaries.filter((item) => {
-      var _a3;
-      return item.channel === "bank-api" && item.lifecycle === "active" && ((_a3 = state2.importDeletionProofs) == null ? void 0 : _a3.some((proof2) => proof2.id === item.id && proof2.version === item.version + 1));
-    });
-    requireMatch(matches.length === 1, "Geen eenduidige bankimport van direct vóór de verwijdering gevonden.");
-    const summary = matches[0], oldId = summary.id;
-    const proof = state2.importDeletionProofs.find((item) => item.id === oldId);
-    const identity = providerImportIdentity(oldId, null, proof);
-    const profile = state2.accountProfiles.find((item) => item.id === summary.accountProfileId);
-    requireMatch(
-      (profile == null ? void 0 : profile.status) === "active" && profile.accountOwner === summary.accountOwner && profile.accountOwner === (state2.meta.personalRole || "dion") && profile.identifier && !state2.importSummaries.some((item) => item.id === oldId || item.id === identity.id || item.channel === "bank-api" && item.accountProfileId === profile.id) && !state2.importDeletionProofs.some((item) => item.id === identity.id),
-      "De rekening is gewijzigd of er bestaat al een opvolgende import. Herstel gestopt."
-    );
-    const transactions = copy4(backup.transactions.filter((tx) => tx.importBatchId === oldId));
-    const sources = transactions.filter((tx) => tx.recordRole === "bank-source");
-    requireMatch(
-      sources.length && sources.length === summary.newCount && !summary.duplicateCount,
-      "De back-up bevat niet alle afzonderlijke bankbronnen."
-    );
-    const existing = new Set(state2.transactions.map((tx) => {
-      var _a3;
-      return (_a3 = tx.sourceIdentityProof) == null ? void 0 : _a3.id;
+  function requireMatch(ok, message = "De back-up past niet bij deze persoonlijke administratie.") {
+    if (!ok) throw new Error(message);
+  }
+  function recoverSourceRows(state2, sources, oldId, identity, profile, householdId, classify) {
+    const existing = new Set(state2.transactions.filter((tx) => identity.id !== oldId || tx.importBatchId !== oldId).map((tx) => {
+      var _a2;
+      return (_a2 = tx.sourceIdentityProof) == null ? void 0 : _a2.id;
     }).filter(Boolean));
-    const ids = new Set(transactions.map((tx) => tx.id));
     const links = /* @__PURE__ */ new Map();
     const scope = { householdId, accountProfiles: state2.accountProfiles };
     const rows = sources.map((source) => {
-      var _a3;
+      var _a2;
       const original2 = source.bankOriginal, key = source.sourceIdentityProof;
       requireMatch((key == null ? void 0 : key.kind) === "bank-id" && key.authority === authority && (original2 == null ? void 0 : original2.valid) && original2.bankStatus === "booked" && original2.bookingDate === original2.bankDate && iban2(original2.accountIdentifier) === iban2(profile.identifier));
       const [accountHash, reference] = JSON.parse(key.id);
       const rowId = "api-row-" + csvFileDigest(key.id);
-      requireMatch(reference && providerBatchId(profile.id, accountHash) === oldId && rowId === source.importTransactionId && ((_a3 = source.importReferences) == null ? void 0 : _a3.length) === 1 && source.importReferences[0].batchId === oldId && source.importReferences[0].rowId === rowId);
+      requireMatch(reference && providerBatchId(profile.id, accountHash) === oldId && rowId === source.importTransactionId && ((_a2 = source.importReferences) == null ? void 0 : _a2.length) === 1 && source.importReferences[0].batchId === oldId && source.importReferences[0].rowId === rowId);
       requireMatch(
         !existing.has(key.id) && !links.has(source.bankSourceId),
         "Een banktransactie is al aanwezig. Dubbel herstel geblokkeerd."
@@ -10950,6 +10928,73 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
         approvalHistory: source.approvalHistory || []
       };
     });
+    return { rows, links };
+  }
+  function reconcileActiveBankRows(book, summary, local, scope, classify) {
+    const profile = book.accountProfiles.find((item) => item.id === summary.accountProfileId);
+    requireMatch((profile == null ? void 0 : profile.status) === "active" && profile.identifier && profile.accountOwner === summary.accountOwner && profile.accountOwner === (book.meta.personalRole || "dion") && !summary.duplicateCount && !(book.importDeletionProofs || []).some((item) => item.id === summary.id));
+    const sources = book.transactions.filter((tx) => tx.recordRole === "bank-source" && tx.importBatchId === summary.id);
+    requireMatch(
+      sources.every((source) => {
+        var _a2;
+        return source.accountProfileId === profile.id && source.accountOwner === profile.accountOwner && ((_a2 = source.bankOriginal) == null ? void 0 : _a2.importBatchId) === summary.id && source.bankSourceId === "bank-" + summary.id + ":" + source.importTransactionId;
+      }),
+      "Een bankregel hoort niet bij deze rekening of import."
+    );
+    const { rows } = recoverSourceRows(book, copy4(sources), summary.id, summary, profile, scope, classify);
+    const pending = new Map(rows.map((row) => [row.id, row]));
+    const merged = local.rows.map((previous) => {
+      const row = pending.get(previous.id);
+      requireMatch(row && row.bankSourceId === previous.bankSourceId);
+      pending.delete(previous.id);
+      const approved = ["goedgekeurd", "niet-meetellen"].includes(row.processingStatus);
+      const result2 = copy4(previous);
+      if (approved) {
+        requireMatch(row.approvalSource === "manual" && row.approvedAt);
+        result2.processing = row.processing;
+      }
+      if (approved || previous.processingStatus !== row.processingStatus) {
+        result2.processingStatus = row.processingStatus;
+        result2.approvalSource = row.approvalSource;
+        result2.approvedAt = row.approvedAt;
+        result2.certainty = row.certainty;
+        if (row.approvalHistory.length) result2.approvalHistory = row.approvalHistory;
+      }
+      return result2;
+    });
+    for (const row of pending.values()) {
+      requireMatch(
+        !row.approvalSource && !row.approvedAt && row.processingStatus === "nakijken",
+        "Een ontbrekende bankregel is al verwerkt. Controleer de import afzonderlijk."
+      );
+      merged.push(row);
+    }
+    return merged;
+  }
+  function planPersonalBankRecovery(state2, backup, householdId, classify) {
+    var _a2, _b2, _c2, _d;
+    requireMatch(householdId && ((_a2 = state2.meta) == null ? void 0 : _a2.book) === "personal" && state2.meta.bookOwner && ((_b2 = backup.meta) == null ? void 0 : _b2.book) === "personal" && backup.meta.bookOwner === state2.meta.bookOwner && !state2.__finizePartialHistory && !backup.__finizePartialHistory);
+    const matches = backup.importSummaries.filter((item) => {
+      var _a3;
+      return item.channel === "bank-api" && item.lifecycle === "active" && ((_a3 = state2.importDeletionProofs) == null ? void 0 : _a3.some((proof2) => proof2.id === item.id && proof2.version === item.version + 1));
+    });
+    requireMatch(matches.length === 1, "Geen eenduidige bankimport van direct vóór de verwijdering gevonden.");
+    const summary = matches[0], oldId = summary.id;
+    const proof = state2.importDeletionProofs.find((item) => item.id === oldId);
+    const identity = providerImportIdentity(oldId, null, proof);
+    const profile = state2.accountProfiles.find((item) => item.id === summary.accountProfileId);
+    requireMatch(
+      (profile == null ? void 0 : profile.status) === "active" && profile.accountOwner === summary.accountOwner && profile.accountOwner === (state2.meta.personalRole || "dion") && profile.identifier && !state2.importSummaries.some((item) => item.id === oldId || item.id === identity.id || item.channel === "bank-api" && item.accountProfileId === profile.id) && !state2.importDeletionProofs.some((item) => item.id === identity.id),
+      "De rekening is gewijzigd of er bestaat al een opvolgende import. Herstel gestopt."
+    );
+    const transactions = copy4(backup.transactions.filter((tx) => tx.importBatchId === oldId));
+    const sources = transactions.filter((tx) => tx.recordRole === "bank-source");
+    requireMatch(
+      sources.length && sources.length === summary.newCount && !summary.duplicateCount,
+      "De back-up bevat niet alle afzonderlijke bankbronnen."
+    );
+    const ids = new Set(transactions.map((tx) => tx.id));
+    const { rows, links } = recoverSourceRows(state2, sources, oldId, identity, profile, householdId, classify);
     for (const tx of transactions) {
       const link = links.get(tx.bankSourceId);
       requireMatch(link && tx.accountProfileId === profile.id && tx.accountOwner === profile.accountOwner && tx.importTransactionId === link.rowId && ((_c2 = tx.bankOriginal) == null ? void 0 : _c2.importBatchId) === oldId);
@@ -18667,6 +18712,20 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
               if (Number(old == null ? void 0 : old.baseVersion) > Number(importBatch.baseVersion || 0)) {
                 importBatch = { ...importBatch, baseVersion: old.baseVersion, confirmedBatch: old.confirmedBatch };
                 importQueue = { ...importQueue, baseVersion: old.baseVersion };
+              }
+              if ((generationResolution == null ? void 0 : generationResolution.reviewed) && expected) {
+                const queue = tx.objectStore("syncQueue").getAll();
+                const journals = tx.objectStore("journal").getAll();
+                journals.onsuccess = () => {
+                  try {
+                    if (JSON.stringify(old) !== JSON.stringify(expected) || old.householdId !== scope || old.lifecycle !== "active" || importBatch.version !== old.version + 1 || queue.result.some((row) => (row.importId || row.id) === old.id) || journals.result.some((row) => row.importId === old.id && ["pending", "uncertain", "conflict"].includes(row.status)))
+                      throw fail5("storage-conflict", "De actieve import heeft een openstaande wijziging. Vergelijk opnieuw.");
+                    publish();
+                  } catch (error2) {
+                    abort(error2);
+                  }
+                };
+                return;
               }
               if (importMutation.batch.providerRestartFrom && !old) {
                 if (importMutation.batch.householdId !== scope) throw fail5("household-scope", "De nieuwe bankimport hoort bij een ander huishouden.");
@@ -36086,6 +36145,25 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       const summary = book.importSummaries.find((item) => item.id === proof.id);
       return "Administratie " + bankVersion(summary) + " · lokale import " + bankVersion(local) + " · cloudimport " + bankVersion(parent) + " · verwijderbewijs v" + proof.version + ".";
     }
+    function reviewedImportMutation(batch, previousBatch) {
+      const operationId = batch.operationId;
+      return {
+        batch,
+        previousBatch,
+        journal: {
+          id: operationId,
+          importId: batch.id,
+          operation: "import-command",
+          commitContractVersion: 1,
+          intent: { type: "draft-save", operationId },
+          batch
+        },
+        queue: { ...pendingQueueReceipt(batch), queuedAt: batch.updatedAt, attempts: 0 }
+      };
+    }
+    function matchesActiveHeader(parent, local, scope) {
+      return (parent == null ? void 0 : parent.lifecycle) === "active" && parent.id === local.id && sameImportOperation(parent, local) && parent.accountProfileId === local.accountProfileId && parent.householdId === scope && !!parent.rowsSha256 && parent.rowsSha256 === buildCloudImportEnvelope(local).header.rowsSha256;
+    }
     async function prepareBankRelink(root2, book, proof, review) {
       const cloud = root2.CloudAdapter, scope = cloud.importScope(), ref = cloud.docRef;
       if (scope !== "account:" + book.meta.bookOwner || ImportStore.scope !== scope) throw new Error("Andere administratie geopend.");
@@ -36099,13 +36177,33 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       if (cloud.docRef !== ref || scope !== ImportStore.scope) throw new Error("De administratie is gewijzigd.");
       review.bankOverview = bankOverview(book, proof, local, parent);
       const summary = book.importSummaries.find((item) => item.id === proof.id);
-      if ((parent == null ? void 0 : parent.lifecycle) === "active" && parent.id === proof.id && sameImportOperation(parent, summary)) {
+      if ((parent == null ? void 0 : parent.lifecycle) === "active" && parent.id === proof.id) {
         if (!local || local.lifecycle !== "active") throw new Error("De actieve cloudimport heeft geen overeenkomende lokale kopie.");
-        verifyRestoredCache(book, local, proof, scope);
         const remoteSummary = review.remote.importSummaries.find((item) => item.id === proof.id);
-        if (!sameImportOperation(remoteSummary, summary) || parent.accountProfileId !== summary.accountProfileId || parent.householdId !== scope || !parent.rowsSha256 || parent.rowsSha256 !== buildCloudImportEnvelope(local).header.rowsSha256)
+        if (!sameImportOperation(remoteSummary, summary) || remoteSummary.lifecycle !== "active" || summary.lifecycle !== "active" || remoteSummary.accountProfileId !== summary.accountProfileId || !matchesActiveHeader(parent, local, scope))
           throw new Error("De inhoud van de actieve cloudimport kon niet worden bevestigd.");
-        return { candidate: book };
+        const previous = local.version + 1 === summary.version;
+        verifyRestoredCache(book, local, proof, scope, { previous });
+        if (!previous) return { candidate: book };
+        if ((await ImportStore.listSync()).some((item) => (item.importId || item.id) === proof.id))
+          throw new Error("De lokale bankimport heeft nog een openstaande wijziging.");
+        const rows = reconcileActiveBankRows(book, summary, local, scope, classifyOriginal);
+        const batch2 = {
+          ...cloneState(local),
+          rows,
+          baseVersion: local.version,
+          version: summary.version,
+          operationId: uid2("import-relink"),
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          status: summary.status,
+          periodFrom: summary.periodFrom,
+          periodTo: summary.periodTo,
+          confirmedBatch: cloneState(local)
+        };
+        delete batch2.confirmedBatch.confirmedBatch;
+        const candidate2 = cloneState(book);
+        Object.assign(candidate2.importSummaries.find((item) => item.id === batch2.id), compactSummary(batch2));
+        return { candidate: candidate2, importMutation: reviewedImportMutation(batch2, local) };
       }
       if (!parent || parent.lifecycle !== "deleted" || !sameImportOperation(parent, proof))
         throw new Error("De cloud bevestigt deze verwijdering niet.");
@@ -36136,21 +36234,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       candidate.activeImportId = book.activeImportId === proof.id ? batch.id : book.activeImportId;
       assertProviderRestartState(candidate, proof);
       if (cloud.docRef !== ref || scope !== ImportStore.scope) throw new Error("De administratie is gewijzigd.");
-      return { candidate, importMutation: {
-        batch,
-        relink: proof,
-        reviewedCache,
-        previousBatch: null,
-        journal: {
-          id: operationId,
-          importId: batch.id,
-          operation: "import-command",
-          commitContractVersion: 1,
-          intent: { type: "draft-save", operationId },
-          batch
-        },
-        queue: { ...pendingQueueReceipt(batch), queuedAt: batch.updatedAt, attempts: 0 }
-      } };
+      return { candidate, importMutation: { ...reviewedImportMutation(batch, null), relink: proof, reviewedCache } };
     }
     async function applyReviewedChoice(root2, review, conflict, chosen) {
       var _a2, _b2, _c2, _d;
@@ -36247,13 +36331,17 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         const backups = cloud.conflictBackups();
         status2.textContent = "Vergeleken met de huidige lokale stand. Tijden in Nederland.";
         const relink = restoredBankProof(local, conflict) || restoredBankProof(local, { cloudChoice: { state: remote, recovery: true } });
+        let activeRepair = false;
         if (relink) {
           const [localBatch, serverBatch] = await Promise.all([
             ImportStore.request(IMPORT_STORE, "readonly", (store) => store.get(relink.id)),
             cloud.modules.firestore.getDocFromServer(cloud.importRef(relink.id))
           ]).catch(() => []);
           if (!current() || review.ref !== cloud.docRef) return;
-          status2.textContent += " " + (serverBatch ? bankOverview(local, relink, localBatch, serverBatch.exists() ? serverBatch.data() : null) : "De importversies konden niet worden opgehaald.");
+          const parent = (serverBatch == null ? void 0 : serverBatch.exists()) ? serverBatch.data() : null;
+          activeRepair = (parent == null ? void 0 : parent.lifecycle) === "active" && (localBatch == null ? void 0 : localBatch.lifecycle) === "active" && sameImportOperation(parent, localBatch) && parent.version + 2 === relink.version;
+          status2.textContent += " " + (serverBatch ? bankOverview(local, relink, localBatch, parent) : "De importversies konden niet worden opgehaald.");
+          if (activeRepair) status2.textContent += " De bankimport loopt één versie achter. Na controle werkt Finize de bestaande import bij zonder transacties opnieuw te boeken.";
         }
         const context = section.querySelector("[data-choices]");
         context.innerHTML = "<article>" + comparisonCard("Nu op dit apparaat", local, month) + '<button class="ghost" data-use-current>' + (relink ? "Herstelde bankimport koppelen" : "Lokale stand behouden") + "</button></article><article>" + comparisonCard("Laatste cloudstand", remote, month, bookDifference(local, remote)) + '<button class="ghost" data-use-cloud>Cloudstand gebruiken</button></article><article><label>Lokale back-up<select data-backup-choice><option value="">Kies een back-up</option></select></label><p data-options-status>Back-ups controleren…</p><div data-selected-backup></div></article>';
@@ -36261,7 +36349,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
         async function choose(book, label) {
           if (!current() || saving) return;
           const diff = book === local ? bookDifference(remote, local) : bookDifference(local, book);
-          const prompt2 = book === local && relink ? "Je persoonlijke transacties behouden en de bankimport opnieuw koppelen?" : label + " gebruiken voor deze administratie?";
+          const prompt2 = book === local && activeRepair ? "De actieve bankimport controleren en bijwerken? Je transacties blijven staan." : book === local && relink ? "Je persoonlijke transacties behouden en de bankimport opnieuw koppelen?" : label + " gebruiken voor deze administratie?";
           const warning = book === local ? "De lokale gegevens vervangen de cloudstand." : "Dit vervangt de huidige administratie, inclusief latere wijzigingen.";
           if (!root2.confirm([prompt2, diff.summary, warning, "Finize bewaart eerst beide standen als lokale back-up."].join("\n"))) return;
           saving = true;
@@ -36798,6 +36886,7 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
       return {
         stages,
         async readAndValidate(transaction) {
+          var _a3;
           const snapshots = [];
           for (const stage of stages) snapshots.push(await transaction.get(stage.ref));
           for (const stage of stages) if (stage.record.providerRestartFrom) {
@@ -36808,6 +36897,9 @@ De bestaande verwerking is niet gewijzigd. Je kunt je invoer aanpassen en opnieu
             const stage = stages[i], remote = snapshots[i].exists() ? snapshots[i].data() : null;
             try {
               stage.echo = assertImportBase(remote, stage.record) === "echo";
+              const base = stage.record.confirmedBatch;
+              if (!stage.echo && ((_a3 = stage.record.operationId) == null ? void 0 : _a3.startsWith("import-relink-")) && (!base || !matchesActiveHeader(remote, base, stage.record.householdId)))
+                throw cloudImportError("import-conflict", "De actieve cloudimport is sinds de vergelijking gewijzigd.");
             } catch (error2) {
               error2.importConflict = { local: stage.record, remote };
               throw error2;

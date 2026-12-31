@@ -530,6 +530,21 @@ export function createHouseholdStore(scope='legacy',{verifySource=async()=>{}}={
               importBatch={...importBatch,baseVersion:old.baseVersion,confirmedBatch:old.confirmedBatch};
               importQueue={...importQueue,baseVersion:old.baseVersion};
             }
+            if(generationResolution?.reviewed&&expected){
+              const queue=tx.objectStore('syncQueue').getAll();
+              const journals=tx.objectStore('journal').getAll();
+              journals.onsuccess=()=>{
+                try{
+                  if(JSON.stringify(old)!==JSON.stringify(expected)||old.householdId!==scope||
+                    old.lifecycle!=='active'||importBatch.version!==old.version+1||
+                    queue.result.some(row=>(row.importId||row.id)===old.id)||
+                    journals.result.some(row=>row.importId===old.id&&['pending','uncertain','conflict'].includes(row.status)))
+                    throw fail('storage-conflict','De actieve import heeft een openstaande wijziging. Vergelijk opnieuw.');
+                  publish();
+                }catch(error){abort(error);}
+              };
+              return;
+            }
             if(importMutation.batch.providerRestartFrom&&!old){
               if(importMutation.batch.householdId!==scope)throw fail('household-scope','De nieuwe bankimport hoort bij een ander huishouden.');
               const proof=importMutation.batch.providerRestartFrom;
