@@ -1,4 +1,5 @@
 import { stageProviderSnapshots, providerBatchId, providerCoverageId, normalizeProviderBalances, isUsableProviderBalance, applyProviderObservations } from '../import/enable-banking-adapter.mjs';
+import { recordHistoricalPlanBasis } from '../core/historical-savings.mjs';
 import { bankAuthorizationUrl } from '../import/bank-authorization-url.mjs';
 import { nextProviderBatchId, assertProviderRestartState, assertProviderRestartParent } from '../import/bank-import-generation.mjs';
 
@@ -222,6 +223,33 @@ export function installBankConnection(root, { enabled = BANK_API_ENABLED, baseUr
         if (!page.length) break;
         if(!root.state)await loadBook();
         if(!sameScope()||!root.state)break;
+        // A prior import may have committed the balance before the planning
+        // evidence arrived. Repair only that link, without replaying transactions.
+        const scope={householdId,accountProfiles:[profile]};
+        const repairs=[];
+        for(const item of page){
+          const {snapshot,slot,balanceOnly}=item;
+          const proof=snapshot.historicalPlanBasis;
+          if(!proof||!proved(item)||proof.accountProfileId!==profile.id||proof.runId!==snapshot.runId||
+             proof.scheduledSlot!==(balanceOnly?snapshot.scheduledSlot:slot)||
+             proof.accountHash!==snapshot.account?.identificationHash||proof.fetchedAt!==snapshot.fetchedAt||
+             root.state.monthRecords?.[proof.referenceMonth]?.historicalPlanBases?.[profile.id])continue;
+          if(recordHistoricalPlanBasis({...root.state,monthRecords:{}},proof,scope))repairs.push(proof);
+        }
+        if(repairs.length){
+          const previous=root.state;
+          const saved=await root.commitChange(()=>{
+            if(!sameScope())throw new Error('scope-changed');
+            for(const proof of repairs)recordHistoricalPlanBasis(root.state,proof,scope);
+          },{render:false,throwOnError:true});
+          if(!sameScope())break;
+          if(!saved||repairs.some(proof=>!root.state.monthRecords?.[proof.referenceMonth]?.historicalPlanBases?.[profile.id])){
+            retry(profile,key,householdId);
+            break;
+          }
+          changed=true;
+          refresh(previous);
+        }
         const snapshots = page.filter(item => !proved(item)).map(({snapshot, slot, balanceOnly}) => ({
           ...snapshot,balanceOnly,...(!balanceOnly ? {scheduledSlot:slot} : {})
         }));

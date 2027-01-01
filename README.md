@@ -20,7 +20,7 @@ De actieve V119-runtime wordt reproduceerbaar gebouwd naar `app.js` en `app.css`
 
 De maandrecap leest dezelfde transactieprojecties, historische planning en saldobewijzen als het dashboard. Het bijbehorende Inter-lettertype staat lokaal in `fonts/`, met de OFL-licentie.
 
-Voor verstreken maanden leest het dashboard de maandafsluiting via de recap. Een ontbrekende afsluiting kan bij een volgende raadpleging opnieuw worden gecontroleerd. De betalingslijst gebruikt de betaalstatus per termijn zonder de saldografiek of reserveringen te wijzigen.
+Voor verstreken maanden leest het dashboard de maandafsluiting via de recap. Een ontbrekende afsluiting kan bij een volgende raadpleging opnieuw worden gecontroleerd. De recap controleert ook het planbewijs uit de bijbehorende actieve importversie. Bij herhaalde ontvangst kan Finize een ontbrekende koppeling herstellen zonder de transacties opnieuw te verwerken. Een reconstructie staat apart in `savingsEstimate` en overschrijft de historische spaarruimte nooit. De betalingslijst gebruikt de betaalstatus per termijn zonder de saldografiek of reserveringen te wijzigen.
 
 De persoonlijke maandrecap telt ontvangen zakgeld en geboekte terugbetalingen mee. De uitsplitsing per spaardoel gebruikt dezelfde verwerkte boekingen als de spaartotalen. Geplande inleg telt niet mee.
 

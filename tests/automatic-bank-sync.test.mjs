@@ -10,7 +10,7 @@ import { applyProviderObservations, stageProviderSnapshot } from '../src/import/
 import { selectAccountBalance } from '../src/core/balance-checkpoints.mjs';
 import { readClosingPlanBasis } from '../functions/src/bank-profile.mjs';
 import { cloudStateManifest, encodeCloudState } from '../src/storage/cloud-chunks.mjs';
-import { prepareHistoricalSavings, assertHistoricalSavingsRetained, recordHistoricalPlanBasis } from '../src/core/historical-savings.mjs';
+import { importedPlanBasis, prepareHistoricalSavings, assertHistoricalSavingsRetained, recordHistoricalPlanBasis } from '../src/core/historical-savings.mjs';
 
 const slot = '2026-10-25T0001';
 const date = '2026-10-25';
@@ -504,7 +504,34 @@ test('scheduled close preserves the prior-generation plan and members during an 
   snapshot.historicalPlanBasis={...statement,accountHash:snapshot.account.identificationHash,runId:snapshot.runId,fetchedAt:snapshot.fetchedAt};
   const draft=stageProviderSnapshot(snapshot,later,null,[],()=>{});
   applyProviderObservations(later,draft);
-  assert.equal(recordHistoricalPlanBasis(later,draft.historicalPlanBases[0],scope),true);
+  later.importSummaries=[{id:draft.id,version:draft.version,accountProfileId:'joint'}];
+  const before=structuredClone(later);
+  assert.equal(importedPlanBasis(later,[draft],'2026-11','joint',scope).generation,'generation-seven');
+  assert.equal(importedPlanBasis(later,[draft],'2026-11','other',scope),null);
+  assert.equal(importedPlanBasis(later,[{...draft,version:draft.version+1}],'2026-11','joint',scope),null);
+  assert.equal(importedPlanBasis(later,[{...draft,lifecycle:'deleted'}],'2026-11','joint',scope),null);
+  assert.deepEqual(later,before);
+  // A repeated snapshot with existing coverage must repair the plan before acknowledgement.
+  const {installBankConnection}=await import('../src/ui/bank-connection.mjs');
+  let saved=0,ack=0;
+  const root={state:later,CloudAdapter:{importScope:()=>scope.householdId,isConnected:()=>true,initialSyncComplete:true},
+    FinizeAuth:{assignment:{bankAccess:true,householdId:scope.householdId},user:{getIdToken:async()=>'synthetic'}},
+    FinizeUpdate4Runtime:{ImportStore:{listSync:async()=>[]},flushImportSync:async()=>true,
+      persistImportDraft:async()=>assert.fail('Dubbele import')},
+    commitChange:async change=>{change();saved++;return true;},renderActiveTab(){},
+    fetch:async(url,request)=>{
+      const {mode}=JSON.parse(request.body);
+      if(mode==='latest')return Response.json({balance:snapshot});
+      if(mode==='batch')return Response.json({snapshots:ack?[]:[{slot:snapshot.scheduledSlot,snapshot,balanceOnly:false}]});
+      assert.equal(saved,1);
+      ack++;
+      return Response.json({});
+    }};
+  await installBankConnection(root).catchUpBook();
+  assert.equal(saved,1);
+  assert.equal(ack,1);
+  assert.deepEqual(later.transactions,before.transactions);
+  assert.equal(recordHistoricalPlanBasis(later,draft.historicalPlanBases[0],scope),false);
   const stored=later.monthRecords['2026-11'].historicalPlanBases.joint;
   const parameters={month:'2026-11',accountProfileId:'joint',scope,source:stored,options:options(original)};
   assert.equal((await prepareHistoricalSavings(later,{...parameters,planState:original})).balanceCents,284500);

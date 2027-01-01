@@ -100,6 +100,23 @@ export function recordHistoricalPlanBasis(state,source,scope){
   return true;
 }
 
+// Use a detached record so looking up a proof cannot modify any month.
+export function importedPlanBasis(state,imports,month,accountProfileId,scope){
+  for(const batch of imports||[]){
+    if(batch.channel!=='bank-api'||batch.householdId!==scope?.householdId||
+       batch.accountProfileId!==accountProfileId||['deleted','withdrawn'].includes(batch.lifecycle)||
+       !state.importSummaries?.some(row=>row.id===batch.id&&row.accountProfileId===accountProfileId&&
+         row.version===batch.version&&!['deleted','withdrawn'].includes(row.lifecycle))||
+       !Array.isArray(batch.historicalPlanBases))continue;
+    for(const proof of batch.historicalPlanBases){
+      if(proof?.referenceMonth!==month||proof.accountProfileId!==accountProfileId)continue;
+      const candidate={...state,monthRecords:{}};
+      if(recordHistoricalPlanBasis(candidate,proof,scope))return proof;
+    }
+  }
+  return null;
+}
+
 export function assertHistoricalSavingsRetained(before,after){
   for(const [month,entry] of Object.entries(before||{})){
     for(const key of ['historicalSavings','historicalPlanBases']){

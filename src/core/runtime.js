@@ -5,7 +5,7 @@ import { newerProviderBalance, attachCurrentBalance, selectCurrentAccountBalance
 import { installBankConnection } from '../ui/bank-connection.mjs';
 import { fixedPaymentDay, fixedCashDate } from './liquidity-settings.mjs';
 import { createDashboard, loadingSkeleton, dashboardPeriod, primaryAccount, mobileGoalRow, budgetRowsHtml } from '../ui/dashboard.mjs';
-import { prepareHistoricalSavings, readHistoricalSavings, recordHistoricalSavings } from './historical-savings.mjs';
+import { importedPlanBasis, prepareHistoricalSavings, readHistoricalSavings, recordHistoricalSavings } from './historical-savings.mjs';
 import { recapAvailable, recapDate, recapMonths, selectMonthRecap } from './month-recap.mjs';
 import { balanceRequiredMonths, checkpointHistory } from './balance-checkpoints.mjs';
 import { providerBalanceAnchor } from './provider-balances.mjs';
@@ -9470,7 +9470,8 @@ async function loadDashboardRecap(profile,month,now,{readOnly=false}={}){
     distribute:u2DistributeCents,historicalGoals:[...historicalGoals.values()]};
   const closure=state.monthRecords?.[month];
   const savedClosure=closure?.closureHistory?.find(entry=>entry.id===closure.activeClosureId);
-  const proof=closure?.historicalPlanBases?.[profile.id]??savedClosure?.financialSnapshot?.historicalPlanBasis;
+  const proof=closure?.historicalPlanBases?.[profile.id]??savedClosure?.financialSnapshot?.historicalPlanBasis??
+    (month<today.slice(0,7)?importedPlanBasis(state,imports,month,profile.id,recapOptions.scope):null);
   if(month!==today.slice(0,7)&&proof?.manifest&&CloudAdapter.isConnected()&&
       !readHistoricalSavings(state,month,profile.id,recapOptions.scope)){
     try{

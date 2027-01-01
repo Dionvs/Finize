@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Finize</title>
-<meta name="finize-inline-release" content="119.12">
+<meta name="finize-inline-release" content="119.13">
 <link rel="manifest" href="./manifest.json">
 <meta name="theme-color" content="#6f8a55">
 <meta name="mobile-web-app-capable" content="yes">
@@ -11647,520 +11647,102 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     };
   }
 
-  // src/import/bank-authorization-url.mjs
-  var origins = /* @__PURE__ */ new Set(["https://auth.enablebanking.com", "https://tilisy.enablebanking.com"]);
-  function bankAuthorizationUrl(value) {
-    if (typeof value !== "string") return null;
-    try {
-      const url = new URL(value);
-      if (!origins.has(url.origin) || url.username || url.password || url.pathname.replace(/\/$/, "") !== "/ais/start") return null;
-      return url.href;
-    } catch (e) {
-      return null;
-    }
+  // src/storage/migration-backups.mjs
+  var MIGRATION_BACKUP_DB = "finize-migration-backups";
+  var STORE = "originals";
+  var bytes = (text2) => new TextEncoder().encode(text2);
+  async function backupDigest(text2, cryptoApi = globalThis.crypto) {
+    return backupByteDigest(bytes(text2), cryptoApi);
   }
-
-  // src/ui/bank-connection.mjs
-  var BANK_BACKEND_URL = "https://europe-west4-financien-7dd43.cloudfunctions.net/enableBanking";
-  var BANK_API_ENABLED = true;
-  var escape = (value) => String(value != null ? value : "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
-  var messages = {
-    "provider-batch-conflict": "De bankimport hoort niet bij de verwachte actieve bundel. Bestaande gegevens blijven behouden.",
-    "bank-import-deleted": "De eerdere bankimport is verwijderd. Controleer eerst je lokale back-ups bij Profiel → Data & back-up.",
-    "bank-import-restart-cancelled": "Geen nieuwe importbundel gestart. Het verwijderbewijs blijft behouden.",
-    "bank-import-restart-blocked": "Een nieuwe importbundel kan nog niet veilig starten. Synchroniseer eerst de administratie en laat bestaande verwijzingen controleren.",
-    "backend-not-configured": "De bankkoppeling is nog niet geactiveerd.",
-    "reauthorization-required": "Banktoegang is verlopen. Autoriseer de rekening opnieuw.",
-    "forbidden-user": "Deze bankkoppeling is niet beschikbaar voor jouw aanmelding. Gebruik de geverifieerde aanmelding van de toegestane rekeninghouder.",
-    "forbidden-account": "Deze rekening is niet toegestaan.",
-    "unauthenticated": "Log opnieuw in bij Finize en probeer het nog eens.",
-    "invalid-token": "Je aanmelding is verlopen. Log opnieuw in bij Finize.",
-    "scope-changed": "Het huishouden is gewijzigd. Open deze rekening opnieuw.",
-    "no-bank-transactions": "Nog geen banktransacties opgehaald. Bestaande CSV-imports blijven beschikbaar bij Importeren.",
-    "synchronization-busy": "Deze rekening wordt al bijgewerkt. Probeer het straks opnieuw.",
-    "provider-identity-conflict": "Afwijkende gegevens voor dezelfde bankidentiteit. Bestaande gegevens blijven behouden.",
-    "import-conflict": "De import is intussen gewijzigd. Synchroniseer eerst de administratie en open daarna de actuele import. Bestaande keuzes blijven behouden.",
-    "cloud-missing": "De bestaande bankimport ontbreekt in de cloud. Er zijn geen nieuwe bankgegevens verwerkt. Laat de opslag controleren.",
-    "provider-unavailable": "De bank is tijdelijk niet bereikbaar. Bestaande gegevens blijven behouden.",
-    "provider-access-blocked": "Deze rekening is nog niet vrijgegeven voor deze Enable Banking-app. Voor een andere rekeninghouder zijn eigen toestemming en passende providertoegang vereist.",
-    "bank-registry-migration-required": "De bestaande bankverbinding moet eerst veilig door de beheerder worden overgezet. Autoriseer niet opnieuw.",
-    "account-identity-changed": "De rekeningbinding wijkt af. De verbinding is uit voorzorg geblokkeerd; laat de beheerder dit controleren.",
-    "session-owner-missing": "De bestaande banksessie kan niet veilig aan deze rekening worden gekoppeld. Laat de beheerder de overgang controleren.",
-    "wrong-provider-account": "Het bankantwoord hoort bij een andere rekening. Er zijn geen gegevens verwerkt.",
-    "bootstrap-busy": "Er staat al een toestemmingsaanvraag open. Rond die eerst af of probeer het na tien minuten opnieuw.",
-    "bootstrap-session-protected": "De ontvangen banksessie hoort bij een bestaande verbinding. Die is beschermd; laat de beheerder dit controleren.",
-    "bootstrap-candidate-exists": "Er is al banktoestemming ontvangen. Laat deze eerst controleren en activeren.",
-    "bootstrap-candidate-unavailable": "Er is nog geen bruikbare nieuwe banktoestemming. Laat de beheerder dit controleren.",
-    "bootstrap-provider-session-invalid": "De nieuwe banktoestemming kon niet worden bevestigd. Laat de beheerder dit controleren.",
-    "bootstrap-review-required": "De uitkomst van de toestemmingsaanvraag moet eerst door de beheerder worden gecontroleerd. Start nog geen nieuwe aanvraag."
-  };
-  function installBankConnection(root2, { enabled: enabled2 = BANK_API_ENABLED, baseUrl = BANK_BACKEND_URL, refresh = () => {
-    var _a2;
-    return (_a2 = root2.renderActiveTab) == null ? void 0 : _a2.call(root2);
-  }, projectedProfiles = () => [], loadBook = async () => {
-  } } = {}) {
-    var _a2;
-    const production = new URL(BANK_BACKEND_URL), target = new URL(baseUrl);
-    const local = ["127.0.0.1", "localhost"].includes((_a2 = root2.location) == null ? void 0 : _a2.hostname) && target.hostname === "127.0.0.1" && target.protocol === "http:";
-    if (!local && (target.origin !== production.origin || target.pathname !== production.pathname || target.protocol !== "https:")) throw new Error("Ongeldige bankbackend.");
-    const busyAccounts = /* @__PURE__ */ new Set();
-    const panels = /* @__PURE__ */ new Map();
-    const automaticReads = /* @__PURE__ */ new Map(), latestBalances = /* @__PURE__ */ new Map();
-    const retries = /* @__PURE__ */ new Map(), failedAccounts = /* @__PURE__ */ new Map(), deferredScopes = /* @__PURE__ */ new Set(), manualPulls = /* @__PURE__ */ new Set();
-    let lastFailure = null;
-    const profiles = () => {
-      var _a3;
-      return ((_a3 = root2.state) == null ? void 0 : _a3.accountProfiles) || projectedProfiles();
-    };
-    const accountKey3 = (id) => {
-      var _a3, _b2;
-      return JSON.stringify([root2.CloudAdapter.importScope(), (_b2 = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.user) == null ? void 0 : _b2.uid, id]);
-    };
-    function notifySync() {
-      var _a3;
-      refreshControls();
-      (_a3 = root2.dispatchEvent) == null ? void 0 : _a3.call(root2, new Event("finize:bank-sync-status"));
+  async function backupByteDigest(payload, cryptoApi = globalThis.crypto) {
+    const hash2 = await cryptoApi.subtle.digest("SHA-256", payload);
+    return [...new Uint8Array(hash2)].map((value) => value.toString(16).padStart(2, "0")).join("");
+  }
+  function splitUtf8Bytes(bytes3, maxBytes) {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 4) throw new RangeError("Ongeldige UTF-8-deellengte.");
+    const parts2 = [];
+    for (let start = 0; start < bytes3.length; ) {
+      let end = Math.min(start + maxBytes, bytes3.length);
+      while ((bytes3[end] & 192) === 128) end--;
+      parts2.push(bytes3.subarray(start, end));
+      start = end;
     }
-    function retry(profile, key, scope) {
-      var _a3;
-      if (retries.has(key)) return;
-      const timer = setTimeout(() => {
-        retries.delete(key);
-        if (root2.CloudAdapter.importScope() === scope && accountKey3(profile.id) === key) void catchUp(profile);
-        if (!automaticReads.has(key)) notifySync();
-      }, 15e3);
-      (_a3 = timer.unref) == null ? void 0 : _a3.call(timer);
-      retries.set(key, timer);
+    return parts2;
+  }
+  function createMigrationBackupStore({ indexedDB: indexedDB2 = globalThis.indexedDB, crypto: crypto2 = globalThis.crypto, now = () => (/* @__PURE__ */ new Date()).toISOString() } = {}) {
+    let database;
+    function open() {
+      if (!indexedDB2) return Promise.reject(new Error("IndexedDB is niet beschikbaar; migratie gestopt."));
+      if (!database) database = new Promise((resolve, reject) => {
+        const request2 = indexedDB2.open(MIGRATION_BACKUP_DB, 1);
+        request2.onupgradeneeded = () => request2.result.createObjectStore(STORE, { keyPath: "id" });
+        request2.onerror = () => reject(request2.error);
+        request2.onblocked = () => reject(new Error("Migratieback-upopslag is geblokkeerd."));
+        request2.onsuccess = () => {
+          const db = request2.result;
+          db.onversionchange = () => {
+            db.close();
+            database = void 0;
+          };
+          resolve(db);
+        };
+      }).catch((error2) => {
+        database = void 0;
+        throw error2;
+      });
+      return database;
     }
-    const phaseNames = {
-      authorization: "Aanmelding controleren",
-      request: "Bankgegevens ophalen",
-      response: "Bankantwoord lezen",
-      "import-read": "Bestaande import lezen",
-      staging: "Bankgegevens vergelijken",
-      storage: "Import opslaan"
-    };
-    const inPhase = async (phase, action2) => {
+    async function operation(mode2, action2) {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(STORE, mode2);
+        let result2;
+        const request2 = action2(transaction.objectStore(STORE));
+        request2.onsuccess = () => {
+          result2 = request2.result;
+        };
+        transaction.oncomplete = () => resolve(result2);
+        transaction.onabort = transaction.onerror = () => reject(transaction.error || request2.error || new Error("Migratieback-uptransactie mislukt."));
+      });
+    }
+    async function verify(record, scope, expectedPayload) {
+      if (!record || record.scope !== scope || record.id !== `${scope}:${record.sha256}` || record.migrationId !== "finize-schema-v11" || record.storageVersion !== 1 || typeof record.payload !== "string" || record.byteLength !== bytes(record.payload).length || record.sha256 !== await backupDigest(record.payload, crypto2) || expectedPayload !== void 0 && record.payload !== expectedPayload) {
+        throw new Error("Migratieback-up is niet volledig teruggelezen; migratie gestopt.");
+      }
+      const envelope = JSON.parse(record.payload);
+      const original2 = envelope.package2Original || envelope.package2CloudOriginal;
+      if (!(original2 == null ? void 0 : original2.state) || original2.fromVersion !== record.sourceSchema || record.targetSchema !== 11) throw new Error("Migratieback-upmetadata is ongeldig.");
+      return record;
+    }
+    async function get(scope, id) {
+      if (!scope || !id) throw new Error("Migratieback-upcontext ontbreekt.");
+      return verify(await operation("readonly", (store) => store.get(id)), scope);
+    }
+    async function list2(scope) {
+      if (!scope) return [];
+      const records = await operation("readonly", (store) => store.getAll());
+      return Promise.all(records.filter((record) => record.scope === scope).map((record) => verify(record, scope)));
+    }
+    async function persist(scope, envelope, metadata) {
+      if (!scope) throw new Error("Migratieback-upcontext ontbreekt.");
+      const payload = JSON.stringify(envelope);
+      const sha256 = await backupDigest(payload, crypto2);
+      const id = `${scope}:${sha256}`;
+      const previous = await operation("readonly", (store) => store.get(id));
+      if (previous) return { record: await verify(previous, scope, payload), created: false };
+      const record = { ...metadata, id, scope, storageVersion: 1, migrationId: "finize-schema-v11", targetSchema: 11, createdAt: now(), payload, sha256, byteLength: bytes(payload).length };
       try {
-        return await action2();
+        await operation("readwrite", (store) => store.add(record));
       } catch (error2) {
-        throw Object.assign(error2 instanceof Error ? error2 : new Error("bank-unavailable"), { bankPhase: phase });
+        if ((error2 == null ? void 0 : error2.name) !== "ConstraintError") throw error2;
       }
-    };
-    function refreshControls() {
-      for (const [element, update2] of panels) {
-        if (!element.isConnected) panels.delete(element);
-        else update2();
-      }
+      return { record: await verify(await operation("readonly", (store) => store.get(id)), scope, payload), created: true };
     }
-    async function request2(route, payload) {
-      var _a3;
-      if (!enabled2) throw new Error("backend-not-configured");
-      const user = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.user;
-      if (!(user == null ? void 0 : user.getIdToken)) throw new Error("forbidden-user");
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), route === "/sync" ? 19e4 : 65e3);
-      try {
-        const token = await inPhase("authorization", () => user.getIdToken());
-        const response = await inPhase("request", () => root2.fetch(baseUrl + route, {
-          method: "POST",
-          cache: "no-store",
-          redirect: "error",
-          signal: controller.signal,
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-          body: JSON.stringify(payload)
-        }));
-        const data = await inPhase("response", () => response.json());
-        if (!response.ok) throw Object.assign(new Error("bank-unavailable"), { code: data.error, bankPhase: "request", httpStatus: response.status });
-        return data;
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-    function lastSync(profile) {
-      var _a3, _b2;
-      const sync = (_b2 = (_a3 = root2.state) == null ? void 0 : _a3.bankSyncStatus) == null ? void 0 : _b2[profile.id];
-      const at = new Date(sync == null ? void 0 : sync.fetchedAt);
-      return sync && Number.isFinite(at.getTime()) ? " Laatst opgehaald: " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short" }).format(at) + (sync.complete ? "." : " · onvolledig.") : "";
-    }
-    function render2(profile, { compact = false } = {}) {
-      var _a3, _b2, _c2, _d;
-      if (((_b2 = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b2.kind) === "account" && !root2.FinizeAuth.assignment.bankAccess) return "";
-      if (compact) {
-        if (!enabled2 || profile.status === "archived" || !((_d = (_c2 = root2.state) == null ? void 0 : _c2.bankSyncStatus) == null ? void 0 : _d[profile.id])) return "";
-        return '<span class="p3-bank-update" data-bank-connection="' + escape(profile.id) + '" data-bank-compact><span class="p3-bank-actions"><button type="button" class="ghost small" data-bank-sync disabled>Bank bijwerken</button><button type="button" class="ghost small" data-bank-review>Nakijken</button></span><small role="status" aria-live="polite" data-bank-status>Verbinding controleren…</small></span>';
-      }
-      const disabled = !enabled2 || profile.status === "archived" ? "disabled" : "";
-      const status2 = !enabled2 ? "Nog niet geactiveerd. De bestaande administratie blijft beschikbaar." : profile.status === "archived" ? "Deze rekening is gearchiveerd. De historie blijft beschikbaar." : "Verbinding controleren…";
-      return '<section class="balance-panel" data-bank-connection="' + escape(profile.id) + '" aria-label="ING-bankkoppeling"><h3>ING-bankkoppeling</h3><p>Geboekte bankmutaties tellen direct mee voor de rekeningstand. Financiële verwerking bevestig je bij Nakijken.</p><p role="status" aria-live="polite" data-bank-status>' + status2 + '</p><div class="balance-actions"><button type="button" class="ghost" data-bank-authorize ' + disabled + '>Banktoegang autoriseren</button><button type="button" class="ghost" data-bank-sync disabled>Bank bijwerken</button><button type="button" class="ghost" data-bank-review>Nakijken</button><button type="button" class="ghost" data-bank-disconnect ' + disabled + ">Banktoegang intrekken</button></div></section>";
-    }
-    async function ingestSnapshots(snapshots, householdId, expectedProfileId, { confirmRestart = null, syncCloud = true } = {}) {
-      var _a3;
-      const [snapshot2] = snapshots;
-      if (snapshots.some((row) => row.accountProfileId !== expectedProfileId)) throw Object.assign(new Error("wrong-provider-account"), { code: "wrong-provider-account" });
-      const runtime = root2.FinizeUpdate4Runtime;
-      const assignment = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment;
-      const providerHousehold = (assignment == null ? void 0 : assignment.bankAccess) ? assignment.householdId : householdId;
-      if (root2.CloudAdapter.importScope() !== householdId || snapshots.some((row) => row.householdId !== providerHousehold)) throw new Error("Het huishouden is gewijzigd.");
-      const id = providerBatchId(snapshot2.accountProfileId, snapshot2.account.identificationHash);
-      const resolve = async () => {
-        var _a4, _b2, _c2;
-        let previous = await runtime.resolveProviderImportBase(root2, id), restartFrom = null;
-        for (let depth = 0; (previous == null ? void 0 : previous.lifecycle) === "deleted"; depth++) {
-          if (depth >= 16) throw Object.assign(new Error("bank-import-restart-blocked"), { code: "bank-import-restart-blocked" });
-          if (!((_b2 = (_a4 = root2.CloudAdapter) == null ? void 0 : _a4.isConnected) == null ? void 0 : _b2.call(_a4)) || root2.CloudAdapter.conflict || root2.CloudAdapter.initialSyncComplete === false || !((_c2 = root2.DataAdapter) == null ? void 0 : _c2.supportsAtomicImports) || root2.state.__finizePartialHistory) throw Object.assign(new Error("bank-import-restart-blocked"), { code: "bank-import-restart-blocked" });
-          assertProviderRestartState(root2.state, previous);
-          assertProviderRestartParent(previous, await runtime.fetchImportFromCloud(root2, previous.id));
-          restartFrom = previous;
-          previous = await runtime.resolveProviderImportBase(root2, nextProviderBatchId(id, previous));
-        }
-        if (previous) restartFrom = null;
-        return { previous, restartFrom };
-      };
-      let base = await inPhase("import-read", resolve);
-      if (base.restartFrom) {
-        if (!confirmRestart) throw Object.assign(new Error("bank-import-deleted"), { code: "bank-import-deleted", bankPhase: "staging" });
-        const proof = JSON.stringify(base.restartFrom), basis = root2.DataAdapter.commitBaseSignature();
-        if (await confirmRestart() !== true) throw Object.assign(new Error("bank-import-restart-cancelled"), { code: "bank-import-restart-cancelled", bankPhase: "staging" });
-        if (root2.CloudAdapter.importScope() !== householdId || root2.DataAdapter.commitBaseSignature() !== basis) throw Object.assign(new Error("import-conflict"), { code: "import-conflict" });
-        base = await inPhase("import-read", resolve);
-        if (!base.restartFrom || JSON.stringify(base.restartFrom) !== proof) throw Object.assign(new Error("import-conflict"), { code: "import-conflict" });
-      }
-      const imports = await inPhase("import-read", () => runtime.ImportStore.listImports());
-      if (root2.CloudAdapter.importScope() !== householdId) throw Object.assign(new Error("scope-changed"), { code: "scope-changed" });
-      const batch = await inPhase("staging", () => stageProviderSnapshots(
-        snapshots.map((row) => ({ ...row, householdId })),
-        root2.state,
-        base.previous,
-        imports,
-        runtime.classifyOriginal,
-        base.restartFrom
-      ));
-      await inPhase("storage", () => runtime.persistImportDraft(root2, batch, { syncCloud }));
-      return batch;
-    }
-    function ingest(snapshot2, householdId, expectedProfileId = snapshot2.accountProfileId, options) {
-      return ingestSnapshots([snapshot2], householdId, expectedProfileId, options);
-    }
-    function showLatest(snapshot2, profile, householdId) {
-      var _a3, _b2;
-      const assignment = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment;
-      const providerHousehold = (assignment == null ? void 0 : assignment.bankAccess) ? assignment.householdId : householdId;
-      const accountNumber2 = (value) => String(value || "").replace(/\s/g, "").toUpperCase();
-      if (!snapshot2 || snapshot2.version !== 1 || snapshot2.householdId !== providerHousehold || snapshot2.accountProfileId !== profile.id || !((_b2 = snapshot2.account) == null ? void 0 : _b2.identificationHash) || accountNumber2(snapshot2.account.iban) !== accountNumber2(profile.identifier || profile.iban)) return;
-      const scope = { householdId, accountProfiles: [profile] };
-      const rows = normalizeProviderBalances({ ...snapshot2, householdId }, scope).filter(isUsableProviderBalance);
-      if (rows.length) {
-        latestBalances.set(accountKey3(profile.id), rows);
-        notifySync();
-      }
-    }
-    async function saveBalanceAfterImportFailure(profile, key, householdId) {
-      const cloud = root2.CloudAdapter;
-      const rows = latestBalances.get(key);
-      const sameScope = () => cloud.importScope() === householdId && accountKey3(profile.id) === key && !cloud.conflict;
-      if (!sameScope() || !root2.commitChange || !(rows == null ? void 0 : rows.some((row) => !(root2.state.bankBalanceObservations || []).some((stored) => stored.id === row.id)))) return;
-      await root2.commitChange(() => {
-        if (sameScope()) applyProviderObservations(root2.state, { channel: "bank-api", balanceObservations: rows });
-      }, { render: false });
-    }
-    function catchUp(profile) {
-      var _a3;
-      const cloud = root2.CloudAdapter;
-      const householdId = cloud.importScope();
-      const key = accountKey3(profile.id);
-      if (automaticReads.has(key)) return automaticReads.get(key);
-      if (!enabled2 || profile.status === "archived" || !((_a3 = cloud.isConnected) == null ? void 0 : _a3.call(cloud)) || cloud.conflict || cloud.initialSyncComplete === false || busyAccounts.has(key)) return Promise.resolve(false);
-      let changed = false;
-      clearTimeout(retries.get(key));
-      retries.delete(key);
-      const operation = (async () => {
-        const sameScope = () => cloud.importScope() === householdId && accountKey3(profile.id) === key && !cloud.conflict;
-        const runtime = root2.FinizeUpdate4Runtime;
-        const payload = { accountProfileId: profile.id };
-        const current = await request2("/auto/next", { ...payload, mode: "latest" });
-        if (!sameScope()) return false;
-        showLatest(current.balance, profile, householdId);
-        failedAccounts.delete(key);
-        const legacy = !Object.hasOwn(current, "balance");
-        const proved = ({ snapshot: snapshot2, slot, balanceOnly }) => {
-          var _a4;
-          if (!((_a4 = root2.state.bankCoverage) == null ? void 0 : _a4.some((row) => row.id === providerCoverageId(snapshot2.runId) && row.accountProfileId === profile.id && row.householdId === householdId && row.authority === "enablebanking:ING:NL"))) return false;
-          const scheduledSlot = balanceOnly ? snapshot2.scheduledSlot : slot;
-          if ((scheduledSlot == null ? void 0 : scheduledSlot.slice(8, 10)) !== "01") return true;
-          const scope = { householdId, accountProfiles: [profile] };
-          const rows = normalizeProviderBalances({ ...snapshot2, householdId, scheduledSlot }, scope);
-          return rows.filter((row) => {
-            var _a5;
-            return (_a5 = row.provenance) == null ? void 0 : _a5.scheduledSlot;
-          }).every((row) => {
-            var _a5;
-            return (_a5 = root2.state.bankBalanceObservations) == null ? void 0 : _a5.some(
-              (stored) => {
-                var _a6, _b2, _c2, _d;
-                return stored.id === row.id || stored.accountProfileId === profile.id && stored.householdId === householdId && ((_a6 = stored.provenance) == null ? void 0 : _a6.scheduledSlot) === scheduledSlot && ((_b2 = stored.provenance) == null ? void 0 : _b2.fetchedAt) === row.provenance.fetchedAt && ((_c2 = stored.provenance) == null ? void 0 : _c2.accountHash) === row.provenance.accountHash && ((_d = stored.provenance) == null ? void 0 : _d.providerType) === row.provenance.providerType && JSON.stringify(stored.facts) === JSON.stringify(row.facts);
-              }
-            );
-          });
-        };
-        for (let count = 0; count < 2 && sameScope(); count++) {
-          const response = legacy && count === 0 ? current : await request2("/auto/next", { ...payload, mode: "batch" });
-          if (!sameScope()) break;
-          const page = response.snapshots || (response.snapshot ? [response] : []);
-          if (!page.length) break;
-          if (!root2.state) await loadBook();
-          if (!sameScope() || !root2.state) break;
-          const snapshots = page.filter((item) => !proved(item)).map(({ snapshot: snapshot2, slot, balanceOnly }) => ({
-            ...snapshot2,
-            balanceOnly,
-            ...!balanceOnly ? { scheduledSlot: slot } : {}
-          }));
-          if (snapshots.length) {
-            const previous = root2.state;
-            await ingestSnapshots(snapshots, householdId, profile.id, { syncCloud: false });
-            changed = true;
-            if (!sameScope()) break;
-            refresh(previous);
-          }
-          if (!await runtime.flushImportSync(root2)) {
-            if (sameScope()) retry(profile, key, householdId);
-            break;
-          }
-          if (!sameScope()) break;
-          const queued = await runtime.ImportStore.listSync();
-          const batchId = providerBatchId(profile.id, page[0].snapshot.account.identificationHash);
-          if (!sameScope()) break;
-          if (queued.some((item) => {
-            var _a4;
-            return item.importId === batchId || ((_a4 = root2.state.importSummaries) == null ? void 0 : _a4.some((summary) => summary.id === item.importId && summary.accountProfileId === profile.id && summary.channel === "bank-api"));
-          }) || !page.every(proved)) {
-            retry(profile, key, householdId);
-            break;
-          }
-          const receipts = page.map(({ slot, snapshot: snapshot2 }) => ({ slot, runId: snapshot2.runId }));
-          await request2("/auto/ack", legacy ? { ...payload, ...receipts[0] } : { ...payload, receipts });
-          if (count === 1 && sameScope()) retry(profile, key, householdId);
-        }
-        return changed;
-      })().catch(async (error2) => {
-        failedAccounts.set(key, messages[error2.code] || "De opgehaalde gegevens konden niet volledig worden verwerkt. Probeer opnieuw.");
-        if (["import-read", "staging", "storage"].includes(error2.bankPhase))
-          await saveBalanceAfterImportFailure(profile, key, householdId).catch(() => {
-          });
-        lastFailure = {
-          phase: Object.hasOwn(phaseNames, error2.bankPhase) ? error2.bankPhase : "request",
-          code: Object.hasOwn(messages, error2.code) ? error2.code : "bank-unavailable",
-          httpStatus: Number.isInteger(error2.httpStatus) && error2.httpStatus >= 400 && error2.httpStatus <= 599 ? error2.httpStatus : null
-        };
-        if (!["bank-import-deleted", "bank-import-restart-blocked", "import-conflict"].includes(error2.code) && ![400, 401, 403, 404].includes(error2.httpStatus) && root2.CloudAdapter.importScope() === householdId && !cloud.conflict) retry(profile, key, householdId);
-        return changed;
-      }).finally(() => {
-        automaticReads.delete(key);
-        busyAccounts.delete(key);
-        if (root2.CloudAdapter.importScope() !== householdId) latestBalances.delete(key);
-        notifySync();
-      });
-      automaticReads.set(key, operation);
-      busyAccounts.add(key);
-      notifySync();
-      return operation;
-    }
-    async function catchUpBook() {
-      var _a3, _b2;
-      const scope = root2.CloudAdapter.importScope();
-      if (((_b2 = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b2.bankAccess) !== true || root2.CloudAdapter.initialSyncComplete === false) return;
-      if (root2.CloudAdapter.conflict) {
-        deferredScopes.add(scope);
-        return;
-      }
-      deferredScopes.delete(scope);
-      const results = await Promise.all(profiles().map(catchUp));
-      return results.some(Boolean);
-    }
-    function resumeCatchUp() {
-      const scope = root2.CloudAdapter.importScope();
-      if (deferredScopes.has(scope) || profiles().some((profile) => retries.has(accountKey3(profile.id)))) return catchUpBook();
-    }
-    function automaticStatus(result2) {
-      var _a3;
-      const attempt = result2.lastAutomaticAttempt;
-      if (!(attempt == null ? void 0 : attempt.at)) return "";
-      const when = new Date(attempt.at);
-      if (!Number.isFinite(when.getTime())) return "";
-      const shown = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" }).format(when);
-      const detail = {
-        "reauthorization-required": "Opnieuw toestemming nodig.",
-        "rate-limited": "De bank beperkt tijdelijk het ophalen.",
-        "transactions-incomplete": "Bankgegevens deels opgehaald.",
-        "balance-incomplete": "De bank gaf geen bruikbaar saldo.",
-        "automatic-sync-failed": "Automatisch bijwerken is niet gelukt.",
-        "in-progress": "Een volledige automatische update is nog niet bevestigd."
-      }[attempt.issue] || "Automatisch opgehaald.";
-      const last = Date.parse((_a3 = result2.lastSuccessfulSync) == null ? void 0 : _a3.fetchedAt);
-      const freshness = !Number.isFinite(last) ? "" : Date.now() - last > 36 * 36e5 ? " Bankgegevens zijn ouder dan 36 uur." : " Bankgegevens zijn in de afgelopen 36 uur opgehaald.";
-      return " Laatste automatische poging " + shown + ". " + detail + freshness;
-    }
-    function bind(panel, profile) {
-      const element = panel.querySelector("[data-bank-connection]");
-      if (!element || element.dataset.bound) return;
-      element.dataset.bound = "true";
-      const householdId = root2.CloudAdapter.importScope(), status2 = element.querySelector("[data-bank-status]");
-      const actionKey = accountKey3(profile.id);
-      if (panels.has(element)) return;
-      const compact = element.hasAttribute("data-bank-compact");
-      let connected = false, checking = false, activationBlocked = false, bootstrapAvailable = false, bootstrapCandidate = false;
-      const eligible = enabled2 && profile.status !== "archived";
-      const sameScope = () => {
-        if (accountKey3(profile.id) !== actionKey) throw Object.assign(new Error("scope-changed"), { code: "scope-changed" });
-      };
-      const controls = () => element.querySelectorAll("button").forEach((item) => {
-        item.disabled = busyAccounts.has(actionKey) || checking && !item.hasAttribute("data-bank-review") || !eligible && !item.hasAttribute("data-bank-review") || activationBlocked && (item.hasAttribute("data-bank-authorize") || item.hasAttribute("data-bank-sync")) || item.hasAttribute("data-bank-sync") && (!connected || automaticReads.has(actionKey));
-      });
-      panels.set(element, () => {
-        controls();
-        if (failedAccounts.has(actionKey) && !busyAccounts.has(actionKey)) status2.textContent = failedAccounts.get(actionKey) + lastSync(profile);
-      });
-      const failureMessage = (error2) => {
-        const rawCode = error2.code || error2.message;
-        const code = Object.hasOwn(messages, rawCode) ? rawCode : "bank-unavailable";
-        const phase = Object.hasOwn(phaseNames, error2.bankPhase) ? error2.bankPhase : null;
-        lastFailure = { phase, code, httpStatus: Number.isInteger(error2.httpStatus) && error2.httpStatus >= 400 && error2.httpStatus <= 599 ? error2.httpStatus : null };
-        const message = messages[code] || (error2.name === "AbortError" ? "De bank reageert niet op tijd. Probeer het opnieuw." : "De actie is niet afgerond. Controleer je verbinding en probeer opnieuw.");
-        return message + (phase ? " Stap: " + phaseNames[phase] + "." : "");
-      };
-      async function checkConnection() {
-        var _a3, _b2, _c2, _d;
-        if (!eligible) return;
-        checking = true;
-        controls();
-        try {
-          const result2 = await request2("/status", { accountProfileId: profile.id });
-          sameScope();
-          connected = result2.connected === true;
-          bootstrapAvailable = result2.bootstrapAvailable === true && !connected;
-          bootstrapCandidate = bootstrapAvailable && result2.candidateVerified === true;
-          activationBlocked = result2.activationBlocked === true || bootstrapAvailable && (result2.bootstrapBusy || result2.revocationPending || result2.bootstrapReviewRequired);
-          const authorizeButton = element.querySelector("[data-bank-authorize]");
-          if (authorizeButton) authorizeButton.textContent = bootstrapCandidate ? "Banktoegang controleren" : "Banktoegang autoriseren";
-          const consent = new Date(result2.validUntil), lastSuccessful = new Date((_a3 = result2.lastSuccessfulSync) == null ? void 0 : _a3.fetchedAt);
-          const sameSuccessfulFetch = !compact && Number.isFinite(lastSuccessful.getTime()) && result2.lastSuccessfulSync.fetchedAt === ((_d = (_c2 = (_b2 = root2.state) == null ? void 0 : _b2.bankSyncStatus) == null ? void 0 : _c2[profile.id]) == null ? void 0 : _d.fetchedAt);
-          status2.textContent = (result2.bootstrapReviewRequired ? messages["bootstrap-review-required"] : bootstrapCandidate ? "Toestemming ontvangen. Deze rekening wacht nog op activering. Je kunt de banktoegang alvast controleren." : bootstrapAvailable ? "Je kunt voor deze gezamenlijke rekening afzonderlijk toestemming geven bij ING." : activationBlocked ? messages["provider-access-blocked"] : connected ? compact ? "" : "Verbonden. Je kunt de bank handmatig bijwerken." : "Geen geldige bankverbinding. Geef toestemming bij ING om deze rekening te koppelen.") + (!compact && result2.validUntil && Number.isFinite(consent.getTime()) ? " Toestemming geldig tot " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short" }).format(consent) + "." : "") + (!compact && Number.isFinite(lastSuccessful.getTime()) ? " Laatste volledige synchronisatie: " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short" }).format(lastSuccessful) + "." : "") + (result2.revocationPending ? " Eerdere banktoegang is nog niet volledig ingetrokken. Kies Banktoegang intrekken om het opnieuw te proberen." : "") + (sameSuccessfulFetch ? "" : lastSync(profile)) + automaticStatus(result2);
-          if (connected && failedAccounts.has(actionKey)) status2.textContent = failedAccounts.get(actionKey) + lastSync(profile);
-        } catch (error2) {
-          connected = false;
-          activationBlocked = ["forbidden-user", "forbidden-account", "provider-access-blocked", "bank-registry-migration-required", "account-identity-changed", "session-owner-missing"].includes(error2.code);
-          status2.textContent = failureMessage(error2) + lastSync(profile);
-        } finally {
-          checking = false;
-          refreshControls();
-        }
-      }
-      void checkConnection();
-      element.addEventListener("click", async (event2) => {
-        const button = event2.target.closest("button");
-        if (!button || button.disabled || busyAccounts.has(actionKey) || checking && !button.hasAttribute("data-bank-review")) return;
-        const updating = button.hasAttribute("data-bank-sync");
-        busyAccounts.add(actionKey);
-        const resumeAutomatic = updating && retries.has(actionKey);
-        if (updating) {
-          clearTimeout(retries.get(actionKey));
-          retries.delete(actionKey);
-          manualPulls.add(actionKey);
-        }
-        notifySync();
-        try {
-          sameScope();
-          if (!root2.state) await loadBook();
-          sameScope();
-          if (updating && root2.CloudAdapter.conflict) throw Object.assign(new Error("import-conflict"), { code: "import-conflict" });
-          if (button.hasAttribute("data-bank-review")) {
-            const imports = await root2.FinizeUpdate4Runtime.ImportStore.listImports();
-            sameScope();
-            const batch = imports.find((item) => item.channel === "bank-api" && item.accountProfileId === profile.id && !["deleted", "withdrawn"].includes(item.lifecycle));
-            if (!batch) {
-              const deleted = imports.some((item) => {
-                var _a3, _b2;
-                return item.lifecycle === "deleted" && ((_a3 = item.id) == null ? void 0 : _a3.startsWith("bank-api-")) && ((_b2 = root2.state.bankBalanceObservations) == null ? void 0 : _b2.some((row) => {
-                  var _a4;
-                  return row.accountProfileId === profile.id && ((_a4 = row.provenance) == null ? void 0 : _a4.accountHash) && providerBatchId(profile.id, row.provenance.accountHash) === item.id;
-                }));
-              });
-              const code = deleted ? "bank-import-deleted" : "no-bank-transactions";
-              throw Object.assign(new Error(code), { code });
-            }
-            await root2.FinizeUpdate4.openImportDetails(batch.id);
-          } else if (button.hasAttribute("data-bank-authorize")) {
-            if (bootstrapCandidate) {
-              status2.textContent = "Nieuwe banktoegang controleren…";
-              await request2("/bootstrap/verify", { accountProfileId: profile.id });
-              sameScope();
-              await checkConnection();
-              return;
-            }
-            status2.textContent = "Toestemmingspagina van ING openen via Enable Banking…";
-            const result2 = await request2(bootstrapAvailable ? "/bootstrap/start" : "/auth/start", { accountProfileId: profile.id });
-            sameScope();
-            const url = bankAuthorizationUrl(result2.url);
-            if (!url) throw new Error("Ongeldige autorisatielink.");
-            root2.location.assign(url);
-          } else if (button.hasAttribute("data-bank-disconnect")) {
-            status2.textContent = "Banktoegang intrekken…";
-            await request2(bootstrapAvailable ? "/bootstrap/disconnect" : "/disconnect", { accountProfileId: profile.id });
-            sameScope();
-            connected = false;
-            latestBalances.delete(actionKey);
-            status2.textContent = "Banktoegang ingetrokken. Je financiële historie blijft behouden.";
-          } else if (updating) {
-            lastFailure = null;
-            status2.textContent = "Bankgegevens ophalen…";
-            const toDate = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-            const fromDate = new Date(Date.parse(toDate) - 30 * 864e5).toISOString().slice(0, 10);
-            const snapshot2 = await request2("/sync", { accountProfileId: profile.id, fromDate, toDate });
-            sameScope();
-            showLatest(snapshot2, profile, householdId);
-            const previous = root2.state;
-            await ingest(snapshot2, householdId, profile.id, { confirmRestart: () => root2.confirm("De eerdere bankimport is verwijderd. Wil je een nieuwe importbundel starten zonder de oude verwerkingen te herstellen? Controleer bij twijfel eerst je lokale back-ups. Het oude verwijderbewijs blijft bewaard. Nieuwe transacties staan opnieuw bij Nakijken en zijn niet goedgekeurd.") });
-            status2.textContent = snapshot2.complete ? "Bank bijgewerkt. Financiële verwerking staat klaar bij Nakijken." : "Gedeeltelijk opgehaald. Eerdere transacties blijven behouden; probeer later opnieuw.";
-            failedAccounts.delete(actionKey);
-            latestBalances.delete(actionKey);
-            refresh(previous);
-          }
-        } catch (error2) {
-          if (updating) {
-            failedAccounts.set(actionKey, failureMessage(error2));
-            if (["import-read", "staging", "storage"].includes(error2.bankPhase))
-              await saveBalanceAfterImportFailure(profile, actionKey, householdId).catch(() => {
-              });
-          }
-          if (error2.code === "reauthorization-required" || button.hasAttribute("data-bank-disconnect")) connected = false;
-          status2.textContent = button.hasAttribute("data-bank-disconnect") ? "Het intrekken is nog niet bevestigd. Probeer Banktoegang intrekken opnieuw. Je financiële historie blijft behouden." : failureMessage(error2);
-        } finally {
-          busyAccounts.delete(actionKey);
-          manualPulls.delete(actionKey);
-          if (resumeAutomatic && accountKey3(profile.id) === actionKey && !root2.CloudAdapter.conflict) retry(profile, actionKey, householdId);
-          notifySync();
-        }
-      });
-    }
-    return {
-      render: render2,
-      bind,
-      ingest,
-      catchUpBook,
-      resumeCatchUp,
-      onImportRecovered(id) {
-        failedAccounts.delete(accountKey3(id));
-        notifySync();
-      },
-      latestObservations: (id) => {
-        var _a3, _b2;
-        return ((_b2 = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b2.bankAccess) === true ? latestBalances.get(accountKey3(id)) : null;
-      },
-      syncStatus: (id) => automaticReads.has(accountKey3(id)) || manualPulls.has(accountKey3(id)) ? "refreshing" : failedAccounts.has(accountKey3(id)) ? "failed" : retries.has(accountKey3(id)) ? "refreshing" : "idle",
-      get lastFailure() {
-        return lastFailure && { ...lastFailure };
-      }
-    };
+    return Object.freeze({ persist, get, list: list2 });
+  }
+  function readLegacyMigrationBackup(storage, key) {
+    const text2 = key && storage.getItem(key);
+    return text2 ? JSON.parse(text2) : null;
   }
 
   // src/core/daily-liquidity.mjs
@@ -13175,164 +12757,6 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     return { ...base, status: status2, expectedEndBalanceCents: end, minimumCumulativeCents, requiredOpeningCents, safeCents: status2 === "projected" ? amount : null, indicativeCents: amount, extraCents: Math.max(0, safe(amount - plannedCents)) };
   }
 
-  // src/ui/liquidity-explanations.mjs
-  var explanations = {
-    "intraday-provider-balance": ["Het banksaldo is overdag opgehaald.", "De prognose rekent met dit beschikbare saldo en de resterende planning; de bankdag is nog niet afgesloten.", "Werk je bank bij als je een actueler uitgangspunt wilt.", "balance"],
-    "overdue-fixed-reserved": ["Een openstaande vaste last is direct gereserveerd.", "De geplande betaaldatum is voorbij, maar er is nog geen gekoppelde afschrijving. Het bedrag verlaagt de prognose en spaarruimte één keer.", "Controleer de koppeling zodra de afschrijving binnenkomt.", "payments"],
-    "missing-checkpoint": ["Een bruikbaar banksaldo ontbreekt.", "Zonder een werkelijk saldo met datum kan Finize het saldoverloop niet bepalen.", "Vul een banksaldo met bijbehorende datum in.", "balance"],
-    "missing-period-opening": ["Een beginsaldo vóór de gekozen periode ontbreekt.", "De lijn kan pas beginnen bij het eerste bruikbare saldo. Eerdere saldi blijven onbekend.", "Vul een eerder banksaldo met bijbehorende datum in.", "balance"],
-    "missing-reliable-horizon": ["Een betrouwbare volgende ontvangstdatum ontbreekt.", "Finize kan daardoor het einde van deze prognoseperiode niet bepalen.", "Stel een ontvangstdatum in of kies een eigen einddatum.", "settings"],
-    "unknown-cash-date": ["Een betaaldatum ontbreekt of een geplande betaling staat nog open.", "De plaats van deze betaling in het saldoverloop is onzeker.", "Controleer de betaalmomenten en de verwerking van de betreffende betaling.", "payments"],
-    "missing-saving-horizon": ["De periode na maandultimo kan niet volledig worden beoordeeld.", "Een volgende salaris- of zakgeldontvangst ontbreekt voor de controle van de vroege verplichtingen daarna.", "Controleer de bestaande inkomensplanning en betaaldagen.", "accounts"],
-    "past-saving-date": ["De geselecteerde maandultimo is al verstreken.", "Een nieuwe overboeking op een verstreken dag kan niet uit het huidige saldo worden voorspeld.", "Kies de huidige of een toekomstige maand.", "settings"],
-    "ambiguous-saving-plan": ["Er zijn meerdere maandspaarplannen voor deze periode.", "Het is niet duidelijk welke overboeking de te berekenen inleg is.", "Controleer de afzonderlijke overboekingsplannen.", "payments"],
-    "unresolved-account-profile": ["Bij een betaling is de bankrekening niet duidelijk.", "Finize kan deze betaling niet betrouwbaar aan deze rekening toewijzen.", "Controleer de rekeningkeuze bij de betaling en je bankrekeningen.", "accounts"],
-    "unresolved-budget-account": ["Een budget heeft geen betaalrekening.", "De bijbehorende uitgaven kunnen niet betrouwbaar aan deze rekening worden toegewezen.", "Controleer de primaire betaalrekening en de rekeningkeuze van je budget.", "settings"],
-    "joint-primary-account-not-selected": ["De primaire gezamenlijke betaalrekening ontbreekt.", "De gezamenlijke planning en buffer kunnen niet aan één rekening worden gekoppeld.", "Kies de primaire gezamenlijke betaalrekening.", "accounts"],
-    "unconfirmed-transfer-plan": ["Een geplande overboeking mist een datum of rekening.", "Zonder beide rekeningen en een datum telt deze nog niet mee in het saldoverloop.", "Controleer de datum en beide rekeningen van de overboeking.", "payments"],
-    "missing-period": ["Niet alle benodigde maanden zijn beschikbaar.", "Daardoor kunnen betalingen uit de ontbrekende maanden missen.", "Haal de ontbrekende maandgegevens op via Data & back-up.", "data"],
-    "unknown-bank-coverage": ["Niet bevestigd dat alle bankmutaties aanwezig zijn.", "Het berekende saldo kan daardoor afwijken van je bank.", "Controleer je bankimport en werk zo nodig het werkelijke saldo bij.", "balance"],
-    "partial-bank-coverage": ["Bankmutaties zijn slechts voor een deel van de periode beschikbaar.", "Betalingen buiten dat deel kunnen ontbreken.", "Controleer de periode van je bankimport en werk het saldo bij.", "balance"],
-    "awaiting-review": ["Er staan geboekte bankmutaties bij Nakijken.", "Deze tellen voorlopig mee, maar zijn nog niet volledig gecontroleerd.", "Controleer de betreffende bankmutaties in de import.", "budgets"],
-    "possible-planning-overlap": ["Een bankmutatie hoort mogelijk bij een geplande betaling.", "De mogelijke tweede betaling is niet nogmaals in de saldolijn opgenomen.", "Controleer de koppeling tussen de bankmutatie en de planning.", "payments"],
-    "replacement-bank-source-unusable": ["Bij een gekoppelde betaling ontbreken bruikbare bankgegevens.", "De vervanging van de geplande betaling is daardoor niet betrouwbaar vast te stellen.", "Controleer de oorspronkelijke bankmutatie en de koppeling.", "payments"],
-    "ambiguous-income-occurrence": ["Een ontvangst is niet aan een duidelijk betaalmoment gekoppeld.", "Een mogelijk dubbele geplande ontvangst blijft buiten de saldolijn.", "Controleer welk gepland betaalmoment bij de ontvangst hoort.", "payments"],
-    "ambiguous-fixed-occurrence": ["Een betaling is niet aan een duidelijk vaste-lastenmoment gekoppeld.", "Het resterende bedrag van die verplichting is daardoor onzeker.", "Controleer de koppeling met het geplande betaalmoment.", "payments"],
-    "ambiguous-allowance-occurrence": ["Een overboeking hoort mogelijk bij het geplande zakgeld.", "Een mogelijke tweede ontvangst blijft buiten de saldolijn.", "Controleer de verwerking en koppeling van de zakgeldoverboeking.", "payments"],
-    "planning-basis": ["De saldolijn gebruikt planning en beschikbare bankboekingen.", "Verstreken dagen zijn hiermee niet automatisch door de bank bevestigd.", "Vergelijk de lijn met je werkelijke bankmutaties.", "balance"],
-    "planning-dependencies-unavailable": ["Niet alle gegevens voor de planning zijn beschikbaar.", "De financiële samenhang kan daardoor niet volledig worden gecontroleerd.", "Probeer opnieuw te laden en controleer de bestaande planning.", "settings"],
-    "financial-planning-unavailable": ["Een deel van de planning kan niet worden berekend.", "Daardoor is de prognose niet volledig controleerbaar.", "Controleer de bestaande planning; gebruik de technische details bij een foutmelding.", "settings"],
-    "conflicting-event": ["Bij dezelfde betaling staan tegenstrijdige gegevens.", "Finize kan daardoor niet betrouwbaar bepalen welke gegevens gelden.", "Controleer de betreffende betaling en eventuele synchronisatiemelding.", "payments"],
-    "duplicate-reservation": ["Een reservering kwam meerdere keren voor.", "Deze is slechts eenmaal opgenomen om dubbeltelling te voorkomen.", "Controleer de betreffende reservering.", "budgets"],
-    "imports-unavailable": ["Importgegevens zijn niet beschikbaar voor controle.", "De oorspronkelijke bankgegevens kunnen daardoor niet worden gecontroleerd.", "Probeer de bankimport opnieuw te openen of op te halen.", "budgets"]
-  };
-  for (const code of ["invalid-checkpoint-history", "duplicate-checkpoint-id", "invalid-checkpoint-revision", "conflicting-checkpoint-revisions"])
-    explanations[code] = ["De vastgelegde saldi kunnen niet betrouwbaar worden gecontroleerd.", "Er ontbreekt geldige of eenduidige saldo-informatie.", "Controleer de eerdere saldi en eventuele synchronisatiemelding.", "balance"];
-  for (const code of ["invalid-bank-source", "invalid-bank-amount", "conflicting-bank-source", "pending-bank-source", "unknown-bank-status", "bank-sources-unavailable", "possible-duplicate"])
-    explanations[code] = ["Een bankmutatie is nog niet betrouwbaar bruikbaar.", "De bron, het bedrag, de boekingsstatus of de identiteit moet eerst worden gecontroleerd.", "Controleer de betreffende bankmutatie in de import.", "budgets"];
-  for (const code of ["manual-without-bank-evidence", "manual-transfer-unresolved"])
-    explanations[code] = ["Bij een handmatige registratie ontbreekt bewijs uit de bank.", "Deze registratie is geen aangetoonde bankmutatie op deze rekening.", "Controleer de bankmutatie of werk het werkelijke saldo bij.", "balance"];
-  Object.assign(explanations, {
-    "invalid-bank-amount": ["Een bankmutatie heeft geen geldig bedrag.", "Deze kan niet exact in eurocenten worden berekend en telt niet mee.", "Controleer het bedrag in de oorspronkelijke bankgegevens.", "budgets"],
-    "pending-bank-source": ["Een bankreservering is nog niet geboekt.", "Deze telt nog niet mee als werkelijke bankmutatie.", "Controleer of de betaling inmiddels bij je bank is geboekt.", "budgets"],
-    "unknown-bank-status": ["De boekingsstatus van een bankmutatie is onbekend.", "Finize kan niet bevestigen dat de mutatie werkelijk is geboekt.", "Controleer de oorspronkelijke boekingsstatus bij de bank.", "budgets"],
-    "conflicting-bank-source": ["Bij dezelfde bankmutatie staan tegenstrijdige gegevens.", "Deze bron telt niet mee zolang niet duidelijk is welke gegevens gelden.", "Controleer de oorspronkelijke bankmutatie en eventuele synchronisatiemelding.", "budgets"],
-    "possible-duplicate": ["Een bankbron is mogelijk dubbel aangeleverd.", "Zonder betrouwbare identiteitskeuze telt deze niet nogmaals mee.", "Controleer de mogelijke dubbele bron in de bankimport.", "budgets"],
-    "bank-sources-unavailable": ["Bankbronnen konden niet volledig worden gelezen.", "De beschikbare betalingen kunnen daardoor niet volledig worden gecontroleerd.", "Probeer de bankimport opnieuw te openen of op te halen.", "budgets"],
-    "duplicate-checkpoint-id": ["Een vastgelegd saldo komt met hetzelfde kenmerk meermaals voor.", "De saldohistorie is daardoor niet eenduidig controleerbaar.", "Controleer de eerdere saldi en eventuele synchronisatiemelding.", "balance"],
-    "conflicting-checkpoint-revisions": ["Voor dezelfde dag staan tegenstrijdige saldi.", "Finize kan niet betrouwbaar kiezen welk saldo geldt.", "Controleer de eerdere saldi en eventuele synchronisatiemelding.", "balance"],
-    "invalid-checkpoint-revision": ["Bij een saldocorrectie ontbreekt een geldige eerdere waarneming.", "De volgorde van de saldocorrecties kan niet worden gecontroleerd.", "Controleer de eerdere saldi en eventuele synchronisatiemelding.", "balance"]
-  });
-  function explainLiquidityReasons(projection) {
-    const seen = /* @__PURE__ */ new Set();
-    return ((projection == null ? void 0 : projection.reasons) || []).filter((reason) => {
-      if (seen.has(reason.code)) return false;
-      seen.add(reason.code);
-      return true;
-    }).map((reason) => {
-      const entry = explanations[reason.code] || ["De precieze oorzaak is niet bekend.", "De bestaande prognose kan niet volledig worden gecontroleerd.", "Controleer je rekeninggegevens en prognose-instellingen.", "settings"];
-      return { code: reason.code, problem: entry[0], why: entry[1], solution: entry[2], action: entry[3], detail: [reason.message, reason.eventId].filter(Boolean).join(" · ") };
-    });
-  }
-
-  // src/storage/migration-backups.mjs
-  var MIGRATION_BACKUP_DB = "finize-migration-backups";
-  var STORE = "originals";
-  var bytes = (text2) => new TextEncoder().encode(text2);
-  async function backupDigest(text2, cryptoApi = globalThis.crypto) {
-    return backupByteDigest(bytes(text2), cryptoApi);
-  }
-  async function backupByteDigest(payload, cryptoApi = globalThis.crypto) {
-    const hash2 = await cryptoApi.subtle.digest("SHA-256", payload);
-    return [...new Uint8Array(hash2)].map((value) => value.toString(16).padStart(2, "0")).join("");
-  }
-  function splitUtf8Bytes(bytes3, maxBytes) {
-    if (!Number.isSafeInteger(maxBytes) || maxBytes < 4) throw new RangeError("Ongeldige UTF-8-deellengte.");
-    const parts2 = [];
-    for (let start = 0; start < bytes3.length; ) {
-      let end = Math.min(start + maxBytes, bytes3.length);
-      while ((bytes3[end] & 192) === 128) end--;
-      parts2.push(bytes3.subarray(start, end));
-      start = end;
-    }
-    return parts2;
-  }
-  function createMigrationBackupStore({ indexedDB: indexedDB2 = globalThis.indexedDB, crypto: crypto2 = globalThis.crypto, now = () => (/* @__PURE__ */ new Date()).toISOString() } = {}) {
-    let database;
-    function open() {
-      if (!indexedDB2) return Promise.reject(new Error("IndexedDB is niet beschikbaar; migratie gestopt."));
-      if (!database) database = new Promise((resolve, reject) => {
-        const request2 = indexedDB2.open(MIGRATION_BACKUP_DB, 1);
-        request2.onupgradeneeded = () => request2.result.createObjectStore(STORE, { keyPath: "id" });
-        request2.onerror = () => reject(request2.error);
-        request2.onblocked = () => reject(new Error("Migratieback-upopslag is geblokkeerd."));
-        request2.onsuccess = () => {
-          const db = request2.result;
-          db.onversionchange = () => {
-            db.close();
-            database = void 0;
-          };
-          resolve(db);
-        };
-      }).catch((error2) => {
-        database = void 0;
-        throw error2;
-      });
-      return database;
-    }
-    async function operation(mode2, action2) {
-      const db = await open();
-      return new Promise((resolve, reject) => {
-        const transaction = db.transaction(STORE, mode2);
-        let result2;
-        const request2 = action2(transaction.objectStore(STORE));
-        request2.onsuccess = () => {
-          result2 = request2.result;
-        };
-        transaction.oncomplete = () => resolve(result2);
-        transaction.onabort = transaction.onerror = () => reject(transaction.error || request2.error || new Error("Migratieback-uptransactie mislukt."));
-      });
-    }
-    async function verify(record, scope, expectedPayload) {
-      if (!record || record.scope !== scope || record.id !== `${scope}:${record.sha256}` || record.migrationId !== "finize-schema-v11" || record.storageVersion !== 1 || typeof record.payload !== "string" || record.byteLength !== bytes(record.payload).length || record.sha256 !== await backupDigest(record.payload, crypto2) || expectedPayload !== void 0 && record.payload !== expectedPayload) {
-        throw new Error("Migratieback-up is niet volledig teruggelezen; migratie gestopt.");
-      }
-      const envelope = JSON.parse(record.payload);
-      const original2 = envelope.package2Original || envelope.package2CloudOriginal;
-      if (!(original2 == null ? void 0 : original2.state) || original2.fromVersion !== record.sourceSchema || record.targetSchema !== 11) throw new Error("Migratieback-upmetadata is ongeldig.");
-      return record;
-    }
-    async function get(scope, id) {
-      if (!scope || !id) throw new Error("Migratieback-upcontext ontbreekt.");
-      return verify(await operation("readonly", (store) => store.get(id)), scope);
-    }
-    async function list2(scope) {
-      if (!scope) return [];
-      const records = await operation("readonly", (store) => store.getAll());
-      return Promise.all(records.filter((record) => record.scope === scope).map((record) => verify(record, scope)));
-    }
-    async function persist(scope, envelope, metadata) {
-      if (!scope) throw new Error("Migratieback-upcontext ontbreekt.");
-      const payload = JSON.stringify(envelope);
-      const sha256 = await backupDigest(payload, crypto2);
-      const id = `${scope}:${sha256}`;
-      const previous = await operation("readonly", (store) => store.get(id));
-      if (previous) return { record: await verify(previous, scope, payload), created: false };
-      const record = { ...metadata, id, scope, storageVersion: 1, migrationId: "finize-schema-v11", targetSchema: 11, createdAt: now(), payload, sha256, byteLength: bytes(payload).length };
-      try {
-        await operation("readwrite", (store) => store.add(record));
-      } catch (error2) {
-        if ((error2 == null ? void 0 : error2.name) !== "ConstraintError") throw error2;
-      }
-      return { record: await verify(await operation("readonly", (store) => store.get(id)), scope, payload), created: true };
-    }
-    return Object.freeze({ persist, get, list: list2 });
-  }
-  function readLegacyMigrationBackup(storage, key) {
-    const text2 = key && storage.getItem(key);
-    return text2 ? JSON.parse(text2) : null;
-  }
-
   // src/core/historical-savings.mjs
   var version = 1;
   var shaPattern = /^[a-f0-9]{64}$/;
@@ -13425,6 +12849,18 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     bases[accountProfileId] = structuredClone(source);
     return true;
   }
+  function importedPlanBasis(state2, imports, month, accountProfileId, scope) {
+    var _a2;
+    for (const batch of imports || []) {
+      if (batch.channel !== "bank-api" || batch.householdId !== (scope == null ? void 0 : scope.householdId) || batch.accountProfileId !== accountProfileId || ["deleted", "withdrawn"].includes(batch.lifecycle) || !((_a2 = state2.importSummaries) == null ? void 0 : _a2.some((row) => row.id === batch.id && row.accountProfileId === accountProfileId && row.version === batch.version && !["deleted", "withdrawn"].includes(row.lifecycle))) || !Array.isArray(batch.historicalPlanBases)) continue;
+      for (const proof of batch.historicalPlanBases) {
+        if ((proof == null ? void 0 : proof.referenceMonth) !== month || proof.accountProfileId !== accountProfileId) continue;
+        const candidate = { ...state2, monthRecords: {} };
+        if (recordHistoricalPlanBasis(candidate, proof, scope)) return proof;
+      }
+    }
+    return null;
+  }
   function assertHistoricalSavingsRetained(before, after) {
     var _a2, _b2;
     for (const [month, entry] of Object.entries(before || {})) {
@@ -13448,6 +12884,608 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     if (snapshots[accountProfileId]) return false;
     snapshots[accountProfileId] = structuredClone(record);
     return true;
+  }
+
+  // src/import/bank-authorization-url.mjs
+  var origins = /* @__PURE__ */ new Set(["https://auth.enablebanking.com", "https://tilisy.enablebanking.com"]);
+  function bankAuthorizationUrl(value) {
+    if (typeof value !== "string") return null;
+    try {
+      const url = new URL(value);
+      if (!origins.has(url.origin) || url.username || url.password || url.pathname.replace(/\/$/, "") !== "/ais/start") return null;
+      return url.href;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // src/ui/bank-connection.mjs
+  var BANK_BACKEND_URL = "https://europe-west4-financien-7dd43.cloudfunctions.net/enableBanking";
+  var BANK_API_ENABLED = true;
+  var escape = (value) => String(value != null ? value : "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+  var messages = {
+    "provider-batch-conflict": "De bankimport hoort niet bij de verwachte actieve bundel. Bestaande gegevens blijven behouden.",
+    "bank-import-deleted": "De eerdere bankimport is verwijderd. Controleer eerst je lokale back-ups bij Profiel → Data & back-up.",
+    "bank-import-restart-cancelled": "Geen nieuwe importbundel gestart. Het verwijderbewijs blijft behouden.",
+    "bank-import-restart-blocked": "Een nieuwe importbundel kan nog niet veilig starten. Synchroniseer eerst de administratie en laat bestaande verwijzingen controleren.",
+    "backend-not-configured": "De bankkoppeling is nog niet geactiveerd.",
+    "reauthorization-required": "Banktoegang is verlopen. Autoriseer de rekening opnieuw.",
+    "forbidden-user": "Deze bankkoppeling is niet beschikbaar voor jouw aanmelding. Gebruik de geverifieerde aanmelding van de toegestane rekeninghouder.",
+    "forbidden-account": "Deze rekening is niet toegestaan.",
+    "unauthenticated": "Log opnieuw in bij Finize en probeer het nog eens.",
+    "invalid-token": "Je aanmelding is verlopen. Log opnieuw in bij Finize.",
+    "scope-changed": "Het huishouden is gewijzigd. Open deze rekening opnieuw.",
+    "no-bank-transactions": "Nog geen banktransacties opgehaald. Bestaande CSV-imports blijven beschikbaar bij Importeren.",
+    "synchronization-busy": "Deze rekening wordt al bijgewerkt. Probeer het straks opnieuw.",
+    "provider-identity-conflict": "Afwijkende gegevens voor dezelfde bankidentiteit. Bestaande gegevens blijven behouden.",
+    "import-conflict": "De import is intussen gewijzigd. Synchroniseer eerst de administratie en open daarna de actuele import. Bestaande keuzes blijven behouden.",
+    "cloud-missing": "De bestaande bankimport ontbreekt in de cloud. Er zijn geen nieuwe bankgegevens verwerkt. Laat de opslag controleren.",
+    "provider-unavailable": "De bank is tijdelijk niet bereikbaar. Bestaande gegevens blijven behouden.",
+    "provider-access-blocked": "Deze rekening is nog niet vrijgegeven voor deze Enable Banking-app. Voor een andere rekeninghouder zijn eigen toestemming en passende providertoegang vereist.",
+    "bank-registry-migration-required": "De bestaande bankverbinding moet eerst veilig door de beheerder worden overgezet. Autoriseer niet opnieuw.",
+    "account-identity-changed": "De rekeningbinding wijkt af. De verbinding is uit voorzorg geblokkeerd; laat de beheerder dit controleren.",
+    "session-owner-missing": "De bestaande banksessie kan niet veilig aan deze rekening worden gekoppeld. Laat de beheerder de overgang controleren.",
+    "wrong-provider-account": "Het bankantwoord hoort bij een andere rekening. Er zijn geen gegevens verwerkt.",
+    "bootstrap-busy": "Er staat al een toestemmingsaanvraag open. Rond die eerst af of probeer het na tien minuten opnieuw.",
+    "bootstrap-session-protected": "De ontvangen banksessie hoort bij een bestaande verbinding. Die is beschermd; laat de beheerder dit controleren.",
+    "bootstrap-candidate-exists": "Er is al banktoestemming ontvangen. Laat deze eerst controleren en activeren.",
+    "bootstrap-candidate-unavailable": "Er is nog geen bruikbare nieuwe banktoestemming. Laat de beheerder dit controleren.",
+    "bootstrap-provider-session-invalid": "De nieuwe banktoestemming kon niet worden bevestigd. Laat de beheerder dit controleren.",
+    "bootstrap-review-required": "De uitkomst van de toestemmingsaanvraag moet eerst door de beheerder worden gecontroleerd. Start nog geen nieuwe aanvraag."
+  };
+  function installBankConnection(root2, { enabled: enabled2 = BANK_API_ENABLED, baseUrl = BANK_BACKEND_URL, refresh = () => {
+    var _a2;
+    return (_a2 = root2.renderActiveTab) == null ? void 0 : _a2.call(root2);
+  }, projectedProfiles = () => [], loadBook = async () => {
+  } } = {}) {
+    var _a2;
+    const production = new URL(BANK_BACKEND_URL), target = new URL(baseUrl);
+    const local = ["127.0.0.1", "localhost"].includes((_a2 = root2.location) == null ? void 0 : _a2.hostname) && target.hostname === "127.0.0.1" && target.protocol === "http:";
+    if (!local && (target.origin !== production.origin || target.pathname !== production.pathname || target.protocol !== "https:")) throw new Error("Ongeldige bankbackend.");
+    const busyAccounts = /* @__PURE__ */ new Set();
+    const panels = /* @__PURE__ */ new Map();
+    const automaticReads = /* @__PURE__ */ new Map(), latestBalances = /* @__PURE__ */ new Map();
+    const retries = /* @__PURE__ */ new Map(), failedAccounts = /* @__PURE__ */ new Map(), deferredScopes = /* @__PURE__ */ new Set(), manualPulls = /* @__PURE__ */ new Set();
+    let lastFailure = null;
+    const profiles = () => {
+      var _a3;
+      return ((_a3 = root2.state) == null ? void 0 : _a3.accountProfiles) || projectedProfiles();
+    };
+    const accountKey3 = (id) => {
+      var _a3, _b2;
+      return JSON.stringify([root2.CloudAdapter.importScope(), (_b2 = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.user) == null ? void 0 : _b2.uid, id]);
+    };
+    function notifySync() {
+      var _a3;
+      refreshControls();
+      (_a3 = root2.dispatchEvent) == null ? void 0 : _a3.call(root2, new Event("finize:bank-sync-status"));
+    }
+    function retry(profile, key, scope) {
+      var _a3;
+      if (retries.has(key)) return;
+      const timer = setTimeout(() => {
+        retries.delete(key);
+        if (root2.CloudAdapter.importScope() === scope && accountKey3(profile.id) === key) void catchUp(profile);
+        if (!automaticReads.has(key)) notifySync();
+      }, 15e3);
+      (_a3 = timer.unref) == null ? void 0 : _a3.call(timer);
+      retries.set(key, timer);
+    }
+    const phaseNames = {
+      authorization: "Aanmelding controleren",
+      request: "Bankgegevens ophalen",
+      response: "Bankantwoord lezen",
+      "import-read": "Bestaande import lezen",
+      staging: "Bankgegevens vergelijken",
+      storage: "Import opslaan"
+    };
+    const inPhase = async (phase, action2) => {
+      try {
+        return await action2();
+      } catch (error2) {
+        throw Object.assign(error2 instanceof Error ? error2 : new Error("bank-unavailable"), { bankPhase: phase });
+      }
+    };
+    function refreshControls() {
+      for (const [element, update2] of panels) {
+        if (!element.isConnected) panels.delete(element);
+        else update2();
+      }
+    }
+    async function request2(route, payload) {
+      var _a3;
+      if (!enabled2) throw new Error("backend-not-configured");
+      const user = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.user;
+      if (!(user == null ? void 0 : user.getIdToken)) throw new Error("forbidden-user");
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), route === "/sync" ? 19e4 : 65e3);
+      try {
+        const token = await inPhase("authorization", () => user.getIdToken());
+        const response = await inPhase("request", () => root2.fetch(baseUrl + route, {
+          method: "POST",
+          cache: "no-store",
+          redirect: "error",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+          body: JSON.stringify(payload)
+        }));
+        const data = await inPhase("response", () => response.json());
+        if (!response.ok) throw Object.assign(new Error("bank-unavailable"), { code: data.error, bankPhase: "request", httpStatus: response.status });
+        return data;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    function lastSync(profile) {
+      var _a3, _b2;
+      const sync = (_b2 = (_a3 = root2.state) == null ? void 0 : _a3.bankSyncStatus) == null ? void 0 : _b2[profile.id];
+      const at = new Date(sync == null ? void 0 : sync.fetchedAt);
+      return sync && Number.isFinite(at.getTime()) ? " Laatst opgehaald: " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short" }).format(at) + (sync.complete ? "." : " · onvolledig.") : "";
+    }
+    function render2(profile, { compact = false } = {}) {
+      var _a3, _b2, _c2, _d;
+      if (((_b2 = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b2.kind) === "account" && !root2.FinizeAuth.assignment.bankAccess) return "";
+      if (compact) {
+        if (!enabled2 || profile.status === "archived" || !((_d = (_c2 = root2.state) == null ? void 0 : _c2.bankSyncStatus) == null ? void 0 : _d[profile.id])) return "";
+        return '<span class="p3-bank-update" data-bank-connection="' + escape(profile.id) + '" data-bank-compact><span class="p3-bank-actions"><button type="button" class="ghost small" data-bank-sync disabled>Bank bijwerken</button><button type="button" class="ghost small" data-bank-review>Nakijken</button></span><small role="status" aria-live="polite" data-bank-status>Verbinding controleren…</small></span>';
+      }
+      const disabled = !enabled2 || profile.status === "archived" ? "disabled" : "";
+      const status2 = !enabled2 ? "Nog niet geactiveerd. De bestaande administratie blijft beschikbaar." : profile.status === "archived" ? "Deze rekening is gearchiveerd. De historie blijft beschikbaar." : "Verbinding controleren…";
+      return '<section class="balance-panel" data-bank-connection="' + escape(profile.id) + '" aria-label="ING-bankkoppeling"><h3>ING-bankkoppeling</h3><p>Geboekte bankmutaties tellen direct mee voor de rekeningstand. Financiële verwerking bevestig je bij Nakijken.</p><p role="status" aria-live="polite" data-bank-status>' + status2 + '</p><div class="balance-actions"><button type="button" class="ghost" data-bank-authorize ' + disabled + '>Banktoegang autoriseren</button><button type="button" class="ghost" data-bank-sync disabled>Bank bijwerken</button><button type="button" class="ghost" data-bank-review>Nakijken</button><button type="button" class="ghost" data-bank-disconnect ' + disabled + ">Banktoegang intrekken</button></div></section>";
+    }
+    async function ingestSnapshots(snapshots, householdId, expectedProfileId, { confirmRestart = null, syncCloud = true } = {}) {
+      var _a3;
+      const [snapshot2] = snapshots;
+      if (snapshots.some((row) => row.accountProfileId !== expectedProfileId)) throw Object.assign(new Error("wrong-provider-account"), { code: "wrong-provider-account" });
+      const runtime = root2.FinizeUpdate4Runtime;
+      const assignment = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment;
+      const providerHousehold = (assignment == null ? void 0 : assignment.bankAccess) ? assignment.householdId : householdId;
+      if (root2.CloudAdapter.importScope() !== householdId || snapshots.some((row) => row.householdId !== providerHousehold)) throw new Error("Het huishouden is gewijzigd.");
+      const id = providerBatchId(snapshot2.accountProfileId, snapshot2.account.identificationHash);
+      const resolve = async () => {
+        var _a4, _b2, _c2;
+        let previous = await runtime.resolveProviderImportBase(root2, id), restartFrom = null;
+        for (let depth = 0; (previous == null ? void 0 : previous.lifecycle) === "deleted"; depth++) {
+          if (depth >= 16) throw Object.assign(new Error("bank-import-restart-blocked"), { code: "bank-import-restart-blocked" });
+          if (!((_b2 = (_a4 = root2.CloudAdapter) == null ? void 0 : _a4.isConnected) == null ? void 0 : _b2.call(_a4)) || root2.CloudAdapter.conflict || root2.CloudAdapter.initialSyncComplete === false || !((_c2 = root2.DataAdapter) == null ? void 0 : _c2.supportsAtomicImports) || root2.state.__finizePartialHistory) throw Object.assign(new Error("bank-import-restart-blocked"), { code: "bank-import-restart-blocked" });
+          assertProviderRestartState(root2.state, previous);
+          assertProviderRestartParent(previous, await runtime.fetchImportFromCloud(root2, previous.id));
+          restartFrom = previous;
+          previous = await runtime.resolveProviderImportBase(root2, nextProviderBatchId(id, previous));
+        }
+        if (previous) restartFrom = null;
+        return { previous, restartFrom };
+      };
+      let base = await inPhase("import-read", resolve);
+      if (base.restartFrom) {
+        if (!confirmRestart) throw Object.assign(new Error("bank-import-deleted"), { code: "bank-import-deleted", bankPhase: "staging" });
+        const proof = JSON.stringify(base.restartFrom), basis = root2.DataAdapter.commitBaseSignature();
+        if (await confirmRestart() !== true) throw Object.assign(new Error("bank-import-restart-cancelled"), { code: "bank-import-restart-cancelled", bankPhase: "staging" });
+        if (root2.CloudAdapter.importScope() !== householdId || root2.DataAdapter.commitBaseSignature() !== basis) throw Object.assign(new Error("import-conflict"), { code: "import-conflict" });
+        base = await inPhase("import-read", resolve);
+        if (!base.restartFrom || JSON.stringify(base.restartFrom) !== proof) throw Object.assign(new Error("import-conflict"), { code: "import-conflict" });
+      }
+      const imports = await inPhase("import-read", () => runtime.ImportStore.listImports());
+      if (root2.CloudAdapter.importScope() !== householdId) throw Object.assign(new Error("scope-changed"), { code: "scope-changed" });
+      const batch = await inPhase("staging", () => stageProviderSnapshots(
+        snapshots.map((row) => ({ ...row, householdId })),
+        root2.state,
+        base.previous,
+        imports,
+        runtime.classifyOriginal,
+        base.restartFrom
+      ));
+      await inPhase("storage", () => runtime.persistImportDraft(root2, batch, { syncCloud }));
+      return batch;
+    }
+    function ingest(snapshot2, householdId, expectedProfileId = snapshot2.accountProfileId, options) {
+      return ingestSnapshots([snapshot2], householdId, expectedProfileId, options);
+    }
+    function showLatest(snapshot2, profile, householdId) {
+      var _a3, _b2;
+      const assignment = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment;
+      const providerHousehold = (assignment == null ? void 0 : assignment.bankAccess) ? assignment.householdId : householdId;
+      const accountNumber2 = (value) => String(value || "").replace(/\s/g, "").toUpperCase();
+      if (!snapshot2 || snapshot2.version !== 1 || snapshot2.householdId !== providerHousehold || snapshot2.accountProfileId !== profile.id || !((_b2 = snapshot2.account) == null ? void 0 : _b2.identificationHash) || accountNumber2(snapshot2.account.iban) !== accountNumber2(profile.identifier || profile.iban)) return;
+      const scope = { householdId, accountProfiles: [profile] };
+      const rows = normalizeProviderBalances({ ...snapshot2, householdId }, scope).filter(isUsableProviderBalance);
+      if (rows.length) {
+        latestBalances.set(accountKey3(profile.id), rows);
+        notifySync();
+      }
+    }
+    async function saveBalanceAfterImportFailure(profile, key, householdId) {
+      const cloud = root2.CloudAdapter;
+      const rows = latestBalances.get(key);
+      const sameScope = () => cloud.importScope() === householdId && accountKey3(profile.id) === key && !cloud.conflict;
+      if (!sameScope() || !root2.commitChange || !(rows == null ? void 0 : rows.some((row) => !(root2.state.bankBalanceObservations || []).some((stored) => stored.id === row.id)))) return;
+      await root2.commitChange(() => {
+        if (sameScope()) applyProviderObservations(root2.state, { channel: "bank-api", balanceObservations: rows });
+      }, { render: false });
+    }
+    function catchUp(profile) {
+      var _a3;
+      const cloud = root2.CloudAdapter;
+      const householdId = cloud.importScope();
+      const key = accountKey3(profile.id);
+      if (automaticReads.has(key)) return automaticReads.get(key);
+      if (!enabled2 || profile.status === "archived" || !((_a3 = cloud.isConnected) == null ? void 0 : _a3.call(cloud)) || cloud.conflict || cloud.initialSyncComplete === false || busyAccounts.has(key)) return Promise.resolve(false);
+      let changed = false;
+      clearTimeout(retries.get(key));
+      retries.delete(key);
+      const operation = (async () => {
+        var _a4, _b2, _c2, _d;
+        const sameScope = () => cloud.importScope() === householdId && accountKey3(profile.id) === key && !cloud.conflict;
+        const runtime = root2.FinizeUpdate4Runtime;
+        const payload = { accountProfileId: profile.id };
+        const current = await request2("/auto/next", { ...payload, mode: "latest" });
+        if (!sameScope()) return false;
+        showLatest(current.balance, profile, householdId);
+        failedAccounts.delete(key);
+        const legacy = !Object.hasOwn(current, "balance");
+        const proved = ({ snapshot: snapshot2, slot, balanceOnly }) => {
+          var _a5;
+          if (!((_a5 = root2.state.bankCoverage) == null ? void 0 : _a5.some((row) => row.id === providerCoverageId(snapshot2.runId) && row.accountProfileId === profile.id && row.householdId === householdId && row.authority === "enablebanking:ING:NL"))) return false;
+          const scheduledSlot = balanceOnly ? snapshot2.scheduledSlot : slot;
+          if ((scheduledSlot == null ? void 0 : scheduledSlot.slice(8, 10)) !== "01") return true;
+          const scope = { householdId, accountProfiles: [profile] };
+          const rows = normalizeProviderBalances({ ...snapshot2, householdId, scheduledSlot }, scope);
+          return rows.filter((row) => {
+            var _a6;
+            return (_a6 = row.provenance) == null ? void 0 : _a6.scheduledSlot;
+          }).every((row) => {
+            var _a6;
+            return (_a6 = root2.state.bankBalanceObservations) == null ? void 0 : _a6.some(
+              (stored) => {
+                var _a7, _b3, _c3, _d2;
+                return stored.id === row.id || stored.accountProfileId === profile.id && stored.householdId === householdId && ((_a7 = stored.provenance) == null ? void 0 : _a7.scheduledSlot) === scheduledSlot && ((_b3 = stored.provenance) == null ? void 0 : _b3.fetchedAt) === row.provenance.fetchedAt && ((_c3 = stored.provenance) == null ? void 0 : _c3.accountHash) === row.provenance.accountHash && ((_d2 = stored.provenance) == null ? void 0 : _d2.providerType) === row.provenance.providerType && JSON.stringify(stored.facts) === JSON.stringify(row.facts);
+              }
+            );
+          });
+        };
+        for (let count = 0; count < 2 && sameScope(); count++) {
+          const response = legacy && count === 0 ? current : await request2("/auto/next", { ...payload, mode: "batch" });
+          if (!sameScope()) break;
+          const page = response.snapshots || (response.snapshot ? [response] : []);
+          if (!page.length) break;
+          if (!root2.state) await loadBook();
+          if (!sameScope() || !root2.state) break;
+          const scope = { householdId, accountProfiles: [profile] };
+          const repairs = [];
+          for (const item of page) {
+            const { snapshot: snapshot2, slot, balanceOnly } = item;
+            const proof = snapshot2.historicalPlanBasis;
+            if (!proof || !proved(item) || proof.accountProfileId !== profile.id || proof.runId !== snapshot2.runId || proof.scheduledSlot !== (balanceOnly ? snapshot2.scheduledSlot : slot) || proof.accountHash !== ((_a4 = snapshot2.account) == null ? void 0 : _a4.identificationHash) || proof.fetchedAt !== snapshot2.fetchedAt || ((_d = (_c2 = (_b2 = root2.state.monthRecords) == null ? void 0 : _b2[proof.referenceMonth]) == null ? void 0 : _c2.historicalPlanBases) == null ? void 0 : _d[profile.id])) continue;
+            if (recordHistoricalPlanBasis({ ...root2.state, monthRecords: {} }, proof, scope)) repairs.push(proof);
+          }
+          if (repairs.length) {
+            const previous = root2.state;
+            const saved = await root2.commitChange(() => {
+              if (!sameScope()) throw new Error("scope-changed");
+              for (const proof of repairs) recordHistoricalPlanBasis(root2.state, proof, scope);
+            }, { render: false, throwOnError: true });
+            if (!sameScope()) break;
+            if (!saved || repairs.some((proof) => {
+              var _a5, _b3, _c3;
+              return !((_c3 = (_b3 = (_a5 = root2.state.monthRecords) == null ? void 0 : _a5[proof.referenceMonth]) == null ? void 0 : _b3.historicalPlanBases) == null ? void 0 : _c3[profile.id]);
+            })) {
+              retry(profile, key, householdId);
+              break;
+            }
+            changed = true;
+            refresh(previous);
+          }
+          const snapshots = page.filter((item) => !proved(item)).map(({ snapshot: snapshot2, slot, balanceOnly }) => ({
+            ...snapshot2,
+            balanceOnly,
+            ...!balanceOnly ? { scheduledSlot: slot } : {}
+          }));
+          if (snapshots.length) {
+            const previous = root2.state;
+            await ingestSnapshots(snapshots, householdId, profile.id, { syncCloud: false });
+            changed = true;
+            if (!sameScope()) break;
+            refresh(previous);
+          }
+          if (!await runtime.flushImportSync(root2)) {
+            if (sameScope()) retry(profile, key, householdId);
+            break;
+          }
+          if (!sameScope()) break;
+          const queued = await runtime.ImportStore.listSync();
+          const batchId = providerBatchId(profile.id, page[0].snapshot.account.identificationHash);
+          if (!sameScope()) break;
+          if (queued.some((item) => {
+            var _a5;
+            return item.importId === batchId || ((_a5 = root2.state.importSummaries) == null ? void 0 : _a5.some((summary) => summary.id === item.importId && summary.accountProfileId === profile.id && summary.channel === "bank-api"));
+          }) || !page.every(proved)) {
+            retry(profile, key, householdId);
+            break;
+          }
+          const receipts = page.map(({ slot, snapshot: snapshot2 }) => ({ slot, runId: snapshot2.runId }));
+          await request2("/auto/ack", legacy ? { ...payload, ...receipts[0] } : { ...payload, receipts });
+          if (count === 1 && sameScope()) retry(profile, key, householdId);
+        }
+        return changed;
+      })().catch(async (error2) => {
+        failedAccounts.set(key, messages[error2.code] || "De opgehaalde gegevens konden niet volledig worden verwerkt. Probeer opnieuw.");
+        if (["import-read", "staging", "storage"].includes(error2.bankPhase))
+          await saveBalanceAfterImportFailure(profile, key, householdId).catch(() => {
+          });
+        lastFailure = {
+          phase: Object.hasOwn(phaseNames, error2.bankPhase) ? error2.bankPhase : "request",
+          code: Object.hasOwn(messages, error2.code) ? error2.code : "bank-unavailable",
+          httpStatus: Number.isInteger(error2.httpStatus) && error2.httpStatus >= 400 && error2.httpStatus <= 599 ? error2.httpStatus : null
+        };
+        if (!["bank-import-deleted", "bank-import-restart-blocked", "import-conflict"].includes(error2.code) && ![400, 401, 403, 404].includes(error2.httpStatus) && root2.CloudAdapter.importScope() === householdId && !cloud.conflict) retry(profile, key, householdId);
+        return changed;
+      }).finally(() => {
+        automaticReads.delete(key);
+        busyAccounts.delete(key);
+        if (root2.CloudAdapter.importScope() !== householdId) latestBalances.delete(key);
+        notifySync();
+      });
+      automaticReads.set(key, operation);
+      busyAccounts.add(key);
+      notifySync();
+      return operation;
+    }
+    async function catchUpBook() {
+      var _a3, _b2;
+      const scope = root2.CloudAdapter.importScope();
+      if (((_b2 = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b2.bankAccess) !== true || root2.CloudAdapter.initialSyncComplete === false) return;
+      if (root2.CloudAdapter.conflict) {
+        deferredScopes.add(scope);
+        return;
+      }
+      deferredScopes.delete(scope);
+      const results = await Promise.all(profiles().map(catchUp));
+      return results.some(Boolean);
+    }
+    function resumeCatchUp() {
+      const scope = root2.CloudAdapter.importScope();
+      if (deferredScopes.has(scope) || profiles().some((profile) => retries.has(accountKey3(profile.id)))) return catchUpBook();
+    }
+    function automaticStatus(result2) {
+      var _a3;
+      const attempt = result2.lastAutomaticAttempt;
+      if (!(attempt == null ? void 0 : attempt.at)) return "";
+      const when = new Date(attempt.at);
+      if (!Number.isFinite(when.getTime())) return "";
+      const shown = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" }).format(when);
+      const detail = {
+        "reauthorization-required": "Opnieuw toestemming nodig.",
+        "rate-limited": "De bank beperkt tijdelijk het ophalen.",
+        "transactions-incomplete": "Bankgegevens deels opgehaald.",
+        "balance-incomplete": "De bank gaf geen bruikbaar saldo.",
+        "automatic-sync-failed": "Automatisch bijwerken is niet gelukt.",
+        "in-progress": "Een volledige automatische update is nog niet bevestigd."
+      }[attempt.issue] || "Automatisch opgehaald.";
+      const last = Date.parse((_a3 = result2.lastSuccessfulSync) == null ? void 0 : _a3.fetchedAt);
+      const freshness = !Number.isFinite(last) ? "" : Date.now() - last > 36 * 36e5 ? " Bankgegevens zijn ouder dan 36 uur." : " Bankgegevens zijn in de afgelopen 36 uur opgehaald.";
+      return " Laatste automatische poging " + shown + ". " + detail + freshness;
+    }
+    function bind(panel, profile) {
+      const element = panel.querySelector("[data-bank-connection]");
+      if (!element || element.dataset.bound) return;
+      element.dataset.bound = "true";
+      const householdId = root2.CloudAdapter.importScope(), status2 = element.querySelector("[data-bank-status]");
+      const actionKey = accountKey3(profile.id);
+      if (panels.has(element)) return;
+      const compact = element.hasAttribute("data-bank-compact");
+      let connected = false, checking = false, activationBlocked = false, bootstrapAvailable = false, bootstrapCandidate = false;
+      const eligible = enabled2 && profile.status !== "archived";
+      const sameScope = () => {
+        if (accountKey3(profile.id) !== actionKey) throw Object.assign(new Error("scope-changed"), { code: "scope-changed" });
+      };
+      const controls = () => element.querySelectorAll("button").forEach((item) => {
+        item.disabled = busyAccounts.has(actionKey) || checking && !item.hasAttribute("data-bank-review") || !eligible && !item.hasAttribute("data-bank-review") || activationBlocked && (item.hasAttribute("data-bank-authorize") || item.hasAttribute("data-bank-sync")) || item.hasAttribute("data-bank-sync") && (!connected || automaticReads.has(actionKey));
+      });
+      panels.set(element, () => {
+        controls();
+        if (failedAccounts.has(actionKey) && !busyAccounts.has(actionKey)) status2.textContent = failedAccounts.get(actionKey) + lastSync(profile);
+      });
+      const failureMessage = (error2) => {
+        const rawCode = error2.code || error2.message;
+        const code = Object.hasOwn(messages, rawCode) ? rawCode : "bank-unavailable";
+        const phase = Object.hasOwn(phaseNames, error2.bankPhase) ? error2.bankPhase : null;
+        lastFailure = { phase, code, httpStatus: Number.isInteger(error2.httpStatus) && error2.httpStatus >= 400 && error2.httpStatus <= 599 ? error2.httpStatus : null };
+        const message = messages[code] || (error2.name === "AbortError" ? "De bank reageert niet op tijd. Probeer het opnieuw." : "De actie is niet afgerond. Controleer je verbinding en probeer opnieuw.");
+        return message + (phase ? " Stap: " + phaseNames[phase] + "." : "");
+      };
+      async function checkConnection() {
+        var _a3, _b2, _c2, _d;
+        if (!eligible) return;
+        checking = true;
+        controls();
+        try {
+          const result2 = await request2("/status", { accountProfileId: profile.id });
+          sameScope();
+          connected = result2.connected === true;
+          bootstrapAvailable = result2.bootstrapAvailable === true && !connected;
+          bootstrapCandidate = bootstrapAvailable && result2.candidateVerified === true;
+          activationBlocked = result2.activationBlocked === true || bootstrapAvailable && (result2.bootstrapBusy || result2.revocationPending || result2.bootstrapReviewRequired);
+          const authorizeButton = element.querySelector("[data-bank-authorize]");
+          if (authorizeButton) authorizeButton.textContent = bootstrapCandidate ? "Banktoegang controleren" : "Banktoegang autoriseren";
+          const consent = new Date(result2.validUntil), lastSuccessful = new Date((_a3 = result2.lastSuccessfulSync) == null ? void 0 : _a3.fetchedAt);
+          const sameSuccessfulFetch = !compact && Number.isFinite(lastSuccessful.getTime()) && result2.lastSuccessfulSync.fetchedAt === ((_d = (_c2 = (_b2 = root2.state) == null ? void 0 : _b2.bankSyncStatus) == null ? void 0 : _c2[profile.id]) == null ? void 0 : _d.fetchedAt);
+          status2.textContent = (result2.bootstrapReviewRequired ? messages["bootstrap-review-required"] : bootstrapCandidate ? "Toestemming ontvangen. Deze rekening wacht nog op activering. Je kunt de banktoegang alvast controleren." : bootstrapAvailable ? "Je kunt voor deze gezamenlijke rekening afzonderlijk toestemming geven bij ING." : activationBlocked ? messages["provider-access-blocked"] : connected ? compact ? "" : "Verbonden. Je kunt de bank handmatig bijwerken." : "Geen geldige bankverbinding. Geef toestemming bij ING om deze rekening te koppelen.") + (!compact && result2.validUntil && Number.isFinite(consent.getTime()) ? " Toestemming geldig tot " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short" }).format(consent) + "." : "") + (!compact && Number.isFinite(lastSuccessful.getTime()) ? " Laatste volledige synchronisatie: " + new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short" }).format(lastSuccessful) + "." : "") + (result2.revocationPending ? " Eerdere banktoegang is nog niet volledig ingetrokken. Kies Banktoegang intrekken om het opnieuw te proberen." : "") + (sameSuccessfulFetch ? "" : lastSync(profile)) + automaticStatus(result2);
+          if (connected && failedAccounts.has(actionKey)) status2.textContent = failedAccounts.get(actionKey) + lastSync(profile);
+        } catch (error2) {
+          connected = false;
+          activationBlocked = ["forbidden-user", "forbidden-account", "provider-access-blocked", "bank-registry-migration-required", "account-identity-changed", "session-owner-missing"].includes(error2.code);
+          status2.textContent = failureMessage(error2) + lastSync(profile);
+        } finally {
+          checking = false;
+          refreshControls();
+        }
+      }
+      void checkConnection();
+      element.addEventListener("click", async (event2) => {
+        const button = event2.target.closest("button");
+        if (!button || button.disabled || busyAccounts.has(actionKey) || checking && !button.hasAttribute("data-bank-review")) return;
+        const updating = button.hasAttribute("data-bank-sync");
+        busyAccounts.add(actionKey);
+        const resumeAutomatic = updating && retries.has(actionKey);
+        if (updating) {
+          clearTimeout(retries.get(actionKey));
+          retries.delete(actionKey);
+          manualPulls.add(actionKey);
+        }
+        notifySync();
+        try {
+          sameScope();
+          if (!root2.state) await loadBook();
+          sameScope();
+          if (updating && root2.CloudAdapter.conflict) throw Object.assign(new Error("import-conflict"), { code: "import-conflict" });
+          if (button.hasAttribute("data-bank-review")) {
+            const imports = await root2.FinizeUpdate4Runtime.ImportStore.listImports();
+            sameScope();
+            const batch = imports.find((item) => item.channel === "bank-api" && item.accountProfileId === profile.id && !["deleted", "withdrawn"].includes(item.lifecycle));
+            if (!batch) {
+              const deleted = imports.some((item) => {
+                var _a3, _b2;
+                return item.lifecycle === "deleted" && ((_a3 = item.id) == null ? void 0 : _a3.startsWith("bank-api-")) && ((_b2 = root2.state.bankBalanceObservations) == null ? void 0 : _b2.some((row) => {
+                  var _a4;
+                  return row.accountProfileId === profile.id && ((_a4 = row.provenance) == null ? void 0 : _a4.accountHash) && providerBatchId(profile.id, row.provenance.accountHash) === item.id;
+                }));
+              });
+              const code = deleted ? "bank-import-deleted" : "no-bank-transactions";
+              throw Object.assign(new Error(code), { code });
+            }
+            await root2.FinizeUpdate4.openImportDetails(batch.id);
+          } else if (button.hasAttribute("data-bank-authorize")) {
+            if (bootstrapCandidate) {
+              status2.textContent = "Nieuwe banktoegang controleren…";
+              await request2("/bootstrap/verify", { accountProfileId: profile.id });
+              sameScope();
+              await checkConnection();
+              return;
+            }
+            status2.textContent = "Toestemmingspagina van ING openen via Enable Banking…";
+            const result2 = await request2(bootstrapAvailable ? "/bootstrap/start" : "/auth/start", { accountProfileId: profile.id });
+            sameScope();
+            const url = bankAuthorizationUrl(result2.url);
+            if (!url) throw new Error("Ongeldige autorisatielink.");
+            root2.location.assign(url);
+          } else if (button.hasAttribute("data-bank-disconnect")) {
+            status2.textContent = "Banktoegang intrekken…";
+            await request2(bootstrapAvailable ? "/bootstrap/disconnect" : "/disconnect", { accountProfileId: profile.id });
+            sameScope();
+            connected = false;
+            latestBalances.delete(actionKey);
+            status2.textContent = "Banktoegang ingetrokken. Je financiële historie blijft behouden.";
+          } else if (updating) {
+            lastFailure = null;
+            status2.textContent = "Bankgegevens ophalen…";
+            const toDate = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+            const fromDate = new Date(Date.parse(toDate) - 30 * 864e5).toISOString().slice(0, 10);
+            const snapshot2 = await request2("/sync", { accountProfileId: profile.id, fromDate, toDate });
+            sameScope();
+            showLatest(snapshot2, profile, householdId);
+            const previous = root2.state;
+            await ingest(snapshot2, householdId, profile.id, { confirmRestart: () => root2.confirm("De eerdere bankimport is verwijderd. Wil je een nieuwe importbundel starten zonder de oude verwerkingen te herstellen? Controleer bij twijfel eerst je lokale back-ups. Het oude verwijderbewijs blijft bewaard. Nieuwe transacties staan opnieuw bij Nakijken en zijn niet goedgekeurd.") });
+            status2.textContent = snapshot2.complete ? "Bank bijgewerkt. Financiële verwerking staat klaar bij Nakijken." : "Gedeeltelijk opgehaald. Eerdere transacties blijven behouden; probeer later opnieuw.";
+            failedAccounts.delete(actionKey);
+            latestBalances.delete(actionKey);
+            refresh(previous);
+          }
+        } catch (error2) {
+          if (updating) {
+            failedAccounts.set(actionKey, failureMessage(error2));
+            if (["import-read", "staging", "storage"].includes(error2.bankPhase))
+              await saveBalanceAfterImportFailure(profile, actionKey, householdId).catch(() => {
+              });
+          }
+          if (error2.code === "reauthorization-required" || button.hasAttribute("data-bank-disconnect")) connected = false;
+          status2.textContent = button.hasAttribute("data-bank-disconnect") ? "Het intrekken is nog niet bevestigd. Probeer Banktoegang intrekken opnieuw. Je financiële historie blijft behouden." : failureMessage(error2);
+        } finally {
+          busyAccounts.delete(actionKey);
+          manualPulls.delete(actionKey);
+          if (resumeAutomatic && accountKey3(profile.id) === actionKey && !root2.CloudAdapter.conflict) retry(profile, actionKey, householdId);
+          notifySync();
+        }
+      });
+    }
+    return {
+      render: render2,
+      bind,
+      ingest,
+      catchUpBook,
+      resumeCatchUp,
+      onImportRecovered(id) {
+        failedAccounts.delete(accountKey3(id));
+        notifySync();
+      },
+      latestObservations: (id) => {
+        var _a3, _b2;
+        return ((_b2 = (_a3 = root2.FinizeAuth) == null ? void 0 : _a3.assignment) == null ? void 0 : _b2.bankAccess) === true ? latestBalances.get(accountKey3(id)) : null;
+      },
+      syncStatus: (id) => automaticReads.has(accountKey3(id)) || manualPulls.has(accountKey3(id)) ? "refreshing" : failedAccounts.has(accountKey3(id)) ? "failed" : retries.has(accountKey3(id)) ? "refreshing" : "idle",
+      get lastFailure() {
+        return lastFailure && { ...lastFailure };
+      }
+    };
+  }
+
+  // src/ui/liquidity-explanations.mjs
+  var explanations = {
+    "intraday-provider-balance": ["Het banksaldo is overdag opgehaald.", "De prognose rekent met dit beschikbare saldo en de resterende planning; de bankdag is nog niet afgesloten.", "Werk je bank bij als je een actueler uitgangspunt wilt.", "balance"],
+    "overdue-fixed-reserved": ["Een openstaande vaste last is direct gereserveerd.", "De geplande betaaldatum is voorbij, maar er is nog geen gekoppelde afschrijving. Het bedrag verlaagt de prognose en spaarruimte één keer.", "Controleer de koppeling zodra de afschrijving binnenkomt.", "payments"],
+    "missing-checkpoint": ["Een bruikbaar banksaldo ontbreekt.", "Zonder een werkelijk saldo met datum kan Finize het saldoverloop niet bepalen.", "Vul een banksaldo met bijbehorende datum in.", "balance"],
+    "missing-period-opening": ["Een beginsaldo vóór de gekozen periode ontbreekt.", "De lijn kan pas beginnen bij het eerste bruikbare saldo. Eerdere saldi blijven onbekend.", "Vul een eerder banksaldo met bijbehorende datum in.", "balance"],
+    "missing-reliable-horizon": ["Een betrouwbare volgende ontvangstdatum ontbreekt.", "Finize kan daardoor het einde van deze prognoseperiode niet bepalen.", "Stel een ontvangstdatum in of kies een eigen einddatum.", "settings"],
+    "unknown-cash-date": ["Een betaaldatum ontbreekt of een geplande betaling staat nog open.", "De plaats van deze betaling in het saldoverloop is onzeker.", "Controleer de betaalmomenten en de verwerking van de betreffende betaling.", "payments"],
+    "missing-saving-horizon": ["De periode na maandultimo kan niet volledig worden beoordeeld.", "Een volgende salaris- of zakgeldontvangst ontbreekt voor de controle van de vroege verplichtingen daarna.", "Controleer de bestaande inkomensplanning en betaaldagen.", "accounts"],
+    "past-saving-date": ["De geselecteerde maandultimo is al verstreken.", "Een nieuwe overboeking op een verstreken dag kan niet uit het huidige saldo worden voorspeld.", "Kies de huidige of een toekomstige maand.", "settings"],
+    "ambiguous-saving-plan": ["Er zijn meerdere maandspaarplannen voor deze periode.", "Het is niet duidelijk welke overboeking de te berekenen inleg is.", "Controleer de afzonderlijke overboekingsplannen.", "payments"],
+    "unresolved-account-profile": ["Bij een betaling is de bankrekening niet duidelijk.", "Finize kan deze betaling niet betrouwbaar aan deze rekening toewijzen.", "Controleer de rekeningkeuze bij de betaling en je bankrekeningen.", "accounts"],
+    "unresolved-budget-account": ["Een budget heeft geen betaalrekening.", "De bijbehorende uitgaven kunnen niet betrouwbaar aan deze rekening worden toegewezen.", "Controleer de primaire betaalrekening en de rekeningkeuze van je budget.", "settings"],
+    "joint-primary-account-not-selected": ["De primaire gezamenlijke betaalrekening ontbreekt.", "De gezamenlijke planning en buffer kunnen niet aan één rekening worden gekoppeld.", "Kies de primaire gezamenlijke betaalrekening.", "accounts"],
+    "unconfirmed-transfer-plan": ["Een geplande overboeking mist een datum of rekening.", "Zonder beide rekeningen en een datum telt deze nog niet mee in het saldoverloop.", "Controleer de datum en beide rekeningen van de overboeking.", "payments"],
+    "missing-period": ["Niet alle benodigde maanden zijn beschikbaar.", "Daardoor kunnen betalingen uit de ontbrekende maanden missen.", "Haal de ontbrekende maandgegevens op via Data & back-up.", "data"],
+    "unknown-bank-coverage": ["Niet bevestigd dat alle bankmutaties aanwezig zijn.", "Het berekende saldo kan daardoor afwijken van je bank.", "Controleer je bankimport en werk zo nodig het werkelijke saldo bij.", "balance"],
+    "partial-bank-coverage": ["Bankmutaties zijn slechts voor een deel van de periode beschikbaar.", "Betalingen buiten dat deel kunnen ontbreken.", "Controleer de periode van je bankimport en werk het saldo bij.", "balance"],
+    "awaiting-review": ["Er staan geboekte bankmutaties bij Nakijken.", "Deze tellen voorlopig mee, maar zijn nog niet volledig gecontroleerd.", "Controleer de betreffende bankmutaties in de import.", "budgets"],
+    "possible-planning-overlap": ["Een bankmutatie hoort mogelijk bij een geplande betaling.", "De mogelijke tweede betaling is niet nogmaals in de saldolijn opgenomen.", "Controleer de koppeling tussen de bankmutatie en de planning.", "payments"],
+    "replacement-bank-source-unusable": ["Bij een gekoppelde betaling ontbreken bruikbare bankgegevens.", "De vervanging van de geplande betaling is daardoor niet betrouwbaar vast te stellen.", "Controleer de oorspronkelijke bankmutatie en de koppeling.", "payments"],
+    "ambiguous-income-occurrence": ["Een ontvangst is niet aan een duidelijk betaalmoment gekoppeld.", "Een mogelijk dubbele geplande ontvangst blijft buiten de saldolijn.", "Controleer welk gepland betaalmoment bij de ontvangst hoort.", "payments"],
+    "ambiguous-fixed-occurrence": ["Een betaling is niet aan een duidelijk vaste-lastenmoment gekoppeld.", "Het resterende bedrag van die verplichting is daardoor onzeker.", "Controleer de koppeling met het geplande betaalmoment.", "payments"],
+    "ambiguous-allowance-occurrence": ["Een overboeking hoort mogelijk bij het geplande zakgeld.", "Een mogelijke tweede ontvangst blijft buiten de saldolijn.", "Controleer de verwerking en koppeling van de zakgeldoverboeking.", "payments"],
+    "planning-basis": ["De saldolijn gebruikt planning en beschikbare bankboekingen.", "Verstreken dagen zijn hiermee niet automatisch door de bank bevestigd.", "Vergelijk de lijn met je werkelijke bankmutaties.", "balance"],
+    "planning-dependencies-unavailable": ["Niet alle gegevens voor de planning zijn beschikbaar.", "De financiële samenhang kan daardoor niet volledig worden gecontroleerd.", "Probeer opnieuw te laden en controleer de bestaande planning.", "settings"],
+    "financial-planning-unavailable": ["Een deel van de planning kan niet worden berekend.", "Daardoor is de prognose niet volledig controleerbaar.", "Controleer de bestaande planning; gebruik de technische details bij een foutmelding.", "settings"],
+    "conflicting-event": ["Bij dezelfde betaling staan tegenstrijdige gegevens.", "Finize kan daardoor niet betrouwbaar bepalen welke gegevens gelden.", "Controleer de betreffende betaling en eventuele synchronisatiemelding.", "payments"],
+    "duplicate-reservation": ["Een reservering kwam meerdere keren voor.", "Deze is slechts eenmaal opgenomen om dubbeltelling te voorkomen.", "Controleer de betreffende reservering.", "budgets"],
+    "imports-unavailable": ["Importgegevens zijn niet beschikbaar voor controle.", "De oorspronkelijke bankgegevens kunnen daardoor niet worden gecontroleerd.", "Probeer de bankimport opnieuw te openen of op te halen.", "budgets"]
+  };
+  for (const code of ["invalid-checkpoint-history", "duplicate-checkpoint-id", "invalid-checkpoint-revision", "conflicting-checkpoint-revisions"])
+    explanations[code] = ["De vastgelegde saldi kunnen niet betrouwbaar worden gecontroleerd.", "Er ontbreekt geldige of eenduidige saldo-informatie.", "Controleer de eerdere saldi en eventuele synchronisatiemelding.", "balance"];
+  for (const code of ["invalid-bank-source", "invalid-bank-amount", "conflicting-bank-source", "pending-bank-source", "unknown-bank-status", "bank-sources-unavailable", "possible-duplicate"])
+    explanations[code] = ["Een bankmutatie is nog niet betrouwbaar bruikbaar.", "De bron, het bedrag, de boekingsstatus of de identiteit moet eerst worden gecontroleerd.", "Controleer de betreffende bankmutatie in de import.", "budgets"];
+  for (const code of ["manual-without-bank-evidence", "manual-transfer-unresolved"])
+    explanations[code] = ["Bij een handmatige registratie ontbreekt bewijs uit de bank.", "Deze registratie is geen aangetoonde bankmutatie op deze rekening.", "Controleer de bankmutatie of werk het werkelijke saldo bij.", "balance"];
+  Object.assign(explanations, {
+    "invalid-bank-amount": ["Een bankmutatie heeft geen geldig bedrag.", "Deze kan niet exact in eurocenten worden berekend en telt niet mee.", "Controleer het bedrag in de oorspronkelijke bankgegevens.", "budgets"],
+    "pending-bank-source": ["Een bankreservering is nog niet geboekt.", "Deze telt nog niet mee als werkelijke bankmutatie.", "Controleer of de betaling inmiddels bij je bank is geboekt.", "budgets"],
+    "unknown-bank-status": ["De boekingsstatus van een bankmutatie is onbekend.", "Finize kan niet bevestigen dat de mutatie werkelijk is geboekt.", "Controleer de oorspronkelijke boekingsstatus bij de bank.", "budgets"],
+    "conflicting-bank-source": ["Bij dezelfde bankmutatie staan tegenstrijdige gegevens.", "Deze bron telt niet mee zolang niet duidelijk is welke gegevens gelden.", "Controleer de oorspronkelijke bankmutatie en eventuele synchronisatiemelding.", "budgets"],
+    "possible-duplicate": ["Een bankbron is mogelijk dubbel aangeleverd.", "Zonder betrouwbare identiteitskeuze telt deze niet nogmaals mee.", "Controleer de mogelijke dubbele bron in de bankimport.", "budgets"],
+    "bank-sources-unavailable": ["Bankbronnen konden niet volledig worden gelezen.", "De beschikbare betalingen kunnen daardoor niet volledig worden gecontroleerd.", "Probeer de bankimport opnieuw te openen of op te halen.", "budgets"],
+    "duplicate-checkpoint-id": ["Een vastgelegd saldo komt met hetzelfde kenmerk meermaals voor.", "De saldohistorie is daardoor niet eenduidig controleerbaar.", "Controleer de eerdere saldi en eventuele synchronisatiemelding.", "balance"],
+    "conflicting-checkpoint-revisions": ["Voor dezelfde dag staan tegenstrijdige saldi.", "Finize kan niet betrouwbaar kiezen welk saldo geldt.", "Controleer de eerdere saldi en eventuele synchronisatiemelding.", "balance"],
+    "invalid-checkpoint-revision": ["Bij een saldocorrectie ontbreekt een geldige eerdere waarneming.", "De volgorde van de saldocorrecties kan niet worden gecontroleerd.", "Controleer de eerdere saldi en eventuele synchronisatiemelding.", "balance"]
+  });
+  function explainLiquidityReasons(projection) {
+    const seen = /* @__PURE__ */ new Set();
+    return ((projection == null ? void 0 : projection.reasons) || []).filter((reason) => {
+      if (seen.has(reason.code)) return false;
+      seen.add(reason.code);
+      return true;
+    }).map((reason) => {
+      const entry = explanations[reason.code] || ["De precieze oorzaak is niet bekend.", "De bestaande prognose kan niet volledig worden gecontroleerd.", "Controleer je rekeninggegevens en prognose-instellingen.", "settings"];
+      return { code: reason.code, problem: entry[0], why: entry[1], solution: entry[2], action: entry[3], detail: [reason.message, reason.eventId].filter(Boolean).join(" · ") };
+    });
   }
 
   // src/core/data-normalization.mjs
@@ -13794,6 +13832,24 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       shortage: Math.max(0, -frozen.spaceCents),
       reasons: []
     } : { balance: reliable ? balance.balanceCents : null, required: null, space: null, shortage: null, reasons: [] };
+    let savingsEstimate = null;
+    const nextMonth = nextDate.slice(0, 7);
+    const periodsReady = !state2.__finizePartialHistory || [month, nextMonth].every((period) => {
+      var _a3, _b3, _c3;
+      return ((_a3 = state2.verifiedPeriods) == null ? void 0 : _a3.includes(period)) && ((_c3 = (_b3 = state2.__finizePeriodContext) == null ? void 0 : _b3.periods) == null ? void 0 : _c3.some((item) => item.month === period));
+    });
+    if (!frozen && monthlyObservation && reliable && periodsReady) {
+      const estimate = selectRecapSavings(state2, {
+        ...options,
+        toDate,
+        balance: monthlyObservation,
+        historical: true,
+        imports: [],
+        importsAvailable: false
+      });
+      if (Number.isSafeInteger(estimate.required)) savingsEstimate = estimate;
+      else view.reasons = estimate.reasons;
+    }
     const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) || (state2.bankBalanceObservations || []).some((row) => {
       var _a3, _b3;
       return row.accountProfileId === accountProfileId && row.householdId === ((_a3 = options.scope) == null ? void 0 : _a3.householdId) && ((_b3 = row.facts) == null ? void 0 : _b3.asOfDate) === toDate;
@@ -13801,7 +13857,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const balanceStatus = frozen ? frozen.bank.providerType === "XPCD" ? "planning" : "confirmed" : monthlyObservation && monthlyObservation.boundary !== "end-of-bank-day" ? "planning" : reliable ? "confirmed" : provisionalClose ? "provisional" : "unknown";
     const messages2 = [.../* @__PURE__ */ new Set([
       ...linkedHistory && !monthlyObservation ? ["Maandgrensstand ontbreekt. De bankstand van de geplande ophaling om 00:01 is niet beschikbaar."] : provisionalClose ? ["Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs."] : !reliable ? ["Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar."] : [],
-      ...!current && reliable && !frozen ? ["De benodigde planbasis bij de oorspronkelijke maandafsluiting ontbreekt."] : [],
+      ...savingsEstimate ? ["Indicatie op basis van de bankstand om 00:01 en de beschikbare planning voor de volgende maand. Latere wijzigingen kunnen het bedrag beïnvloeden."] : !current && reliable && !frozen ? ["De oorspronkelijke planbasis kon niet worden bevestigd."] : [],
       ...balance.source === "external" && balance.balanceType === "expected" ? ["De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt."] : [],
       ...current && (sync == null ? void 0 : sync.complete) === false ? ["De laatste banksynchronisatie is onvolledig."] : [],
       ...(balance.reasons || []).map(liquidityReasonMessage),
@@ -13858,6 +13914,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       savingActivity,
       savingsByGoal,
       savings: view,
+      savingsEstimate,
       balanceStatus,
       messages: messages2,
       balanceObservation: monthlyObservation,
@@ -13875,7 +13932,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
   var ratio = (amount, maximum) => maximum > 0 ? Math.max(0, Math.min(100, 100 * amount / maximum)) : 0;
   var arrow = (direction) => `<svg aria-hidden="true" viewBox="0 0 28 20" class="recap-arrow"><path d="${direction === "back" ? "M26 10H3m7-7-7 7 7 7" : "M2 10h23m-7-7 7 7-7 7"}"/></svg>`;
   function recapScenes(data, { escape: escape6, money: money4, iconSvg: iconSvg2, categoryIconName: categoryIconName2, goalIconName: goalIconName2 }, account) {
-    var _a2, _b2, _c2, _d, _e;
+    var _a2, _b2, _c2, _d, _e, _f;
     const icon = (name) => `<span class="recap-icon">${iconSvg2(name)}</span>`;
     const card = (contents, style = "") => `<article class="recap-card ${style}">${contents}</article>`;
     const note = (message) => `<p class="recap-note">${message}</p>`;
@@ -13922,7 +13979,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       </div>${used !== null ? bar(used, limit || Math.max(used, 1), difference < 0 ? "recap-over" : "") : ""}
       <p class="recap-status ${tone}">${difference === null ? "Besteding onbekend" : difference === 0 ? "Exact binnen budget" : money4(Math.abs(difference)) + (difference < 0 ? " overschreden" : " minder uitgegeven")}</p>`, "recap-budget");
     }).join("") + pending;
-    const { balance, required, space, shortage } = data.savings;
+    const { balance, required, space, shortage } = (_b2 = data.savingsEstimate) != null ? _b2 : data.savings;
+    const indication = data.savingsEstimate ? " · indicatie" : "";
     const nextMonth = monthName(nextPlanningMonth(data.month)).toLowerCase();
     const hasShortage = shortage > 0;
     const dateTime = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" });
@@ -13934,7 +13992,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       const details = deposited && withdrawn ? note(money4(deposited) + " ingelegd · " + money4(withdrawn) + " opgenomen") : "";
       return `<div class="recap-movement">${line(escape6(name), signed)}${details}</div>`;
     }).join("");
-    const savingsActual = hero("Deze maand netto gespaard", (_b2 = activity == null ? void 0 : activity.net) != null ? _b2 : null, {
+    const savingsActual = hero("Deze maand netto gespaard", (_c2 = activity == null ? void 0 : activity.net) != null ? _c2 : null, {
       icon: "target",
       text: "Inleg minus opnames · verwerkte spaartransacties"
     }) + (activity ? card(`${line("Ingelegd", money4(activity.deposited))}
@@ -13942,18 +14000,18 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     ${data.current && space !== null && !hasShortage ? line("Totaal mogelijk deze maand", money4(activity.net + space)) : ""}
     ${goalMovements ? `<section class="recap-movements"><h3>Per spaardoel</h3>${goalMovements}</section>` : ""}
     ${pending}`) : "");
-    const savingsResult = hasShortage ? hero("Tekort voor " + nextMonth, shortage, {
+    const savingsResult = hasShortage ? hero("Tekort voor " + nextMonth + indication, shortage, {
       style: "recap-shortage",
       icon: "warning",
-      text: "Dit bedrag kom je tekort om " + nextMonth + " rond te komen met behoud van je buffer."
-    }) : hero(data.current ? "Daadwerkelijk beschikbaar om te sparen" : "Historische spaarruimte", space, {
+      text: data.savingsEstimate ? "Geschat tekort inclusief de buffer." : "Dit bedrag kom je tekort om " + nextMonth + " rond te komen met behoud van je buffer."
+    }) : hero(data.current ? "Daadwerkelijk beschikbaar om te sparen" : "Historische spaarruimte" + indication, space, {
       style: "recap-dark",
       icon: "wallet",
-      text: space === null ? "De spaarruimte is niet vast te stellen." : data.current ? "Op basis van de laatst beschikbare rekeningstand." : observation2 ? "Op basis van de bankstand bij de maandgrens." : "Op basis van het eindsaldo van deze maand."
+      text: data.savingsEstimate ? "Gereconstrueerd met de beschikbare planning voor " + nextMonth + "." : space === null ? "De spaarruimte is niet vast te stellen." : data.current ? "Op basis van de laatst beschikbare rekeningstand." : observation2 ? "Op basis van de bankstand bij de maandgrens." : "Op basis van het eindsaldo van deze maand."
     });
     const breakdown = card(`<h3>Zo is het opgebouwd</h3>
     ${line((data.balanceStatus === "planning" ? "Planningssaldo " : "Saldo ") + month.toLowerCase(), money4(balance))}
-    ${line("Nodig voor " + nextMonth, required === null ? money4(null) : "− " + money4(required))}
+    ${line("Nodig voor " + nextMonth + indication, required === null ? money4(null) : "− " + money4(required))}
     ${hasShortage ? line("Tekort", money4(shortage)) : ""}
     ${!hasShortage && space !== null && balance > 0 ? `<div class="recap-stack" aria-hidden="true">
       <span class="recap-old" style="--recap-share:${ratio(required, balance)}%"></span>
@@ -13965,7 +14023,7 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     const savingsScene = hasShortage ? savingsResult + breakdown + savingsActual : savingsActual + savingsResult + breakdown;
     const hasProposal = data.goals.some((row) => row.next !== null);
     const proposed = data.goals.reduce((sum2, row) => sum2 + (row.next || 0), 0);
-    const allocation = !data.current ? hero("Ingelegd in " + month.toLowerCase(), (_c2 = activity == null ? void 0 : activity.deposited) != null ? _c2 : null, {
+    const allocation = !data.current ? hero("Ingelegd in " + month.toLowerCase(), (_d = activity == null ? void 0 : activity.deposited) != null ? _d : null, {
       text: activity ? "Geboekte inleg vóór aftrek van opnames." : "De boekingen zijn niet volledig beschikbaar."
     }) + data.savingsByGoal.filter((row) => row.deposited > 0).map((row) => card(line(escape6(row.name), money4(row.deposited)))).join("") : card(`<h2>Te verdelen over spaardoelen</h2>
     ${amount(hasProposal ? proposed : null)}
@@ -13994,8 +14052,8 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
       card(`<h2>Een terugblik op deze maand.</h2><div><span class="recap-kicker">Jouw maandrecap</span>
       <strong class="recap-amount">${month}</strong><span class="recap-intro-year">${data.month.slice(0, 4)}</span></div>
       ${note(account)}`, "recap-hero recap-dark recap-intro"),
-      hero(data.owner === "gezamenlijk" ? "Deze maand ontvingen jullie" : "Deze maand ontvangen", (_d = data.actual) == null ? void 0 : _d.income, { icon: "download" }) + compare("income", data.averageIncome),
-      hero("Deze maand uitgegeven", (_e = data.actual) == null ? void 0 : _e.expense, { style: "recap-neutral", icon: "upload" }) + compare("expense", data.averageExpense),
+      hero(data.owner === "gezamenlijk" ? "Deze maand ontvingen jullie" : "Deze maand ontvangen", (_e = data.actual) == null ? void 0 : _e.income, { icon: "download" }) + compare("income", data.averageIncome),
+      hero("Deze maand uitgegeven", (_f = data.actual) == null ? void 0 : _f.expense, { style: "recap-neutral", icon: "upload" }) + compare("expense", data.averageExpense),
       budgetScene,
       savingsScene,
       allocation,
@@ -14677,12 +14735,13 @@ html body.v4-app .transaction-overview-credit{color:var(--green)}
     return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>${closingLabel || "Huidig saldo"}</span><strong>${pending && !balance ? loadingSkeleton("amount", "Saldo laden") : (balance == null ? void 0 : balance.balanceCents) == null ? "Saldo onbekend" : money2(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small class="${(balance == null ? void 0 : balance.source) === "external" || (balance == null ? void 0 : balance.status) === "confirmed" ? "p3-extra" : ""}">${balance && !closingLabel ? balanceSub : ""}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap ? recapAction(iconSvg2) : ""}${bankMarkup ? `<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>` : ""}</div>`;
   }
   function historicalOutlook(recap, iconSvg2, bankMarkup, pending = false) {
-    const { balance, space, shortage } = (recap == null ? void 0 : recap.savings) || {};
+    var _a2, _b2;
+    const { balance, space, shortage } = (_b2 = (_a2 = recap == null ? void 0 : recap.savingsEstimate) != null ? _a2 : recap == null ? void 0 : recap.savings) != null ? _b2 : {};
     const planning = (recap == null ? void 0 : recap.balanceStatus) === "planning";
     const label = planning ? "Planningssaldo" : "Eindsaldo";
     const amount = shortage > 0 ? shortage : space;
     const title = shortage > 0 ? "Tekort bij maandafsluiting" : "Historische spaarruimte";
-    const detail = balance == null ? "Eindsaldo niet bevestigd" : space == null ? "Oorspronkelijke planning ontbreekt" : planning ? "Op basis van de voorlopige bankstand" : "Bij maandafsluiting";
+    const detail = (recap == null ? void 0 : recap.savingsEstimate) ? "Indicatie · gereconstrueerd" : balance == null ? "Eindsaldo niet bevestigd" : space == null ? "Planning niet te bevestigen" : planning ? "Op basis van de voorlopige bankstand" : "Bij maandafsluiting";
     return `<section class="p3-savings-card">
     <div class="p3-savings-main"><div class="p3-savings-copy${space > 0 ? "" : " is-neutral"}">
       <h2><span class="p3-mobile">${iconSvg2("piggy")}</span>${title}</h2>
@@ -31513,7 +31572,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   };
   window.openBankAccountDetails = openBankAccountDetails;
   async function loadDashboardRecap(profile, month, now, { readOnly = false } = {}) {
-    var _a2, _b2, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q;
+    var _a2, _b2, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r;
     const householdId = CloudAdapter.importScope();
     const book = currentBook();
     if (!recapAvailable(month, now)) throw new Error("De maandrecap is nog niet beschikbaar.");
@@ -31597,7 +31656,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     };
     const closure = (_k = state.monthRecords) == null ? void 0 : _k[month];
     const savedClosure = (_l = closure == null ? void 0 : closure.closureHistory) == null ? void 0 : _l.find((entry) => entry.id === closure.activeClosureId);
-    const proof = (_o = (_m = closure == null ? void 0 : closure.historicalPlanBases) == null ? void 0 : _m[profile.id]) != null ? _o : (_n = savedClosure == null ? void 0 : savedClosure.financialSnapshot) == null ? void 0 : _n.historicalPlanBasis;
+    const proof = (_p = (_o = (_m = closure == null ? void 0 : closure.historicalPlanBases) == null ? void 0 : _m[profile.id]) != null ? _o : (_n = savedClosure == null ? void 0 : savedClosure.financialSnapshot) == null ? void 0 : _n.historicalPlanBasis) != null ? _p : month < today.slice(0, 7) ? importedPlanBasis(state, imports, month, profile.id, recapOptions.scope) : null;
     if (month !== today.slice(0, 7) && (proof == null ? void 0 : proof.manifest) && CloudAdapter.isConnected() && !readHistoricalSavings(state, month, profile.id, recapOptions.scope)) {
       try {
         const original2 = await CloudAdapter.cloudStore().hydrate(proof.manifest);
@@ -31605,7 +31664,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         if (original2.activeGeneration !== proof.generation) throw new Error("Afsluitgeneratie wijkt af van het planbewijs.");
         let householdState = null;
         if (proof.household) {
-          if (currentBook() !== "personal" || ((_p = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _p.householdId) !== proof.household.id)
+          if (currentBook() !== "personal" || ((_q = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _q.householdId) !== proof.household.id)
             throw new Error("Het oorspronkelijke huishoudboek is niet toegankelijk.");
           const firestore = CloudAdapter.modules.firestore;
           const ref = firestore.doc(CloudAdapter.db, "householdBooks", proof.household.id, "budgetState", "current");
@@ -31638,7 +31697,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
     ensureContext();
     const result2 = selectMonthRecap(state, recapOptions);
-    if (importsAvailable && originalState === state && (verifiedBase == null ? void 0 : verifiedBase.state) === committedStateSnapshot && verifiedBase === DataAdapter.verifiedBase && ((_q = source == null ? void 0 : source.basis) == null ? void 0 : _q.sha256) === (verifiedBase == null ? void 0 : verifiedBase.sha256) && (source == null ? void 0 : source.basis) && audience === projectionAudience()) {
+    if (importsAvailable && originalState === state && (verifiedBase == null ? void 0 : verifiedBase.state) === committedStateSnapshot && verifiedBase === DataAdapter.verifiedBase && ((_r = source == null ? void 0 : source.basis) == null ? void 0 : _r.sha256) === (verifiedBase == null ? void 0 : verifiedBase.sha256) && (source == null ? void 0 : source.basis) && audience === projectionAudience()) {
       const held = JSON.parse(JSON.stringify(result2));
       setTimeout(() => void store.projections.saveProjection({
         key: projectionKey,
