@@ -1,4 +1,4 @@
-import { usesLegacyPersonalPlanning, allowanceDivision, setAllowanceDivision, resolveRecurringAmount, resolveRecurringConfig, resolveFixedExpensesForMonth, resolveIncomeSourcesForMonth, resolveVariableBudgetsForMonth, resolvePlannedIncomeForMonth, setRecurringFromMonth, endRecurringFromMonth, nextPlanningMonth, setBudgetItemForMonth, setBudgetForMonth, setPlannedIncomeFromMonth, validateTimelineState, expenseCategoriesForMonth, setSavingsPlanForMonth, setIncomeSourceForMonth, endIncomeSourceFromMonth } from './planning-timeline.mjs';
+import { usesLegacyPersonalPlanning, allowanceDivision, setAllowanceDivision, setMonthlyAllowance, resolveRecurringAmount, resolveRecurringConfig, resolveFixedExpensesForMonth, resolveIncomeSourcesForMonth, resolveVariableBudgetsForMonth, resolvePlannedIncomeForMonth, setRecurringFromMonth, endRecurringFromMonth, nextPlanningMonth, setBudgetItemForMonth, setBudgetForMonth, setPlannedIncomeFromMonth, validateTimelineState, expenseCategoriesForMonth, setSavingsPlanForMonth, setIncomeSourceForMonth, endIncomeSourceFromMonth } from './planning-timeline.mjs';
 import { historicalAccountBalances, applyAccountProfileCommand, assertAccountProfileMutation } from './account-profiles.mjs';
 import { incomeSourceLabel, isAllowanceReceipt, personalIncomeAmount, personalMonthIncome, personalMonthRemaining } from './personal-month-summary.mjs';
 import { newerProviderBalance, attachCurrentBalance, selectCurrentAccountBalance, selectStoredProviderBalance } from './current-account-balance.mjs';
@@ -12,7 +12,7 @@ import { providerBalanceAnchor } from './provider-balances.mjs';
 import { profileSync, profileStart, profileCount } from '../storage/performance.mjs';
 import { salaryPerson } from './salary-assignment.mjs';
 import { budgetAssignmentMatches, budgetNameKey, resolveBudgetAssignment } from './budget-assignment.mjs';
-import { budgetActual, bankText, unmatchedMonthlyRefundTotal, representedFixedRefund, projectTransaction, selectTransactionProjections, withRenderTransactionProjections, updateStandaloneExpenseProjection, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, financialForecastForMonth, forecastVariableExpense, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
+import { budgetActual, bankText, unmatchedMonthlyRefundTotal, representedFixedRefund, projectTransaction, selectTransactionProjections, withRenderTransactionProjections, updateStandaloneExpenseProjection, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, allowanceAmountPlan, financialForecastForMonth, forecastVariableExpense, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
 import { selectBankTransactions, administrativeBankTransactionPages, administrativeBankTransactionIndex, sourceRecordKey } from './bank-sources.mjs';
 import { createAccountBalanceUI } from '../ui/account-balances.mjs';
 import { createBankAccountsUI } from '../ui/bank-accounts.mjs';
@@ -1125,7 +1125,7 @@ function goalStatusBadge(progress){
   if (progress >= .75) return '<span class="status-badge amber">Bijna klaar</span>';
   return '<span class="status-badge muted">Nog te gaan</span>';
 }
-function renderDesktopGoalsPreview(doelen, pot, owner='gezamenlijk'){
+function renderDesktopGoalsPreview(doelen, pot, owner='gezamenlijk',extraSaving=0){
   const name = ownerLabel(owner);
   const editAttribute = owner === 'gezamenlijk' ? 'data-saving-edit' : `data-personal-saving-edit="${owner}"`;
   const editLabel = owner === 'gezamenlijk' ? 'Spaargeld van deze maand aanpassen' : `Spaargeld van ${name} voor deze maand aanpassen`;
@@ -1137,7 +1137,7 @@ function renderDesktopGoalsPreview(doelen, pot, owner='gezamenlijk'){
         <button type="button" class="ghost small" data-tab-shortcut="spaardoelen">Bekijk alle doelen →</button>
       </div>
     </div>
-    ${renderGoalOverviewTable(doelen, pot, owner)}
+    ${renderGoalOverviewTable(doelen, pot, owner,extraSaving)}
   </div>`;
 }
 function goalMonthlyInlegText(item){
@@ -1380,7 +1380,7 @@ function newBookState(assignment){
   const members=globalThis.FinizeAuth?.householdMembers || [];
   const personal=assignment.book!=='household';
   const section=()=>({vasteLasten:[],variabel:[]});
-  const scenario=()=>({verdeling:{minimumDion:0},spaarpotDezeMaand:0,gezamenlijk:{...section(),hypotheek:[]},dion:section(),dara:section()});
+  const scenario=()=>({verdeling:personal?{minimumDion:0}:{history:[{effectiveFrom:'0000-01',method:'standard',calculationVersion:2}]},spaarpotDezeMaand:0,gezamenlijk:{...section(),hypotheek:[]},dion:section(),dara:section()});
   const person=role=>({naam:(personal && role==='dion' ? assignment.displayName : members.find(m=>m.role===role)?.displayName) || 'Partner', salaris:0, vasteTeruggaven:[]});
   return {meta:{book:personal?'personal':'household',bookOwner:personal?activeAuthSession.user.uid:assignment.householdId,scenario:'voor',selectedMonth:monthKey(),schemaVersion:1},
     personen:{dion:person('dion'),dara:person('dara')},voor:scenario(),na:scenario(),spaardoelen:{gezamenlijk:[],dion:[],dara:[]}};
@@ -1396,7 +1396,7 @@ function defaultState(){
       dara: { naam:'Dara', salaris:3010, vasteTeruggaven: [] },
     },
     voor: {
-      verdeling: { minimumDion: 0.40 },
+      verdeling: { history:[{effectiveFrom:'0000-01',method:'standard',calculationVersion:2}] },
       spaarpotDezeMaand: 0,
       gezamenlijk: {
         vasteLasten: [
@@ -3605,8 +3605,8 @@ function handleTableClicks(root){
 }
 
 /* ---------- alleen-lezen spaardoelen-overzicht (voor Gezamenlijk/Dion/Dara tabs) ---------- */
-function renderGoalOverviewTable(doelen, spaarpotDezeMaand, owner='gezamenlijk'){
-  const berekend = calcGroep(doelen, spaarpotDezeMaand, TODAY);
+function renderGoalOverviewTable(doelen, spaarpotDezeMaand, owner='gezamenlijk',extraSaving=0){
+  const berekend = calcGroep(doelen, spaarpotDezeMaand, TODAY,extraSaving);
   const totaalDoelbedrag = round2(berekend.reduce((s,b)=>s+(Number(b.doel.doelbedrag)||0),0));
   const totaalAlGespaard = round2(berekend.reduce((s,b)=>s+(Number(b.doel.algespaard)||0),0));
   const totaalNogTeGaan = round2(berekend.reduce((s,b)=>s+(b.nogTeGaan||0),0));
@@ -3678,8 +3678,8 @@ function renderGoalSubgoalEditor(basePath,goal,panelId){
   return `<tr id="${panelId}" class="goal-table-subgoal-editor-row" hidden><td colspan="13"><div class="goal-table-subgoal-editor"><div class="goal-table-subgoal-editor-head"><div><strong>Subdoelen</strong><span>De volgorde bepaalt waar de inleg als eerste naartoe gaat.</span></div><button type="button" class="ghost small" data-add-table-subgoal="${attrSafe(basePath)}|${attrSafe(goal.id)}">+ Subdoel</button></div><div class="goal-table-subgoal-edit-list">${rows||'<p class="hint">Nog geen subdoelen. Voeg het eerste subdoel toe.</p>'}</div></div></td></tr>`;
 }
 
-function renderGoalGroup(basePath, doelen, spaarpotDezeMaand){
-  const berekend = calcGroep(doelen, spaarpotDezeMaand, TODAY);
+function renderGoalGroup(basePath, doelen, spaarpotDezeMaand,extraSaving=0){
+  const berekend = calcGroep(doelen, spaarpotDezeMaand, TODAY,extraSaving);
   const rows = berekend.map((b,i)=>{
     const barPct = Math.min(100, Math.round((b.voortgang||0)*100));
     const childCount=Array.isArray(b.doel.subdoelen)?b.doel.subdoelen.length:0;
@@ -4135,6 +4135,7 @@ function renderDashboard(){
     bankMarkup:profile=>window.innerWidth<768?'':window.FinizeBank?.render(profile,{compact:true})||'',
     bindBank:(panel,profile)=>window.FinizeBank?.bind(panel,profile),
     settings:id=>withFinancialBook(()=>window.FinizeLiquidity.openSettings(id)),getMonth:getMonthFinancialResult,
+    editAllowance:()=>withFinancialBook(openMonthlyAllowance),
     goalIcon:goalImageIcon,iconSvg,
     goalDetails:(owner,id,html,trigger)=>{
       const {modal}=u3AdminModal(html,'p3-favorite-detail',()=>trigger.focus({preventScroll:true}));
@@ -4157,7 +4158,7 @@ function renderDashboard(){
       else if(event.type==='fixed')u3OpenPlanning(state.accountProfiles.find(p=>p.id===event.accountProfileId)?.accountOwner||'gezamenlijk');
       else if(event.type==='income')u3OpenPlanning(state.accountProfiles.find(p=>p.id===event.accountProfileId)?.accountOwner||'gezamenlijk');
     }),navigate:tab=>{activeTab=tab;renderActiveTab();},
-    modal:(html,onEvent,title='Vooruitblik')=>{const opened=u3AdminModal(`<div class="u3-admin-head"><div>${textSafe(title)}</div><button type="button" class="text-button" data-u3-close>Sluiten</button></div>`+html);opened.modal.querySelectorAll('[data-p3-event]').forEach(button=>button.onclick=()=>onEvent(button.dataset.p3Event));},
+    modal:(html,onEvent,title='Vooruitblik',headerAction='')=>{const opened=u3AdminModal(`<div class="u3-admin-head"><div>${textSafe(title)}${headerAction}</div><button type="button" class="text-button" data-u3-close>Sluiten</button></div>`+html);opened.modal.querySelectorAll('[data-p3-event]').forEach(button=>button.onclick=()=>onEvent(button.dataset.p3Event,button));},
     summary:owner=>withConfirmedFinancialView(()=>{
       if(dashboardPreview)return dashboardPreview.result.summary;
       const r=calcScenario(state),month=getSelectedMonth();
@@ -4165,14 +4166,22 @@ function renderDashboard(){
       const budget=round2(budgets.reduce((sum,b)=>sum+(Number(b.bedrag)||0),0));
       const used=round2(budgets.reduce((sum,b)=>sum+sumTransactions(owner,b.post||b.categorie,month,b.id),0));
       const allowances=(owner==='gezamenlijk'?['dion','dara']:[owner]).map(person=>({name:ownerLabel(person),amount:r[person].zakgeld}));
-      const goals=calcGroep(state.spaardoelen[owner]||[],owner==='gezamenlijk'?r.spaarpotDezeMaand:r[owner].beschikbaarVoorSparen,TODAY).sort((a,b)=>Number(!!b.doel.favoriet)-Number(!!a.doel.favoriet));
+      const goals=calcGroep(state.spaardoelen[owner]||[],owner==='gezamenlijk'?r.spaarpotDezeMaand:r[owner].beschikbaarVoorSparen,TODAY,owner==='gezamenlijk'?r.forecast.allowanceBasis.owners.gezamenlijk.allowance?.extraSaving:0).sort((a,b)=>Number(!!b.doel.favoriet)-Number(!!a.doel.favoriet));
       const incomeOverview=owner==='gezamenlijk'?dashboardIncomeBreakdown(month):
         canViewPersonalTab(owner)&&personalKpiVisible(owner,'income')?personalIncomeOverview(owner,r[owner].zakgeld,month):null;
       const income=incomeOverview?.total??null;
       const mobileIncome=incomeOverview?dashboardIncomeDisplay(incomeOverview,owner,month).total:null;
       const expenses=sumTransactionEffects(state,'realExpense',{month,account:owner});
       const mobileBudgets=dashboardBudgetUsage(state,month,owner,budgets);
-      return {income,mobileIncome,expenses,budget,used,mobileBudgets,allowances,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
+      const division=allowanceDivision(state,month);
+      const basis=r.forecast.allowanceBasis;
+      const explanation=owner==='gezamenlijk' && currentBook()!=='personal' ? {
+        month:monthLabel(month),division:{method:division.method,firstPercent:division.firstPercent},calculation:basis.calculation,
+        editable:state.monthRecords?.[month]?.status!=='afgesloten',
+        plan:basis.owners.gezamenlijk,total:basis.distributable,
+        active:basis.activeMembers??2
+      } : null;
+      return {income,mobileIncome,expenses,budget,used,mobileBudgets,allowances,explanation,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
     }),
     eventLabel:event=>{
       if(dashboardPreview)return dashboardPreview.result.display?.[event.id]?.label || 'Betaling';
@@ -4266,7 +4275,7 @@ function accountMonthView(owner,imports){
     return previous.view;
   const joint=owner==='gezamenlijk',r=calcScenario(state,month),data=getMonthlyScenarioData()[owner];
   const {spaarpotDezeMaand,vasteLastenTotaal,overigeVasteLastenTotaal,variabelTotaal,variabelBudgetTotaal}=r;
-  const scenario={spaarpotDezeMaand,vasteLastenTotaal,overigeVasteLastenTotaal,variabelTotaal,variabelBudgetTotaal,
+  const scenario={spaarpotDezeMaand,allowance:joint?r.forecast.allowanceBasis.owners.gezamenlijk.allowance:undefined,vasteLastenTotaal,overigeVasteLastenTotaal,variabelTotaal,variabelBudgetTotaal,
     [owner]:r[owner],forecast:{owners:{gezamenlijk:{available:r.forecast.owners.gezamenlijk.available}}}};
   const importMap=new Map(sourceImports.map(batch=>[batch.id,batch]));
   const transactions=accountTransactionPages(owner,month,sourceImports).slice(0).map(row=>transactionRowView(row,importMap));
@@ -4476,6 +4485,7 @@ function goalViewGroups(){
   const result=calcScenario(state);
   return visibleGoalOwnerKeys().map(owner=>({owner,label:ownerLabel(owner),
     pot:owner==='gezamenlijk'?result.spaarpotDezeMaand:result[owner].beschikbaarVoorSparen,
+    allowance:owner==='gezamenlijk'?result.forecast.allowanceBasis.owners.gezamenlijk.allowance:undefined,
     goals:state.spaardoelen[owner]||[]}));
 }
 function goalViewHistory(){
@@ -4627,7 +4637,7 @@ function renderPersonOrJoint(tabId, key, label, sameView){
       ${renderFixedCostsOverviewCard(key, data, r.vasteLastenTotaal)}
     </div>
     <div class="dashboard-grid">
-      ${renderDesktopGoalsPreview(doelenVoorGroep, spaarpotVoorGroep, key)}
+      ${renderDesktopGoalsPreview(doelenVoorGroep, spaarpotVoorGroep, key,r.allowance?.extraSaving)}
     </div>
     <div class="manage-stack">
       ${hypotheekCard ? renderManageSection('Beheer hypotheek', hypotheekCard, false) : ''}
@@ -4644,7 +4654,7 @@ function renderPersonOrJoint(tabId, key, label, sameView){
       ${renderFixedCostsOverviewCard(key, data, rr.persoonlijkeVasteLasten)}
     </div>
     <div class="dashboard-grid">
-      ${renderDesktopGoalsPreview(doelenVoorGroep, spaarpotVoorGroep, key)}
+      ${renderDesktopGoalsPreview(doelenVoorGroep, spaarpotVoorGroep, key,r.allowance?.extraSaving)}
     </div>
     <div class="manage-stack">
       ${renderManageSection('Inkomen en vaste teruggaven', incomeManage, false)}
@@ -4716,7 +4726,7 @@ function goalEditorGroup(owner){
     const previous=projectedAccountMonth;
     if(previous?.owner!==owner||previous.month!==getSelectedMonth()||previous.sha256!==previewHeadHash())return null;
     const {scenario,goals}=previous.view;
-    return {goals,pot:owner==='gezamenlijk'?scenario.spaarpotDezeMaand:scenario[owner].beschikbaarVoorSparen};
+    return {goals,allowance:scenario.allowance,pot:owner==='gezamenlijk'?scenario.spaarpotDezeMaand:scenario[owner].beschikbaarVoorSparen};
   }
   return goalViewGroups().find(group=>group.owner===owner);
 }
@@ -4774,11 +4784,11 @@ function openMobileGoalEditor(owner,id,newGoal){
       const list=destination.goals.filter(item=>item.id!==id).map(item=>({...item}));
       const position=draft.eigenaar===owner?Math.min(index,list.length):list.length;
       list.splice(position,0,draft);
-      return calcGroep(list,destination.pot,TODAY)[position];
+      return calcGroep(list,destination.pot,TODAY,destination.allowance?.extraSaving)[position];
     }
     const drafts=group.goals.map((item,itemIndex)=>itemIndex===index?draft:item);
     if(newGoal)drafts.push(draft);
-    return calcGroep(drafts,group.pot,TODAY)[index];
+    return calcGroep(drafts,group.pot,TODAY,group.allowance?.extraSaving)[index];
   };
   const renderCalculation=()=>{
     const item=draftItem();
@@ -4854,7 +4864,7 @@ function openMobileGoalManager(owner){
   const goals=group.goals;
   const modal = document.getElementById('incomeEditModal');
   const name = ownerLabel(owner);
-  const items=calcGroep(goals,group.pot,TODAY);
+  const items=calcGroep(goals,group.pot,TODAY,group.allowance?.extraSaving);
   const rows = items.map((item,index)=>{const goal=item.doel;const goalImage=safeImageUrl(goalImageSource(goal));const imageStyle=goalImage?` style="background-image:url('${goalImage}')"`:'';return `<div class="goal-manager-row" data-open-manager-goal="${attrSafe(goal.id)}" role="button" tabindex="0"><span class="goal-manager-goal-icon${goalImage?' has-image':''}"${imageStyle}>${goalImage?'':goalIcon(goal)}</span><span class="goal-manager-copy"><strong>${textSafe(goal.naam || 'Spaardoel')}</strong><small>${eur(Number(goal.algespaard)||0)} / ${eur(Number(goal.doelbedrag)||0)}</small></span><span class="goal-manager-metric"><span>Nodig p/m</span><b>${item.benodigdPerMaand === null ? '—' : eur(item.benodigdPerMaand)}</b></span><span class="goal-manager-metric"><span>Deze maand</span><b>${eur(item.werkelijkeInleg)}</b></span><span class="goal-manager-moves"><button type="button" data-move-manager-goal="${attrSafe(goal.id)}:-1" ${index===0?'disabled':''} aria-label="Doel omhoog">▲</button><button type="button" data-move-manager-goal="${attrSafe(goal.id)}:1" ${index===items.length-1?'disabled':''} aria-label="Doel omlaag">▼</button></span><button type="button" class="joint-fixed-row-delete-compact" data-remove-manager-goal="${attrSafe(goal.id)}" aria-label="Doel verwijderen">×</button></div>`;}).join('');
   modal.innerHTML=`<div class="modal goal-manager-editor"><div class="joint-variable-editor-header"><div><div class="section-kicker">${name} · ${monthLabel(getSelectedMonth())}</div><h2>Spaardoelen beheren</h2><p>Tik op een doel voor alle instellingen en de berekening.</p></div><button type="button" class="ghost" data-close-goal-manager>Sluiten</button></div><div class="goal-manager-list">${rows || renderEmptyState(iconSvg('target'),'Nog geen spaardoelen.','')}</div><div class="joint-variable-editor-actions"><button type="button" class="primary" data-close-goal-manager>Klaar</button><button type="button" class="ghost" data-add-manager-goal>+ Spaardoel</button></div></div>`;
   modal.classList.add('open','goal-manager-editor-open');
@@ -4875,7 +4885,7 @@ function savingsHistory(visibleOwners){
 }
 function renderMobileSpaardoelen(){
   const useMobileDesign=window.innerWidth<768;
-  const groups=goalViewGroups().filter(group=>!useMobileDesign||group.owner===navigationContext().owner).map(({owner,label,pot,goals})=>({key:owner,label:textSafe(label),pot,items:calcGroep(goals,pot,TODAY)}));
+  const groups=goalViewGroups().filter(group=>!useMobileDesign||group.owner===navigationContext().owner).map(({owner,label,pot,goals,allowance})=>({key:owner,label:textSafe(label),pot,allowance,items:calcGroep(goals,pot,TODAY,allowance?.extraSaving)}));
   if(useMobileDesign){
     const target=document.getElementById('tab-spaardoelen');
     if(!groups.length){target.innerHTML=mobileHeader('Spaardoelen')+'<p class="hint">Geen rekening beschikbaar.</p>';return;}
@@ -6047,11 +6057,58 @@ function openJointVariableCostsModal(focusLast=false, owner='gezamenlijk'){
   draw(focusLast);
 }
 
+function openMonthlyAllowance(){
+  const month=getSelectedMonth(),scope=financialScope();
+  const plan=monthlyFinancialForecast(month).allowanceBasis.owners.gezamenlijk.allowance;
+  if(plan?.mode!=='fixed'||currentBook()==='personal')return;
+  const {modal,close}=u3AdminModal(`
+    <div class="u3-admin-head"><h2>Alleen ${monthLabel(month)} aanpassen</h2>
+      <button type="button" class="text-button" data-u3-close>Sluiten</button></div>
+    <form class="bank-account-form">
+      <p>Beschikbaar voor zakgeld en sparen · ${eur(round2(plan.available+plan.baseSaving))}</p>
+      <label>Gezamenlijk zakgeld<span class="field-unit" data-unit="€">
+        <input name="allowance" type="number" step="0.01" min="0" required inputmode="decimal" value="${plan.total.toFixed(2)}"></span></label>
+      <label>Geplande spaarinleg<span class="field-unit" data-unit="€">
+        <input name="saving" type="number" step="0.01" min="0" required inputmode="decimal" value="${plan.baseSaving.toFixed(2)}"></span></label>
+      <output aria-live="polite"></output>
+      <button type="submit" class="primary">Alleen deze maand opslaan</button>
+    </form>`);
+  const form=modal.querySelector('form'),output=form.querySelector('output');
+  const {allowance,saving}=form.elements;
+  const save=form.querySelector('[type=submit]');
+  form.oninput=()=>{
+    if(!allowance.validity.valid || !saving.validity.valid){output.textContent='';return;}
+    const available=round2(plan.available+plan.baseSaving-saving.valueAsNumber);
+    const preview=allowanceAmountPlan(available,allowance.valueAsNumber,'fixed');
+    output.textContent=preview.deficit ? 'Tekort · '+eur(preview.deficit) :
+      preview.extraSaving ? 'Extra naar gezamenlijke spaardoelen · '+eur(preview.extraSaving) : 'De maandplanning sluit precies aan.';
+  };
+  form.oninput();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(save.disabled)return;
+    const amount=allowance.valueAsNumber,base=saving.valueAsNumber;
+    save.disabled=true;
+    try{
+      await commitChange(target=>{
+        if(scope!==financialScope() || month!==getSelectedMonth() ||
+          JSON.stringify(monthlyFinancialForecast(month,target).allowanceBasis.owners.gezamenlijk.allowance)!==JSON.stringify(plan))
+          throw new Error('De planning is gewijzigd. Open de maand opnieuw.');
+        setMonthlyAllowance(target,month,amount,base===plan.baseSaving?undefined:base);
+      },{render:false,throwOnError:true});
+      close();
+      showQuickToast('Aanpassing opgeslagen voor '+monthLabel(month));
+    }catch(error){output.textContent=error.message;}
+    finally{save.disabled=false;}
+  };
+}
+
 function openSavingEditModal(){
   if(dashboardPreview)return withFinancialBook(openSavingEditModal);
   const modal = document.getElementById('incomeEditModal');
   const month=getSelectedMonth();
   const data = getMonthlyScenarioData();
+  const allowance=monthlyFinancialForecast(month).allowanceBasis.owners.gezamenlijk.allowance;
   const savingKey='gezamenlijk';
   const monthOverrides=isPlainObject(state.monthlySavingOverrides?.[month])?state.monthlySavingOverrides[month]:{};
   const current=Object.prototype.hasOwnProperty.call(monthOverrides,savingKey)
@@ -6066,14 +6123,14 @@ function openSavingEditModal(){
         <span>${monthLabel(month)}</span>
       </div>
       <div class="income-sheet-total">
-        <span>Sparen deze maand</span>
+        <span>${allowance?'Basisinleg deze maand':'Sparen deze maand'}</span>
         <strong id="savingEditPreviewTotal">${eur(current)}</strong>
       </div>
       <label class="income-sheet-field">Bedrag om deze maand te sparen
         <span class="field-unit" data-unit="€"><input id="savingEditInput" required type="number" step="0.01" inputmode="decimal" value="${current}"></span>
       </label>
       <div class="income-sheet-readonly">
-        <span>Wordt meegenomen in zakgeldberekening</span><strong>${eur(current)}</strong>
+        <span>${allowance?'Extra uit zakgeld':'Wordt meegenomen in zakgeldberekening'}</span><strong data-extra-saving>${eur(allowance?.extraSaving??current)}</strong>
       </div>
       <div class="modal-actions">
         <button class="ghost" id="btnCancelSavingEdit">Annuleren</button>
@@ -6086,7 +6143,10 @@ function openSavingEditModal(){
   const preview = document.getElementById('savingEditPreviewTotal');
   input.addEventListener('input', ()=>{
     const parsed = parseFloat(String(input.value).replace(',', '.'));
-    preview.textContent = eur(round2(Number.isFinite(parsed) ? parsed : 0));
+    const base=round2(Number.isFinite(parsed)?parsed:0);
+    preview.textContent=eur(base);
+    const extra=allowance && allowanceAmountPlan(round2(allowance.available+current-base),allowance.requested,allowance.mode);
+    modal.querySelector('[data-extra-saving]').textContent=eur(extra?.extraSaving??base);
   });
   document.getElementById('btnCloseSavingEdit').addEventListener('click', close);
   document.getElementById('btnCancelSavingEdit').addEventListener('click', close);
@@ -6533,6 +6593,7 @@ function renderSavingsScreen(root,group){
   const owner=group.key,month=getSelectedMonth(),scope=financialScope();
   const editable=!switchingBook&&manageableGoalOwnerKeys().includes(owner);
   const items=group.items,planned=Math.max(0,round2(group.pot||0));
+  const baseSaving=group.allowance?.baseSaving??planned;
   const unallocated=items[0]?.onverdeeld??planned;
   const saved=round2(items.reduce((sum,item)=>sum+(Number(item.doel.algespaard)||0),0));
   root.innerHTML=mobileHeader('Spaardoelen')+`
@@ -6540,10 +6601,11 @@ function renderSavingsScreen(root,group){
       <h2>Totaal gespaard</h2><strong>${eur(saved)}</strong>
       ${savingsChart(items)}
       <form class="savings-plan">
-        <label for="savingsPlan">Inleg deze maand</label>
-        <span class="field-unit" data-unit="€"><input id="savingsPlan" type="number" inputmode="decimal" step="0.01" min="0" required value="${planned.toFixed(2)}" ${editable?'':'readonly'}></span>
+        <label for="savingsPlan">${group.allowance?'Basisinleg deze maand':'Inleg deze maand'}</label>
+        <span class="field-unit" data-unit="€"><input id="savingsPlan" type="number" inputmode="decimal" step="0.01" min="0" required value="${baseSaving.toFixed(2)}" ${editable?'':'readonly'}></span>
         <div hidden class="savings-actions"><button type="reset" class="ghost">Annuleren</button><button type="submit" class="primary">Opslaan</button></div>
       </form>
+      ${group.allowance?.extraSaving?`<p class="hint">Extra uit zakgeld · ${eur(group.allowance.extraSaving)}<br>Totaal gepland · ${eur(planned)}</p>`:''}
       <div class="savings-month" role="status">${iconSvg('piggy')}Veilig te sparen<strong>${loadingSkeleton('amount','Spaarbedrag laden')}</strong></div>
       ${unallocated>0?`<div class="savings-free" role="status">${iconSvg('info')}<span>${eur(unallocated)} onverdeeld spaargeld</span></div>`:''}
     </section>
@@ -6561,7 +6623,7 @@ function renderSavingsScreen(root,group){
   });
   const form=root.querySelector('.savings-plan'),input=form.querySelector('input');
   const actions=form.querySelector('.savings-actions'),save=actions.querySelector('[type=submit]');
-  input.oninput=()=>{actions.hidden=input.valueAsNumber===planned;};
+  input.oninput=()=>{actions.hidden=input.valueAsNumber===baseSaving;};
   form.onreset=()=>{actions.hidden=true;};
   form.onsubmit=async event=>{
     event.preventDefault();
@@ -7213,9 +7275,15 @@ function renderSettings(){
   function renderDivisionControls(host,month){
     const controls=document.createElement('div');
     controls.innerHTML=householdControls({linked,full:!currentBook() || members.length>=2,editable,division:allowanceDivision(state,month)});
+    if(editable && window.innerWidth>=768){
+      const label=document.createElement('p');
+      label.className='hint';
+      label.textContent='Ingangsmaand · '+monthLabel(month);
+      controls.prepend(label);
+    }
     host.replaceChildren(controls);
     bindHouseholdControls(controls,{auth,month,names:['dion','dara'].map(ownerLabel),
-      saveDivision:(month,method,first)=>commitChange(target=>setAllowanceDivision(target,month,method,first),{render:false,throwOnError:true}),
+      saveDivision:(month,method,first,mode,amount)=>commitChange(target=>setAllowanceDivision(target,month,method,first,mode,amount),{render:false,throwOnError:true}),
       onJoined:()=>{history.replaceState(null,'',location.pathname+location.search);reloadAfterJoining('household','gezamenlijk');}
     });
   }
@@ -7872,7 +7940,7 @@ function u2DistributeCents(totalCents, candidates, capacities){
   }
   return {output,remaining};
 }
-calcGroep = function(doelen, spaarpotDezeMaand, today){
+calcGroep = function(doelen, spaarpotDezeMaand, today,extraSaving=0){
   const berekend = doelen.map(d=>{
     if (Array.isArray(d.subdoelen) && d.subdoelen.length){
       d.doelbedrag=u2GoalTarget(d); d.algespaard=u2GoalSaved(d);
@@ -7905,6 +7973,16 @@ calcGroep = function(doelen, spaarpotDezeMaand, today){
       const distributed=u2DistributeCents(resterendePotCents,candidates,limits);
       distributed.output.forEach((value,index)=>extraCents[index]=value);
       resterendePotCents=distributed.remaining;
+    }
+    // Only the allowance surplus may accelerate dated goals beyond this month's need.
+    const surplus=Math.min(resterendePotCents,Math.round(extraSaving*100));
+    if(surplus>0){
+      const room=capacities.map((capacity,index)=>berekend[index].doel.ratoVerdeling
+        ? capacity-vasteCents[index]-extraCents[index] : 0);
+      const candidates=room.map((weight,index)=>({index,weight}));
+      const distributed=u2DistributeCents(surplus,candidates,room);
+      distributed.output.forEach((value,index)=>extraCents[index]+=value);
+      resterendePotCents-=surplus-distributed.remaining;
     }
   }
   const totalNeeded=round2(berekend.reduce((sum,b)=>sum+(b.benodigdPerMaand||0),0));
@@ -7960,10 +8038,6 @@ function u2ReconcileSavingsGoals(goalIds=null){
 function u2SetGoalSavedAmount(goal,amount,source='manual-correction'){
   correctGoalBalance(state,goal.id,amount,{id:`saving-correction-${goal.id}-${uid()}`,createdAt:new Date().toISOString(),updatedBy:getDeviceId(),month:getSelectedMonth(),note:'Handmatige saldocorrectie'});
 }
-function u2PotForOwner(owner){
-  const result=calcScenario(state);
-  return Math.max(0,round2(owner==='gezamenlijk' ? result.spaarpotDezeMaand : result[owner].beschikbaarVoorSparen));
-}
 function u2HistoryKey(owner,month=getSelectedMonth()){ return `${owner}:${month}`; }
 function u2IsProcessed(owner,month=getSelectedMonth()){ return !!goalViewHistory()[u2HistoryKey(owner,month)]; }
 function getCalculationDateForSelectedMonth(selectedMonth=getSelectedMonth(),owner='gezamenlijk'){
@@ -7985,8 +8059,10 @@ function u2OpenProcessModal(owner){
 
   if (u2IsProcessed(owner,month)){ alert(`${monthLabel(month)} is voor ${ownerLabel(owner)} al verwerkt.`); return; }
   const goals=state.spaardoelen[owner]||[];
-  const pot=u2PotForOwner(owner);
-  const items=calcGroep(goals,pot,TODAY);
+  const group=goalViewGroups().find(item=>item.owner===owner);
+  if(!group)return;
+  const pot=Math.max(0,round2(group.pot));
+  const items=calcGroep(goals,pot,TODAY,group.allowance?.extraSaving);
   if (!goals.length){ alert('Voeg eerst minimaal één spaardoel toe.'); return; }
   let amounts=items.map(item=>item.werkelijkeInleg);
   const insufficient=items.some(item=>item.onvoldoendeVasteInleg);
@@ -8665,6 +8741,9 @@ function u3RecurringRows(kind){
   return state.recurringFixedExpenses||[];
 }
 function incomeRatioLabel(){
+  const division=allowanceDivision(state,getSelectedMonth());
+  if(division.method==='percent')return 'Naar rato';
+  if(division.calculationVersion===2)return 'Naar rato na 50/50-lasten';
   const minimum=state.planning?.verdeling?.minimumDion ?? .4;
   return minimum>0?'Naar rato · '+ownerLabel('dion')+' minimaal '+Math.round(minimum*100)+'%':'Naar rato';
 }

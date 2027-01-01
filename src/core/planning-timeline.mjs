@@ -26,12 +26,46 @@ export function allowanceDivision(state,month) {
   return latest(state.planning?.verdeling?.history,month) || {method:'standard'};
 }
 
-export function setAllowanceDivision(state,month,method,firstPercent) {
+function allowanceCents(amount){
+  if(amount>=0){
+    try{return decimalAmountToCents(amount);}catch{}
+  }
+  throw new Error('Vul een geldig zakgeldbedrag in met maximaal twee decimalen.');
+}
+
+function validAllowanceAmount(entry){
+  if(entry.amountMode===undefined)return entry.amountCents===undefined && entry.monthAmounts===undefined;
+  if(!['fixed','maximum'].includes(entry.amountMode) || !Number.isSafeInteger(entry.amountCents) || entry.amountCents<0)return false;
+  if(entry.monthAmounts===undefined)return true;
+  return entry.amountMode==='fixed' && plain(entry.monthAmounts) &&
+    Object.entries(entry.monthAmounts).every(([month,value])=>/^\d{4}-(0[1-9]|1[0-2])$/.test(month) && Number.isSafeInteger(value) && value>=0);
+}
+
+export function setMonthlyAllowance(state,month,amount,saving){
+  const division=allowanceDivision(state,month);
+  if(state.meta?.book==='personal' || division.amountMode!=='fixed' || state.monthRecords?.[month]?.status==='afgesloten')
+    throw new Error('Je kunt het vaste zakgeld van deze maand niet aanpassen.');
+  const value=allowanceCents(amount);
+  if(saving!==undefined)setSavingsPlanForMonth(state,'gezamenlijk',month,saving);
+  if(value!==division.amountCents)(division.monthAmounts??={})[month]=value;
+  else if(division.monthAmounts)delete division.monthAmounts[month];
+}
+
+export function setAllowanceDivision(state,month,method,firstPercent,amountMode='automatic',amount) {
   assertPlanningMonth(month);
   if (!['standard','percent'].includes(method)) throw new Error('Kies een geldige verdeelmethode.');
   if (method==='percent' && (!Number.isFinite(firstPercent) || firstPercent<0 || firstPercent>100 || Math.abs(firstPercent*100-Math.round(firstPercent*100))>1e-8)) throw new Error('Vul een percentage tussen 0 en 100 in.');
+  if(state.monthRecords?.[month]?.status==='afgesloten')throw new Error('Kies een open ingangsmaand voor de zakgeldverdeling.');
   const division=state.planning.verdeling;
-  const entry=method==='percent' ? {effectiveFrom:month,method,firstPercent} : {effectiveFrom:month,method};
+  const entry=method==='percent' ? {effectiveFrom:month,method,firstPercent} : {effectiveFrom:month,method,calculationVersion:2};
+  if(amountMode!=='automatic'){
+    if(!['fixed','maximum'].includes(amountMode))throw new Error('Kies een geldige zakgeldoptie.');
+    entry.amountMode=amountMode;
+    entry.amountCents=allowanceCents(amount);
+    const previous=allowanceDivision(state,month);
+    if(amountMode==='fixed' && previous.monthAmounts && previous.amountCents===entry.amountCents)
+      entry.monthAmounts={...previous.monthAmounts};
+  }
   division.history=[...(division.history || []).filter(row=>row.effectiveFrom!==month),entry]
     .sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom));
 }
@@ -319,6 +353,8 @@ export function validateTimelineState(state) {
   const division=state.planning?.verdeling?.history;
   if(division!==undefined && (!Array.isArray(division) || division.some(entry=>!entry ||
     !/^\d{4}-(0[1-9]|1[0-2])$/.test(entry.effectiveFrom) || !['standard','percent'].includes(entry.method) ||
+    !validAllowanceAmount(entry) ||
+    entry.calculationVersion!==undefined && (entry.method!=='standard' || entry.calculationVersion!==2) ||
     entry.method==='percent' && (!Number.isFinite(entry.firstPercent) || entry.firstPercent<0 || entry.firstPercent>100))))errors.push('Ongeldige historische zakgeldverdeling.');
   if(!Array.isArray(state.recurringFixedExpenses))errors.push('recurringFixedExpenses moet één lijst zijn.');
   const recurring=[...(Array.isArray(state.recurringFixedExpenses)?state.recurringFixedExpenses:[]),...(state.recurringIncomeSources||[])];

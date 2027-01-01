@@ -9,6 +9,47 @@ export const money = cents => Number.isSafeInteger(cents) ? new Intl.NumberForma
 const date = value => value ? new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z')) : 'Datum onbekend';
 const status = value => ({projected:'Prognose',confirmed:'Bevestigd',provisional:'Voorlopig',incomplete:'Onvolledig',unknown:'Onbekend',actual:'Werkelijk',planned:'Gepland'}[value] || 'Onbekend');
 // Derived presentation shares; the two amounts are always supplied by V117.
+function allowanceExplanation(data,eur){
+  if(!data.explanation)return '';
+  const {month,division,calculation,plan,total,active}=data.explanation;
+  const amount=plan.allowance;
+  const title=`<strong>${escape(month)}</strong>`+(amount?`
+    <p>${amount.adjusted?'Alleen deze maand':amount.mode==='fixed'?'Vast zakgeld':'Maximaal zakgeld'} · ${eur(amount.requested)}<br>
+    Beschikbaar na basisinleg · ${eur(amount.available)}<br>
+    Basisinleg · ${eur(amount.baseSaving)}<br>
+    Extra naar gezamenlijke spaardoelen · ${eur(amount.extraSaving)}
+    ${amount.deficit?`<br><strong>Tekort · ${eur(amount.deficit)}</strong>`:''}</p>`:'');
+  if(active<2)return title+(active===1?'<p>Het enige actieve lid krijgt het volledige zakgeld.</p>':'<p>Deze maand zijn er geen actieve leden.</p>');
+  const percentage=value=>value.toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';
+  if(division.method==='percent'){
+    return title+`<p>Vrije percentages van ${eur(total)}</p>`+data.allowances.map((person,index)=>
+      `<p>${escape(person.name)} · ${percentage(index?100-division.firstPercent:division.firstPercent)} · ${eur(person.amount)}</p>`).join('');
+  }
+  if(!calculation)return title+'<p>De oude standaard gebruikt de inkomensverhouding vóór aftrek van de 50/50-lasten.</p>';
+  const {income,equal,remaining,ratio,reserves,amounts,otherFixed,jointIncome,noPositiveIncome}=calculation;
+  const row=(label,values,format=eur)=>`<div class="allowance-step"><span>${label}</span>${values.map(value=>`<strong>${format(value)}</strong>`).join('')}</div>`;
+  const deduction=value=>eur(-value || 0);
+  const firstPercent=Math.round(ratio*10000)/100;
+  const explanation=noPositiveIncome?'Er is geen positief inkomen over. Overige reserveringen worden gelijk verdeeld.':
+    remaining.some(amount=>amount<0)?'Het tekort na de 50/50-lasten blijft bij die persoon. Alleen positief resterend inkomen telt mee voor de overige reserveringen.':
+    'Na aftrek van de 50/50-lasten bepaalt het resterende inkomen de verdeelsleutel.';
+  return `<div class="allowance-steps">
+    ${title}<p>${explanation}</p>
+    ${row('Meetellend netto inkomen',income.map((amount,index)=>[data.allowances[index].name,amount]),([name,amount])=>escape(name)+'<br>'+eur(amount))}
+    ${row('Lasten 50/50',equal,deduction)}
+    ${row('Resterend inkomen',remaining)}
+    ${row('Verdeelsleutel',[firstPercent,100-firstPercent],percentage)}
+    ${row('Overige lasten, budgetten en sparen',reserves,deduction)}
+    ${calculation.deficits?row('Nog te dekken tekort',calculation.deficits):''}
+    ${row(amounts.some(value=>value<0)?'Zakgeld of tekort':'Zakgeld',amounts)}
+    ${calculation.retainedFraction===null?'':`<p>Beiden houden ${percentage(calculation.retainedFraction*100)} van hun resterende inkomen over.</p>`}
+    <p><strong>${total<0?'Totaal tekort':'Totaal zakgeld'} · ${eur(Math.abs(total))}</strong></p>
+    <details><summary>Opbouw overige reserveringen</summary>
+      <p>Overige vaste lasten · ${eur(otherFixed)}<br>Budgetten · ${eur(plan.budgetReserve)}<br>Geplande spaarinleg · ${eur(plan.savingsReserve)}<br>Meetellende gezamenlijke inkomsten · ${deduction(jointIncome)}</p>
+    </details>
+  </div>`;
+}
+
 export function allowanceShare(amount,distribution){
   const total=distribution.reduce((sum,value)=>sum+value,0);
   return total>0&&distribution.every(value=>value>=0)?amount/total*100:null;
@@ -326,7 +367,14 @@ export function createDashboard(deps){
     if(budgets.innerHTML!==budgetRows)budgets.innerHTML=budgetRows;
     lastSummary=data;
     const favorites=data.goals.filter(g=>g.doel.favoriet);
-    const markup=`<section class="p3-allowance">${head('Zakgeld')}${data.retainedJointIncome?`<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>`:''}<div class="p3-allowance-grid">${data.allowances.map(p=>{const share=allowanceShare(p.amount,data.allowanceDistribution);return `<div class="p3-allowance-row"><span>${escape(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share===null?'Verdeling niet beschikbaar':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(share)+'% van het zakgeld'}</small></div>`;}).join('')}</div>${action('allowance','Hoe is dit verdeeld?')}</section>${favoritesHtml(favorites,deps,matchMedia('(max-width:767px)').matches)}`;
+    const help=showAllowance && !matchMedia('(max-width:767px)').matches?allowanceExplanation(data,deps.eur):'';
+    const amount=showAllowance && data.explanation?.plan.allowance;
+    const notice=amount && (amount.deficit || amount.adjusted) ? `<div class="u2-warning" role="status">
+      <strong>${amount.deficit?'Tekort van '+deps.eur(amount.deficit):'Zakgeld aangepast'} · ${escape(data.explanation.month)}</strong>
+      ${amount.deficit?'<span>Er is te weinig ruimte voor het vaste zakgeld en de geplande spaarinleg.</span>':''}
+      ${data.explanation.editable?action('edit-allowance','Deze maand aanpassen'):''}
+    </div>`:'';
+    const markup=`${notice}<section class="p3-allowance">${head('Zakgeld',help?info('allowance','de zakgeldberekening',help):'')}${data.retainedJointIncome?`<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>`:''}<div class="p3-allowance-grid">${data.allowances.map(p=>{const share=allowanceShare(p.amount,data.allowanceDistribution);return `<div class="p3-allowance-row"><span>${escape(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share===null?'Verdeling niet beschikbaar':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(share)+'% van het zakgeld'}</small></div>`;}).join('')}</div>${action('allowance','Hoe is dit verdeeld?')}</section>${favoritesHtml(favorites,deps,matchMedia('(max-width:767px)').matches)}`;
     if(lowerMarkup===markup)return;
     const target=root.querySelector('[data-p3-summary]');
     target.innerHTML=markup;
@@ -788,13 +836,22 @@ export function createDashboard(deps){
         if(item)deps.goalDetails(owner(),item.doel.id,goalDetailsHtml(item,deps),button);
         break;
       }
+      case 'edit-allowance':deps.editAllowance();break;
       case 'edit-budgets':deps.editBudgets(owner());break;
       case 'budget':deps.budgetTransactions(button.dataset.category,owner(),button.dataset.budgetId);break;
       case 'distribution':{
         const details=root.querySelector('.p3-allowance')?.cloneNode(true);
         details?.querySelector('.p3-head')?.remove();
         details?.querySelector('[data-p3-action="allowance"]')?.remove();
-        if(details)deps.modal(details.innerHTML,undefined,'Zakgeldverdeling');
+        if(!details)break;
+        const help=lastSummary && allowanceExplanation(lastSummary,deps.eur);
+        const toggle=help?'<button type="button" class="text-button allowance-info" data-p3-event="explain" aria-label="Uitleg over de zakgeldberekening" aria-expanded="false" aria-controls="allowance-explanation">ⓘ</button>':'';
+        const content=help?`<div id="allowance-explanation" hidden>${help}</div>`:'';
+        deps.modal(details.innerHTML+content,(_,trigger)=>{
+          const panel=trigger.closest('[role="dialog"]').querySelector('#allowance-explanation');
+          panel.hidden=!panel.hidden;
+          trigger.setAttribute('aria-expanded',String(!panel.hidden));
+        },'Zakgeldverdeling',toggle);
         break;
       }
       case 'balance':deps.balance(profile?.id);break;case 'settings':profile?deps.settings(profile.id):deps.balance();break;case 'accounts':deps.balance();break;case 'fixed':deps.fixed(owner());break;case 'payments':{

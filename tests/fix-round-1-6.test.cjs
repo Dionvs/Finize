@@ -15,8 +15,8 @@ test('F1 personal results retain privacy and the mobile ledger never opens the o
   assert.match(runtime,/id="savingsPlan".*editable/);
 });
 test('F2 account table and month saving action; dashboard preview remains separate',()=>{
-  assert.equal((runtime.match(/renderDesktopGoalsPreview\(doelenVoorGroep, spaarpotVoorGroep, key\)/g)||[]).length,2);
-  assert.match(runtime,/renderGoalOverviewTable\(doelen, pot, owner\)/);
+  assert.equal((runtime.match(/renderDesktopGoalsPreview\(doelenVoorGroep, spaarpotVoorGroep, key,\s*r\.allowance\?\.extraSaving\)/g)||[]).length,2);
+  assert.match(runtime,/renderGoalOverviewTable\(doelen, pot, owner,\s*extraSaving\)/);
   const goals=runtime.slice(runtime.indexOf('function renderDesktopGoalsPreview'),runtime.indexOf('function goalMonthlyInlegText'));
   assert.match(goals,/renderGoalOverviewTable/);
   assert.match(goals,/data-personal-saving-edit/);
