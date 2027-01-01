@@ -40,7 +40,7 @@ async function boot(page,{width=390,height=844,time='2026-10-31T12:00:00Z',balan
   await page.addInitScript(data=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(data)),book);
   await page.goto('/');
   await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
-  await expect(page.getByRole('button',{name:'Huidig saldo'})).toBeVisible();
+  await expect(page.getByRole('button',{name:book.meta.selectedMonth<time.slice(0,7)?'Eindsaldo':'Huidig saldo'})).toBeVisible();
 }
 const recapLink = page=>page.getByRole('button',{name:'Bekijk maandrecap'});
 const dialog = page=>page.getByRole('dialog',{name:/Maandrecap/});
@@ -1076,3 +1076,20 @@ for(const width of [320,390,1440]){
     expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
   });
 }
+
+for(const width of [390,1280])test('afgesloten maand toont geboekte inleg zonder doelinstellingen '+width,async({page})=>{
+  const book=seed();
+  book.transactions.push(manual('deposit','2026-10-28','sparen',75));
+  book.spaardoelen.gezamenlijk=[];
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await boot(page,{book,width,time:'2026-11-01T10:00:00Z'});
+  await expect(page.locator('.p3-savings-copy h2')).toHaveText('Historische spaarruimte');
+  await expect(page.locator('.p3-savings-amount')).toHaveText('—');
+  await expect(page.locator('[data-p3-outlook-content]')).not.toContainText('maandultimo is al verstreken');
+  await recapLink(page).click();
+  const panel=dialog(page);
+  await expect(panel.locator('[data-scene="0"]')).toBeVisible();
+  await panel.getByRole('button',{name:'Overslaan'}).click();
+  await expect(panel.locator('[data-scene="5"] .recap-amount')).toHaveText('€ 75,00');
+  await expect(panel.locator('[data-scene="5"]')).toContainText('Niet gekoppeld');
+});

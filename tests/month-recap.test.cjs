@@ -303,3 +303,28 @@ test('F15 alleen geboekte persoonlijke terugbetaling, geen geplande teruggave of
   assert.equal(personalRecap(state).actual.income,3532);
   assert.equal(select(state).actual.income,0);
 });
+
+test('1 januari om 00:01 houdt decemberafsluiting, latere bankstand en geplande inleg gescheiden',()=>{
+  const {normalizeProviderBalances,applyProviderObservations}=require('../src/import/enable-banking-adapter.mjs');
+  const state=fixture({asOf:'2026-12-31'});
+  const opts={...options(state),month:'2026-12',now:new Date('2027-01-03T11:00:00Z'),primary:true};
+  state.balanceCheckpoints=[];
+  state.transactions=[transaction('deposit','2026-12-17','sparen',75),transaction('later','2027-01-01','sparen',90)];
+  state.monthlySavingOverrides={'2026-12':{gezamenlijk:263.22}};
+  for(const [slot,fetch,ref,amount] of [
+    ['2027-01-01T0001','2026-12-31T23:01:07Z','2026-12-31','716.19'],
+    ['2027-01-02T0001','2027-01-01T23:01:09Z','2027-01-01','615.90']
+  ]){
+    const observations=normalizeProviderBalances({householdId:opts.scope.householdId,accountProfileId:'joint',
+      account:{identificationHash:'year-end'},fetchedAt:fetch,scheduledSlot:slot,balances:[{
+        balance_type:'CLBD',balance_amount:{amount,currency:'EUR'},reference_date:ref,last_change_date_time:fetch
+      }]},opts.scope);
+    applyProviderObservations(state,{channel:'bank-api',accountProfileId:'joint',balanceObservations:observations});
+  }
+  const recap=selectMonthRecap(state,opts);
+  assert.equal(recap.savings.balance,71619);
+  assert.equal(recap.balanceStatus,'confirmed');
+  assert.equal(recap.savings.space,null);
+  assert.equal(recap.savingActivity.deposited,7500);
+  assert.equal(recap.savingsByGoal[0].name,'Niet gekoppeld');
+});

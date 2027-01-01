@@ -3909,7 +3909,7 @@ async function matchesDashboardHouseholdBasis(result){
 
 function dashboardProjectionVariant(owner,date,filter,custom){
   const audience=projectionAudience();
-  return JSON.stringify([owner,date,filter,custom,...(audience?[audience]:[])]);
+  return JSON.stringify([owner,date,filter,custom,...(audience?[audience]:[]),'open-payments-v1']);
 }
 const financialDialogSelector='.modal-backdrop.open > .modal, #u4ImportModalRoot.open > .u4-import-modal, dialog[open]';
 let deferredFinancialRefresh=false, deferredFinancialFrame=0;
@@ -4181,7 +4181,11 @@ function renderDashboard(){
         plan:basis.owners.gezamenlijk,total:basis.distributable,
         active:basis.activeMembers??2
       } : null;
-      return {income,mobileIncome,expenses,budget,used,mobileBudgets,allowances,explanation,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
+      // Same active occurrences as fixedOccurrenceActuals, including manual payments.
+      const paidFixed=selectTransactionProjections(state,{month,dimension:'fixed',account:owner})
+        .filter(row=>row.fixedOccurrenceId)
+        .map(row=>({id:row.fixedOccurrenceId,accountProfileId:row.transaction.accountProfileId}));
+      return {income,mobileIncome,expenses,budget,used,mobileBudgets,allowances,explanation,paidFixed,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
     }),
     eventLabel:event=>{
       if(dashboardPreview)return dashboardPreview.result.display?.[event.id]?.label || 'Betaling';
@@ -9405,19 +9409,20 @@ window.FinizeAccountView={ownerLabel,financialPeople,book:currentBook,owners:()=
     return members.length?['gezamenlijk',...new Set(members.map(member=>member.role).filter(role=>['dion','dara'].includes(role)))]:financialPeople();
   }};
 window.openBankAccountDetails=openBankAccountDetails;
-async function loadDashboardRecap(profile,month,now){
+async function loadDashboardRecap(profile,month,now,{readOnly=false}={}){
   const householdId=CloudAdapter.importScope();
   const book=currentBook();
   if(!recapAvailable(month,now))throw new Error('De maandrecap is nog niet beschikbaar.');
   const store=DataAdapter.store(),today=recapDate(now),audience=projectionAudience();
   const projectionKey={scope:householdId,accountProfileId:profile.id,month,kind:'month-recap',
-    variant:JSON.stringify(['booked-income-and-goals-v2',today.slice(0,7)===month?today:'historical',audience])};
+    variant:JSON.stringify(['booked-income-and-goals-v3',today.slice(0,7)===month?today:'historical',audience])};
   const cached=await store.projections.readProjection(projectionKey).catch(()=>null);
   if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||month!==getSelectedMonth())
     throw new Error('De maand of rekening is gewijzigd. Open de maandrecap opnieuw.');
   const currentHash=previewHeadHash()??
     (DataAdapter.verifiedBase?.state===committedStateSnapshot?DataAdapter.verifiedBase?.sha256:null);
-  if(cached?.status==='verified'&&cached.basis.sha256===currentHash&&audience===projectionAudience())return cached.result;
+  if(cached?.status==='verified'&&cached.basis.sha256===currentHash&&audience===projectionAudience()&&
+      (cached.result?.current||cached.result?.historicalSavings))return cached.result;
   await ensureFinancialBook();
   const ensureContext=()=>{
     if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||
@@ -9466,7 +9471,7 @@ async function loadDashboardRecap(profile,month,now){
   const closure=state.monthRecords?.[month];
   const savedClosure=closure?.closureHistory?.find(entry=>entry.id===closure.activeClosureId);
   const proof=closure?.historicalPlanBases?.[profile.id]??savedClosure?.financialSnapshot?.historicalPlanBasis;
-  if(month!==today.slice(0,7)&&proof?.manifest&&CloudAdapter.isConnected()&&!state.__finizePartialHistory&&
+  if(month!==today.slice(0,7)&&proof?.manifest&&CloudAdapter.isConnected()&&
       !readHistoricalSavings(state,month,profile.id,recapOptions.scope)){
     try{
       const original=await CloudAdapter.cloudStore().hydrate(proof.manifest);
@@ -9483,7 +9488,14 @@ async function loadDashboardRecap(profile,month,now){
       }
       const sealed=await prepareHistoricalSavings(state,{month,accountProfileId:profile.id,scope:recapOptions.scope,
         planState:original.state,householdState,source:proof,options:{...recapOptions,imports:[],importsAvailable:false}});
-      if(sealed)await commitChange(()=>{ensureContext();recordHistoricalSavings(state,sealed);},{render:false});
+      ensureContext();
+      // Only a fully verified original plan can supply a historical value.
+      // Dashboard reads and partial books never write it back.
+      if(sealed&&(readOnly||state.__finizePartialHistory)){
+        const copy={...state,monthRecords:{...state.monthRecords,[month]:{...closure,
+          historicalSavings:{...closure?.historicalSavings}}}};
+        if(recordHistoricalSavings(copy,sealed))return selectMonthRecap(copy,recapOptions);
+      }else if(sealed)await commitChange(()=>{ensureContext();recordHistoricalSavings(state,sealed);},{render:false});
     }catch(error){
       console.warn('Oorspronkelijke planbasis voor de maandrecap niet bevestigd',error);
     }

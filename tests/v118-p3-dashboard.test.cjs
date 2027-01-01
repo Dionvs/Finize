@@ -18,7 +18,7 @@ test('P3 herstel periode uit P2, inclusieve handmatige grens en onbekende horizo
 test('P3 herstel neutraal minimum inkomen en uitgave benoemen uitsluitend concrete gebeurtenissen',()=>{assert.equal(pointMeaning([],false).label,'Saldopunt zonder concrete betaling');assert.equal(pointMeaning([],true).label,'Laagste prognose · Saldopunt zonder concrete betaling');assert.equal(pointMeaning([{amountCents:-100}],true).label,'Laagste prognose · Uitgave');assert.equal(pointMeaning([{amountCents:200},{amountCents:-100}],false).label,'Inkomst · Uitgave');assert.equal(pointMeaning([],false).expense,false);});
 
 
-test('betalingskaart toont uitsluitend toekomstige vaste plannen binnen rekening en periode',()=>{
+test('betalingskaart toont openstaande vaste plannen binnen rekening en periode',()=>{
  const row={id:'future-fixed',accountProfileId:'joint',type:'fixed',status:'planned',date:'2026-10-20',amountCents:-100};
  const p={accountProfileId:'joint',asOfDate:'2026-10-14',displayStartDate:'2026-10-01',horizon:{endDate:'2026-10-31'},events:[
   row,...[
@@ -30,10 +30,10 @@ test('betalingskaart toont uitsluitend toekomstige vaste plannen binnen rekening
   ].map(extra=>({...row,...extra}))
  ]};
  const before=JSON.stringify(p);
- assert.deepEqual(paymentEvents(p).map(e=>e.id),['allowance','future-fixed','income','salary']);
+ assert.deepEqual(paymentEvents(p).map(e=>e.id),['past','today','allowance','future-fixed','income','salary']);
  assert.equal(JSON.stringify(p),before);
  assert.deepEqual(paymentEvents({...p,displayStartDate:'2026-10-21'}),[]);
- assert.deepEqual(paymentEvents({...p,asOfDate:'2026-11-01'}),[]);
+ assert.deepEqual(paymentEvents({...p,asOfDate:'2026-11-01'}),paymentEvents(p));
  assert.deepEqual(paymentEvents({...p,horizon:{endDate:null}}),[]);
  assert.deepEqual(paymentEvents(null),[]);
 });
@@ -72,4 +72,12 @@ test('Minimumruit blijft aan de juiste kant van nul en wijst naar het echte sald
       else assert.ok(html.includes('class="p3-min-pointer"') && html.includes('y1="'+point+'" y2="'+center+'"'));
     }
   }
+});
+
+test('handmatig betaald geldt alleen voor de gekoppelde termijn en rekening',()=>{
+ const event={id:'fixed:x',occurrenceId:'x',accountProfileId:'joint',type:'fixed',status:'planned',date:'2026-10-25'};
+ const p={accountProfileId:'joint',asOfDate:'2026-10-14',horizon:{endDate:'2026-10-31'},events:[event]};
+ assert.equal(paymentEvents({...p,paidFixed:[{id:'x',accountProfileId:'personal'}]}).length,1);
+ assert.equal(paymentEvents({...p,paidFixed:[{id:'x',accountProfileId:'joint'}]}).length,0);
+ assert.equal(paymentEvents({...p,paidFixed:[]}).length,1);
 });
