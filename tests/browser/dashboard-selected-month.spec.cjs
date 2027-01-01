@@ -109,7 +109,7 @@ test('historisch salarisfilter en toekomstige korte horizon blijven bij hun gese
 });
 
 
-for(const width of [390,430,1440])test('betalingskaart toont toekomstige vaste planning en scrollt compact '+width+'px',async({page})=>{
+for(const width of [390,430,1440])test('betalingskaart toont openstaande planning en scrollt compact '+width+'px',async({page})=>{
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await boot(page,width);
  const before=await snapshot(page);
@@ -137,8 +137,11 @@ for(const width of [390,430,1440])test('betalingskaart toont toekomstige vaste p
  });
  await navigate(page,'dashboard');
  const list=page.locator('[data-p3-payments]');
- await expect(list.locator('time')).toHaveCount(11);
- expect(await list.locator('time').evaluateAll(nodes=>nodes.map(n=>n.dateTime))).toEqual([...Array(10).fill('2026-10-20'),'2026-10-25']);
+ await expect(list.locator('time')).toHaveCount(13);
+ await expect(list.locator('time.is-overdue')).toHaveCount(1);
+ await expect(list.locator('time.is-overdue')).toHaveCSS('color','rgb(166, 83, 27)');
+ if(width<768)await expect(list.locator('time.is-overdue small')).toHaveCSS('color','rgb(166, 83, 27)');
+ expect(await list.locator('time').evaluateAll(nodes=>nodes.map(n=>n.dateTime))).toEqual(['2026-10-13','2026-10-14',...Array(10).fill('2026-10-20'),'2026-10-25']);
  await expect(list).not.toContainText('Werkelijk');
  await expect(list).not.toContainText('Voorlopig');
  expect(await page.locator('.p3-line').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('d')))).toEqual(paths);
@@ -150,11 +153,12 @@ for(const width of [390,430,1440])test('betalingskaart toont toekomstige vaste p
  await page.screenshot({path:'.cache/upcoming-payments/dashboard-'+width+'.png',fullPage:true});
  if(width>=768){
    await page.locator('[data-p3-filter]').selectOption('7');
-   await expect(list.locator('time')).toHaveCount(10);
+   await expect(list.locator('time')).toHaveCount(11);
    await page.locator('[data-p3-filter]').selectOption('custom');
    await page.locator('[data-p3-custom]').fill('2026-10-19');
    await page.locator('[data-p3-custom]').dispatchEvent('change');
-   await expect(list).toContainText('Geen toekomstige vaste betalingen of inkomsten');
+   await expect(list.locator('time')).toHaveCount(1);
+   await expect(list.locator('time')).toHaveAttribute('datetime','2026-10-14');
  }
  expect(await snapshot(page)).toEqual(before);expect(errors).toEqual([]);
 });

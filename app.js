@@ -6482,7 +6482,7 @@
   var ratio = (amount, maximum) => maximum > 0 ? Math.max(0, Math.min(100, 100 * amount / maximum)) : 0;
   var arrow = (direction) => `<svg aria-hidden="true" viewBox="0 0 28 20" class="recap-arrow"><path d="${direction === "back" ? "M26 10H3m7-7-7 7 7 7" : "M2 10h23m-7-7 7 7-7 7"}"/></svg>`;
   function recapScenes(data, { escape: escape6, money: money4, iconSvg: iconSvg2, categoryIconName: categoryIconName2, goalIconName: goalIconName2 }, account) {
-    var _a2, _b2, _c2, _d;
+    var _a2, _b2, _c2, _d, _e;
     const icon = (name) => `<span class="recap-icon">${iconSvg2(name)}</span>`;
     const card = (contents, style = "") => `<article class="recap-card ${style}">${contents}</article>`;
     const note = (message) => `<p class="recap-note">${message}</p>`;
@@ -6553,7 +6553,7 @@
       style: "recap-shortage",
       icon: "warning",
       text: "Dit bedrag kom je tekort om " + nextMonth + " rond te komen met behoud van je buffer."
-    }) : hero("Daadwerkelijk beschikbaar om te sparen", space, {
+    }) : hero(data.current ? "Daadwerkelijk beschikbaar om te sparen" : "Historische spaarruimte", space, {
       style: "recap-dark",
       icon: "wallet",
       text: space === null ? "De spaarruimte is niet vast te stellen." : data.current ? "Op basis van de laatst beschikbare rekeningstand." : observation2 ? "Op basis van de bankstand bij de maandgrens." : "Op basis van het eindsaldo van deze maand."
@@ -6572,17 +6572,19 @@
     const savingsScene = hasShortage ? savingsResult + breakdown + savingsActual : savingsActual + savingsResult + breakdown;
     const hasProposal = data.goals.some((row) => row.next !== null);
     const proposed = data.goals.reduce((sum2, row) => sum2 + (row.next || 0), 0);
-    const allocation = card(`<h2>${data.current ? "Te verdelen over spaardoelen" : "Ingelegd in " + month.toLowerCase()}</h2>
-    ${amount(data.current ? hasProposal ? proposed : null : data.goals.some((row) => row.paid !== null) ? data.goals.reduce((sum2, row) => sum2 + (row.paid || 0), 0) : null)}
+    const allocation = !data.current ? hero("Ingelegd in " + month.toLowerCase(), (_c2 = activity == null ? void 0 : activity.deposited) != null ? _c2 : null, {
+      text: activity ? "Geboekte inleg vóór aftrek van opnames." : "De boekingen zijn niet volledig beschikbaar."
+    }) + data.savingsByGoal.filter((row) => row.deposited > 0).map((row) => card(line(escape6(row.name), money4(row.deposited)))).join("") : card(`<h2>Te verdelen over spaardoelen</h2>
+    ${amount(hasProposal ? proposed : null)}
     ${proposed > 0 ? `<div class="recap-stack recap-goal-stack" aria-hidden="true">${data.goals.filter((row) => row.next > 0).map((row) => `<span style="--recap-share:${ratio(row.next, proposed)}%"></span>`).join("")}</div>` : ""}
     ${hasProposal && space > proposed ? note(money4(space - proposed) + " blijft onverdeeld.") : ""}
     `, "recap-hero") + data.goals.map(({ goal, paid, next }) => card(
       `<div class="recap-tile recap-goal">
       ${icon(goalIconName2(goal))}<div><h3>${escape6(goal.naam)}</h3>
-      ${data.current ? note("Nog over te maken") : note("Deze maand ingelegd")}</div>
-      <strong class="recap-subamount">${money4(data.current ? next : paid)}</strong></div>
-      ${data.current ? note("Deze maand ingelegd · " + money4(paid)) : ""}`
-    )).join("") + (data.current ? data.goals.length ? note("Advies · overboeken doe je zelf.") : empty("Er zijn geen spaardoelen voor deze rekening.") : empty("Een voorstel voor deze maand is niet beschikbaar. Historische doelinstellingen zijn niet vastgelegd."));
+      ${note("Nog over te maken")}</div>
+      <strong class="recap-subamount">${money4(next)}</strong></div>
+      ${note("Deze maand ingelegd · " + money4(paid))}`
+    )).join("") + (data.goals.length ? note("Advies · overboeken doe je zelf.") : empty("Er zijn geen spaardoelen voor deze rekening."));
     const impacts = data.goals.filter((row) => row.impact).map(({ goal, impact }) => {
       const name = escape6(goal.naam);
       if (impact.reached) return card(`<h3>${name}</h3>${note("Doel bereikt.")}`);
@@ -6599,8 +6601,8 @@
       card(`<h2>Een terugblik op deze maand.</h2><div><span class="recap-kicker">Jouw maandrecap</span>
       <strong class="recap-amount">${month}</strong><span class="recap-intro-year">${data.month.slice(0, 4)}</span></div>
       ${note(account)}`, "recap-hero recap-dark recap-intro"),
-      hero(data.owner === "gezamenlijk" ? "Deze maand ontvingen jullie" : "Deze maand ontvangen", (_c2 = data.actual) == null ? void 0 : _c2.income, { icon: "download" }) + compare("income", data.averageIncome),
-      hero("Deze maand uitgegeven", (_d = data.actual) == null ? void 0 : _d.expense, { style: "recap-neutral", icon: "upload" }) + compare("expense", data.averageExpense),
+      hero(data.owner === "gezamenlijk" ? "Deze maand ontvingen jullie" : "Deze maand ontvangen", (_d = data.actual) == null ? void 0 : _d.income, { icon: "download" }) + compare("income", data.averageIncome),
+      hero("Deze maand uitgegeven", (_e = data.actual) == null ? void 0 : _e.expense, { style: "recap-neutral", icon: "upload" }) + compare("expense", data.averageExpense),
       budgetScene,
       savingsScene,
       allocation,
@@ -7028,7 +7030,26 @@
     return ((p == null ? void 0 : p.events) || []).filter((e) => e.accountProfileId === p.accountProfileId && ["actual", "provisional", "planned"].includes(e.status) && (p.displayStartDate ? e.date >= p.displayStartDate : e.date > p.asOfDate) && e.date <= p.horizon.endDate).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   }
   function paymentEvents(p) {
-    return chartPaymentEvents(p).filter((e) => e.status === "planned" && ["fixed", "income", "salary", "allowance"].includes(e.type) && e.date > p.asOfDate);
+    var _a2, _b2, _c2;
+    if (!((_a2 = p == null ? void 0 : p.horizon) == null ? void 0 : _a2.endDate)) return [];
+    const start = p.displayStartDate || p.asOfDate.slice(0, 7) + "-01";
+    const paid = new Set((p.paidFixed || []).filter((row) => !row.accountProfileId || row.accountProfileId === p.accountProfileId).map((row) => row.id));
+    const open = /* @__PURE__ */ new Map();
+    for (const event2 of p.events || []) {
+      if (event2.accountProfileId !== p.accountProfileId || !["fixed", "income", "salary", "allowance"].includes(event2.type)) continue;
+      if (event2.type === "fixed" && paid.has(event2.occurrenceId)) continue;
+      const overdue = (_b2 = event2.warnings) == null ? void 0 : _b2.includes("overdue-unmatched-plan");
+      const due = event2.date || overdue && event2.plannedDate;
+      if (!due || due < start || due > p.horizon.endDate) continue;
+      if (((_c2 = event2.replacedBy) == null ? void 0 : _c2.length) || event2.status === "replaced") {
+        open.set(event2.id, null);
+        continue;
+      }
+      if (open.get(event2.id) === null) continue;
+      if (event2.status !== "planned" && !(overdue && event2.status === "reservation")) continue;
+      open.set(event2.id, { ...event2, date: due });
+    }
+    return [...open.values()].filter(Boolean).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   }
   function liquidityView(p) {
     var _a2;
@@ -7074,11 +7095,12 @@
     return `<span class="progress-track" aria-hidden="true"><span class="progress-fill" style="width:${percentage}%"></span></span>`;
   }
   function mobileGoalRow(item, deps, favorite = true) {
+    var _a2, _b2, _c2;
     const goal = item.doel, end = goalDate(goal.doeldatum);
     return `<button type="button" class="p3-favorite" ${favorite ? 'data-p3-action="favorite"' : ""} data-goal-id="${escape3(goal.id)}">
     ${deps.goalIcon(goal)}
     <span class="p3-favorite-copy">
-      <span class="p3-favorite-line"><strong>${escape3(goal.naam || "Spaardoel")} <span aria-hidden="true">›</span></strong><span>Inleg deze maand</span></span>
+      <span class="p3-favorite-line"><strong>${escape3(goal.naam || "Spaardoel")} <span aria-hidden="true">›</span></strong><span>${favorite && ((_a2 = deps.month) == null ? void 0 : _a2.call(deps)) < ((_c2 = (_b2 = deps.today) == null ? void 0 : _b2.call(deps)) == null ? void 0 : _c2.slice(0, 7)) ? "Geplande inleg" : "Inleg deze maand"}</span></span>
       <span class="p3-favorite-line"><span>${deps.eur(goal.algespaard)} / ${deps.eur(goal.doelbedrag)}</span><b class="${item.werkelijkeInleg > 0 ? "" : "is-zero"}">${item.werkelijkeInleg == null ? "—" : deps.eur(item.werkelijkeInleg)}</b></span>
       ${goalProgress(item)}
       ${end ? `<span class="p3-favorite-meta"><time datetime="${escape3(goal.doeldatum)}">${end}</time>${item.benodigdPerMaand == null ? "" : `<span>Nodig per maand ${deps.eur(item.benodigdPerMaand)}</span>`}</span>` : ""}
@@ -7104,7 +7126,7 @@
     <div class="p3-favorite-total">${deps.goalIcon(goal)}<strong>${eur2(goal.algespaard)}</strong><span>van ${eur2(goal.doelbedrag)}</span>${goalProgress(item)}</div>
     ${item.onvoldoendeVasteInleg ? '<p class="u2-warning">Er is deze maand onvoldoende spaargeld voor alle vaste inleggen.</p>' : ""}
     <dl>
-      ${line("Inleg deze maand", eur2(item.werkelijkeInleg))}
+      ${line(deps.month() < deps.today().slice(0, 7) ? "Geplande inleg" : "Inleg deze maand", eur2(item.werkelijkeInleg))}
       ${line("Vaste inleg", eur2(Number(goal.vasteInleg) || 0))}
       ${line("Einddatum", end || "Geen einddatum")}
       ${item.benodigdPerMaand == null ? "" : line("Nodig per maand", eur2(item.benodigdPerMaand))}
@@ -7144,14 +7166,14 @@
       const icon = e.amountCents > 0 ? "download" : /energie|stroom/i.test(title) ? "bolt" : /zorg|verzekering/i.test(title) ? "heart" : /internet|simpel|mobiel/i.test(title) ? "internet" : "wallet";
       const [day, month] = date(e.date).split(" ");
       const category = mobile && deps.paymentCategory(e);
-      const subtitle = mobile ? { fixed: category ? "Vaste last " + category.toLocaleLowerCase("nl-NL") : "Vaste last", income: "Inkomsten", salary: "Inkomsten", allowance: e.amountCents > 0 ? "Ontvangst" : "Overboeking" }[e.type] : status(e.status);
+      const subtitle = mobile ? { fixed: category ? "Vaste last " + category.toLocaleLowerCase("nl-NL") : "Vaste last", income: "Inkomsten", salary: "Inkomsten", allowance: e.amountCents > 0 ? "Ontvangst" : "Overboeking" }[e.type] : "Openstaand";
       const amount = mobile ? money2(Math.abs(e.amountCents)) : (e.amountCents > 0 ? "+ " : "") + money2(e.amountCents);
-      const row = `<time datetime="${e.date}">${mobile ? `${day}<small>${month}</small>` : date(e.date)}</time>
+      const row = `<time datetime="${e.date}"${e.date < p.asOfDate ? ' class="is-overdue"' : ""}>${mobile ? `${day}<small>${month}</small>` : date(e.date)}</time>
       ${mobile ? "" : `<span class="p3-event-icon ${e.amountCents < 0 ? "out" : "in"}" aria-hidden="true">${deps.iconSvg(icon)}</span>`}
       <span class="p3-payment-copy"><strong>${escape3(title)}</strong><small>${escape3(subtitle)}${e.dateQuality === "estimated" ? " · Geschat" : ""}</small></span>
       <strong class="${e.amountCents > 0 ? "p3-positive" : ""}">${mobile ? `<span class="sr-only">${e.amountCents < 0 ? "Af" : "Bij"} </span>` : ""}${amount}</strong>`;
       return open ? `<li><button type="button" class="p3-payment p3-payment-button" data-p3-event="${escape3(e.id)}">${row}</button></li>` : `<li class="p3-payment">${row}</li>`;
-    }).join("") || '<li class="p3-empty">Geen toekomstige vaste betalingen of inkomsten binnen deze periode.</li>';
+    }).join("") || '<li class="p3-empty">Geen openstaande vaste betalingen of inkomsten binnen deze periode.</li>';
   }
   function chartMinimumHtml(day, historical, buffer) {
     if (!day) return "";
@@ -7254,12 +7276,28 @@
     const line = '<span class="skeleton-line" aria-hidden="true"></span>';
     return `<span class="ui-skeleton skeleton-${kind}" role="status"><span class="sr-only">${escape3(label)}</span>${line.repeat(rows)}</span>`;
   }
-  function balanceHtml(balance, iconSvg2, bankMarkup = "", hasRecap = false, pending = false) {
+  function balanceHtml(balance, iconSvg2, bankMarkup = "", hasRecap = false, pending = false, closingLabel = "") {
     const balanceTime = new Intl.DateTimeFormat("nl-NL", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Amsterdam" });
     const type = (balance == null ? void 0 : balance.balanceType) === "expected" ? "Verwacht banksaldo" : (balance == null ? void 0 : balance.balanceType) === "available" ? "Beschikbaar banksaldo" : "Geboekt banksaldo";
     const fetchedAt = new Date(balance == null ? void 0 : balance.fetchedAt);
     const balanceSub = (balance == null ? void 0 : balance.source) === "external" ? `${type} · ${escape3(balance.providerType)} · ${date(balance.asOfDate)}${Number.isFinite(fetchedAt.getTime()) ? " · opgehaald " + escape3(balanceTime.format(fetchedAt)) : ""}` : `Reconstructie · ${status(balance == null ? void 0 : balance.status)}`;
-    return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>Huidig saldo</span><strong>${pending && !balance ? loadingSkeleton("amount", "Saldo laden") : (balance == null ? void 0 : balance.balanceCents) == null ? "Saldo onbekend" : money2(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small class="${(balance == null ? void 0 : balance.source) === "external" || (balance == null ? void 0 : balance.status) === "confirmed" ? "p3-extra" : ""}">${balance ? balanceSub : ""}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap ? recapAction(iconSvg2) : ""}${bankMarkup ? `<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>` : ""}</div>`;
+    return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>${closingLabel || "Huidig saldo"}</span><strong>${pending && !balance ? loadingSkeleton("amount", "Saldo laden") : (balance == null ? void 0 : balance.balanceCents) == null ? "Saldo onbekend" : money2(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small class="${(balance == null ? void 0 : balance.source) === "external" || (balance == null ? void 0 : balance.status) === "confirmed" ? "p3-extra" : ""}">${balance && !closingLabel ? balanceSub : ""}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap ? recapAction(iconSvg2) : ""}${bankMarkup ? `<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>` : ""}</div>`;
+  }
+  function historicalOutlook(recap, iconSvg2, bankMarkup, pending = false) {
+    const { balance, space, shortage } = (recap == null ? void 0 : recap.savings) || {};
+    const planning = (recap == null ? void 0 : recap.balanceStatus) === "planning";
+    const label = planning ? "Planningssaldo" : "Eindsaldo";
+    const amount = shortage > 0 ? shortage : space;
+    const title = shortage > 0 ? "Tekort bij maandafsluiting" : "Historische spaarruimte";
+    const detail = balance == null ? "Eindsaldo niet bevestigd" : space == null ? "Oorspronkelijke planning ontbreekt" : planning ? "Op basis van de voorlopige bankstand" : "Bij maandafsluiting";
+    return `<section class="p3-savings-card">
+    <div class="p3-savings-main"><div class="p3-savings-copy${space > 0 ? "" : " is-neutral"}">
+      <h2><span class="p3-mobile">${iconSvg2("piggy")}</span>${title}</h2>
+      <strong class="p3-savings-amount">${pending ? loadingSkeleton("amount", "Maandafsluiting laden") : money2(amount)}</strong>
+      <span class="p3-savings-date">${pending ? "" : detail}</span>
+    </div><img class="p3-savings-art" src="dashboard-house.webp" alt="" aria-hidden="true"></div>
+    ${balanceHtml(pending ? null : { balanceCents: balance }, iconSvg2, bankMarkup, true, pending, label)}
+  </section>`;
   }
   function outlookHtml(p, profile, label, iconSvg2, bankMarkup = "", hasRecap = false, localBalance = null) {
     var _a2, _b2;
@@ -7504,7 +7542,7 @@
       }
     }
     function patchBalance(section, next) {
-      for (const selector of ['button[data-p3-action="balance"] strong', ":scope > small"]) {
+      for (const selector of ['button[data-p3-action="balance"] span:first-child', 'button[data-p3-action="balance"] strong', ":scope > small"]) {
         const current = section.querySelector(selector), incoming = next.querySelector(selector);
         if (current && incoming) current.className = incoming.className;
         if (current && incoming && current.innerHTML !== incoming.innerHTML) current.replaceChildren(...incoming.childNodes);
@@ -7521,7 +7559,7 @@
       if (!icon) return;
       const preview = profile && ((_a2 = deps.latestBankObservations) == null ? void 0 : _a2.call(deps, profile.id));
       const latest2 = preview && deps.localBalance(profile.id, deps.today(), preview);
-      if (latest2) {
+      if (latest2 && deps.month() >= deps.today().slice(0, 7)) {
         const host = icon.closest(".p3-savings-balance");
         const next = document.createElement("template");
         next.innerHTML = balanceHtml(latest2, deps.iconSvg, ((_b2 = deps.bankMarkup) == null ? void 0 : _b2.call(deps, profile)) || "", !!deps.recap);
@@ -7577,12 +7615,13 @@
       const payments = root2.querySelector("[data-p3-payments]");
       const periodLabel = root2.querySelector("[data-p3-period]");
       const asOfDate = deps.today(), month = deps.month(), candidate = deps.state(), scope = deps.scope(), balanceBasis = deps.balanceBasis();
+      const historical = profile && month < asOfDate.slice(0, 7);
       const initialProposal = profile && month === asOfDate.slice(0, 7) && !((_a2 = deps.hasPreview) == null ? void 0 : _a2.call(deps)) ? (_b2 = deps.budgetProposal) == null ? void 0 : _b2.call(deps, profile, month) : null;
       showBudgetNotice(root2, profile, month, scope, initialProposal);
       const keepView = refresh && profile && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.scope === scope && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate;
       if (keepView) error2.textContent = "Prognose wordt bijgewerkt. De getoonde bedragen kunnen nog afwijken.";
       const retain = profile && (outlookBasis == null ? void 0 : outlookBasis.state) === candidate && (outlookBasis == null ? void 0 : outlookBasis.accountProfileId) === profile.id && outlookBasis.scope === scope && outlookBasis.month === month && outlookBasis.asOfDate === asOfDate && outlookBasis.balanceBasis === balanceBasis;
-      const key = profile && {
+      const key = !historical && profile && {
         scope,
         accountProfileId: profile.id,
         month,
@@ -7593,7 +7632,7 @@
       if (!retain && !keepView) {
         outlookBasis = null;
         const local2 = profile && ((_d = deps.localBalance) == null ? void 0 : _d.call(deps, profile.id, asOfDate));
-        updateOutlook(outlook, outlookHtml(null, profile, deps.eventLabel, deps.iconSvg, "", !!deps.recap, local2));
+        updateOutlook(outlook, historical ? historicalOutlook(null, deps.iconSvg, "", true) : outlookHtml(null, profile, deps.eventLabel, deps.iconSvg, "", !!deps.recap, local2));
         updateRecapLink(root2);
         stats.replaceChildren();
       }
@@ -7626,7 +7665,7 @@
         if (!current()) return;
         if ((recorded == null ? void 0 : recorded.status) === "verified" && recorded.result && candidate === deps.state() && balanceBasis === deps.balanceBasis()) {
           const { kpis, chart: chart2, summary } = recorded.result;
-          projection = chart2;
+          projection = { ...chart2, paidFixed: summary.paidFixed };
           outlookBasis = { state: candidate, scope, accountProfileId: profile.id, month, asOfDate, balanceBasis, kpis };
           updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_g = deps.bankMarkup) == null ? void 0 : _g.call(deps, profile)) || "", !!deps.recap));
           updateRecapLink(root2);
@@ -7638,7 +7677,7 @@
           error2.textContent = "";
           periodLabel.textContent = forecastPeriod(chart2);
           drawChart(root2, true);
-          const nextPayments = paymentsHtml(chart2, deps);
+          const nextPayments = paymentsHtml(projection, deps);
           if (payments.innerHTML !== nextPayments) payments.innerHTML = nextPayments;
           showBudgetNotice(root2, profile, month, scope, ((_i = deps.hasPreview) == null ? void 0 : _i.call(deps)) ? recorded.result.budgetProposal : initialProposal);
           return;
@@ -7656,7 +7695,7 @@
         }
         return;
       }
-      const local = keepView && ((_k = deps.localBalance) == null ? void 0 : _k.call(deps, profile.id, asOfDate));
+      const local = !historical && keepView && ((_k = deps.localBalance) == null ? void 0 : _k.call(deps, profile.id, asOfDate));
       if (local) {
         const next = document.createElement("template");
         next.innerHTML = balanceHtml(local, deps.iconSvg, ((_l = deps.bankMarkup) == null ? void 0 : _l.call(deps, profile)) || "", !!deps.recap);
@@ -7676,7 +7715,8 @@
           var _a3, _b3;
           outlookBasis = basis2;
           const { kpis } = basis2;
-          updateOutlook(outlook, outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, ((_a3 = deps.bankMarkup) == null ? void 0 : _a3.call(deps, profile)) || "", !!deps.recap));
+          const bank = ((_a3 = deps.bankMarkup) == null ? void 0 : _a3.call(deps, profile)) || "";
+          updateOutlook(outlook, historical ? historicalOutlook(basis2.recap, deps.iconSvg, bank) : outlookHtml(kpis, profile, deps.eventLabel, deps.iconSvg, bank, !!deps.recap));
           updateRecapLink(root2);
           updateBankSync(root2, profile);
           const nextStats = chartStatsHtml(kpis, deps.iconSvg);
@@ -7694,7 +7734,7 @@
           }
           const balance = deps.selectBalance(accountProfileId, asOfDate, imports);
           const dashboardImports = { state: candidate, imports, accountProfileId, asOfDate, balance, forecasts: /* @__PURE__ */ new Map() };
-          if (balance) {
+          if (balance && !historical) {
             const host = outlook.querySelector(".p3-savings-balance");
             const next = document.createElement("template");
             next.innerHTML = balanceHtml(balance, deps.iconSvg, ((_o = deps.bankMarkup) == null ? void 0 : _o.call(deps, profile)) || "", !!deps.recap);
@@ -7703,29 +7743,30 @@
             await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
             if (!current()) return;
           }
-          const kpis = await deps.project({ accountProfileId, asOfDate, incomeKpis: true, monthEndSavingsMonth: month, withFinancialBasis: true, dashboardImports });
+          const recap = historical ? await deps.recap(profile, month, /* @__PURE__ */ new Date(), { readOnly: true }) : null;
+          const kpis = historical ? null : await deps.project({ accountProfileId, asOfDate, incomeKpis: true, monthEndSavingsMonth: month, withFinancialBasis: true, dashboardImports });
           if (!current()) return;
           if (!(candidate == null ? void 0 : candidate.__finizePartialHistory) && (candidate !== deps.state() || balanceBasis !== deps.balanceBasis())) {
             if (retry < 1) return load(root2, retry + 1, refresh);
             throw new Error("De gegevens wijzigden tijdens het berekenen.");
           }
-          basis = { state: deps.state(), scope, accountProfileId, month, asOfDate, balanceBasis: deps.balanceBasis(), kpis, dashboardImports, projectionInput };
+          basis = { state: deps.state(), scope, accountProfileId, month, asOfDate, balanceBasis: deps.balanceBasis(), recap, kpis, dashboardImports, projectionInput };
           if (!keepView) showKpis(basis);
         }
         const p = await deps.project({ accountProfileId, asOfDate, withFinancialBasis: true, chartOnly: true, dashboardImports: basis.dashboardImports, ...period });
         if (!current()) return;
-        if (basis.state !== deps.state() || basis.balanceBasis !== deps.balanceBasis() || basis.kpis.financialBasis !== p.financialBasis) {
+        if (basis.state !== deps.state() || basis.balanceBasis !== deps.balanceBasis() || !historical && basis.kpis.financialBasis !== p.financialBasis) {
           if (retry < 1) return load(root2, retry + 1, refresh);
           if (!keepView) outlookBasis = null;
           throw new Error("De gegevens wijzigden tijdens het berekenen. Open het dashboard opnieuw.");
         }
         if (keepView) showKpis(basis);
-        projection = p;
+        projection = { ...p, paidFixed: lastSummary == null ? void 0 : lastSummary.paidFixed };
         updateBankSync(root2, profile);
         error2.textContent = "";
         periodLabel.textContent = forecastPeriod(p);
         drawChart(root2, true);
-        const nextPayments = paymentsHtml(p, deps);
+        const nextPayments = paymentsHtml(projection, deps);
         if (payments.innerHTML !== nextPayments) payments.innerHTML = nextPayments;
         const budgetProposal = month === asOfDate.slice(0, 7) ? candidate === deps.state() ? initialProposal : (_p = deps.budgetProposal) == null ? void 0 : _p.call(deps, profile, month) : null;
         showBudgetNotice(root2, profile, month, scope, budgetProposal);
@@ -17910,7 +17951,7 @@
   }
   function dashboardProjectionVariant(owner, date2, filter, custom) {
     const audience = projectionAudience();
-    return JSON.stringify([owner, date2, filter, custom, ...audience ? [audience] : []]);
+    return JSON.stringify([owner, date2, filter, custom, ...audience ? [audience] : [], "open-payments-v1"]);
   }
   var financialDialogSelector = ".modal-backdrop.open > .modal, #u4ImportModalRoot.open > .u4-import-modal, dialog[open]";
   var deferredFinancialRefresh = false, deferredFinancialFrame = 0;
@@ -18234,7 +18275,8 @@
           total: basis.distributable,
           active: (_e = basis.activeMembers) != null ? _e : 2
         } : null;
-        return { income, mobileIncome, expenses, budget, used, mobileBudgets, allowances, explanation, retainedJointIncome: r.forecast.allowanceBasis.retainedJointIncome || 0, allowanceDistribution: [r.dion.zakgeld, r.dara.zakgeld], goals };
+        const paidFixed = selectTransactionProjections(state, { month, dimension: "fixed", account: owner }).filter((row) => row.fixedOccurrenceId).map((row) => ({ id: row.fixedOccurrenceId, accountProfileId: row.transaction.accountProfileId }));
+        return { income, mobileIncome, expenses, budget, used, mobileBudgets, allowances, explanation, paidFixed, retainedJointIncome: r.forecast.allowanceBasis.retainedJointIncome || 0, allowanceDistribution: [r.dion.zakgeld, r.dara.zakgeld], goals };
       }),
       eventLabel: (event2) => {
         var _a2, _b2, _c2;
@@ -24077,8 +24119,8 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
   };
   window.openBankAccountDetails = openBankAccountDetails;
-  async function loadDashboardRecap(profile, month, now) {
-    var _a2, _b2, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
+  async function loadDashboardRecap(profile, month, now, { readOnly = false } = {}) {
+    var _a2, _b2, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q;
     const householdId = CloudAdapter.importScope();
     const book = currentBook();
     if (!recapAvailable(month, now)) throw new Error("De maandrecap is nog niet beschikbaar.");
@@ -24088,13 +24130,13 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       accountProfileId: profile.id,
       month,
       kind: "month-recap",
-      variant: JSON.stringify(["booked-income-and-goals-v2", today.slice(0, 7) === month ? today : "historical", audience])
+      variant: JSON.stringify(["booked-income-and-goals-v3", today.slice(0, 7) === month ? today : "historical", audience])
     };
     const cached = await store.projections.readProjection(projectionKey).catch(() => null);
     if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth())
       throw new Error("De maand of rekening is gewijzigd. Open de maandrecap opnieuw.");
     const currentHash = (_c2 = previewHeadHash()) != null ? _c2 : ((_a2 = DataAdapter.verifiedBase) == null ? void 0 : _a2.state) === committedStateSnapshot ? (_b2 = DataAdapter.verifiedBase) == null ? void 0 : _b2.sha256 : null;
-    if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === currentHash && audience === projectionAudience()) return cached.result;
+    if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === currentHash && audience === projectionAudience() && (((_d = cached.result) == null ? void 0 : _d.current) || ((_e = cached.result) == null ? void 0 : _e.historicalSavings))) return cached.result;
     await ensureFinancialBook();
     const ensureContext = () => {
       if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth() || !state.accountProfiles.some((row) => row.id === profile.id && row.accountOwner === profile.accountOwner))
@@ -24126,7 +24168,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const originalState = state, verifiedBase = DataAdapter.verifiedBase;
     let imports = [], importsAvailable = true, source = null;
     try {
-      if (!state.__finizePartialHistory && !(currentBook() === "personal" && ((_d = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _d.householdId))) {
+      if (!state.__finizePartialHistory && !(currentBook() === "personal" && ((_f = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _f.householdId))) {
         source = await store.projections.readSourceImports();
         imports = source.imports;
       } else imports = await window.FinizeUpdate4.importStore.listImports();
@@ -24135,9 +24177,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
     ensureContext();
     const owner = profile.accountOwner;
-    const knownGoals = new Map((((_e = state.spaardoelen) == null ? void 0 : _e[owner]) || []).map((goal) => [goal.id, goal]));
+    const knownGoals = new Map((((_g = state.spaardoelen) == null ? void 0 : _g[owner]) || []).map((goal) => [goal.id, goal]));
     const historicalGoals = /* @__PURE__ */ new Map();
-    for (const entry of ((_g = (_f = state.spaardoelGeschiedenis) == null ? void 0 : _f[u2HistoryKey(owner, month)]) == null ? void 0 : _g.transacties) || [])
+    for (const entry of ((_i = (_h = state.spaardoelGeschiedenis) == null ? void 0 : _h[u2HistoryKey(owner, month)]) == null ? void 0 : _i.transacties) || [])
       historicalGoals.set(entry.doelId, { id: entry.doelId, naam: entry.doelNaam });
     for (const entry of state.savingsGoalLedger || []) {
       if (entry.month === month && entry.transactionId && knownGoals.has(entry.goalId) && !historicalGoals.has(entry.goalId))
@@ -24151,7 +24193,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       scope: scope(),
       imports,
       importsAvailable,
-      primary: ((_h = profile.liquidity) == null ? void 0 : _h.primaryForOwner) === true,
+      primary: ((_j = profile.liquidity) == null ? void 0 : _j.primaryForOwner) === true,
       monthlyForecast: (candidate, period) => monthlyFinancialForecast(period, candidate),
       allocate: (goals, pot) => calcGroep(goals, pot, reference),
       goalTarget: u2GoalTarget,
@@ -24160,17 +24202,17 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       distribute: u2DistributeCents,
       historicalGoals: [...historicalGoals.values()]
     };
-    const closure = (_i = state.monthRecords) == null ? void 0 : _i[month];
-    const savedClosure = (_j = closure == null ? void 0 : closure.closureHistory) == null ? void 0 : _j.find((entry) => entry.id === closure.activeClosureId);
-    const proof = (_m = (_k = closure == null ? void 0 : closure.historicalPlanBases) == null ? void 0 : _k[profile.id]) != null ? _m : (_l = savedClosure == null ? void 0 : savedClosure.financialSnapshot) == null ? void 0 : _l.historicalPlanBasis;
-    if (month !== today.slice(0, 7) && (proof == null ? void 0 : proof.manifest) && CloudAdapter.isConnected() && !state.__finizePartialHistory && !readHistoricalSavings(state, month, profile.id, recapOptions.scope)) {
+    const closure = (_k = state.monthRecords) == null ? void 0 : _k[month];
+    const savedClosure = (_l = closure == null ? void 0 : closure.closureHistory) == null ? void 0 : _l.find((entry) => entry.id === closure.activeClosureId);
+    const proof = (_o = (_m = closure == null ? void 0 : closure.historicalPlanBases) == null ? void 0 : _m[profile.id]) != null ? _o : (_n = savedClosure == null ? void 0 : savedClosure.financialSnapshot) == null ? void 0 : _n.historicalPlanBasis;
+    if (month !== today.slice(0, 7) && (proof == null ? void 0 : proof.manifest) && CloudAdapter.isConnected() && !readHistoricalSavings(state, month, profile.id, recapOptions.scope)) {
       try {
         const original2 = await CloudAdapter.cloudStore().hydrate(proof.manifest);
         ensureContext();
         if (original2.activeGeneration !== proof.generation) throw new Error("Afsluitgeneratie wijkt af van het planbewijs.");
         let householdState = null;
         if (proof.household) {
-          if (currentBook() !== "personal" || ((_n = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _n.householdId) !== proof.household.id)
+          if (currentBook() !== "personal" || ((_p = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _p.householdId) !== proof.household.id)
             throw new Error("Het oorspronkelijke huishoudboek is niet toegankelijk.");
           const firestore = CloudAdapter.modules.firestore;
           const ref = firestore.doc(CloudAdapter.db, "householdBooks", proof.household.id, "budgetState", "current");
@@ -24186,7 +24228,14 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           source: proof,
           options: { ...recapOptions, imports: [], importsAvailable: false }
         });
-        if (sealed) await commitChange(() => {
+        ensureContext();
+        if (sealed && (readOnly || state.__finizePartialHistory)) {
+          const copy11 = { ...state, monthRecords: { ...state.monthRecords, [month]: {
+            ...closure,
+            historicalSavings: { ...closure == null ? void 0 : closure.historicalSavings }
+          } } };
+          if (recordHistoricalSavings(copy11, sealed)) return selectMonthRecap(copy11, recapOptions);
+        } else if (sealed) await commitChange(() => {
           ensureContext();
           recordHistoricalSavings(state, sealed);
         }, { render: false });
@@ -24196,7 +24245,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
     ensureContext();
     const result2 = selectMonthRecap(state, recapOptions);
-    if (importsAvailable && originalState === state && (verifiedBase == null ? void 0 : verifiedBase.state) === committedStateSnapshot && verifiedBase === DataAdapter.verifiedBase && ((_o = source == null ? void 0 : source.basis) == null ? void 0 : _o.sha256) === (verifiedBase == null ? void 0 : verifiedBase.sha256) && (source == null ? void 0 : source.basis) && audience === projectionAudience()) {
+    if (importsAvailable && originalState === state && (verifiedBase == null ? void 0 : verifiedBase.state) === committedStateSnapshot && verifiedBase === DataAdapter.verifiedBase && ((_q = source == null ? void 0 : source.basis) == null ? void 0 : _q.sha256) === (verifiedBase == null ? void 0 : verifiedBase.sha256) && (source == null ? void 0 : source.basis) && audience === projectionAudience()) {
       const held = JSON.parse(JSON.stringify(result2));
       setTimeout(() => void store.projections.saveProjection({
         key: projectionKey,

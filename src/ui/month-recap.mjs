@@ -82,7 +82,7 @@ function recapScenes(data, {escape, money, iconSvg, categoryIconName, goalIconNa
   const savingsResult = hasShortage ? hero('Tekort voor ' + nextMonth, shortage, {
     style: 'recap-shortage', icon: 'warning',
     text: 'Dit bedrag kom je tekort om ' + nextMonth + ' rond te komen met behoud van je buffer.'
-  }) : hero('Daadwerkelijk beschikbaar om te sparen', space, {
+  }) : hero(data.current?'Daadwerkelijk beschikbaar om te sparen':'Historische spaarruimte', space, {
     style: 'recap-dark', icon: 'wallet',
     text: space === null ? 'De spaarruimte is niet vast te stellen.' :
       data.current ? 'Op basis van de laatst beschikbare rekeningstand.' :
@@ -104,20 +104,21 @@ function recapScenes(data, {escape, money, iconSvg, categoryIconName, goalIconNa
   const savingsScene = hasShortage ? savingsResult + breakdown + savingsActual : savingsActual + savingsResult + breakdown;
   const hasProposal = data.goals.some(row => row.next !== null);
   const proposed = data.goals.reduce((sum, row) => sum + (row.next || 0), 0);
-  const allocation = card(`<h2>${data.current ? 'Te verdelen over spaardoelen' : 'Ingelegd in ' + month.toLowerCase()}</h2>
-    ${amount(data.current ? hasProposal ? proposed : null : data.goals.some(row => row.paid !== null) ?
-      data.goals.reduce((sum, row) => sum + (row.paid || 0), 0) : null)}
+  const allocation = !data.current ? hero('Ingelegd in ' + month.toLowerCase(),activity?.deposited ?? null,{
+    text:activity?'Geboekte inleg vóór aftrek van opnames.':'De boekingen zijn niet volledig beschikbaar.'
+  }) + data.savingsByGoal.filter(row => row.deposited > 0).map(row =>
+    card(line(escape(row.name),money(row.deposited)))).join('') :
+    card(`<h2>Te verdelen over spaardoelen</h2>
+    ${amount(hasProposal ? proposed : null)}
     ${proposed > 0 ? `<div class="recap-stack recap-goal-stack" aria-hidden="true">${data.goals.filter(row => row.next > 0)
       .map(row => `<span style="--recap-share:${ratio(row.next, proposed)}%"></span>`).join('')}</div>` : ''}
     ${hasProposal && space > proposed ? note(money(space - proposed) + ' blijft onverdeeld.') : ''}
     `, 'recap-hero') + data.goals.map(({goal, paid, next}) => card(`<div class="recap-tile recap-goal">
       ${icon(goalIconName(goal))}<div><h3>${escape(goal.naam)}</h3>
-      ${data.current ? note('Nog over te maken') : note('Deze maand ingelegd')}</div>
-      <strong class="recap-subamount">${money(data.current ? next : paid)}</strong></div>
-      ${data.current ? note('Deze maand ingelegd · ' + money(paid)) : ''}`
-    )).join('') + (data.current
-    ? (data.goals.length ? note('Advies · overboeken doe je zelf.') : empty('Er zijn geen spaardoelen voor deze rekening.'))
-    : empty('Een voorstel voor deze maand is niet beschikbaar. Historische doelinstellingen zijn niet vastgelegd.'));
+      ${note('Nog over te maken')}</div>
+      <strong class="recap-subamount">${money(next)}</strong></div>
+      ${note('Deze maand ingelegd · ' + money(paid))}`
+    )).join('') + (data.goals.length ? note('Advies · overboeken doe je zelf.') : empty('Er zijn geen spaardoelen voor deze rekening.'));
 
   const impacts = data.goals.filter(row => row.impact).map(({goal, impact}) => {
     const name = escape(goal.naam);
