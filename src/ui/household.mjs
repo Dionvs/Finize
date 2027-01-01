@@ -6,6 +6,7 @@ export function householdControls({linked,full,editable,division}) {
     ${!linked ? '<button type="button" class="primary" data-house-action="create">Huishouden aanmaken</button><label>Uitnodigingslink<input type="url" data-house-link required></label><button type="button" class="ghost" data-house-action="join">Aansluiten bij huishouden</button><div data-house-inbox></div>' : ''}
     ${linked && !full ? '<button type="button" class="ghost" data-house-action="link">Uitnodigingslink maken</button><label hidden data-house-result>Uitnodigingslink<input readonly data-house-url></label><button type="button" class="ghost" data-house-action="copy" hidden>Link kopiëren</button><label>E-mailadres van partner<input type="email" data-house-email required></label><button type="button" class="primary" data-house-action="email">Partner uitnodigen</button>' : ''}
     ${editable ? `<label>Zakgeldverdeling<select data-house-method><option value="standard">Standaardverdeling</option><option value="percent" ${percent?'selected':''}>Vrije percentages</option></select></label>
+    <p class="hint" data-house-standard ${percent?'hidden':''}>${!percent && division?.calculationVersion!==2?'Voor deze maand geldt nog de oude standaard. ':''}Bij opslaan worden vanaf de gekozen maand eerst de 50/50-lasten afgetrokken. Het resterende inkomen bepaalt de verhouding, zonder minimum.</p>
     <div data-house-percent ${percent?'':'hidden'}><label><span data-first-name></span><span class="field-unit" data-unit="%"><input type="number" step="0.01" min="0" max="100" data-first required value="${first}"></span></label>
     <label><span data-second-name></span><span class="field-unit" data-unit="%"><input type="number" step="0.01" min="0" max="100" data-second required value="${second}"></span></label>
     <p>Bij deze methode heeft de individuele vaste lastenverdeling geen invloed op het uiteindelijke zakgeld.</p></div>
@@ -21,7 +22,10 @@ export function bindHouseholdControls(root,{auth,linked,month,names,saveDivision
   if(method){
     find('[data-first-name]').textContent=names[0];
     find('[data-second-name]').textContent=names[1];
-    method.onchange=()=>find('[data-house-percent]').hidden=method.value!=='percent';
+    method.onchange=()=>{
+      find('[data-house-percent]').hidden=method.value!=='percent';
+      find('[data-house-standard]').hidden=method.value==='percent';
+    };
     for(const [edited,other] of [[first,second],[second,first]]) edited.oninput=()=>{
       if(edited.value!=='' && edited.validity.valid){
         other.value=Math.round((100-edited.valueAsNumber)*100)/100;
@@ -71,7 +75,9 @@ export function bindHouseholdControls(root,{auth,linked,month,names,saveDivision
         case 'division':
           if(method.value==='percent' && [first,second].map(field=>field.reportValidity()).includes(false))return;
           if(method.value==='percent' && Math.round((first.valueAsNumber+second.valueAsNumber)*100)!==10000)throw new Error('De percentages moeten samen 100% zijn.');
-          await saveDivision(month,method.value,first.valueAsNumber);status.textContent='Verdeling opgeslagen vanaf '+month+'.';break;
+          await saveDivision(month,method.value,first.valueAsNumber);
+          if(method.value==='standard')find('[data-house-standard]').textContent='Na aftrek van de 50/50-lasten bepaalt het resterende inkomen de verhouding, zonder minimum.';
+          status.textContent='Verdeling opgeslagen vanaf '+month+'.';break;
       }
     }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
   });

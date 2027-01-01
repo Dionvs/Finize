@@ -6469,6 +6469,12 @@ button.overview-kpi-action:hover{background:#fffdf9 !important}
 }
 .p3-dashboard .p3-link{font-size:13px;font-weight:700;color:var(--action-primary);white-space:normal}
 .p3-summary{display:block!important}
+.u3-admin-head .allowance-info{min-width:44px;min-height:44px;padding:0;font-size:1.125rem;vertical-align:middle}
+.allowance-steps{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.allowance-steps summary{cursor:pointer}
+.allowance-step{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px;padding-block:10px;border-bottom:1px solid var(--border-default)}
+.allowance-step span{grid-column:1/-1;color:var(--text-secondary)}
+.allowance-step strong:last-child{text-align:right}
 .p3-allowance{border-top:1px solid var(--border-default);padding-top:13px}
 .p3-allowance-grid{display:grid;grid-template-columns:1fr 1fr;margin:12px 0 3px}
 .p3-allowance-row{display:flex;flex-direction:column;gap:2px;margin:0;padding:0 12px 0 0;border:0}

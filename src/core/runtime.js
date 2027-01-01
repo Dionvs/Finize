@@ -1380,7 +1380,7 @@ function newBookState(assignment){
   const members=globalThis.FinizeAuth?.householdMembers || [];
   const personal=assignment.book!=='household';
   const section=()=>({vasteLasten:[],variabel:[]});
-  const scenario=()=>({verdeling:{minimumDion:0},spaarpotDezeMaand:0,gezamenlijk:{...section(),hypotheek:[]},dion:section(),dara:section()});
+  const scenario=()=>({verdeling:personal?{minimumDion:0}:{history:[{effectiveFrom:'0000-01',method:'standard',calculationVersion:2}]},spaarpotDezeMaand:0,gezamenlijk:{...section(),hypotheek:[]},dion:section(),dara:section()});
   const person=role=>({naam:(personal && role==='dion' ? assignment.displayName : members.find(m=>m.role===role)?.displayName) || 'Partner', salaris:0, vasteTeruggaven:[]});
   return {meta:{book:personal?'personal':'household',bookOwner:personal?activeAuthSession.user.uid:assignment.householdId,scenario:'voor',selectedMonth:monthKey(),schemaVersion:1},
     personen:{dion:person('dion'),dara:person('dara')},voor:scenario(),na:scenario(),spaardoelen:{gezamenlijk:[],dion:[],dara:[]}};
@@ -1396,7 +1396,7 @@ function defaultState(){
       dara: { naam:'Dara', salaris:3010, vasteTeruggaven: [] },
     },
     voor: {
-      verdeling: { minimumDion: 0.40 },
+      verdeling: { history:[{effectiveFrom:'0000-01',method:'standard',calculationVersion:2}] },
       spaarpotDezeMaand: 0,
       gezamenlijk: {
         vasteLasten: [
@@ -4157,7 +4157,7 @@ function renderDashboard(){
       else if(event.type==='fixed')u3OpenPlanning(state.accountProfiles.find(p=>p.id===event.accountProfileId)?.accountOwner||'gezamenlijk');
       else if(event.type==='income')u3OpenPlanning(state.accountProfiles.find(p=>p.id===event.accountProfileId)?.accountOwner||'gezamenlijk');
     }),navigate:tab=>{activeTab=tab;renderActiveTab();},
-    modal:(html,onEvent,title='Vooruitblik')=>{const opened=u3AdminModal(`<div class="u3-admin-head"><div>${textSafe(title)}</div><button type="button" class="text-button" data-u3-close>Sluiten</button></div>`+html);opened.modal.querySelectorAll('[data-p3-event]').forEach(button=>button.onclick=()=>onEvent(button.dataset.p3Event));},
+    modal:(html,onEvent,title='Vooruitblik',headerAction='')=>{const opened=u3AdminModal(`<div class="u3-admin-head"><div>${textSafe(title)}${headerAction}</div><button type="button" class="text-button" data-u3-close>Sluiten</button></div>`+html);opened.modal.querySelectorAll('[data-p3-event]').forEach(button=>button.onclick=()=>onEvent(button.dataset.p3Event,button));},
     summary:owner=>withConfirmedFinancialView(()=>{
       if(dashboardPreview)return dashboardPreview.result.summary;
       const r=calcScenario(state),month=getSelectedMonth();
@@ -4172,7 +4172,14 @@ function renderDashboard(){
       const mobileIncome=incomeOverview?dashboardIncomeDisplay(incomeOverview,owner,month).total:null;
       const expenses=sumTransactionEffects(state,'realExpense',{month,account:owner});
       const mobileBudgets=dashboardBudgetUsage(state,month,owner,budgets);
-      return {income,mobileIncome,expenses,budget,used,mobileBudgets,allowances,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
+      const division=allowanceDivision(state,month);
+      const basis=r.forecast.allowanceBasis;
+      const explanation=owner==='gezamenlijk' && currentBook()!=='personal' ? {
+        month:monthLabel(month),division,calculation:basis.calculation,
+        plan:basis.owners.gezamenlijk,total:basis.distributable,
+        active:basis.activeMembers??2
+      } : null;
+      return {income,mobileIncome,expenses,budget,used,mobileBudgets,allowances,explanation,retainedJointIncome:r.forecast.allowanceBasis.retainedJointIncome||0,allowanceDistribution:[r.dion.zakgeld,r.dara.zakgeld],goals};
     }),
     eventLabel:event=>{
       if(dashboardPreview)return dashboardPreview.result.display?.[event.id]?.label || 'Betaling';
@@ -7213,6 +7220,12 @@ function renderSettings(){
   function renderDivisionControls(host,month){
     const controls=document.createElement('div');
     controls.innerHTML=householdControls({linked,full:!currentBook() || members.length>=2,editable,division:allowanceDivision(state,month)});
+    if(editable && window.innerWidth>=768){
+      const label=document.createElement('p');
+      label.className='hint';
+      label.textContent='Ingangsmaand · '+monthLabel(month);
+      controls.prepend(label);
+    }
     host.replaceChildren(controls);
     bindHouseholdControls(controls,{auth,month,names:['dion','dara'].map(ownerLabel),
       saveDivision:(month,method,first)=>commitChange(target=>setAllowanceDivision(target,month,method,first),{render:false,throwOnError:true}),
@@ -8665,6 +8678,9 @@ function u3RecurringRows(kind){
   return state.recurringFixedExpenses||[];
 }
 function incomeRatioLabel(){
+  const division=allowanceDivision(state,getSelectedMonth());
+  if(division.method==='percent')return 'Naar rato';
+  if(division.calculationVersion===2)return 'Naar rato na 50/50-lasten';
   const minimum=state.planning?.verdeling?.minimumDion ?? .4;
   return minimum>0?'Naar rato · '+ownerLabel('dion')+' minimaal '+Math.round(minimum*100)+'%':'Naar rato';
 }

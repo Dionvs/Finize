@@ -1150,11 +1150,13 @@
     return latest((_b2 = (_a2 = state2.planning) == null ? void 0 : _a2.verdeling) == null ? void 0 : _b2.history, month) || { method: "standard" };
   }
   function setAllowanceDivision(state2, month, method, firstPercent) {
+    var _a2, _b2;
     assertPlanningMonth(month);
     if (!["standard", "percent"].includes(method)) throw new Error("Kies een geldige verdeelmethode.");
     if (method === "percent" && (!Number.isFinite(firstPercent) || firstPercent < 0 || firstPercent > 100 || Math.abs(firstPercent * 100 - Math.round(firstPercent * 100)) > 1e-8)) throw new Error("Vul een percentage tussen 0 en 100 in.");
+    if (((_b2 = (_a2 = state2.monthRecords) == null ? void 0 : _a2[month]) == null ? void 0 : _b2.status) === "afgesloten") throw new Error("Kies een open ingangsmaand voor de zakgeldverdeling.");
     const division = state2.planning.verdeling;
-    const entry = method === "percent" ? { effectiveFrom: month, method, firstPercent } : { effectiveFrom: month, method };
+    const entry = method === "percent" ? { effectiveFrom: month, method, firstPercent } : { effectiveFrom: month, method, calculationVersion: 2 };
     division.history = [...(division.history || []).filter((row) => row.effectiveFrom !== month), entry].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
   }
   function snapshot(item) {
@@ -1455,7 +1457,7 @@
     const errors = [];
     if (!plain(state2.planning) || !plain(state2.planning.verdeling)) errors.push("planning ontbreekt.");
     const division = (_b2 = (_a2 = state2.planning) == null ? void 0 : _a2.verdeling) == null ? void 0 : _b2.history;
-    if (division !== void 0 && (!Array.isArray(division) || division.some((entry) => !entry || !/^\d{4}-(0[1-9]|1[0-2])$/.test(entry.effectiveFrom) || !["standard", "percent"].includes(entry.method) || entry.method === "percent" && (!Number.isFinite(entry.firstPercent) || entry.firstPercent < 0 || entry.firstPercent > 100)))) errors.push("Ongeldige historische zakgeldverdeling.");
+    if (division !== void 0 && (!Array.isArray(division) || division.some((entry) => !entry || !/^\d{4}-(0[1-9]|1[0-2])$/.test(entry.effectiveFrom) || !["standard", "percent"].includes(entry.method) || entry.calculationVersion !== void 0 && (entry.method !== "standard" || entry.calculationVersion !== 2) || entry.method === "percent" && (!Number.isFinite(entry.firstPercent) || entry.firstPercent < 0 || entry.firstPercent > 100)))) errors.push("Ongeldige historische zakgeldverdeling.");
     if (!Array.isArray(state2.recurringFixedExpenses)) errors.push("recurringFixedExpenses moet één lijst zijn.");
     const recurring = [...Array.isArray(state2.recurringFixedExpenses) ? state2.recurringFixedExpenses : [], ...state2.recurringIncomeSources || []];
     const ids = /* @__PURE__ */ new Set();
@@ -2932,6 +2934,37 @@
   function forecastVariableExpense(row) {
     return row.effects.realExpense > 0 && !row.fixedOccurrenceId ? row.effects.budgetImpact : 0;
   }
+  function proportionalCents(total2, weight, sum2) {
+    const numerator = BigInt(total2) * BigInt(weight);
+    const denominator = BigInt(sum2);
+    const remainder = (numerator % denominator + denominator) % denominator;
+    const floor = (numerator - remainder) / denominator;
+    return Number(remainder * /* @__PURE__ */ BigInt("2") >= denominator ? floor + /* @__PURE__ */ BigInt("1") : floor);
+  }
+  function allowanceAfterEqualCosts(income, equalReserve, distributable) {
+    const equal3 = cents2(equalReserve);
+    const firstHalf = Math.round(equal3 / 2);
+    const secondHalf = equal3 - firstHalf;
+    const first = cents2(income.dion) - firstHalf;
+    const second = cents2(income.dara) - secondHalf;
+    const positiveTotal = Math.max(0, first) + Math.max(0, second);
+    const weight = positiveTotal ? Math.max(0, first) : 1;
+    const denominator = positiveTotal || 2;
+    const total2 = cents2(distributable);
+    const shortfallA = Math.min(first, 0), shortfallB = Math.min(second, 0);
+    const share = shortfallA + proportionalCents(total2 - shortfallA - shortfallB, weight, denominator);
+    return {
+      ratio: weight / denominator,
+      amounts: [share / 100, (total2 - share) / 100],
+      income: [income.dion, income.dara],
+      jointIncome: income.gezamenlijk,
+      retainedFraction: first > 0 && second > 0 && total2 >= 0 ? total2 / positiveTotal : null,
+      equal: [firstHalf / 100, secondHalf / 100],
+      remaining: [first / 100, second / 100],
+      reserves: [(first - share) / 100, (second - (total2 - share)) / 100],
+      noPositiveIncome: positiveTotal === 0
+    };
+  }
   function financialForecastForMonth(state2, month, options = {}) {
     return withRenderTransactionProjections(() => forecastForMonth(state2, month, options));
   }
@@ -3005,26 +3038,40 @@
     const jointSavingFunding = money(jointFundedSavings.dion + jointFundedSavings.dara);
     const carriedIncome = money((_g = (_f = (_e = state2.planning) == null ? void 0 : _e.verdeling) == null ? void 0 : _f.legacyRetainedIncomeByMonth) == null ? void 0 : _g[month]);
     const retainedJointIncome = money(carriedIncome + ACCOUNT_CONTEXTS.reduce((sum2, owner) => sum2 + owners3[owner].income - allowanceIncome[owner], 0));
-    const dion = owners3.dion, dara = owners3.dara, joint = owners3.gezamenlijk, incomeBasis = money(dion.income + dara.income), distributionIncomeBasis = money(allowanceIncome.dion + allowanceIncome.dara), minimum = Number((_j = (_i = (_h = state2.planning) == null ? void 0 : _h.verdeling) == null ? void 0 : _i.minimumDion) != null ? _j : 0.4), ratioDion = Math.max(minimum, distributionIncomeBasis > 0 ? allowanceIncome.dion / distributionIncomeBasis : 0), ratioDara = 1 - ratioDion;
+    const dion = owners3.dion, dara = owners3.dara, joint = owners3.gezamenlijk;
+    const incomeBasis = money(dion.income + dara.income);
+    const distributionIncomeBasis = money(allowanceIncome.dion + allowanceIncome.dara);
     const burden = (owner) => money(owner.fixedBurden + owner.variableBurden + owner.savingsDeposit - (owner.existingCapitalDeposit || 0) - (jointFundedSavings[owner.owner] || 0) + (owner.owner === "gezamenlijk" ? jointSavingFunding : 0) - owner.unusedSavings - owner.refundCashflow);
-    const savingsOverrides = ((_k = state2.monthlySavingOverrides) == null ? void 0 : _k[month]) || {};
+    const savingsOverrides = ((_h = state2.monthlySavingOverrides) == null ? void 0 : _h[month]) || {};
     const jointPlan = allowanceOwners.gezamenlijk;
-    jointPlan.savingsReserve = money(Object.hasOwn(savingsOverrides, "gezamenlijk") ? savingsOverrides.gezamenlijk : (_l = state2.planning) == null ? void 0 : _l.spaarpotDezeMaand);
+    jointPlan.savingsReserve = money(Object.hasOwn(savingsOverrides, "gezamenlijk") ? savingsOverrides.gezamenlijk : (_i = state2.planning) == null ? void 0 : _i.spaarpotDezeMaand);
     jointPlan.totalReserve = money(jointPlan.fixedReserve + jointPlan.budgetReserve + jointPlan.savingsReserve);
     const distributable = money(distributionIncomeBasis + allowanceIncome.gezamenlijk - jointPlan.totalReserve);
-    const ratioCosts = money(jointPlan.totalReserve - equalJointReserve - allowanceIncome.gezamenlijk);
-    dion.allowance = money(allowanceIncome.dion - equalJointReserve * 0.5 - ratioCosts * ratioDion);
-    dara.allowance = money(allowanceIncome.dara - equalJointReserve * 0.5 - ratioCosts * ratioDara);
     const division = allowanceDivision(state2, month);
+    const active2 = members == null ? void 0 : members.filter((member) => member.fromMonth <= month);
+    let ratioDion, calculation;
+    if (division.method === "standard" && division.calculationVersion === 2) {
+      calculation = allowanceAfterEqualCosts(allowanceIncome, equalJointReserve, distributable);
+      ratioDion = calculation.ratio;
+      [dion.allowance, dara.allowance] = calculation.amounts;
+    } else {
+      const minimum = Number((_l = (_k = (_j = state2.planning) == null ? void 0 : _j.verdeling) == null ? void 0 : _k.minimumDion) != null ? _l : 0.4);
+      ratioDion = Math.max(minimum, distributionIncomeBasis > 0 ? allowanceIncome.dion / distributionIncomeBasis : 0);
+      const ratioCosts = money(jointPlan.totalReserve - equalJointReserve - allowanceIncome.gezamenlijk);
+      dion.allowance = money(allowanceIncome.dion - equalJointReserve * 0.5 - ratioCosts * ratioDion);
+      dara.allowance = money(allowanceIncome.dara - equalJointReserve * 0.5 - ratioCosts * (1 - ratioDion));
+    }
+    const ratioDara = 1 - ratioDion;
     const legacyPersonal = usesLegacyPersonalPlanning(state2, month);
     if (((_m = state2.meta) == null ? void 0 : _m.book) === "personal") {
+      calculation = void 0;
       const personalRole = state2.meta.personalRole || "dion";
       const receipts = rows.filter((p) => p.accountContext === personalRole && p.transactionType === "maandelijkse-bijdrage" && p.effects.accountCashflow !== 0);
       dion.allowance = 0;
       dara.allowance = 0;
       owners3[personalRole].allowance = !legacyPersonal && receipts.length ? money(receipts.reduce((sum2, p) => sum2 + p.effects.accountCashflow, 0)) : personalAllowance;
     } else if (members || division.method === "percent") {
-      const active2 = members == null ? void 0 : members.filter((member) => member.fromMonth <= month);
+      if (active2 && active2.length < 2) calculation = void 0;
       if ((active2 == null ? void 0 : active2.length) === 0) {
         dion.allowance = 0;
         dara.allowance = 0;
@@ -3056,7 +3103,11 @@
       household.income = availableIncome(role);
       household.available = owners3[role].available;
     }
-    return { month, owners: owners3, household, ratioDion, ratioDara, distributable, allowanceBasis: { owners: allowanceOwners, distributable, income: money(distributionIncomeBasis + allowanceIncome.gezamenlijk), ...retainedJointIncome ? { retainedJointIncome } : {} }, coverage: coverageAllocationStatus(state2) };
+    const allowanceBasis = { owners: allowanceOwners, distributable, income: money(distributionIncomeBasis + allowanceIncome.gezamenlijk) };
+    if (retainedJointIncome) allowanceBasis.retainedJointIncome = retainedJointIncome;
+    if (calculation) allowanceBasis.calculation = { ...calculation, otherFixed: money(jointPlan.fixedReserve - equalJointReserve) };
+    if (active2 && active2.length < 2) allowanceBasis.activeMembers = active2.length;
+    return { month, owners: owners3, household, ratioDion, ratioDara, distributable, allowanceBasis, coverage: coverageAllocationStatus(state2) };
   }
 
   // src/core/personal-month-summary.mjs
@@ -6814,6 +6865,36 @@
   var money2 = (cents6) => Number.isSafeInteger(cents6) ? new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(cents6 / 100) : "—";
   var date = (value) => value ? new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "short", timeZone: "UTC" }).format(/* @__PURE__ */ new Date(value + "T12:00:00Z")) : "Datum onbekend";
   var status = (value) => ({ projected: "Prognose", confirmed: "Bevestigd", provisional: "Voorlopig", incomplete: "Onvolledig", unknown: "Onbekend", actual: "Werkelijk", planned: "Gepland" })[value] || "Onbekend";
+  function allowanceExplanation(data, eur2) {
+    if (!data.explanation) return "";
+    const { month, division, calculation, plan, total: total2, active: active2 } = data.explanation;
+    const title = `<strong>${escape3(month)}</strong>`;
+    if (active2 < 2) return title + (active2 === 1 ? "<p>Het enige actieve lid krijgt het volledige zakgeld.</p>" : "<p>Deze maand zijn er geen actieve leden.</p>");
+    const percentage = (value) => value.toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
+    if (division.method === "percent") {
+      return title + `<p>Vrije percentages van ${eur2(total2)}</p>` + data.allowances.map((person, index) => `<p>${escape3(person.name)} · ${percentage(index ? 100 - division.firstPercent : division.firstPercent)} · ${eur2(person.amount)}</p>`).join("");
+    }
+    if (!calculation) return title + "<p>De oude standaard gebruikt de inkomensverhouding vóór aftrek van de 50/50-lasten.</p>";
+    const { income, equal: equal3, remaining, ratio: ratio2, reserves, amounts, otherFixed, jointIncome, noPositiveIncome } = calculation;
+    const row = (label, values, format = eur2) => `<div class="allowance-step"><span>${label}</span>${values.map((value) => `<strong>${format(value)}</strong>`).join("")}</div>`;
+    const deduction = (value) => eur2(-value || 0);
+    const firstPercent = Math.round(ratio2 * 1e4) / 100;
+    const explanation = noPositiveIncome ? "Er is geen positief inkomen over. Overige reserveringen worden gelijk verdeeld." : remaining.some((amount) => amount < 0) ? "Het tekort na de 50/50-lasten blijft bij die persoon. Alleen positief resterend inkomen telt mee voor de overige reserveringen." : "Na aftrek van de 50/50-lasten bepaalt het resterende inkomen de verdeelsleutel.";
+    return `<div class="allowance-steps">
+    ${title}<p>${explanation}</p>
+    ${row("Meetellend netto inkomen", income.map((amount, index) => [data.allowances[index].name, amount]), ([name, amount]) => escape3(name) + "<br>" + eur2(amount))}
+    ${row("Lasten 50/50", equal3, deduction)}
+    ${row("Resterend inkomen", remaining)}
+    ${row("Verdeelsleutel", [firstPercent, 100 - firstPercent], percentage)}
+    ${row("Overige lasten, budgetten en sparen", reserves, deduction)}
+    ${row(amounts.some((value) => value < 0) ? "Zakgeld of tekort" : "Zakgeld", amounts)}
+    ${calculation.retainedFraction === null ? "" : `<p>Beiden houden ${percentage(calculation.retainedFraction * 100)} van hun resterende inkomen over.</p>`}
+    <p><strong>${total2 < 0 ? "Totaal tekort" : "Totaal zakgeld"} · ${eur2(Math.abs(total2))}</strong></p>
+    <details><summary>Opbouw overige reserveringen</summary>
+      <p>Overige vaste lasten · ${eur2(otherFixed)}<br>Budgetten · ${eur2(plan.budgetReserve)}<br>Geplande spaarinleg · ${eur2(plan.savingsReserve)}<br>Meetellende gezamenlijke inkomsten · ${deduction(jointIncome)}</p>
+    </details>
+  </div>`;
+  }
   function allowanceShare(amount, distribution) {
     const total2 = distribution.reduce((sum2, value) => sum2 + value, 0);
     return total2 > 0 && distribution.every((value) => value >= 0) ? amount / total2 * 100 : null;
@@ -7180,7 +7261,8 @@
       if (budgets.innerHTML !== budgetRows) budgets.innerHTML = budgetRows;
       lastSummary = data;
       const favorites = data.goals.filter((g) => g.doel.favoriet);
-      const markup = `<section class="p3-allowance">${head("Zakgeld")}${data.retainedJointIncome ? `<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>` : ""}<div class="p3-allowance-grid">${data.allowances.map((p) => {
+      const help = showAllowance && !matchMedia("(max-width:767px)").matches ? allowanceExplanation(data, deps.eur) : "";
+      const markup = `<section class="p3-allowance">${head("Zakgeld", help ? info("allowance", "de zakgeldberekening", help) : "")}${data.retainedJointIncome ? `<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>` : ""}<div class="p3-allowance-grid">${data.allowances.map((p) => {
         const share = allowanceShare(p.amount, data.allowanceDistribution);
         return `<div class="p3-allowance-row"><span>${escape3(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share === null ? "Verdeling niet beschikbaar" : new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(share) + "% van het zakgeld"}</small></div>`;
       }).join("")}</div>${action("allowance", "Hoe is dit verdeeld?")}</section>${favoritesHtml(favorites, deps, matchMedia("(max-width:767px)").matches)}`;
@@ -7835,7 +7917,15 @@
               const details = (_b3 = root2.querySelector(".p3-allowance")) == null ? void 0 : _b3.cloneNode(true);
               (_c2 = details == null ? void 0 : details.querySelector(".p3-head")) == null ? void 0 : _c2.remove();
               (_d = details == null ? void 0 : details.querySelector('[data-p3-action="allowance"]')) == null ? void 0 : _d.remove();
-              if (details) deps.modal(details.innerHTML, void 0, "Zakgeldverdeling");
+              if (!details) break;
+              const help = lastSummary && allowanceExplanation(lastSummary, deps.eur);
+              const toggle = help ? '<button type="button" class="text-button allowance-info" data-p3-event="explain" aria-label="Uitleg over de zakgeldberekening" aria-expanded="false" aria-controls="allowance-explanation">ⓘ</button>' : "";
+              const content = help ? `<div id="allowance-explanation" hidden>${help}</div>` : "";
+              deps.modal(details.innerHTML + content, (_, trigger) => {
+                const panel = trigger.closest('[role="dialog"]').querySelector("#allowance-explanation");
+                panel.hidden = !panel.hidden;
+                trigger.setAttribute("aria-expanded", String(!panel.hidden));
+              }, "Zakgeldverdeling", toggle);
               break;
             }
             case "balance":
@@ -12954,6 +13044,7 @@
     ${!linked ? '<button type="button" class="primary" data-house-action="create">Huishouden aanmaken</button><label>Uitnodigingslink<input type="url" data-house-link required></label><button type="button" class="ghost" data-house-action="join">Aansluiten bij huishouden</button><div data-house-inbox></div>' : ""}
     ${linked && !full ? '<button type="button" class="ghost" data-house-action="link">Uitnodigingslink maken</button><label hidden data-house-result>Uitnodigingslink<input readonly data-house-url></label><button type="button" class="ghost" data-house-action="copy" hidden>Link kopiëren</button><label>E-mailadres van partner<input type="email" data-house-email required></label><button type="button" class="primary" data-house-action="email">Partner uitnodigen</button>' : ""}
     ${editable ? `<label>Zakgeldverdeling<select data-house-method><option value="standard">Standaardverdeling</option><option value="percent" ${percent ? "selected" : ""}>Vrije percentages</option></select></label>
+    <p class="hint" data-house-standard ${percent ? "hidden" : ""}>${!percent && (division == null ? void 0 : division.calculationVersion) !== 2 ? "Voor deze maand geldt nog de oude standaard. " : ""}Bij opslaan worden vanaf de gekozen maand eerst de 50/50-lasten afgetrokken. Het resterende inkomen bepaalt de verhouding, zonder minimum.</p>
     <div data-house-percent ${percent ? "" : "hidden"}><label><span data-first-name></span><span class="field-unit" data-unit="%"><input type="number" step="0.01" min="0" max="100" data-first required value="${first}"></span></label>
     <label><span data-second-name></span><span class="field-unit" data-unit="%"><input type="number" step="0.01" min="0" max="100" data-second required value="${second}"></span></label>
     <p>Bij deze methode heeft de individuele vaste lastenverdeling geen invloed op het uiteindelijke zakgeld.</p></div>
@@ -12968,7 +13059,10 @@
     if (method) {
       find("[data-first-name]").textContent = names[0];
       find("[data-second-name]").textContent = names[1];
-      method.onchange = () => find("[data-house-percent]").hidden = method.value !== "percent";
+      method.onchange = () => {
+        find("[data-house-percent]").hidden = method.value !== "percent";
+        find("[data-house-standard]").hidden = method.value === "percent";
+      };
       for (const [edited, other] of [[first, second], [second, first]]) edited.oninput = () => {
         if (edited.value !== "" && edited.validity.valid) {
           other.value = Math.round((100 - edited.valueAsNumber) * 100) / 100;
@@ -13042,6 +13136,7 @@
             if (method.value === "percent" && [first, second].map((field) => field.reportValidity()).includes(false)) return;
             if (method.value === "percent" && Math.round((first.valueAsNumber + second.valueAsNumber) * 100) !== 1e4) throw new Error("De percentages moeten samen 100% zijn.");
             await saveDivision(month, method.value, first.valueAsNumber);
+            if (method.value === "standard") find("[data-house-standard]").textContent = "Na aftrek van de 50/50-lasten bepaalt het resterende inkomen de verhouding, zonder minimum.";
             status2.textContent = "Verdeling opgeslagen vanaf " + month + ".";
             break;
         }
@@ -14956,7 +15051,7 @@
     const members = ((_a2 = globalThis.FinizeAuth) == null ? void 0 : _a2.householdMembers) || [];
     const personal = assignment.book !== "household";
     const section = () => ({ vasteLasten: [], variabel: [] });
-    const scenario = () => ({ verdeling: { minimumDion: 0 }, spaarpotDezeMaand: 0, gezamenlijk: { ...section(), hypotheek: [] }, dion: section(), dara: section() });
+    const scenario = () => ({ verdeling: personal ? { minimumDion: 0 } : { history: [{ effectiveFrom: "0000-01", method: "standard", calculationVersion: 2 }] }, spaarpotDezeMaand: 0, gezamenlijk: { ...section(), hypotheek: [] }, dion: section(), dara: section() });
     const person = (role) => {
       var _a3;
       return { naam: (personal && role === "dion" ? assignment.displayName : (_a3 = members.find((m) => m.role === role)) == null ? void 0 : _a3.displayName) || "Partner", salaris: 0, vasteTeruggaven: [] };
@@ -14980,7 +15075,7 @@
         dara: { naam: "Dara", salaris: 3010, vasteTeruggaven: [] }
       },
       voor: {
-        verdeling: { minimumDion: 0.4 },
+        verdeling: { history: [{ effectiveFrom: "0000-01", method: "standard", calculationVersion: 2 }] },
         spaarpotDezeMaand: 0,
         gezamenlijk: {
           vasteLasten: [
@@ -18007,12 +18102,12 @@
         activeTab = tab;
         renderActiveTab();
       },
-      modal: (html, onEvent, title = "Vooruitblik") => {
-        const opened = u3AdminModal(`<div class="u3-admin-head"><div>${textSafe(title)}</div><button type="button" class="text-button" data-u3-close>Sluiten</button></div>` + html);
-        opened.modal.querySelectorAll("[data-p3-event]").forEach((button) => button.onclick = () => onEvent(button.dataset.p3Event));
+      modal: (html, onEvent, title = "Vooruitblik", headerAction = "") => {
+        const opened = u3AdminModal(`<div class="u3-admin-head"><div>${textSafe(title)}${headerAction}</div><button type="button" class="text-button" data-u3-close>Sluiten</button></div>` + html);
+        opened.modal.querySelectorAll("[data-p3-event]").forEach((button) => button.onclick = () => onEvent(button.dataset.p3Event, button));
       },
       summary: (owner) => withConfirmedFinancialView(() => {
-        var _a2;
+        var _a2, _b2;
         if (dashboardPreview) return dashboardPreview.result.summary;
         const r = calcScenario(state), month = getSelectedMonth();
         const budgets = resolveVariableBudgetsForMonth(state, month, owner);
@@ -18025,7 +18120,17 @@
         const mobileIncome = incomeOverview ? dashboardIncomeDisplay(incomeOverview, owner, month).total : null;
         const expenses = sumTransactionEffects(state, "realExpense", { month, account: owner });
         const mobileBudgets = dashboardBudgetUsage(state, month, owner, budgets);
-        return { income, mobileIncome, expenses, budget, used, mobileBudgets, allowances, retainedJointIncome: r.forecast.allowanceBasis.retainedJointIncome || 0, allowanceDistribution: [r.dion.zakgeld, r.dara.zakgeld], goals };
+        const division = allowanceDivision(state, month);
+        const basis = r.forecast.allowanceBasis;
+        const explanation = owner === "gezamenlijk" && currentBook() !== "personal" ? {
+          month: monthLabel(month),
+          division,
+          calculation: basis.calculation,
+          plan: basis.owners.gezamenlijk,
+          total: basis.distributable,
+          active: (_b2 = basis.activeMembers) != null ? _b2 : 2
+        } : null;
+        return { income, mobileIncome, expenses, budget, used, mobileBudgets, allowances, explanation, retainedJointIncome: r.forecast.allowanceBasis.retainedJointIncome || 0, allowanceDistribution: [r.dion.zakgeld, r.dara.zakgeld], goals };
       }),
       eventLabel: (event2) => {
         var _a2, _b2, _c2;
@@ -21374,6 +21479,12 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     function renderDivisionControls(host, month) {
       const controls = document.createElement("div");
       controls.innerHTML = householdControls({ linked, full: !currentBook() || members.length >= 2, editable, division: allowanceDivision(state, month) });
+      if (editable && window.innerWidth >= 768) {
+        const label = document.createElement("p");
+        label.className = "hint";
+        label.textContent = "Ingangsmaand · " + monthLabel(month);
+        controls.prepend(label);
+      }
       host.replaceChildren(controls);
       bindHouseholdControls(controls, {
         auth,
@@ -22989,6 +23100,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   }
   function incomeRatioLabel() {
     var _a2, _b2, _c2;
+    const division = allowanceDivision(state, getSelectedMonth());
+    if (division.method === "percent") return "Naar rato";
+    if (division.calculationVersion === 2) return "Naar rato na 50/50-lasten";
     const minimum = (_c2 = (_b2 = (_a2 = state.planning) == null ? void 0 : _a2.verdeling) == null ? void 0 : _b2.minimumDion) != null ? _c2 : 0.4;
     return minimum > 0 ? "Naar rato · " + ownerLabel("dion") + " minimaal " + Math.round(minimum * 100) + "%" : "Naar rato";
   }

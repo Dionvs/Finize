@@ -501,6 +501,41 @@ export function forecastVariableExpense(row){
   return row.effects.realExpense>0&&!row.fixedOccurrenceId?row.effects.budgetImpact:0;
 }
 
+// Round the exact fraction to cents, with half cents going towards +infinity like Math.round.
+function proportionalCents(total,weight,sum){
+  const numerator=BigInt(total)*BigInt(weight);
+  const denominator=BigInt(sum);
+  const remainder=(numerator%denominator+denominator)%denominator;
+  const floor=(numerator-remainder)/denominator;
+  return Number(remainder*2n>=denominator ? floor+1n : floor);
+}
+
+function allowanceAfterEqualCosts(income,equalReserve,distributable){
+  const equal=cents(equalReserve);
+  const firstHalf=Math.round(equal/2);
+  const secondHalf=equal-firstHalf;
+  const first=cents(income.dion)-firstHalf;
+  const second=cents(income.dara)-secondHalf;
+  const positiveTotal=Math.max(0,first)+Math.max(0,second);
+  const weight=positiveTotal ? Math.max(0,first) : 1;
+  const denominator=positiveTotal || 2;
+  const total=cents(distributable);
+  // A shortfall from the equal costs stays with its owner.
+  const shortfallA=Math.min(first,0),shortfallB=Math.min(second,0);
+  const share=shortfallA+proportionalCents(total-shortfallA-shortfallB,weight,denominator);
+  return {
+    ratio:weight/denominator,
+    amounts:[share/100,(total-share)/100],
+    income:[income.dion,income.dara],
+    jointIncome:income.gezamenlijk,
+    retainedFraction:first>0 && second>0 && total>=0 ? total/positiveTotal : null,
+    equal:[firstHalf/100,secondHalf/100],
+    remaining:[first/100,second/100],
+    reserves:[(first-share)/100,(second-(total-share))/100],
+    noPositiveIncome:positiveTotal===0
+  };
+}
+
 export function financialForecastForMonth(state,month,options={}){
   return withRenderTransactionProjections(()=>forecastForMonth(state,month,options));
 }
@@ -562,7 +597,9 @@ function forecastForMonth(state,month,{compatibilityIncome,plannedIncome=null,fi
   const jointSavingFunding=money(jointFundedSavings.dion+jointFundedSavings.dara);
   const carriedIncome=money(state.planning?.verdeling?.legacyRetainedIncomeByMonth?.[month]);
   const retainedJointIncome=money(carriedIncome+ACCOUNT_CONTEXTS.reduce((sum,owner)=>sum+owners[owner].income-allowanceIncome[owner],0));
-  const dion=owners.dion,dara=owners.dara,joint=owners.gezamenlijk,incomeBasis=money(dion.income+dara.income),distributionIncomeBasis=money(allowanceIncome.dion+allowanceIncome.dara),minimum=Number(state.planning?.verdeling?.minimumDion??.4),ratioDion=Math.max(minimum,distributionIncomeBasis>0?allowanceIncome.dion/distributionIncomeBasis:0),ratioDara=1-ratioDion;
+  const dion=owners.dion,dara=owners.dara,joint=owners.gezamenlijk;
+  const incomeBasis=money(dion.income+dara.income);
+  const distributionIncomeBasis=money(allowanceIncome.dion+allowanceIncome.dara);
   const burden=owner=>money(owner.fixedBurden+owner.variableBurden+owner.savingsDeposit-(owner.existingCapitalDeposit||0)-(jointFundedSavings[owner.owner]||0)+(owner.owner==='gezamenlijk'?jointSavingFunding:0)-owner.unusedSavings-owner.refundCashflow);
   // Allowance is determined by month planning. Actual spending, refunds, coverage and
   // savings realizations only affect forecast/account buffers, never this reservation.
@@ -571,11 +608,24 @@ function forecastForMonth(state,month,{compatibilityIncome,plannedIncome=null,fi
   jointPlan.savingsReserve=money(Object.hasOwn(savingsOverrides,'gezamenlijk')?savingsOverrides.gezamenlijk:state.planning?.spaarpotDezeMaand);
   jointPlan.totalReserve=money(jointPlan.fixedReserve+jointPlan.budgetReserve+jointPlan.savingsReserve);
   const distributable=money(distributionIncomeBasis+allowanceIncome.gezamenlijk-jointPlan.totalReserve);
-  const ratioCosts=money(jointPlan.totalReserve-equalJointReserve-allowanceIncome.gezamenlijk);
-  dion.allowance=money(allowanceIncome.dion-equalJointReserve*.5-ratioCosts*ratioDion);dara.allowance=money(allowanceIncome.dara-equalJointReserve*.5-ratioCosts*ratioDara);
   const division=allowanceDivision(state,month);
+  const active=members?.filter(member=>member.fromMonth<=month);
+  let ratioDion,calculation;
+  if(division.method==='standard' && division.calculationVersion===2){
+    calculation=allowanceAfterEqualCosts(allowanceIncome,equalJointReserve,distributable);
+    ratioDion=calculation.ratio;
+    [dion.allowance,dara.allowance]=calculation.amounts;
+  }else{
+    const minimum=Number(state.planning?.verdeling?.minimumDion??.4);
+    ratioDion=Math.max(minimum,distributionIncomeBasis>0?allowanceIncome.dion/distributionIncomeBasis:0);
+    const ratioCosts=money(jointPlan.totalReserve-equalJointReserve-allowanceIncome.gezamenlijk);
+    dion.allowance=money(allowanceIncome.dion-equalJointReserve*.5-ratioCosts*ratioDion);
+    dara.allowance=money(allowanceIncome.dara-equalJointReserve*.5-ratioCosts*(1-ratioDion));
+  }
+  const ratioDara=1-ratioDion;
   const legacyPersonal=usesLegacyPersonalPlanning(state,month);
   if (state.meta?.book==='personal') {
+    calculation=undefined;
     const personalRole=state.meta.personalRole || 'dion';
     const receipts=rows.filter(p=>p.accountContext===personalRole &&
       p.transactionType==='maandelijkse-bijdrage' && p.effects.accountCashflow!==0);
@@ -583,7 +633,7 @@ function forecastForMonth(state,month,{compatibilityIncome,plannedIncome=null,fi
     dara.allowance=0;
     owners[personalRole].allowance=!legacyPersonal && receipts.length ? money(receipts.reduce((sum,p)=>sum+p.effects.accountCashflow,0)) : personalAllowance;
   } else if (members || division.method==='percent') {
-    const active=members?.filter(member=>member.fromMonth<=month);
+    if(active && active.length<2)calculation=undefined;
     if (active?.length===0) {
       dion.allowance=0;
       dara.allowance=0;
@@ -605,5 +655,9 @@ function forecastForMonth(state,month,{compatibilityIncome,plannedIncome=null,fi
     household.income=availableIncome(role);
     household.available=owners[role].available;
   }
-  return {month,owners,household,ratioDion,ratioDara,distributable,allowanceBasis:{owners:allowanceOwners,distributable,income:money(distributionIncomeBasis+allowanceIncome.gezamenlijk),...(retainedJointIncome?{retainedJointIncome}:{})},coverage:coverageAllocationStatus(state)};
+  const allowanceBasis={owners:allowanceOwners,distributable,income:money(distributionIncomeBasis+allowanceIncome.gezamenlijk)};
+  if(retainedJointIncome)allowanceBasis.retainedJointIncome=retainedJointIncome;
+  if(calculation)allowanceBasis.calculation={...calculation,otherFixed:money(jointPlan.fixedReserve-equalJointReserve)};
+  if(active && active.length<2)allowanceBasis.activeMembers=active.length;
+  return {month,owners,household,ratioDion,ratioDara,distributable,allowanceBasis,coverage:coverageAllocationStatus(state)};
 }
