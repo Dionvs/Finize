@@ -345,12 +345,13 @@ function balanceHtml(balance,iconSvg,bankMarkup='',hasRecap=false,pending=false,
   return `<div class="p3-savings-balance"><button type="button" data-p3-action="balance"><span>${closingLabel||'Huidig saldo'}</span><strong>${pending&&!balance?loadingSkeleton('amount','Saldo laden'):balance?.balanceCents==null?'Saldo onbekend':money(balance.balanceCents)}</strong><span class="p3-balance-arrow" aria-hidden="true">›</span></button><small class="${balance?.source==='external'||balance?.status==='confirmed'?'p3-extra':''}">${balance&&!closingLabel?balanceSub:''}</small><span class="p3-balance-sync" data-p3-balance-sync role="status" hidden></span>${hasRecap?recapAction(iconSvg):''}${bankMarkup?`<details class="p3-bank-detail"><summary>Bankstatus</summary>${bankMarkup}</details>`:''}</div>`;
 }
 function historicalOutlook(recap,iconSvg,bankMarkup,pending=false){
-  const {balance,space,shortage}=recap?.savings||{};
+  const {balance,space,shortage}=recap?.savingsEstimate??recap?.savings??{};
   const planning=recap?.balanceStatus==='planning';
   const label=planning?'Planningssaldo':'Eindsaldo';
   const amount=shortage>0?shortage:space;
   const title=shortage>0?'Tekort bij maandafsluiting':'Historische spaarruimte';
-  const detail=balance==null?'Eindsaldo niet bevestigd':space==null?'Oorspronkelijke planning ontbreekt':
+  const detail=recap?.savingsEstimate?'Indicatie · gereconstrueerd':
+    balance==null?'Eindsaldo niet bevestigd':space==null?'Planning niet te bevestigen':
     planning?'Op basis van de voorlopige bankstand':'Bij maandafsluiting';
   return `<section class="p3-savings-card">
     <div class="p3-savings-main"><div class="p3-savings-copy${space>0?'':' is-neutral'}">

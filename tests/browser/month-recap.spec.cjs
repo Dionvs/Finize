@@ -40,7 +40,7 @@ async function boot(page,{width=390,height=844,time='2026-10-31T12:00:00Z',balan
   await page.addInitScript(data=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(data)),book);
   await page.goto('/');
   await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
-  await expect(page.getByRole('button',{name:book.meta.selectedMonth<time.slice(0,7)?'Eindsaldo':'Huidig saldo'})).toBeVisible();
+  await expect(page.getByRole('button',{name:book.meta.selectedMonth<time.slice(0,7)?/Eindsaldo|Planningssaldo/:'Huidig saldo'})).toBeVisible();
 }
 const recapLink = page=>page.getByRole('button',{name:'Bekijk maandrecap'});
 const dialog = page=>page.getByRole('dialog',{name:/Maandrecap/});
@@ -1092,4 +1092,34 @@ for(const width of [390,1280])test('afgesloten maand toont geboekte inleg zonder
   await panel.getByRole('button',{name:'Overslaan'}).click();
   await expect(panel.locator('[data-scene="5"] .recap-amount')).toHaveText('€ 75,00');
   await expect(panel.locator('[data-scene="5"]')).toContainText('Niet gekoppeld');
+});
+
+for(const width of [390,1280])test('gereconstrueerde decemberafsluiting op dashboard en in recap '+width,async({page})=>{
+  const {normalizeProviderBalances}=require('../../src/import/enable-banking-adapter.mjs');
+  const book={...visual,...fixture({asOf:'2026-12-31',first:1960})};
+  book.balanceCheckpoints=[];
+  book.bankBalanceObservations=normalizeProviderBalances({
+    householdId:'legacy',accountProfileId:'joint',account:{identificationHash:'december'},
+    fetchedAt:'2026-12-31T23:01:07Z',scheduledSlot:'2027-01-01T0001',
+    balances:[{balance_type:'XPCD',balance_amount:{amount:'2534.33',currency:'EUR'}}]
+  },{householdId:'legacy',accountProfiles:book.accountProfiles});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await boot(page,{book,width,time:'2027-01-01T18:00:00Z'});
+  await expect(page.locator('.p3-savings-amount')).toHaveText('€ 374,33');
+  await expect(page.locator('.p3-savings-date')).toContainText('Indicatie');
+  await expect(page.locator('[data-p3-action="balance"]')).toContainText('Planningssaldo');
+  const before=await page.evaluate(()=>JSON.stringify(state));
+  await recapLink(page).click();
+  const stage=dialog(page).locator('.recap-stage');
+  for(let i=0;i<4;i++){
+    await expect(stage.locator('[data-scene="'+i+'"]')).toBeVisible();
+    await page.waitForTimeout(200);
+    await stage.press('Enter');
+  }
+  await expect(stage).toContainText('Historische spaarruimte · indicatie');
+  await expect(stage).toContainText('Nodig voor januari · indicatie');
+  await expect(stage).toContainText('2.160,00');
+  await expect(stage).toContainText('374,33');
+  expect(await stage.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
 });

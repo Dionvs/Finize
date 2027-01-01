@@ -325,6 +325,34 @@ test('1 januari om 00:01 houdt decemberafsluiting, latere bankstand en geplande 
   assert.equal(recap.savings.balance,71619);
   assert.equal(recap.balanceStatus,'confirmed');
   assert.equal(recap.savings.space,null);
+  assert.equal(recap.savingsEstimate.required,200000);
+  assert.equal(recap.savingsEstimate.shortage,128381);
+  assert.equal(recap.savingsEstimate.space,0);
   assert.equal(recap.savingActivity.deposited,7500);
   assert.equal(recap.savingsByGoal[0].name,'Niet gekoppeld');
+});
+
+test('indicatie december houdt januariboekingen, planning en afgesloten spaarruimte gescheiden',()=>{
+  const {normalizeProviderBalances,applyProviderObservations}=require('../src/import/enable-banking-adapter.mjs');
+  const state=fixture({asOf:'2026-12-31',first:1960});
+  const opts={...options(state),month:'2026-12',now:new Date('2027-01-03T11:00:00Z'),primary:true};
+  state.balanceCheckpoints=[];
+  state.transactions=[transaction('new','2027-01-02','uitgave',1100)];
+  state.monthlySavingOverrides={'2026-12':{gezamenlijk:263.22}};
+  const observations=normalizeProviderBalances({householdId:'legacy',accountProfileId:'joint',
+    account:{identificationHash:'december'},fetchedAt:'2026-12-31T23:01:07Z',scheduledSlot:'2027-01-01T0001',
+    balances:[{balance_type:'XPCD',balance_amount:{amount:'2534.33',currency:'EUR'}}]},opts.scope);
+  applyProviderObservations(state,{channel:'bank-api',accountProfileId:'joint',balanceObservations:observations});
+  const before=structuredClone(state);
+  const recap=selectMonthRecap(state,opts);
+  assert.equal(recap.savings.space,null);
+  assert.equal(recap.historicalSavings,null);
+  assert.equal(recap.savingsEstimate.required,216000);
+  assert.equal(recap.savingsEstimate.space,37433);
+  assert.equal(recap.balanceStatus,'planning');
+  assert.deepEqual(state,before);
+  delete state.recurringFixedExpenses[0].afschrijfdag;
+  assert.equal(selectMonthRecap(state,opts).savingsEstimate,null);
+  state.bankBalanceObservations=[];
+  assert.equal(selectMonthRecap(state,opts).savingsEstimate,null);
 });

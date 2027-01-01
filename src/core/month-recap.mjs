@@ -118,6 +118,18 @@ export function selectMonthRecap(state, options) {
     : frozen ? {balance:frozen.balanceCents,required:frozen.requiredCents,space:Math.max(0,frozen.spaceCents),
         shortage:Math.max(0,-frozen.spaceCents),reasons:[]}
       : {balance:reliable ? balance.balanceCents : null,required:null,space:null,shortage:null,reasons:[]};
+  // The estimate never becomes a closing record. The original observation
+  // anchors it and only plans applicable to the following month are projected.
+  let savingsEstimate = null;
+  const nextMonth = nextDate.slice(0,7);
+  const periodsReady = !state.__finizePartialHistory || [month,nextMonth].every(period =>
+    state.verifiedPeriods?.includes(period) && state.__finizePeriodContext?.periods?.some(item=>item.month===period));
+  if (!frozen && monthlyObservation && reliable && periodsReady) {
+    const estimate = selectRecapSavings(state,{...options,toDate,balance:monthlyObservation,historical:true,
+      imports:[],importsAvailable:false});
+    if (Number.isSafeInteger(estimate.required)) savingsEstimate = estimate;
+    else view.reasons = estimate.reasons;
+  }
   const provisionalClose = !current && !reliable && (Number.isSafeInteger(balance.balanceCents) ||
     (state.bankBalanceObservations || []).some(row => row.accountProfileId === accountProfileId &&
       row.householdId === options.scope?.householdId && row.facts?.asOfDate === toDate));
@@ -127,7 +139,8 @@ export function selectMonthRecap(state, options) {
     ...(linkedHistory && !monthlyObservation ? ['Maandgrensstand ontbreekt. De bankstand van de geplande ophaling om 00:01 is niet beschikbaar.'] :
       provisionalClose ? ['Het maandeindsaldo is voorlopig. Wacht op betrouwbaar bankbewijs.'] :
       !reliable ? ['Voor deze maand is geen betrouwbaar rekeningsaldo beschikbaar.'] : []),
-    ...(!current && reliable && !frozen ? ['De benodigde planbasis bij de oorspronkelijke maandafsluiting ontbreekt.'] : []),
+    ...(savingsEstimate ? ['Indicatie op basis van de bankstand om 00:01 en de beschikbare planning voor de volgende maand. Latere wijzigingen kunnen het bedrag beïnvloeden.'] :
+      !current && reliable && !frozen ? ['De oorspronkelijke planbasis kon niet worden bevestigd.'] : []),
     ...(balance.source === 'external' && balance.balanceType === 'expected' ? ['De bank geeft een verwachte stand. Hierin kunnen betalingen zitten die nog niet zijn geboekt.'] : []),
     ...(current && sync?.complete === false ? ['De laatste banksynchronisatie is onvolledig.'] : []),
     ...(balance.reasons || []).map(liquidityReasonMessage),
@@ -174,7 +187,7 @@ export function selectMonthRecap(state, options) {
   }
   return {
     month, owner, current, actual, averageIncome: average('income'), averageExpense: average('expense'),
-    comparisonCount: earlier.length, budgets, goals, savingActivity, savingsByGoal, savings: view, balanceStatus, messages,
+    comparisonCount: earlier.length, budgets, goals, savingActivity, savingsByGoal, savings: view, savingsEstimate, balanceStatus, messages,
     balanceObservation: monthlyObservation, historicalSavings: frozen,
     syncedAt: current ? balance.fetchedAt || sync?.fetchedAt || null : null
   };
