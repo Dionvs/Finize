@@ -12,7 +12,13 @@ const status = value => ({projected:'Prognose',confirmed:'Bevestigd',provisional
 function allowanceExplanation(data,eur){
   if(!data.explanation)return '';
   const {month,division,calculation,plan,total,active}=data.explanation;
-  const title=`<strong>${escape(month)}</strong>`;
+  const amount=plan.allowance;
+  const title=`<strong>${escape(month)}</strong>`+(amount?`
+    <p>${amount.adjusted?'Alleen deze maand':amount.mode==='fixed'?'Vast zakgeld':'Maximaal zakgeld'} · ${eur(amount.requested)}<br>
+    Beschikbaar na basisinleg · ${eur(amount.available)}<br>
+    Basisinleg · ${eur(amount.baseSaving)}<br>
+    Extra naar gezamenlijke spaardoelen · ${eur(amount.extraSaving)}
+    ${amount.deficit?`<br><strong>Tekort · ${eur(amount.deficit)}</strong>`:''}</p>`:'');
   if(active<2)return title+(active===1?'<p>Het enige actieve lid krijgt het volledige zakgeld.</p>':'<p>Deze maand zijn er geen actieve leden.</p>');
   const percentage=value=>value.toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';
   if(division.method==='percent'){
@@ -34,6 +40,7 @@ function allowanceExplanation(data,eur){
     ${row('Resterend inkomen',remaining)}
     ${row('Verdeelsleutel',[firstPercent,100-firstPercent],percentage)}
     ${row('Overige lasten, budgetten en sparen',reserves,deduction)}
+    ${calculation.deficits?row('Nog te dekken tekort',calculation.deficits):''}
     ${row(amounts.some(value=>value<0)?'Zakgeld of tekort':'Zakgeld',amounts)}
     ${calculation.retainedFraction===null?'':`<p>Beiden houden ${percentage(calculation.retainedFraction*100)} van hun resterende inkomen over.</p>`}
     <p><strong>${total<0?'Totaal tekort':'Totaal zakgeld'} · ${eur(Math.abs(total))}</strong></p>
@@ -361,7 +368,13 @@ export function createDashboard(deps){
     lastSummary=data;
     const favorites=data.goals.filter(g=>g.doel.favoriet);
     const help=showAllowance && !matchMedia('(max-width:767px)').matches?allowanceExplanation(data,deps.eur):'';
-    const markup=`<section class="p3-allowance">${head('Zakgeld',help?info('allowance','de zakgeldberekening',help):'')}${data.retainedJointIncome?`<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>`:''}<div class="p3-allowance-grid">${data.allowances.map(p=>{const share=allowanceShare(p.amount,data.allowanceDistribution);return `<div class="p3-allowance-row"><span>${escape(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share===null?'Verdeling niet beschikbaar':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(share)+'% van het zakgeld'}</small></div>`;}).join('')}</div>${action('allowance','Hoe is dit verdeeld?')}</section>${favoritesHtml(favorites,deps,matchMedia('(max-width:767px)').matches)}`;
+    const amount=showAllowance && data.explanation?.plan.allowance;
+    const notice=amount && (amount.deficit || amount.adjusted) ? `<div class="u2-warning" role="status">
+      <strong>${amount.deficit?'Tekort van '+deps.eur(amount.deficit):'Zakgeld aangepast'} · ${escape(data.explanation.month)}</strong>
+      ${amount.deficit?'<span>Er is te weinig ruimte voor het vaste zakgeld en de geplande spaarinleg.</span>':''}
+      ${data.explanation.editable?action('edit-allowance','Deze maand aanpassen'):''}
+    </div>`:'';
+    const markup=`${notice}<section class="p3-allowance">${head('Zakgeld',help?info('allowance','de zakgeldberekening',help):'')}${data.retainedJointIncome?`<p class="p3-caption" data-p3-retained-income>${deps.eur(data.retainedJointIncome)} inkomen blijft bij gezamenlijk.</p>`:''}<div class="p3-allowance-grid">${data.allowances.map(p=>{const share=allowanceShare(p.amount,data.allowanceDistribution);return `<div class="p3-allowance-row"><span>${escape(p.name)}</span><strong>${deps.eur(p.amount)}</strong><small>${share===null?'Verdeling niet beschikbaar':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:1}).format(share)+'% van het zakgeld'}</small></div>`;}).join('')}</div>${action('allowance','Hoe is dit verdeeld?')}</section>${favoritesHtml(favorites,deps,matchMedia('(max-width:767px)').matches)}`;
     if(lowerMarkup===markup)return;
     const target=root.querySelector('[data-p3-summary]');
     target.innerHTML=markup;
@@ -823,6 +836,7 @@ export function createDashboard(deps){
         if(item)deps.goalDetails(owner(),item.doel.id,goalDetailsHtml(item,deps),button);
         break;
       }
+      case 'edit-allowance':deps.editAllowance();break;
       case 'edit-budgets':deps.editBudgets(owner());break;
       case 'budget':deps.budgetTransactions(button.dataset.category,owner(),button.dataset.budgetId);break;
       case 'distribution':{

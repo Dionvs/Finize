@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {financialForecastForMonth}=require('../src/core/transaction-engine.mjs');
-const {setAllowanceDivision}=require('../src/core/planning-timeline.mjs');
+const {setAllowanceDivision,setMonthlyAllowance}=require('../src/core/planning-timeline.mjs');
 
 function household(first,second,equal,other){
   const fixed=(bedrag,index)=>({
@@ -68,4 +68,42 @@ test('F17 · alleen meetellend inkomen wijzigt de geplande verdeling',()=>{
   state.transactions.push({...entry,id:'income',transactionType:'inkomen'},
     {...entry,id:'cost',transactionType:'uitgave',amount:800});
   assert.deepEqual(amounts(state),[425,1275]);
+});
+
+test('Zakgeldplafond vult de spaarpot één keer aan en volgt de gekozen verdeelsleutel',()=>{
+  const state=household(1000,2000,[400],300);
+  state.planning.spaarpotDezeMaand=500;
+  const plan=()=>financialForecastForMonth(state,'2027-01').allowanceBasis.owners.gezamenlijk;
+  assert.equal(plan().savingsReserve,500);
+  setAllowanceDivision(state,'2027-01','percent',45,'maximum',1500);
+  assert.deepEqual(amounts(state),[675,825]);
+  assert.equal(plan().savingsReserve,800);
+  assert.equal(plan().allowance.extraSaving,300);
+  assert.equal(plan().totalReserve,1500);
+  state.monthlyIncomeOverrides={'2027-01':{dion:400}};
+  assert.deepEqual(amounts(state),[540,660]);
+  assert.equal(plan().savingsReserve,500);
+  setAllowanceDivision(state,'2027-01','standard',undefined,'maximum',0);
+  assert.deepEqual(amounts(state),[0,0]);
+  assert.equal(plan().savingsReserve,1700);
+  assert.throws(()=>setAllowanceDivision(state,'2027-01','standard',undefined,'fixed',-1));
+  assert.throws(()=>setAllowanceDivision(state,'2027-01','standard',undefined,'maximum',12.345));
+});
+
+test('Vast zakgeld houdt sparen aan, toont tekort en laat één maand aanpassen',()=>{
+  const state=household(1000,1000,[],300);
+  state.planning.spaarpotDezeMaand=500;
+  setAllowanceDivision(state,'2027-01','standard',undefined,'fixed',1500);
+  const plan=month=>financialForecastForMonth(state,month).allowanceBasis.owners.gezamenlijk;
+  assert.deepEqual(amounts(state),[750,750]);
+  assert.equal(plan('2027-01').allowance.deficit,300);
+  assert.equal(plan('2027-01').savingsReserve,500);
+  setMonthlyAllowance(state,'2027-02',1300,400);
+  assert.deepEqual(amounts(state,'2027-02'),[650,650]);
+  assert.equal(plan('2027-02').allowance.deficit,0);
+  assert.equal(plan('2027-02').savingsReserve,400);
+  assert.deepEqual(amounts(state,'2027-03'),[750,750]);
+  assert.equal(plan('2027-03').savingsReserve,500);
+  setAllowanceDivision(state,'2027-04','standard');
+  assert.deepEqual(amounts(state,'2027-04'),[600,600]);
 });

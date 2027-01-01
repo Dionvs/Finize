@@ -536,6 +536,17 @@ function allowanceAfterEqualCosts(income,equalReserve,distributable){
   };
 }
 
+export function allowanceAmountPlan(available,requested,mode){
+  const room=cents(available);
+  const target=cents(requested);
+  const total=mode==='fixed'?target:Math.min(room,target);
+  return {
+    available:room/100,requested:target/100,total:total/100,
+    extraSaving:Math.max(0,room-total)/100,
+    deficit:Math.max(0,total-room)/100
+  };
+}
+
 export function financialForecastForMonth(state,month,options={}){
   return withRenderTransactionProjections(()=>forecastForMonth(state,month,options));
 }
@@ -607,12 +618,27 @@ function forecastForMonth(state,month,{compatibilityIncome,plannedIncome=null,fi
   const jointPlan=allowanceOwners.gezamenlijk;
   jointPlan.savingsReserve=money(Object.hasOwn(savingsOverrides,'gezamenlijk')?savingsOverrides.gezamenlijk:state.planning?.spaarpotDezeMaand);
   jointPlan.totalReserve=money(jointPlan.fixedReserve+jointPlan.budgetReserve+jointPlan.savingsReserve);
-  const distributable=money(distributionIncomeBasis+allowanceIncome.gezamenlijk-jointPlan.totalReserve);
+  let distributable=money(distributionIncomeBasis+allowanceIncome.gezamenlijk-jointPlan.totalReserve);
   const division=allowanceDivision(state,month);
   const active=members?.filter(member=>member.fromMonth<=month);
+  if(division.amountMode && state.meta?.book!=='personal' && active?.length!==0){
+    const override=division.monthAmounts?.[month];
+    const requested=(override??division.amountCents)/100;
+    const plan=allowanceAmountPlan(distributable,requested,division.amountMode);
+    jointPlan.allowance={...plan,mode:division.amountMode,adjusted:override!==undefined,baseSaving:jointPlan.savingsReserve};
+    jointPlan.savingsReserve=money(jointPlan.savingsReserve+plan.extraSaving);
+    jointPlan.totalReserve=money(jointPlan.totalReserve+plan.extraSaving);
+    distributable=plan.total;
+  }
   let ratioDion,calculation;
   if(division.method==='standard' && division.calculationVersion===2){
     calculation=allowanceAfterEqualCosts(allowanceIncome,equalJointReserve,distributable);
+    if(jointPlan.allowance?.deficit){
+      const planned=allowanceAfterEqualCosts(allowanceIncome,equalJointReserve,jointPlan.allowance.available);
+      calculation.reserves=planned.reserves;
+      calculation.deficits=calculation.amounts.map((amount,index)=>money(amount-planned.amounts[index]));
+      calculation.retainedFraction=null;
+    }
     ratioDion=calculation.ratio;
     [dion.allowance,dara.allowance]=calculation.amounts;
   }else{

@@ -51,7 +51,7 @@ import {
 
   function calculatedGoals(groups){
     return groups.flatMap(group=>
-      calcGroep(group.goals, group.pot, TODAY).map(item=>({...item,owner:group.owner,ownerLabel:group.label}))
+      calcGroep(group.goals, group.pot, TODAY,group.allowance?.extraSaving).map(item=>({...item,owner:group.owner,ownerLabel:group.label}))
     );
   }
 
@@ -140,12 +140,12 @@ import {
     return `<div class="u5-goal-table-stack">
       ${groups.map(group=>`<section class="card">
         <div class="card-head"><h2>${textSafe(group.label)}</h2><button type="button" class="ghost small" data-add-goal="${group.owner}">+ Spaardoel</button></div>
-        ${renderGoalGroup(`spaardoelen.${group.owner}`,group.goals,group.pot)}
+        ${renderGoalGroup(`spaardoelen.${group.owner}`,group.goals,group.pot,group.allowance?.extraSaving)}
       </section>`).join('')}
     </div>`;
   }
 
-  function goalProcessingPanel(groups){
+  function goalProcessingPanel(groups,items){
     const visibleOwners=new Set(groups.map(group=>group.owner));
     const history=Object.values(goalViewHistory())
       .filter(entry=>visibleOwners.has(entry.eigenaar))
@@ -154,7 +154,11 @@ import {
       <div class="card-head"><div><h2>Spaarpotten verwerken</h2><span class="hint">${monthLabel(getSelectedMonth())}</span></div></div>
       <div class="u5-goal-processing-actions">${groups.map(group=>{
         const processed=u2IsProcessed(group.owner);
-        return `<div><span><strong>${textSafe(group.label)}</strong><small>${eur(group.pot)}</small></span><button type="button" class="ghost small" data-u2-process-owner="${group.owner}" ${processed?'disabled':''}>${processed?'Maand verwerkt':'Spaarpot verwerken'}</button></div>`;
+        const unallocated=items.find(item=>item.owner===group.owner)?.onverdeeld??group.pot;
+        const note=group.allowance?.extraSaving
+          ? `<small>Extra uit zakgeld · ${eur(group.allowance.extraSaving)}</small>${unallocated>0?`<small>${eur(unallocated)} onverdeeld spaargeld</small>`:''}`
+          : '';
+        return `<div><span><strong>${textSafe(group.label)}</strong><small>${eur(group.pot)}</small>${note}</span><button type="button" class="ghost small" data-u2-process-owner="${group.owner}" ${processed?'disabled':''}>${processed?'Maand verwerkt':'Spaarpot verwerken'}</button></div>`;
       }).join('')}</div>
       <details class="u2-history"><summary><strong>Spaargeschiedenis</strong><span>${history.length} ${history.length===1?'maand':'maanden'}</span></summary><div>${history.map(entry=>`<article><strong>${textSafe(groups.find(group=>group.owner===entry.eigenaar)?.label||entry.eigenaar)} · ${monthLabel(entry.maand)}</strong><span>Spaarpot ${eur(entry.spaarpot)} · verdeeld ${eur(entry.verdeeld)} · onverdeeld ${eur(entry.onverdeeld)}</span><small>${(entry.transacties||[]).map(tx=>`${textSafe(tx.doelNaam)} ${eur(tx.bedrag)}`).join(' · ')}</small></article>`).join('')||'<p class="hint">Nog geen maanden verwerkt.</p>'}</div></details>
     </section>`;
@@ -210,7 +214,7 @@ import {
           <button type="button" aria-pressed="${goalViewMode==='table'}" data-u5-goal-view="table">Tabelweergave</button>
         </div>
       </div>
-      ${goalProcessingPanel(groups)}
+      ${goalProcessingPanel(groups,items)}
       ${goalViewMode === 'table' ? goalTableView(groups) : `<div class="u5-goal-master">
         <aside class="card u5-goal-list">
           <div class="card-head"><div><h2>Spaardoelen</h2><span class="hint">${selection.visible.length} zichtbaar</span></div></div>

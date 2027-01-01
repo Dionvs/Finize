@@ -41,11 +41,19 @@ for(const width of [390,1280])test('Eigen administratie blijft behouden bij huis
   expect(await page.evaluate(()=>window.FinizeTransactions.forecast(state.meta.selectedMonth).owners.dion.salary)).toBe(0);
   await page.evaluate(()=>document.querySelector('#tabs [data-tab=settings]').click());
   if(width<768)await page.locator('[data-profile-open=household]').click();
+  const mode=page.locator('[data-house-amount-mode]');
+  await expect(mode).toHaveValue('automatic');
+  await expect(page.locator('[data-house-amount]')).toBeHidden();
+  await mode.selectOption(width<768?'fixed':'maximum');
+  await page.locator('[data-house-amount]').fill('1500.25');
   await page.locator('[data-house-method]').selectOption('percent');
   await page.locator('[data-second]').fill('35');
   await expect(page.locator('[data-first]')).toHaveValue('65');
   await page.getByRole('button',{name:'Verdeling opslaan'}).click();
   await expect(page.locator('[data-house-status]')).toContainText('opgeslagen');
+  expect(await page.evaluate(()=>state.planning.verdeling.history.at(-1))).toMatchObject({
+    amountMode:width<768?'fixed':'maximum',amountCents:150025,method:'percent',firstPercent:65
+  });
   if(width<768)await page.locator('#bottomNav [data-tab=dashboard]').click();
   await page.locator('#monthPickerButton').click();
   await page.locator('[data-month-value$="-03"]').click();
