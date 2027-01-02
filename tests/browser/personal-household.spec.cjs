@@ -288,7 +288,7 @@ test('Achtergrondverbinding en late cloudlezing blokkeren wisselen niet en blijv
   await expect(page.locator('#financialViewStatus')).toHaveCount(0);
 });
 
-test('Tijdens echte opslag blijven gegevens afgeschermd en volgt de laatste keuze automatisch',async({page,context})=>{
+test('Tijdens niet los te koppelen opslag blijven gegevens afgeschermd en volgt de laatste keuze automatisch',async({page,context})=>{
   const choice=await switchFixture(page,context);
   await page.evaluate(()=>{
     CloudAdapter.writeInFlight=true;
@@ -449,6 +449,7 @@ for(const fail of [false,true])test('Wissel tijdens vertraagd lokaal bewaren met
   expect(await page.evaluate(()=>state.monthlyIncomeOverrides['2026-10']?.dion)).toBeUndefined();
   await choice('persoonlijk').click();
   await page.waitForFunction(()=>window.state?.meta.bookOwner==='switch-user');
+  await expect(page.locator('.wrap.active .p3-context[aria-busy]')).toHaveCount(0);
   expect(await page.evaluate(()=>[state.monthlyIncomeOverrides['2026-10'].dion,CloudAdapter.pendingState?.meta.bookOwner])).toEqual([4567,'switch-user']);
 });
 
@@ -646,4 +647,67 @@ test('Een door Android vrijgegeven pagina start na herladen op Dashboard',async(
   await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
   await expect(page.locator('#bottomNav .active')).toHaveAttribute('data-tab','dashboard');
   expect(await page.evaluate(()=>[getSelectedMonth(),FinizeAuth.assignment.book])).toEqual(['2026-10','personal']);
+});
+
+for(const {household,fail,scheduled} of [
+  {household:false,fail:false},{household:false,fail:true},
+  {household:true,fail:false},{household:true,fail:true},
+  {household:false,fail:false,scheduled:true}
+])
+test('Wissel tijdens cloudpublicatie vanuit '+(household?'Gezamenlijk':'Persoonlijk')+(scheduled?' vóór de verzendtimer':fail?' met netwerkfout':' met bevestiging'),async({page,context})=>{
+  const choice=await switchFixture(page,context);
+  const original=household?'switch-house':'switch-user';
+  const other=household?'switch-user':'switch-house';
+  const opened=async owner=>{
+    await page.waitForFunction(id=>window.state?.meta.bookOwner===id,owner);
+    await expect(page.locator('.wrap.active .p3-context[aria-busy]')).toHaveCount(0);
+  };
+  if(household){
+    await choice('gezamenlijk').click();
+    await opened(original);
+  }
+  await page.evaluate(async({fail,scheduled})=>{
+    await commitChange(s=>{s.monthlyIncomeOverrides['2026-10']={dion:4567};});
+    const cloud=CloudAdapter;
+    window.sourceStore=DataAdapter.store();
+    window.writes=[];
+    const ref={path:'test/'+state.meta.bookOwner};
+    const firestore={
+      serverTimestamp:()=>0,
+      runTransaction:async(db,run)=>run({
+        get:async key=>({exists:()=>key!==ref,data:()=>({complete:true,totalSha256:'test'})}),
+        set:key=>window.writes.push(key.path)
+      })
+    };
+    Object.assign(cloud,{db:{},docRef:ref,modules:{firestore},cloudVersion:0,initialSyncComplete:true});
+    cloud.cloudStore=()=>({
+      generationRef:()=>({}),
+      prepare:async(snapshot,id)=>{
+        await new Promise(resolve=>{window.resumeUpload=resolve;});
+        if(fail)throw new Error('Test netwerkfout');
+        return {complete:true,generation:id,totalSha256:'test',stateMeta:snapshot.meta};
+      }
+    });
+    if(scheduled){
+      const flush=cloud.flushQueue.bind(cloud);
+      cloud.flushQueue=()=>window.upload=flush();
+      cloud.queueSave(state);
+    }else window.upload=cloud.flushQueue();
+  },{fail,scheduled});
+  if(!scheduled)await page.waitForFunction(()=>window.resumeUpload);
+  await choice(household?'persoonlijk':'gezamenlijk').click();
+  await opened(other);
+  expect(await page.evaluate(()=>typeof window.resumeUpload)).toBe("function");
+  expect(await page.evaluate(()=>state.monthlyIncomeOverrides['2026-10']?.dion)).not.toBe(4567);
+  await page.evaluate(()=>commitChange(s=>{s.monthlyIncomeOverrides['2026-10']={dion:7654};}));
+  if(household){
+    await choice('gezamenlijk').click();
+    await opened(original);
+    await page.evaluate(()=>commitChange(s=>{s.monthlyIncomeOverrides['2026-10']={dion:8888};}));
+  }
+  await page.evaluate(async()=>{window.resumeUpload();await window.upload;});
+  expect(await page.evaluate(()=>window.writes)).toEqual(fail?[]:['test/'+original]);
+  expect(await page.evaluate(async()=>!!await window.sourceStore.pendingCloud())).toBe(fail||household);
+  expect(await page.evaluate(()=>[state.meta.bookOwner,state.monthlyIncomeOverrides['2026-10'].dion,CloudAdapter.conflict]))
+    .toEqual(household?[original,8888,false]:[other,7654,false]);
 });
