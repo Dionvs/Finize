@@ -1684,7 +1684,7 @@ async function openBook(book,tab){
       !verified.manualExpense&&!verified.state.__finizePartialHistory?verified:null;
     dashboardPreview=null;
     projectedAccountMonth=null;
-    await CloudAdapter.signOut();
+    await CloudAdapter.signOut({switchBook:true});
     selectFinancialSession(target);
     const session=activeAuthSession;
     let previewHash;
@@ -1736,9 +1736,8 @@ async function openBook(book,tab){
     stopDeferredFinancialRefresh();
     const sync=window.FinizeImportSync;
     const cloud=CloudAdapter;
-    // Houd de huidige opslagcontext vast tot alle mutaties veilig zijn afgerond.
-    // Alleen los te koppelen leeswerk mag na een wissel nog terugkomen.
-    const busy=()=>pendingFinancialWrites||openingFinancialBook||cloud.writeInFlight||
+    // Alleen een geverifieerde publicatie met eigen opslagcontext mag doorlopen.
+    const busy=()=>pendingFinancialWrites||openingFinancialBook||(cloud.writeInFlight&&!cloud.canDetachPublication())||
       cloud.applyingRemote||cloud.receivingSnapshots||cloud.generationRecovery||
       cloud.initializingBook||sync?.busy()||(!dashboardPreview&&!window.__finizeBootstrap.update4Ready);
     const ready=async()=>{
@@ -1751,6 +1750,13 @@ async function openBook(book,tab){
         if(localSaveFailures!==failures){
           failure='De laatste wijziging kon niet veilig worden bevestigd. Controleer de huidige rekening.';
           return false;
+        }
+        // Start een nog geplande verzending vóór het loskoppelen van de sessie.
+        if(!busy()&&cloud.pendingState&&cloud.saveTimer&&cloud.isConnected()&&
+          cloud.initialSyncComplete&&!cloud.recordSession&&!cloud.writeInFlight){
+          clearTimeout(cloud.saveTimer);
+          cloud.saveTimer=null;
+          void cloud.flushQueue();
         }
         if(!busy())return true;
         if(performance.now()-start>15000){
@@ -2259,7 +2265,13 @@ function saveFirebaseConfigFromText(text){
   return config;
 }
 
+const backgroundPublications=new Map();
 const CloudAdapter = {
+  publication:null,
+  canDetachPublication(){
+    return !!this.publication && this.publication.ref===this.docRef &&
+      !this.pendingState && !this.importSyncRequested && !this.remoteStateWaiting && !this.recoveringPending;
+  },
   app:null, db:null, docRef:null, modules:null, unsubscribe:null, connectPromise:null,initializingBook:false,
   status:'Offline — lokaal bewaard', saveTimer:null, applyingRemote:false,
   pendingState:null, importSyncRequested:false, writeInFlight:false, retryTimer:null, retryAttempt:0,
@@ -2283,6 +2295,14 @@ const CloudAdapter = {
   },
   async connect({initialBook=false}={}){
     if(switchingBook&&!initialBook)return false;
+    // Bij snel terugwisselen is lokaal werken direct mogelijk. De nieuwe
+    // verbinding leest de cloud pas na de eerdere publicatie van dit boek.
+    const session=activeAuthSession;
+    const previous=backgroundPublications.get(financialScope());
+    if(previous){
+      await previous.done;
+      if(session!==activeAuthSession||(switchingBook&&!initialBook))return false;
+    }
     if(this.recordSession)return true;
     if(state?.__finizePartialHistory){this.status='Offline — geverifieerde perioden lokaal bewaard';return false;}
     if (!cloudConnectionAllowed()){
@@ -2394,8 +2414,8 @@ const CloudAdapter = {
       return false;
     }
   },
-  async generationBase(documentData,remote){
-    return {id:'generation-base',path:this.docRef?.path||'',project:this.app?.options.projectId||'',version:cloudDocumentVersion(documentData),
+  async generationBase(documentData,remote,source=this){
+    return {id:'generation-base',path:source.docRef?.path||'',project:source.app?.options.projectId||'',version:cloudDocumentVersion(documentData),
       commitId:String(documentData.commitId||''),sha256:await backupDigest(JSON.stringify(remote)),state:remote,
       identity:cloudManifestIdentity(documentData),revision:Number(remote.meta?.revision)||0,signature:cloudStateSignature(remote)};
   },
@@ -2894,7 +2914,7 @@ const CloudAdapter = {
     renderCloudStatus();
     if (!this.isConnected() || !this.initialSyncComplete || this.conflict || this.recordSession && !this.recordAutomatic) return;
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(()=> this.flushQueue(), 350);
+    this.saveTimer = setTimeout(()=>{this.saveTimer=null;void this.flushQueue();}, 350);
   },
   async flushQueue(){
     if (this.writeInFlight || !this.isConnected() || !this.initialSyncComplete || this.conflict) return false;
@@ -2909,7 +2929,7 @@ const CloudAdapter = {
     try {
       const pending=this.recordSession ? null : await targetStore.pendingCloud();
       if(this.docRef!==targetRef||targetStore!==DataAdapter.store())return false;
-      if(this.recordSession)ok=await this.saveNow(snapshot);
+      if(this.recordSession)ok=await this.saveNow(snapshot,{queued:true});
       else if(!pending&&!includeImports){
         profileCount('cloud.drain.idle');
         if(!this.pendingState){this.status='Cloud opgeslagen';renderCloudStatus();}
@@ -2922,15 +2942,16 @@ const CloudAdapter = {
           if(this.pendingState){this.importSyncRequested ||= includeImports;ok=true;}
           else if(pending&&await targetStore.hasPendingCloudReceipt(hash)
             &&this.docRef===targetRef&&targetStore===DataAdapter.store()){
-            ok=await this.saveNow(snapshot);
+            ok=await this.saveNow(snapshot,{queued:true});
           }else{
             this.status='Lokaal opgeslagen — heropen voor de actuele stand';
             renderCloudStatus();
             return false;
           }
-        }else if(this.docRef===targetRef&&targetStore===DataAdapter.store())ok=await this.saveNow(snapshot);
+        }else if(this.docRef===targetRef&&targetStore===DataAdapter.store())ok=await this.saveNow(snapshot,{queued:true});
       }
     } catch (error) {
+      if(this.docRef!==targetRef)return false;
       this.lastFailureRetryable = !this.conflict;
       this.status = this.conflict ? 'Synchronisatieconflict' : 'Cloud tijdelijk niet bereikbaar — wijzigingen wachten';
       console.error('Cloudsynchronisatie kon niet worden afgerond', error);
@@ -2975,7 +2996,7 @@ const CloudAdapter = {
     const delay = Math.min(30000, 1000 * (2 ** Math.min(this.retryAttempt++, 5)));
     this.retryTimer = setTimeout(()=>this.flushQueue(), delay);
   },
-  async saveNow(snapshot){
+  async saveNow(snapshot,{queued=false}={}){
     if(this.recordSession){
       try{
         const result=await this.recordSession.sync();this.conflict=result.outcome==='conflict';
@@ -2991,7 +3012,17 @@ const CloudAdapter = {
     const expectedSignature = this.lastCloudSignature;
     const commitId = uid();
     this.activeCommitId = commitId;
-    let publishedManifest;
+    let publishedManifest,publication;
+    const source={docRef:targetRef,app:this.app};
+    const validTarget=()=>publication?.detached
+      ? backgroundPublications.get(publication.scope)===publication
+      : this.docRef===targetRef;
+    const finish=()=>{
+      if(!publication)return;
+      if(this.publication===publication)this.publication=null;
+      if(backgroundPublications.get(publication.scope)===publication)backgroundPublications.delete(publication.scope);
+      publication.resolve();
+    };
     try{
       const cloudSnapshot = clone(snapshot);
       await GoalImageStore.expandStateForTransfer(cloudSnapshot);
@@ -3022,10 +3053,18 @@ const CloudAdapter = {
           return true;
         }
       }
+      if(this.docRef!==targetRef)return false;
+      // Importbevestigingen gebruiken nog de actieve importopslag.
+      if(queued&&currentBook()&&importStage?.stages?.length===0){
+        let resolve;
+        const done=new Promise(finish=>{resolve=finish;});
+        publication={ref:targetRef,scope:financialScope(),done,resolve,detached:false};
+        this.publication=publication;
+      }
       const descriptor=await cloudStore.prepare(cloudSnapshot,commitId);
       console.info('Finize cloudgeneration bevestigd: '+JSON.stringify({schema:descriptor.schema,generation:commitId,chunkCount:descriptor.chunkCount,totalByteLength:descriptor.totalByteLength,totalSha256:descriptor.totalSha256,integrity:'readback-sha256-ok',components:Object.entries(cloudSnapshot).map(([field,value])=>({field,byteLength:new TextEncoder().encode(JSON.stringify(value)).length})).sort((a,b)=>b.byteLength-a.byteLength)}));
       await firestore.runTransaction(targetDb, async transaction=>{
-        if(this.docRef!==targetRef)throw new Error('De administratie is intussen gewisseld.');
+        if(!validTarget())throw new Error('De administratie is intussen gewisseld.');
         const currentSnapshot = await transaction.get(targetRef);
         const currentData = currentSnapshot.exists() ? currentSnapshot.data() : null;
         const currentVersion = assertCloudBase(currentData, expectedVersion, expectedSignature);
@@ -3034,19 +3073,20 @@ const CloudAdapter = {
         await importStage?.readAndValidate(transaction);
         importStage?.publish(transaction);
         const version = currentVersion + 1;
-        if(this.docRef!==targetRef)throw new Error('De administratie is intussen gewisseld.');
+        if(!validTarget())throw new Error('De administratie is intussen gewisseld.');
         publishedManifest=cloudStateManifest(descriptor,{
           updatedAt:firestore.serverTimestamp(),updatedBy:cloudSnapshot.meta?.updatedBy||getDeviceId(),
           syncVersion:version,commitId
         });
-        this.activePublication={ref:targetRef,identity:cloudManifestIdentity(publishedManifest),state:cloudSnapshot};
+        if(!publication?.detached)this.activePublication={ref:targetRef,identity:cloudManifestIdentity(publishedManifest),state:cloudSnapshot};
         transaction.set(targetRef,publishedManifest);
       });
-      if(this.docRef!==targetRef)return false;
+      if(!validTarget())return false;
       await importStage?.acknowledge();
-      const generationBase=await this.generationBase(publishedManifest,cloudSnapshot);
-      if(this.docRef!==targetRef)return false;
+      const generationBase=await this.generationBase(publishedManifest,cloudSnapshot,source);
+      if(!validTarget())return false;
       try{await DataAdapter.confirmCloudSnapshot(snapshot,generationBase,targetStore);}catch(error){console.warn('Cloud bevestigd; lokale outboxbevestiging wordt later herhaald.',error);}
+      if(publication?.detached)return true;
       if(this.docRef!==targetRef)return false;
       this.useGenerationBase(publishedManifest,cloudSnapshot);
       profileCount('cloud.publish');
@@ -3054,7 +3094,9 @@ const CloudAdapter = {
       renderCloudStatus();
       return true;
     }catch(e){
-      if(this.docRef!==targetRef)return false;
+      // De duurzame wachtrij blijft bij een fout intact voor het volgende contact.
+      if(this.publication===publication)this.publication=null;
+      if(publication?.detached||this.docRef!==targetRef)return false;
       if(e?.importConflict){
         if(dashboardPreview)await ensureFinancialBook();
         if(this.docRef!==targetRef)return false;
@@ -3109,6 +3151,7 @@ const CloudAdapter = {
       renderCloudStatus();
       return false;
     }finally{
+      finish();
       finishPublication();
       if(this.activeCommitId===commitId){this.activeCommitId='';this.activePublication=null;}
     }
@@ -3157,7 +3200,14 @@ const CloudAdapter = {
       this.writeInFlight = false;
     }
   },
-  async signOut(){
+  async signOut({switchBook=false}={}){
+    if(!switchBook)backgroundPublications.clear();
+    if(switchBook&&this.canDetachPublication()){
+      const publication=this.publication;
+      publication.detached=true;
+      backgroundPublications.set(publication.scope,publication);
+    }
+    this.publication=null;
     this.connectPromise=null;
     this.initializingBook=false;
     this.lastRemoteAcceptanceSnapshot=null;
@@ -3167,7 +3217,7 @@ const CloudAdapter = {
     this.stopHousehold?.();this.stopHousehold=null;jointBudgetForAllowance=null;
     jointCloudAllowanceHash=jointAllowanceHash=null;
     jointCloudAllowanceLoaded=false;
-    this.recordSession=null;this.recordAutomatic=false;this.recoveringPending=false;this.generationRecovery=null;this.pendingState=null;this.importSyncRequested=false;this.writeInFlight=false;this.confirmedState=null;clearTimeout(this.saveTimer);clearTimeout(this.retryTimer);
+    this.recordSession=null;this.recordAutomatic=false;this.recoveringPending=false;this.generationRecovery=null;this.pendingState=null;this.importSyncRequested=false;this.writeInFlight=false;this.confirmedState=null;clearTimeout(this.saveTimer);this.saveTimer=null;clearTimeout(this.retryTimer);
     if (this.unsubscribe){ this.unsubscribe(); this.unsubscribe = null; }
     this.app = null;
     this.db = null;
