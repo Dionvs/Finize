@@ -7880,8 +7880,8 @@ function u2Status(item){
   return {key:'achter',label:'Achter op schema'};
 }
 
-calcDoel = function(doel, today){
-  today=getCalculationDateForSelectedMonth(getSelectedMonth(),doel.eigenaar||'gezamenlijk');
+calcDoel = function(doel, today, recapReference){
+  today=recapReference??getCalculationDateForSelectedMonth(getSelectedMonth(),doel.eigenaar||'gezamenlijk');
   const doelbedrag = u2GoalTarget(doel);
   const algespaard = u2GoalSaved(doel);
   const vasteInleg = Math.max(0, Number(doel.vasteInleg)||0);
@@ -7944,7 +7944,7 @@ function u2DistributeCents(totalCents, candidates, capacities){
   }
   return {output,remaining};
 }
-calcGroep = function(doelen, spaarpotDezeMaand, today,extraSaving=0){
+calcGroep = function(doelen, spaarpotDezeMaand, today,extraSaving=0,remainingNeeds){
   const berekend = doelen.map(d=>{
     if (Array.isArray(d.subdoelen) && d.subdoelen.length){
       d.doelbedrag=u2GoalTarget(d); d.algespaard=u2GoalSaved(d);
@@ -7968,7 +7968,7 @@ calcGroep = function(doelen, spaarpotDezeMaand, today,extraSaving=0){
         undated.push({index,weight:room});
         return room;
       }
-      const needed=Math.min(room,Math.round((item.benodigdeExtraInleg??0)*100));
+      const needed=Math.min(room,remainingNeeds?.[index]??Math.round((item.benodigdeExtraInleg??0)*100));
       if(needed>0)dated.push({index,weight:needed});
       return needed;
     });
@@ -9415,14 +9415,14 @@ async function loadDashboardRecap(profile,month,now,{readOnly=false}={}){
   if(!recapAvailable(month,now))throw new Error('De maandrecap is nog niet beschikbaar.');
   const store=DataAdapter.store(),today=recapDate(now),audience=projectionAudience();
   const projectionKey={scope:householdId,accountProfileId:profile.id,month,kind:'month-recap',
-    variant:JSON.stringify(['booked-income-and-goals-v3',today.slice(0,7)===month?today:'historical',audience])};
+    variant:JSON.stringify(['booked-income-and-goals-v4',today.slice(0,7)===month?today:'historical',audience])};
   const cached=await store.projections.readProjection(projectionKey).catch(()=>null);
   if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||month!==getSelectedMonth())
     throw new Error('De maand of rekening is gewijzigd. Open de maandrecap opnieuw.');
   const currentHash=previewHeadHash()??
     (DataAdapter.verifiedBase?.state===committedStateSnapshot?DataAdapter.verifiedBase?.sha256:null);
   if(cached?.status==='verified'&&cached.basis.sha256===currentHash&&audience===projectionAudience()&&
-      (cached.result?.current||cached.result?.historicalSavings))return cached.result;
+      (cached.result?.current||cached.result?.historicalSavings&&!cached.result.remainingPlan?.reconstructed))return cached.result;
   await ensureFinancialBook();
   const ensureContext=()=>{
     if(activeTab!=='dashboard'||book!==currentBook()||householdId!==CloudAdapter.importScope()||
@@ -9465,15 +9465,26 @@ async function loadDashboardRecap(profile,month,now,{readOnly=false}={}){
   const recapOptions={month,now,accountProfileId:profile.id,scope:scope(),imports,importsAvailable,
     primary:profile.liquidity?.primaryForOwner===true,
     monthlyForecast:(candidate,period)=>monthlyFinancialForecast(period,candidate),
-    allocate:(goals,pot)=>calcGroep(goals,pot,reference),goalTarget:u2GoalTarget,goalSaved:u2GoalSaved,
+    allocate:(goals,pot,rows,targets)=>{
+      // Compute each dated goal's need before this month's deposits. The
+      // remaining fixed portion is already reserved by calcGroep.
+      const needs=rows?.map(({paid,saved,fixed},index)=>{
+        if(!goals[index].doeldatum)return 0;
+        const before={...goals[index],algespaard:Math.max(0,saved-paid)/100,vasteInleg:targets[index].vasteInleg};
+        const monthly=calcDoel(before,reference,reference).benodigdPerMaand;
+        return Math.max(0,Math.round((monthly??0)*100)-paid-fixed);
+      });
+      return calcGroep(goals,pot,reference,0,needs);
+    },
+    goalTarget:u2GoalTarget,goalSaved:u2GoalSaved,
     expectedDate:(goal,monthly)=>u2ExpectedDate(goal,monthly,reference),
     distribute:u2DistributeCents,historicalGoals:[...historicalGoals.values()]};
   const closure=state.monthRecords?.[month];
   const savedClosure=closure?.closureHistory?.find(entry=>entry.id===closure.activeClosureId);
   const proof=closure?.historicalPlanBases?.[profile.id]??savedClosure?.financialSnapshot?.historicalPlanBasis??
     (month<today.slice(0,7)?importedPlanBasis(state,imports,month,profile.id,recapOptions.scope):null);
-  if(month!==today.slice(0,7)&&proof?.manifest&&CloudAdapter.isConnected()&&
-      !readHistoricalSavings(state,month,profile.id,recapOptions.scope)){
+  const existingClose=readHistoricalSavings(state,month,profile.id,recapOptions.scope);
+  if(month<today.slice(0,7)&&proof?.manifest&&CloudAdapter.isConnected()&&(!existingClose||!readOnly)){
     try{
       const original=await CloudAdapter.cloudStore().hydrate(proof.manifest);
       ensureContext();
@@ -9490,6 +9501,10 @@ async function loadDashboardRecap(profile,month,now,{readOnly=false}={}){
       const sealed=await prepareHistoricalSavings(state,{month,accountProfileId:profile.id,scope:recapOptions.scope,
         planState:original.state,householdState,source:proof,options:{...recapOptions,imports:[],importsAvailable:false}});
       ensureContext();
+      if(sealed&&(!existingClose||existingClose.plan.canonicalSha256===sealed.plan.canonicalSha256)){
+        recapOptions.closingGoals=original.state.spaardoelen?.[owner];
+      }
+      if(existingClose)return selectMonthRecap(state,recapOptions);
       // Only a fully verified original plan can supply a historical value.
       // Dashboard reads and partial books never write it back.
       if(sealed&&(readOnly||state.__finizePartialHistory)){

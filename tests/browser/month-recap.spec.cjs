@@ -1123,3 +1123,51 @@ for(const width of [390,1280])test('gereconstrueerde decemberafsluiting op dashb
   expect(await stage.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
   expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
 });
+
+for(const width of [320,390,430,768,1280])test('F21 restinleg december per doel blijft binnen de spaarruimte '+width,async({page})=>{
+  const {normalizeProviderBalances}=require('../../src/import/enable-banking-adapter.mjs');
+  const book={...visual,...fixture({asOf:'2026-12-31',first:2112.41})};
+  book.balanceCheckpoints=[];
+  book.transactions=[manual('fixed-paid','2026-12-12','sparen',75,{savingsGoalId:'buffer'}),
+    manual('withdrawal','2026-12-14','van-spaarrekening',40,{savingsGoalId:'buffer'}),
+    manual('new-month','2027-01-02','sparen',50,{savingsGoalId:'buffer'})];
+  book.spaardoelen={gezamenlijk:[
+    {...goals[0],vasteInleg:125,ratoVerdeling:false},
+    {...goals[1],vasteInleg:0,doeldatum:'',ratoVerdeling:true},
+    {...goals[2],algespaard:3000}
+  ],dion:[],dara:[]};
+  if(width===430){
+    book.spaardoelen.gezamenlijk[0].vasteInleg=325;
+    book.spaardoelen.gezamenlijk[1].vasteInleg=250;
+  }
+  if(width===768){
+    book.spaardoelen.gezamenlijk[0].vasteInleg=0;
+    book.spaardoelen.gezamenlijk[0].ratoVerdeling=true;
+    book.spaardoelen.gezamenlijk[0].doelbedrag=1325;
+    book.spaardoelen.gezamenlijk[0].algespaard=200;
+    book.spaardoelen.gezamenlijk[0].doeldatum='2027-11-01';
+  }
+  book.bankBalanceObservations=normalizeProviderBalances({
+    householdId:'legacy',accountProfileId:'joint',account:{identificationHash:'december'},
+    fetchedAt:'2026-12-31T23:01:07Z',scheduledSlot:'2027-01-01T0001',
+    balances:[{balance_type:'XPCD',balance_amount:{amount:'2534.33',currency:'EUR'}}]
+  },{householdId:'legacy',accountProfiles:book.accountProfiles});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await boot(page,{book,width,time:'2027-01-02T10:00:00Z'});
+  await expect(page.locator('.p3-savings-amount')).toHaveText('€ 221,92');
+  const before=await page.evaluate(()=>JSON.stringify(state));
+  await recapLink(page).click();
+  const panel=dialog(page);
+  await panel.getByRole('button',{name:'Naar verdeling'}).click();
+  const scene=panel.locator('[data-scene="6"]');
+  await expect(scene.locator('.recap-amount')).toHaveText('€ 221,92');
+  await expect(scene).toContainText('Indicatie');
+  const amounts=name=>scene.locator('article').filter({hasText:name}).locator('.recap-line strong');
+  const [buffer,trip]=width===430?['110,96','110,96']:width===768?['25,00','196,92']:['50,00','171,92'];
+  await expect(amounts('Buffer')).toHaveText(['€ 75,00','€ '+buffer]);
+  await expect(amounts('Vakantie')).toHaveText(['€ 0,00','€ '+trip]);
+  if(width===430)await expect(scene).toContainText('naar rato');
+  await expect(amounts('Overig')).toHaveText(['€ 0,00','€ 0,00']);
+  expect(await scene.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  expect(await page.evaluate(()=>JSON.stringify(state))).toBe(before);
+});

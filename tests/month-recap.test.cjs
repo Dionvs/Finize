@@ -356,3 +356,34 @@ test('indicatie december houdt januariboekingen, planning en afgesloten spaarrui
   state.bankBalanceObservations=[];
   assert.equal(selectMonthRecap(state,opts).savingsEstimate,null);
 });
+
+test('F21 afsluitdoelen, latere inleg, doelgrens en niet gekoppelde bedragen',()=>{
+  const {normalizeProviderBalances,applyProviderObservations}=require('../src/import/enable-banking-adapter.mjs');
+  const state=fixture({asOf:'2026-12-31',first:1960});
+  const opts={...options(state),month:'2026-12',now:new Date('2027-01-03T11:00:00Z'),primary:true,
+    goalTarget:g=>g.doelbedrag,goalSaved:g=>g.algespaard,
+    allocate:goals=>goals.map(goal=>({werkelijkeInleg:goal.vasteInleg})),distribute:()=>assert.fail('onverwacht tekort')};
+  state.transactions=[transaction('deposit','2026-12-24','sparen',40,{savingsGoalId:'a'}),
+    transaction('other','2026-12-25','sparen',100,{accountProfileId:'other',savingsGoalId:'a'}),
+    transaction('unknown','2026-12-25','sparen',40)];
+  const goal={id:'a',naam:'Reis',vasteInleg:120,algespaard:995,doelbedrag:1000};
+  state.spaardoelen={gezamenlijk:[goal,{...goal,id:'new',createdAt:'2027-01-01'}],dion:[{...goal,id:'mine'}]};
+  state.savingsGoalLedger=[{goalId:'a',month:'2027-01',effectiveAmount:20,source:'manual-transaction'},
+    {goalId:'a',month:'2026-12',source:'planned',effectiveAmount:200}];
+  state.balanceCheckpoints=[];
+  assert.equal(selectMonthRecap(state,opts).remainingPlan,null);
+  applyProviderObservations(state,{channel:'bank-api',balanceObservations:normalizeProviderBalances({
+    householdId:'legacy',accountProfileId:'joint',account:{identificationHash:'december'},
+    fetchedAt:'2026-12-31T23:01:07Z',scheduledSlot:'2027-01-01T0001',
+    balances:[{balance_type:'XPCD',balance_amount:{amount:'2534.33',currency:'EUR'}}]},opts.scope)});
+  const before=structuredClone(state);
+  const estimated=selectMonthRecap(state,opts).remainingPlan;
+  assert.equal(estimated.reconstructed,true);
+  assert.deepEqual(estimated.rows.map(r=>[r.id,r.paid,r.next]),[['a',4000,2500]]);
+  assert.equal(estimated.unassigned,34933);
+  const closed=selectMonthRecap(state,{...opts,closingGoals:[{...goal,algespaard:700,vasteInleg:100}]}).remainingPlan;
+  assert.equal(closed.reconstructed,false);
+  assert.equal(closed.proposed,6000);
+  assert.equal(selectMonthRecap(state,{...opts,primary:false}).remainingPlan,null);
+  assert.deepEqual(state,before);
+});

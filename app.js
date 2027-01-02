@@ -6378,6 +6378,52 @@
     }
     return [...groups.values()].sort((a, b) => Number(a.id === null) - Number(b.id === null));
   }
+  function remainingGoalPlan(state2, options, owner, space, movements) {
+    var _a2;
+    const { month, closingGoals, goalTarget, goalSaved, allocate, distribute } = options;
+    if (!Number.isSafeInteger(space) || !allocate || !goalTarget || !goalSaved || !distribute) return null;
+    const byId = new Map(movements.map((row) => [row.id, row]));
+    const available = ((_a2 = state2.spaardoelen) == null ? void 0 : _a2[owner]) || [];
+    const active2 = new Set(available.map((goal) => goal.id));
+    const sources = closingGoals != null ? closingGoals : available;
+    const targets = sources.filter((goal) => active2.has(goal.id) && (!goal.eigenaar || goal.eigenaar === owner) && (!goal.accountProfileId || goal.accountProfileId === options.accountProfileId) && (typeof goal.createdAt !== "string" || goal.createdAt.slice(0, 7) <= month));
+    if (!targets.length) return null;
+    const later = /* @__PURE__ */ new Map();
+    if (!closingGoals) for (const entry of state2.savingsGoalLedger || []) {
+      if (entry.month > month) later.set(entry.goalId, (later.get(entry.goalId) || 0) + cents4(contributionAmount(entry)));
+    }
+    const rows = targets.map((goal) => {
+      var _a3, _b2, _c2;
+      const paid = (_b2 = (_a3 = byId.get(goal.id)) == null ? void 0 : _a3.deposited) != null ? _b2 : 0;
+      const saved = Math.max(0, cents4(goalSaved(goal)) - (later.get(goal.id) || 0));
+      const capacity = Math.max(0, cents4(goalTarget(goal)) - saved);
+      const fixed = Math.min(capacity, Math.max(0, cents4(Number(goal.vasteInleg) || 0) - paid));
+      return { id: goal.id, name: ((_c2 = byId.get(goal.id)) == null ? void 0 : _c2.name) || goal.naam, paid, saved, capacity, fixed };
+    });
+    const short = total(rows.map((row) => row.fixed)) > space;
+    if (short) {
+      const weights = rows.map((row, index) => ({ index, weight: row.fixed }));
+      const { output } = distribute(space, weights, rows.map((row) => row.fixed));
+      rows.forEach((row, index) => {
+        var _a3;
+        row.next = (_a3 = output.get(index)) != null ? _a3 : 0;
+      });
+    } else {
+      const input = targets.map((goal, index) => ({
+        ...structuredClone(goal),
+        algespaard: rows[index].saved / 100,
+        vasteInleg: rows[index].fixed / 100,
+        subdoelen: (goal.subdoelen || []).map((child) => ({ ...child, gespaard: 0 }))
+      }));
+      const plan = allocate(input, space / 100, rows, targets);
+      rows.forEach((row, index) => {
+        row.next = Math.min(row.capacity, Math.max(0, cents4(plan[index].werkelijkeInleg)));
+      });
+    }
+    const proposed = total(rows.map((row) => row.next));
+    if (!Number.isSafeInteger(proposed) || proposed > space) return null;
+    return { rows, proposed, unassigned: space - proposed, short, reconstructed: !closingGoals };
+  }
   function selectMonthRecap(state2, options) {
     var _a2, _b2, _c2, _d;
     const { month, now, accountProfileId, allocate, goalTarget, goalSaved, expectedDate, distribute, historicalGoals = [] } = options;
@@ -6470,6 +6516,7 @@
       ...(balance.reasons || []).map(liquidityReasonMessage),
       ...view.reasons.map(liquidityReasonMessage)
     ])];
+    const remainingPlan = !current && savingActivity && options.primary ? remainingGoalPlan(state2, options, owner, (savingsEstimate != null ? savingsEstimate : view).space, savingsByGoal) : null;
     const goalRows = current ? ((_d = state2.spaardoelen) == null ? void 0 : _d[owner]) || [] : historicalGoals;
     const recorded = state2.savingsGoalLedger || [];
     const goals = goalRows.map((goal) => {
@@ -6518,6 +6565,7 @@
       comparisonCount: earlier.length,
       budgets,
       goals,
+      remainingPlan,
       savingActivity,
       savingsByGoal,
       savings: view,
@@ -6643,6 +6691,12 @@
       <strong class="recap-subamount">${money4(next)}</strong></div>
       ${note("Deze maand ingelegd · " + money4(paid))}`
     )).join("") + (data.goals.length ? note("Advies · overboeken doe je zelf.") : empty("Er zijn geen spaardoelen voor deze rekening."));
+    const plan = data.remainingPlan;
+    const remaining = plan ? hero("Nog inleggen voor " + month.toLowerCase(), plan.proposed, {
+      text: plan.reconstructed || data.savingsEstimate ? "Indicatie op basis van de beschikbare planning." : "Verdeling bij de maandafsluiting."
+    }) + (plan.short ? note("De ruimte is kleiner dan de resterende vaste inleg. De verdeling is naar rato.") : "") + plan.rows.map((row) => card(`<h3>${escape6(row.name)}</h3>
+      ${line("Al ingelegd", money4(row.paid))}
+      ${line("Nog inleggen", money4(row.next))}`)).join("") + (plan.unassigned ? card(line("Onverdeeld", money4(plan.unassigned))) : "") + note("Dit was de verdeling aan het einde van " + month.toLowerCase() + ". Trek bedragen die je daarna al hebt overgemaakt zelf af.") : "";
     const impacts = data.goals.filter((row) => row.impact).map(({ goal, impact }) => {
       const name = escape6(goal.naam);
       if (impact.reached) return card(`<h3>${name}</h3>${note("Doel bereikt.")}`);
@@ -6664,7 +6718,7 @@
       budgetScene,
       savingsScene,
       allocation,
-      (impacts || card(`<h2>Een blik vooruit</h2>${note(data.current ? "Er is geen spaardoel met voldoende gegevens voor een prognose." : "De historische doeldatum en doelinstellingen zijn niet beschikbaar voor een prognose.")}`, "recap-hero recap-dark")) + note("Dat was " + month.toLowerCase() + ".")
+      remaining || (impacts || card(`<h2>Een blik vooruit</h2>${note(data.current ? "Er is geen spaardoel met voldoende gegevens voor een prognose." : "De historische doeldatum en doelinstellingen zijn niet beschikbaar voor een prognose.")}`, "recap-hero recap-dark")) + note("Dat was " + month.toLowerCase() + ".")
     ];
   }
   async function openMonthRecap({ profile, month, now, trigger, deps, escape: escape6, money: money4 }) {
@@ -6697,6 +6751,7 @@
       dialog.remove();
       (_a2 = trigger.isConnected ? trigger : document.querySelector('[data-p3-action="recap"]')) == null ? void 0 : _a2.focus();
     }, { once: true });
+    let skipTo = 5;
     function render2(backwards = false) {
       stage.innerHTML = `<div class="recap-scene${backwards ? " recap-backwards" : ""}" data-scene="${index}">${scenes[index]}</div>`;
       stage.querySelectorAll(".recap-card").forEach((element, cardIndex) => {
@@ -6705,7 +6760,7 @@
       stage.scrollTop = 0;
       steps.innerHTML = '<span class="recap-sr">Scène ' + (index + 1) + " van " + scenes.length + "</span>" + scenes.map((_, value) => `<i aria-hidden="true" data-step="${value < index ? "done" : value === index ? "current" : "next"}"></i>`).join("");
       back.disabled = index === 0;
-      skip.hidden = index >= 5;
+      skip.hidden = index >= skipTo;
       hint.textContent = index === 6 ? "Tik om af te sluiten" : "Tik om verder te gaan";
     }
     function go(target) {
@@ -6730,7 +6785,7 @@
     }
     back.onclick = () => go(index - 1);
     skip.onclick = () => {
-      go(5);
+      go(skipTo);
       stage.focus({ preventScroll: true });
     };
     stage.onpointerdown = (event2) => {
@@ -6756,6 +6811,10 @@
     try {
       const data = await deps.recap(profile, month, now);
       if (!dialog.open) return;
+      if (data.remainingPlan) {
+        skip.firstChild.textContent = "Naar verdeling";
+        skipTo = 6;
+      }
       scenes = recapScenes(data, { ...deps, escape: escape6, money: money4 }, escape6(account));
       dialog.querySelector(".recap-footer").hidden = false;
       render2();
@@ -22365,9 +22424,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (ratio2 >= 0.8) return { key: "bijna", label: "Bijna op schema" };
     return { key: "achter", label: "Achter op schema" };
   }
-  calcDoel = function(doel, today) {
+  calcDoel = function(doel, today, recapReference) {
     var _a2;
-    today = getCalculationDateForSelectedMonth(getSelectedMonth(), doel.eigenaar || "gezamenlijk");
+    today = recapReference != null ? recapReference : getCalculationDateForSelectedMonth(getSelectedMonth(), doel.eigenaar || "gezamenlijk");
     const doelbedrag = u2GoalTarget(doel);
     const algespaard = u2GoalSaved(doel);
     const vasteInleg = Math.max(0, Number(doel.vasteInleg) || 0);
@@ -22433,7 +22492,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
     return { output, remaining };
   }
-  calcGroep = function(doelen, spaarpotDezeMaand, today, extraSaving = 0) {
+  calcGroep = function(doelen, spaarpotDezeMaand, today, extraSaving = 0, remainingNeeds) {
     const berekend = doelen.map((d) => {
       if (Array.isArray(d.subdoelen) && d.subdoelen.length) {
         d.doelbedrag = u2GoalTarget(d);
@@ -22451,14 +22510,14 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (!onvoldoende) {
       const dated = [], undated = [];
       const limits = berekend.map((item, index) => {
-        var _a2;
+        var _a2, _b2;
         const room = capacities[index] - vasteCents[index];
         if (!item.doel.ratoVerdeling || room <= 0) return 0;
         if (!item.doel.doeldatum) {
           undated.push({ index, weight: room });
           return room;
         }
-        const needed = Math.min(room, Math.round(((_a2 = item.benodigdeExtraInleg) != null ? _a2 : 0) * 100));
+        const needed = Math.min(room, (_b2 = remainingNeeds == null ? void 0 : remainingNeeds[index]) != null ? _b2 : Math.round(((_a2 = item.benodigdeExtraInleg) != null ? _a2 : 0) * 100));
         if (needed > 0) dated.push({ index, weight: needed });
         return needed;
       });
@@ -24179,7 +24238,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
   };
   window.openBankAccountDetails = openBankAccountDetails;
   async function loadDashboardRecap(profile, month, now, { readOnly = false } = {}) {
-    var _a2, _b2, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r;
+    var _a2, _b2, _c2, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t;
     const householdId = CloudAdapter.importScope();
     const book = currentBook();
     if (!recapAvailable(month, now)) throw new Error("De maandrecap is nog niet beschikbaar.");
@@ -24189,13 +24248,13 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       accountProfileId: profile.id,
       month,
       kind: "month-recap",
-      variant: JSON.stringify(["booked-income-and-goals-v3", today.slice(0, 7) === month ? today : "historical", audience])
+      variant: JSON.stringify(["booked-income-and-goals-v4", today.slice(0, 7) === month ? today : "historical", audience])
     };
     const cached = await store.projections.readProjection(projectionKey).catch(() => null);
     if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth())
       throw new Error("De maand of rekening is gewijzigd. Open de maandrecap opnieuw.");
     const currentHash = (_c2 = previewHeadHash()) != null ? _c2 : ((_a2 = DataAdapter.verifiedBase) == null ? void 0 : _a2.state) === committedStateSnapshot ? (_b2 = DataAdapter.verifiedBase) == null ? void 0 : _b2.sha256 : null;
-    if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === currentHash && audience === projectionAudience() && (((_d = cached.result) == null ? void 0 : _d.current) || ((_e = cached.result) == null ? void 0 : _e.historicalSavings))) return cached.result;
+    if ((cached == null ? void 0 : cached.status) === "verified" && cached.basis.sha256 === currentHash && audience === projectionAudience() && (((_d = cached.result) == null ? void 0 : _d.current) || ((_e = cached.result) == null ? void 0 : _e.historicalSavings) && !((_f = cached.result.remainingPlan) == null ? void 0 : _f.reconstructed))) return cached.result;
     await ensureFinancialBook();
     const ensureContext = () => {
       if (activeTab !== "dashboard" || book !== currentBook() || householdId !== CloudAdapter.importScope() || month !== getSelectedMonth() || !state.accountProfiles.some((row) => row.id === profile.id && row.accountOwner === profile.accountOwner))
@@ -24227,7 +24286,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     const originalState = state, verifiedBase = DataAdapter.verifiedBase;
     let imports = [], importsAvailable = true, source = null;
     try {
-      if (!state.__finizePartialHistory && !(currentBook() === "personal" && ((_f = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _f.householdId))) {
+      if (!state.__finizePartialHistory && !(currentBook() === "personal" && ((_g = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _g.householdId))) {
         source = await store.projections.readSourceImports();
         imports = source.imports;
       } else imports = await window.FinizeUpdate4.importStore.listImports();
@@ -24236,9 +24295,9 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
     ensureContext();
     const owner = profile.accountOwner;
-    const knownGoals = new Map((((_g = state.spaardoelen) == null ? void 0 : _g[owner]) || []).map((goal) => [goal.id, goal]));
+    const knownGoals = new Map((((_h = state.spaardoelen) == null ? void 0 : _h[owner]) || []).map((goal) => [goal.id, goal]));
     const historicalGoals = /* @__PURE__ */ new Map();
-    for (const entry of ((_i = (_h = state.spaardoelGeschiedenis) == null ? void 0 : _h[u2HistoryKey(owner, month)]) == null ? void 0 : _i.transacties) || [])
+    for (const entry of ((_j = (_i = state.spaardoelGeschiedenis) == null ? void 0 : _i[u2HistoryKey(owner, month)]) == null ? void 0 : _j.transacties) || [])
       historicalGoals.set(entry.doelId, { id: entry.doelId, naam: entry.doelNaam });
     for (const entry of state.savingsGoalLedger || []) {
       if (entry.month === month && entry.transactionId && knownGoals.has(entry.goalId) && !historicalGoals.has(entry.goalId))
@@ -24252,26 +24311,35 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       scope: scope(),
       imports,
       importsAvailable,
-      primary: ((_j = profile.liquidity) == null ? void 0 : _j.primaryForOwner) === true,
+      primary: ((_k = profile.liquidity) == null ? void 0 : _k.primaryForOwner) === true,
       monthlyForecast: (candidate, period) => monthlyFinancialForecast(period, candidate),
-      allocate: (goals, pot) => calcGroep(goals, pot, reference),
+      allocate: (goals, pot, rows, targets) => {
+        const needs = rows == null ? void 0 : rows.map(({ paid, saved, fixed }, index) => {
+          if (!goals[index].doeldatum) return 0;
+          const before = { ...goals[index], algespaard: Math.max(0, saved - paid) / 100, vasteInleg: targets[index].vasteInleg };
+          const monthly = calcDoel(before, reference, reference).benodigdPerMaand;
+          return Math.max(0, Math.round((monthly != null ? monthly : 0) * 100) - paid - fixed);
+        });
+        return calcGroep(goals, pot, reference, 0, needs);
+      },
       goalTarget: u2GoalTarget,
       goalSaved: u2GoalSaved,
       expectedDate: (goal, monthly) => u2ExpectedDate(goal, monthly, reference),
       distribute: u2DistributeCents,
       historicalGoals: [...historicalGoals.values()]
     };
-    const closure = (_k = state.monthRecords) == null ? void 0 : _k[month];
-    const savedClosure = (_l = closure == null ? void 0 : closure.closureHistory) == null ? void 0 : _l.find((entry) => entry.id === closure.activeClosureId);
-    const proof = (_p = (_o = (_m = closure == null ? void 0 : closure.historicalPlanBases) == null ? void 0 : _m[profile.id]) != null ? _o : (_n = savedClosure == null ? void 0 : savedClosure.financialSnapshot) == null ? void 0 : _n.historicalPlanBasis) != null ? _p : month < today.slice(0, 7) ? importedPlanBasis(state, imports, month, profile.id, recapOptions.scope) : null;
-    if (month !== today.slice(0, 7) && (proof == null ? void 0 : proof.manifest) && CloudAdapter.isConnected() && !readHistoricalSavings(state, month, profile.id, recapOptions.scope)) {
+    const closure = (_l = state.monthRecords) == null ? void 0 : _l[month];
+    const savedClosure = (_m = closure == null ? void 0 : closure.closureHistory) == null ? void 0 : _m.find((entry) => entry.id === closure.activeClosureId);
+    const proof = (_q = (_p = (_n = closure == null ? void 0 : closure.historicalPlanBases) == null ? void 0 : _n[profile.id]) != null ? _p : (_o = savedClosure == null ? void 0 : savedClosure.financialSnapshot) == null ? void 0 : _o.historicalPlanBasis) != null ? _q : month < today.slice(0, 7) ? importedPlanBasis(state, imports, month, profile.id, recapOptions.scope) : null;
+    const existingClose = readHistoricalSavings(state, month, profile.id, recapOptions.scope);
+    if (month < today.slice(0, 7) && (proof == null ? void 0 : proof.manifest) && CloudAdapter.isConnected() && (!existingClose || !readOnly)) {
       try {
         const original2 = await CloudAdapter.cloudStore().hydrate(proof.manifest);
         ensureContext();
         if (original2.activeGeneration !== proof.generation) throw new Error("Afsluitgeneratie wijkt af van het planbewijs.");
         let householdState = null;
         if (proof.household) {
-          if (currentBook() !== "personal" || ((_q = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _q.householdId) !== proof.household.id)
+          if (currentBook() !== "personal" || ((_r = activeAuthSession == null ? void 0 : activeAuthSession.assignment) == null ? void 0 : _r.householdId) !== proof.household.id)
             throw new Error("Het oorspronkelijke huishoudboek is niet toegankelijk.");
           const firestore = CloudAdapter.modules.firestore;
           const ref = firestore.doc(CloudAdapter.db, "householdBooks", proof.household.id, "budgetState", "current");
@@ -24288,6 +24356,10 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           options: { ...recapOptions, imports: [], importsAvailable: false }
         });
         ensureContext();
+        if (sealed && (!existingClose || existingClose.plan.canonicalSha256 === sealed.plan.canonicalSha256)) {
+          recapOptions.closingGoals = (_s = original2.state.spaardoelen) == null ? void 0 : _s[owner];
+        }
+        if (existingClose) return selectMonthRecap(state, recapOptions);
         if (sealed && (readOnly || state.__finizePartialHistory)) {
           const copy11 = { ...state, monthRecords: { ...state.monthRecords, [month]: {
             ...closure,
@@ -24304,7 +24376,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     }
     ensureContext();
     const result2 = selectMonthRecap(state, recapOptions);
-    if (importsAvailable && originalState === state && (verifiedBase == null ? void 0 : verifiedBase.state) === committedStateSnapshot && verifiedBase === DataAdapter.verifiedBase && ((_r = source == null ? void 0 : source.basis) == null ? void 0 : _r.sha256) === (verifiedBase == null ? void 0 : verifiedBase.sha256) && (source == null ? void 0 : source.basis) && audience === projectionAudience()) {
+    if (importsAvailable && originalState === state && (verifiedBase == null ? void 0 : verifiedBase.state) === committedStateSnapshot && verifiedBase === DataAdapter.verifiedBase && ((_t = source == null ? void 0 : source.basis) == null ? void 0 : _t.sha256) === (verifiedBase == null ? void 0 : verifiedBase.sha256) && (source == null ? void 0 : source.basis) && audience === projectionAudience()) {
       const held = JSON.parse(JSON.stringify(result2));
       setTimeout(() => void store.projections.saveProjection({
         key: projectionKey,
