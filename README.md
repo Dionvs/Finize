@@ -35,6 +35,8 @@ De [technische documentatie voor automatische banksynchronisatie](docs/v118-auto
 
 ## Opslag
 
+Bij nieuwe bank- en CSV-imports stelt `classifyOriginal` voor kaartuitgaven alleen een eerdere `processingDate` voor bij een maandgrens, maximaal zeven kalenderdagen vertraging en één herkenbaar veld Datum met geldig tijdstip en kaartkenmerk. Valutadatum en saldotekst zijn geen bewijs van een aankoopdatum. De administratieve lijst gebruikt voor openstaande bankregels de bankdatum en na controle de goedgekeurde verwerking. Bankbronnen, importidentiteit en bestaande goedkeuringen blijven behouden.
+
 De rekeningwissel binnen één account gebruikt de bestaande opslag per administratie. De app verbreekt de oude synchronisatieverbinding, opent de gekozen administratie en koppelt de importopslag opnieuw. Bij een gewijzigde huishoudkoppeling start de sessie opnieuw.
 
 Op mobiel krijgt de geverifieerde maandweergave bij een rekeningwissel maximaal 200 ms voorrang op het lezen van de volledige administratie. Zodra de controle klaar is, gaat het laden direct verder. Alleen de laatste tab- en rekeningkeuze mag de weergave vervangen. Voor persoonlijk zakgeld kan Finize de zojuist bevestigde huishoudstand hergebruiken als eigenaar, opslagcontext, inhoud en actuele opslagversie overeenkomen. Bij afwijkingen leest Finize de huishoudadministratie opnieuw. Dit voegt geen permanente kopie toe.

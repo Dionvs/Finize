@@ -2014,7 +2014,8 @@
     const rows = /* @__PURE__ */ new Map();
     for (const bankMonth of windows) for (const row of selectBankRows(state2, { month: bankMonth, account, imports })) {
       const source = row.source;
-      const processing = source.approvedProcessing || source.processing;
+      const pending = isBankSource(source) && ["onbekend", "nakijken"].includes(getTransactionProcessingStatus(source));
+      const processing = pending ? null : source.approvedProcessing || source.processing;
       const date2 = getTransactionDate({ transactionDate: row.date, processing, bankOriginal: source.bankOriginal, rawData: source.rawData });
       if (month && date2.slice(0, 7) !== month) continue;
       const liveRef = (_b2 = source.importReferences) == null ? void 0 : _b2.find((ref) => bankSourceActive(state2, { ...source, importReferences: [ref] }));
@@ -26136,6 +26137,18 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       const organization = organizationName(original2.rawDescription || original2.description);
       return organization ? titleCaseMerchant(organization) : String(original2.rawDescription || original2.description || "").trim();
     }
+    function proposedProcessingDate(original2, type) {
+      var _a2;
+      const bank = original2.bankDate;
+      if (type !== "uitgave" || !(original2.amount < 0) || !validCalendarDate(bank)) return bank;
+      const text2 = original2.description || original2.rawDescription || "";
+      if (!/\b(?:Kaartnr\s*:|Pasvolgnr\s*:|Google Pay\b|Apple Pay\b)/i.test(text2)) return bank;
+      if (((_a2 = text2.match(/\bDatum\s*:/gi)) == null ? void 0 : _a2.length) !== 1) return bank;
+      const match = text2.match(/\bDatum\s*:\s*(\d{2}-\d{2}-\d{4})\s+Tijd\s*:\s*(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?![\d:])/i);
+      const purchase = match && parseDate(match[1]);
+      if (!purchase || purchase >= bank || purchase.slice(0, 7) === bank.slice(0, 7)) return bank;
+      return Date.parse(bank) - Date.parse(purchase) <= 7 * 864e5 ? purchase : bank;
+    }
     function classifyOriginal(original2, profile, rules = [], profiles = [], fixedExpenses = [], transactions = [], state2 = null) {
       var _a2, _b2, _c2, _d, _e, _f, _g, _h, _i;
       const proposal = recognitionProposal(original2, rules, profile);
@@ -26164,7 +26177,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           fixedMatch.required && !fixedMatch.safe ? fixedMatch.reason : ""
         ].filter(Boolean),
         processing: {
-          processingDate: original2.bankDate,
+          processingDate: proposedProcessingDate(original2, type),
           processedAmount: round24(Math.abs(Number(original2.amount) || 0)),
           description: recognizedDescription(original2, knownSalary ? null : proposal),
           category,
@@ -26182,7 +26195,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
           note: ""
         }
       };
-      const p = result2.processing, month = String(original2.bankDate || "").slice(0, 7), rule = proposal == null ? void 0 : proposal.rule;
+      const p = result2.processing, month = String(p.processingDate || "").slice(0, 7), rule = proposal == null ? void 0 : proposal.rule;
       const evidence = { version: 118, status: proposal ? "supported" : "none", level: (proposal == null ? void 0 : proposal.level) || "", ruleIds: (proposal == null ? void 0 : proposal.rules.map((item) => item.id)) || [], reasons: [], needsConfirmation: [], alternatives: [] };
       const uncertain = (message) => {
         if (evidence.status !== "conflict") evidence.status = "uncertain";
@@ -26227,7 +26240,7 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       if (state2 && p.transactionType === "uitgave" && p.category !== "Ongecategoriseerd") {
         const budget = resolveBudgetAssignment(state2, month, p.budgetOwner, p);
         if (!budget) {
-          uncertain("Deze budgetbestemming is niet eenduidig geldig in de bankmaand. Kies het budget opnieuw.");
+          uncertain("Deze budgetbestemming is niet eenduidig geldig in de verwerkingsmaand. Kies het budget opnieuw.");
           p.category = "Ongecategoriseerd";
           p.budgetItemId = "";
         } else {
@@ -28170,20 +28183,23 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
       }
     }
     function rowHtml(root2, row) {
-      var _a2, _b2;
+      var _a2, _b2, _c2;
       const p = row.processing;
       const original2 = row.bankOriginal;
       const family = transactionFamily(p);
+      const budgetDate = p.transactionType === "uitgave" ? parseDate(p.processingDate) : "";
+      const showBudgetMonth = budgetDate && budgetDate.slice(0, 7) !== ((_a2 = original2.bankDate) == null ? void 0 : _a2.slice(0, 7));
       const reviewState = importReviewState(row);
       const statusLabel = reviewState === "niet-meetellen" ? "Niet meetellen" : reviewState === "goedgekeurd" ? "Goedgekeurd" : reviewState === "onbekend" ? "Onbekend" : "Nakijken";
       return `<article class="u4-import-row${UI.focusRow === String(row.id) ? " u4-focus-row" : ""}" data-u4-row="${escAttr(row.id)}">
       <div class="u4-focus-head"><button type="button" class="ghost" data-u4-focus-back>${UI.focusFromOverview ? "Terug naar transacties" : "Terug naar bankimport"}</button><h2>Transactie aanpassen</h2></div>
-      <div class="u4-import-row-main"><div><button type="button" class="u4-focus-open" data-u4-focus-open><span class="u4-compact-date">${esc(displayDate(original2.bankDate))}</span><span class="u4-compact-icon" aria-hidden="true">${esc((p.description || original2.description || "?").trim().charAt(0).toLocaleUpperCase())}</span><strong>${esc(p.description || original2.rawDescription || original2.description || "Onbekende transactie")}</strong><b class="u4-compact-amount">${euro4(original2.amount)}</b></button>${Math.abs(Number(p.processedAmount) - Math.abs(Number(original2.amount))) > 4e-3 ? `<span class="u4-muted u4-processing-difference">Verwerking ${euro4(p.processedAmount)} · bankcashflow ${euro4(original2.amount)}</span>` : ""}${((_a2 = row.reasons) == null ? void 0 : _a2.length) ? `<div class="u4-row-reasons">${esc(row.reasons.join(" · "))}</div>` : ""}</div><div class="u4-row-approval">${["onbekend", "nakijken"].includes(reviewState) ? `<input type="checkbox" data-u4-select-approval="${escAttr(row.id)}" aria-label="${escAttr(p.description || original2.description || row.id)} selecteren voor groepsgoedkeuring">` : ""}<span class="u4-status ${reviewState}">${statusLabel}</span>${["goedgekeurd", "niet-meetellen"].includes(reviewState) ? '<button type="button" class="ghost small" data-u4-reopen>Bewerken</button>' : `<button type="button" class="primary small" data-u4-approve>Opslaan en verwerken</button>`}</div></div>
+      <div class="u4-import-row-main"><div><button type="button" class="u4-focus-open" data-u4-focus-open><span class="u4-compact-date">${esc(displayDate(original2.bankDate))}</span><span class="u4-compact-icon" aria-hidden="true">${esc((p.description || original2.description || "?").trim().charAt(0).toLocaleUpperCase())}</span><strong>${esc(p.description || original2.rawDescription || original2.description || "Onbekende transactie")}</strong><b class="u4-compact-amount">${euro4(original2.amount)}</b></button>${Math.abs(Number(p.processedAmount) - Math.abs(Number(original2.amount))) > 4e-3 ? `<span class="u4-muted u4-processing-difference">Verwerking ${euro4(p.processedAmount)} · bankcashflow ${euro4(original2.amount)}</span>` : ""}${((_b2 = row.reasons) == null ? void 0 : _b2.length) ? `<div class="u4-row-reasons">${esc(row.reasons.join(" · "))}</div>` : ""}</div><div class="u4-row-approval">${["onbekend", "nakijken"].includes(reviewState) ? `<input type="checkbox" data-u4-select-approval="${escAttr(row.id)}" aria-label="${escAttr(p.description || original2.description || row.id)} selecteren voor groepsgoedkeuring">` : ""}<span class="u4-status ${reviewState}">${statusLabel}</span>${["goedgekeurd", "niet-meetellen"].includes(reviewState) ? '<button type="button" class="ghost small" data-u4-reopen>Bewerken</button>' : `<button type="button" class="primary small" data-u4-approve>Opslaan en verwerken</button>`}</div></div>
+      ${showBudgetMonth ? `<small class="u4-muted" data-u4-budget-month>Budget voor ${esc(importMonthLabel(budgetDate.slice(0, 7)))} · ${esc(displayDate(budgetDate))}</small>` : ""}
       ${suggestionHtml(row)}
       ${(root2.state.transactions || []).filter((tx) => !isBankSource(tx) && tx.importTransactionId === row.id).map((tx) => `<button type="button" class="ghost small" data-u4-coverage="${escAttr(tx.id)}">Spaardekking · ${esc(tx.category)}${tx.splitId ? " · split " + esc(tx.splitId) : ""}</button>`).join("")}
       <div class="u4-row-grid">
         <label>Betaaldatum<input type="date" data-u4-field="processingDate" value="${esc(getTransactionDate(row))}"></label>
-        <label>Bedrag<span class="field-unit" data-unit="€"><input type="number" step="0.01" data-u4-field="${p.singleLineAmount !== void 0 ? "singleLineAmount" : "processedAmount"}" value="${Number((_b2 = p.singleLineAmount) != null ? _b2 : p.processedAmount) || 0}"></span></label>
+        <label>Bedrag<span class="field-unit" data-unit="€"><input type="number" step="0.01" data-u4-field="${p.singleLineAmount !== void 0 ? "singleLineAmount" : "processedAmount"}" value="${Number((_c2 = p.singleLineAmount) != null ? _c2 : p.processedAmount) || 0}"></span></label>
         <label>Budgeteigenaar<select data-u4-field="budgetOwner">${ownerOptions(row)}</select></label>
         <label>Transactie<select data-u4-family>${familyOptions(family)}</select></label>
       </div>

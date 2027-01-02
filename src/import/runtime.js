@@ -470,6 +470,19 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     return organization?titleCaseMerchant(organization):String(original.rawDescription||original.description||'').trim();
   }
 
+  function proposedProcessingDate(original,type){
+    const bank=original.bankDate;
+    if(type!=='uitgave'||!(original.amount<0)||!validCalendarDate(bank))return bank;
+    const text=original.description||original.rawDescription||'';
+    // Only a labelled card timestamp is purchase evidence. Ignore value and balance dates.
+    if(!/\b(?:Kaartnr\s*:|Pasvolgnr\s*:|Google Pay\b|Apple Pay\b)/i.test(text))return bank;
+    if(text.match(/\bDatum\s*:/gi)?.length!==1)return bank;
+    const match=text.match(/\bDatum\s*:\s*(\d{2}-\d{2}-\d{4})\s+Tijd\s*:\s*(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?![\d:])/i);
+    const purchase=match&&parseDate(match[1]);
+    if(!purchase||purchase>=bank||purchase.slice(0,7)===bank.slice(0,7))return bank;
+    // Limit automatic reassignment to a short booking delay across the month boundary.
+    return Date.parse(bank)-Date.parse(purchase)<=7*86400000?purchase:bank;
+  }
   function classifyOriginal(original,profile,rules=[],profiles=[],fixedExpenses=[],transactions=[],state=null){
     const proposal=recognitionProposal(original,rules,profile);
     const explicitExtra=Number(original.amount)>0&&/\b(vakantiegeld|nabetaling|correctie loon|bonus|gratificatie|eindejaarsuitkering|dertiende maand)\b/.test(normalizeText(original.rawDescription||original.description));
@@ -497,7 +510,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
         fixedMatch.required&&!fixedMatch.safe?fixedMatch.reason:''
       ].filter(Boolean),
       processing:{
-        processingDate:original.bankDate,
+        processingDate:proposedProcessingDate(original,type),
         processedAmount:round2(Math.abs(Number(original.amount)||0)),
         description:recognizedDescription(original,knownSalary?null:proposal),
         category,
@@ -516,7 +529,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
       }
     };
     // Evidence describes this proposal only; it never grants approval or changes a bank source.
-    const p=result.processing,month=String(original.bankDate||'').slice(0,7),rule=proposal?.rule;
+    const p=result.processing,month=String(p.processingDate||'').slice(0,7),rule=proposal?.rule;
     const evidence={version:118,status:proposal?'supported':'none',level:proposal?.level||'',ruleIds:proposal?.rules.map(item=>item.id)||[],reasons:[],needsConfirmation:[],alternatives:[]};
     const uncertain=message=>{if(evidence.status!=='conflict')evidence.status='uncertain';evidence.needsConfirmation.push(message);};
     const conflict=message=>{evidence.status='conflict';evidence.needsConfirmation.push(message);};
@@ -546,7 +559,7 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
     if(!profile)uncertain('Kies eerst een fysieke bankrekening.');
     if(state&&p.transactionType==='uitgave'&&p.category!=='Ongecategoriseerd'){
       const budget=resolveBudgetAssignment(state,month,p.budgetOwner,p);
-      if(!budget){uncertain('Deze budgetbestemming is niet eenduidig geldig in de bankmaand. Kies het budget opnieuw.');p.category='Ongecategoriseerd';p.budgetItemId='';}
+      if(!budget){uncertain('Deze budgetbestemming is niet eenduidig geldig in de verwerkingsmaand. Kies het budget opnieuw.');p.category='Ongecategoriseerd';p.budgetItemId='';}
       else{p.budgetItemId=budget.id;p.category=budget.post||budget.categorie;}
     }
     if(p.transactionType==='salaris'){
@@ -1958,11 +1971,14 @@ import { CURRENT_SCHEMA_VERSION, normalizeImportCore, calculateGoalSavedAmount, 
   function rowHtml(root,row){
     const p=row.processing;const original=row.bankOriginal;
     const family=transactionFamily(p);
+    const budgetDate=p.transactionType==='uitgave'?parseDate(p.processingDate):'';
+    const showBudgetMonth=budgetDate&&budgetDate.slice(0,7)!==original.bankDate?.slice(0,7);
     const reviewState=importReviewState(row);
     const statusLabel=reviewState==='niet-meetellen'?'Niet meetellen':reviewState==='goedgekeurd'?'Goedgekeurd':reviewState==='onbekend'?'Onbekend':'Nakijken';
     return `<article class="u4-import-row${UI.focusRow===String(row.id)?' u4-focus-row':''}" data-u4-row="${escAttr(row.id)}">
       <div class="u4-focus-head"><button type="button" class="ghost" data-u4-focus-back>${UI.focusFromOverview?'Terug naar transacties':'Terug naar bankimport'}</button><h2>Transactie aanpassen</h2></div>
       <div class="u4-import-row-main"><div><button type="button" class="u4-focus-open" data-u4-focus-open><span class="u4-compact-date">${esc(displayDate(original.bankDate))}</span><span class="u4-compact-icon" aria-hidden="true">${esc((p.description||original.description||'?').trim().charAt(0).toLocaleUpperCase())}</span><strong>${esc(p.description||original.rawDescription||original.description||'Onbekende transactie')}</strong><b class="u4-compact-amount">${euro(original.amount)}</b></button>${Math.abs(Number(p.processedAmount)-Math.abs(Number(original.amount)))>.004?`<span class="u4-muted u4-processing-difference">Verwerking ${euro(p.processedAmount)} · bankcashflow ${euro(original.amount)}</span>`:''}${row.reasons?.length?`<div class="u4-row-reasons">${esc(row.reasons.join(' · '))}</div>`:''}</div><div class="u4-row-approval">${['onbekend','nakijken'].includes(reviewState)?`<input type="checkbox" data-u4-select-approval="${escAttr(row.id)}" aria-label="${escAttr(p.description||original.description||row.id)} selecteren voor groepsgoedkeuring">`:''}<span class="u4-status ${reviewState}">${statusLabel}</span>${['goedgekeurd','niet-meetellen'].includes(reviewState)?'<button type="button" class="ghost small" data-u4-reopen>Bewerken</button>':`<button type="button" class="primary small" data-u4-approve>Opslaan en verwerken</button>`}</div></div>
+      ${showBudgetMonth?`<small class="u4-muted" data-u4-budget-month>Budget voor ${esc(importMonthLabel(budgetDate.slice(0,7)))} · ${esc(displayDate(budgetDate))}</small>`:''}
       ${suggestionHtml(row)}
       ${(root.state.transactions||[]).filter(tx=>!isBankSource(tx)&&tx.importTransactionId===row.id).map(tx=>`<button type="button" class="ghost small" data-u4-coverage="${escAttr(tx.id)}">Spaardekking · ${esc(tx.category)}${tx.splitId?' · split '+esc(tx.splitId):''}</button>`).join('')}
       <div class="u4-row-grid">

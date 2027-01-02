@@ -110,7 +110,8 @@ function selectAdministrativeBankRows(state,{month,account,imports=[],separateAc
   const rows=new Map();
   for(const bankMonth of windows)for(const row of selectBankRows(state,{month:bankMonth,account,imports})){
     const source=row.source;
-    const processing=source.approvedProcessing||source.processing;
+    const pending=isBankSource(source)&&['onbekend','nakijken'].includes(getTransactionProcessingStatus(source));
+    const processing=pending?null:source.approvedProcessing||source.processing;
     const date=getTransactionDate({transactionDate:row.date,processing,bankOriginal:source.bankOriginal,rawData:source.rawData});
     if(month&&date.slice(0,7)!==month)continue;
     const liveRef=source.importReferences?.find(ref=>bankSourceActive(state,{...source,importReferences:[ref]}));
