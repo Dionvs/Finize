@@ -110,7 +110,8 @@ function selectAdministrativeBankRows(state,{month,account,imports=[],separateAc
   const rows=new Map();
   for(const bankMonth of windows)for(const row of selectBankRows(state,{month:bankMonth,account,imports})){
     const source=row.source;
-    const processing=source.approvedProcessing||source.processing;
+    const pending=isBankSource(source)&&needsBankReview(source);
+    const processing=pending?null:source.approvedProcessing||source.processing;
     const date=getTransactionDate({transactionDate:row.date,processing,bankOriginal:source.bankOriginal,rawData:source.rawData});
     if(month&&date.slice(0,7)!==month)continue;
     const liveRef=source.importReferences?.find(ref=>bankSourceActive(state,{...source,importReferences:[ref]}));
@@ -124,8 +125,15 @@ export function selectAdministrativeBankTransactions(state,options){
   return selectAdministrativeBankRows(state,options).map(row=>presentAdministrativeBankRow(state,row));
 }
 
+export function needsBankReview(tx){
+  return ['csv','bank-api'].includes(getTransactionSource(tx))&&['nakijken','onbekend'].includes(getTransactionProcessingStatus(tx));
+}
+
 function administrativePages(state,rows){
+  const pending=entry=>needsBankReview(entry.row.source);
   return {length:rows.length,indexOf:id=>rows.findIndex(({row})=>row.source.id===id),
+    hasPending:()=>rows.some(pending),
+    pendingRows:()=>rows.filter(pending).map(entry=>presentAdministrativeBankRow(state,entry)),
     slice:(start,end)=>rows.slice(start,end).map(row=>presentAdministrativeBankRow(state,row))};
 }
 const byAdministrativeDate=(a,b)=>String(b.date).localeCompare(String(a.date));

@@ -1,6 +1,6 @@
 const {expect,test}=require('@playwright/test');
 
-async function openReview(page,{householdOnly=false}={}){
+async function openReview(page,{householdOnly=false,cardPurchase=false}={}){
   const seed={...require('../fixtures/v50-visual-state.json'),...require('../helpers/package5-fixture.cjs').state()};
   seed.meta.selectedMonth='2026-08';seed.monthRecords={};
   seed.accountProfiles=[{id:'joint',name:'Gezamenlijk',identifier:'NL01JOINT',accountOwner:'gezamenlijk'},{id:'dion-account',name:'Dion',identifier:'NL01DION',accountOwner:'dion'},{id:'dara-account',name:'Dara',identifier:'NL01DARA',accountOwner:'dara'}];
@@ -11,7 +11,7 @@ async function openReview(page,{householdOnly=false}={}){
   await page.route('https://**',route=>route.abort());
   await page.addInitScript(value=>{if(!localStorage.getItem('finize-budget-planner-v1'))localStorage.setItem('finize-budget-planner-v1',JSON.stringify(value));},seed);
   await page.goto('/');await page.waitForFunction(()=>window.__finizeBootstrap?.rendered);
-  await page.evaluate(householdOnly=>{
+  await page.evaluate(({householdOnly,cardPurchase})=>{
     if(householdOnly){
       FinizeAccountView.book=()=> 'household';
       FinizeAccountView.transferOwners=()=> ['gezamenlijk','dion','dara'];
@@ -37,9 +37,15 @@ async function openReview(page,{householdOnly=false}={}){
       const r=window.__reviewDraft.rows[0];
       r.accountOwner='gezamenlijk';r.accountProfileId=window.__reviewDraft.accountProfileId;
     }
+    if(cardPurchase){
+      const r=window.__reviewDraft.rows[0];
+      r.bankOriginal.description=r.bankOriginal.rawDescription='Testwinkel Kaartnr: **** Datum: 31-07-2026 Tijd: 15:15';
+      const proposal=window.FinizeUpdate4Runtime.classifyOriginal(r.bankOriginal,state.accountProfiles[0]);
+      r.processing.processingDate=proposal.processing.processingDate;
+    }
     window.FinizeUpdate4Runtime.testRenderDraftModal(window,window.__reviewDraft);
     document.querySelector('.u4-section-review').open=true;
-  },householdOnly);
+  },{householdOnly,cardPurchase});
   return page.locator('[data-u4-row="review-row"]');
 }
 
@@ -232,3 +238,16 @@ test('mobiele bankregel behoudt het origineel bij wijzigen, splitsen en uitsluit
   await expect(row.locator('[data-u4-family]')).toHaveValue('niet-meetellen');
   expect(await original()).toEqual(before);
 });
+
+for(const width of [390,1280]){
+  test('F22 toont afwijkende budgetmaand bij controle op '+width+'px',async({page})=>{
+    await page.setViewportSize({width,height:844});
+    const row=await openReview(page,{cardPurchase:true});
+    await row.locator('[data-u4-focus-open]').click();
+    await expect(row.locator('[data-u4-budget-month]')).toBeVisible();
+    await expect(row.locator('[data-u4-budget-month]')).toHaveText('Budget voor juli 2026 · 31-07-2026');
+    await expect(row.locator('.u4-compact-date')).toContainText('05-08-2026');
+    await row.locator('[data-u4-approve]').click();
+    await expect.poll(()=>page.evaluate(()=>state.transactions.find(tx=>tx.importTransactionId==='review-row'&&tx.approvedProcessing)?.approvedProcessing.processingDate)).toBe('2026-07-31');
+  });
+}

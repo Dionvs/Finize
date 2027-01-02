@@ -105,3 +105,30 @@ for(const width of [390,1440])test(`volledige lijst opent in één klik en sluit
  await list.getByRole('button',{name:'Sluiten'}).click();
  await expect(button).toBeFocused();
 });
+
+test('nakijken toont oudere open regels over de jaargrens en laat de gewone maand intact',async({page})=>{
+  const seed=fixture();
+  seed.meta.selectedMonth='2027-01';
+  const [joint,personal]=seed.transactions;
+  function bank(tx,id,date,approved=false){
+    return {...tx,id,date,description:id,source:'bank-api',importBatchId:'bank-test',importTransactionId:id,
+      processingStatus:approved?'goedgekeurd':'nakijken',approvalSource:approved?'manual':'',
+      bankOriginal:{provider:'enablebanking',bankDate:date,amount:-tx.amount,description:id,accountIdentifier:'NL01'+tx.accountContext.toUpperCase()}};
+  }
+  seed.transactions=[bank(joint,'november','2026-11-12'),bank(joint,'januari','2027-01-02',true),
+    bank(personal,'persoonlijk','2026-12-30'),bank(joint,'december','2026-12-29'),bank(joint,'verwerkt','2026-12-31',true)];
+  seed.importSummaries=[{id:'bank-test',lifecycle:'active'}];
+  await page.setViewportSize({width:390,height:844});
+  await page.clock.setFixedTime(new Date('2027-01-02T12:00Z'));
+  await page.route('https://**',route=>route.abort());
+  await page.addInitScript(s=>localStorage.setItem('finize-budget-planner-v1',JSON.stringify(s)),seed);
+  await page.goto('/');
+  await page.locator('#bottomNav [data-tab=transactions]').click();
+  const ledger=page.locator('.wrap.active'),rows=ledger.locator('[data-ledger-id]');
+  const ids=()=>rows.evaluateAll(items=>items.map(item=>item.dataset.ledgerId));
+  await expect.poll(ids).toEqual(['januari']);
+  await ledger.locator('[data-ledger-review]').click();
+  await expect.poll(ids).toEqual(['december','november']);
+  await ledger.locator('[data-ledger-review-back]').click();
+  await expect.poll(ids).toEqual(['januari']);
+});
