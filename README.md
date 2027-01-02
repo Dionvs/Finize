@@ -22,6 +22,8 @@ De maandrecap leest dezelfde transactieprojecties, historische planning en saldo
 
 Voor verstreken maanden leest het dashboard de maandafsluiting via de recap. Een ontbrekende afsluiting kan bij een volgende raadpleging opnieuw worden gecontroleerd. De recap controleert ook het planbewijs uit de bijbehorende actieve importversie. Bij herhaalde ontvangst kan Finize een ontbrekende koppeling herstellen zonder de transacties opnieuw te verwerken. Een reconstructie staat apart in `savingsEstimate` en overschrijft de historische spaarruimte nooit. De betalingslijst gebruikt de betaalstatus per termijn zonder de saldografiek of reserveringen te wijzigen.
 
+De historische recap gebruikt waar beschikbaar de gecontroleerde doelinstellingen van de afsluiting. Anders gebruikt hij de beschikbare doelen en corrigeert hij hun saldo voor bekende latere mutaties. De verdeling is alleen-lezen en gebruikt uitsluitend de geselecteerde rekening.
+
 De persoonlijke maandrecap telt ontvangen zakgeld en geboekte terugbetalingen mee. De uitsplitsing per spaardoel gebruikt dezelfde verwerkte boekingen als de spaartotalen. Geplande inleg telt niet mee.
 
 De [technische documentatie voor automatische banksynchronisatie](docs/v118-automatische-banksynchronisatie.md) beschrijft de scheduler en voorwaarden voor activering. De [V119-roadmap](FINIZE-V119-ROADMAP.md) en het [P3-eindrapport](FINIZE-V119-P3-EINDRAPPORT.md) documenteren de voorrangsroute voor saldo-observaties, maandgrensbewijs en gebundelde ontvangstbevestiging.

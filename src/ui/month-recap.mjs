@@ -121,6 +121,15 @@ function recapScenes(data, {escape, money, iconSvg, categoryIconName, goalIconNa
       ${note('Deze maand ingelegd · ' + money(paid))}`
     )).join('') + (data.goals.length ? note('Advies · overboeken doe je zelf.') : empty('Er zijn geen spaardoelen voor deze rekening.'));
 
+  const plan = data.remainingPlan;
+  const remaining = plan ? hero('Nog inleggen voor ' + month.toLowerCase(),plan.proposed,{
+    text:plan.reconstructed || data.savingsEstimate ? 'Indicatie op basis van de beschikbare planning.' : 'Verdeling bij de maandafsluiting.'
+  }) + (plan.short ? note('De ruimte is kleiner dan de resterende vaste inleg. De verdeling is naar rato.') : '') +
+    plan.rows.map(row => card(`<h3>${escape(row.name)}</h3>
+      ${line('Al ingelegd',money(row.paid))}
+      ${line('Nog inleggen',money(row.next))}`)).join('') +
+    (plan.unassigned ? card(line('Onverdeeld',money(plan.unassigned))) : '') +
+    note('Dit was de verdeling aan het einde van ' + month.toLowerCase() + '. Trek bedragen die je daarna al hebt overgemaakt zelf af.') : '';
   const impacts = data.goals.filter(row => row.impact).map(({goal, impact}) => {
     const name = escape(goal.naam);
     if (impact.reached) return card(`<h3>${name}</h3>${note('Doel bereikt.')}`);
@@ -144,7 +153,7 @@ function recapScenes(data, {escape, money, iconSvg, categoryIconName, goalIconNa
     hero('Deze maand uitgegeven', data.actual?.expense, {style: 'recap-neutral', icon: 'upload'}) +
       compare('expense', data.averageExpense),
     budgetScene, savingsScene, allocation,
-    (impacts || card(`<h2>Een blik vooruit</h2>${note(data.current ? 'Er is geen spaardoel met voldoende gegevens voor een prognose.' :
+    remaining || (impacts || card(`<h2>Een blik vooruit</h2>${note(data.current ? 'Er is geen spaardoel met voldoende gegevens voor een prognose.' :
       'De historische doeldatum en doelinstellingen zijn niet beschikbaar voor een prognose.')}`, 'recap-hero recap-dark')) +
       note('Dat was ' + month.toLowerCase() + '.')
   ];
@@ -180,6 +189,7 @@ export async function openMonthRecap({profile, month, now, trigger, deps, escape
     (trigger.isConnected ? trigger : document.querySelector('[data-p3-action="recap"]'))?.focus();
   }, {once: true});
 
+  let skipTo = 5;
   function render(backwards = false) {
     stage.innerHTML = `<div class="recap-scene${backwards ? ' recap-backwards' : ''}" data-scene="${index}">${scenes[index]}</div>`;
     stage.querySelectorAll('.recap-card').forEach((element, cardIndex) => {
@@ -189,7 +199,7 @@ export async function openMonthRecap({profile, month, now, trigger, deps, escape
     steps.innerHTML = '<span class="recap-sr">Scène ' + (index + 1) + ' van ' + scenes.length + '</span>' +
       scenes.map((_, value) => `<i aria-hidden="true" data-step="${value < index ? 'done' : value === index ? 'current' : 'next'}"></i>`).join('');
     back.disabled = index === 0;
-    skip.hidden = index >= 5;
+    skip.hidden = index >= skipTo;
     hint.textContent = index === 6 ? 'Tik om af te sluiten' : 'Tik om verder te gaan';
   }
   function go(target) {
@@ -207,7 +217,7 @@ export async function openMonthRecap({profile, month, now, trigger, deps, escape
     }
   }
   back.onclick = () => go(index - 1);
-  skip.onclick = () => { go(5); stage.focus({preventScroll: true}); };
+  skip.onclick = () => { go(skipTo); stage.focus({preventScroll: true}); };
   stage.onpointerdown = event => { gesture = {x: event.clientX, y: event.clientY, scroll: stage.scrollTop}; };
   stage.onpointercancel = () => { gesture = null; };
   stage.onclick = event => {
@@ -227,6 +237,10 @@ export async function openMonthRecap({profile, month, now, trigger, deps, escape
   try {
     const data = await deps.recap(profile, month, now);
     if (!dialog.open) return;
+    if(data.remainingPlan){
+      skip.firstChild.textContent='Naar verdeling';
+      skipTo=6;
+    }
     scenes = recapScenes(data, {...deps, escape, money}, escape(account));
     dialog.querySelector('.recap-footer').hidden = false;
     render();

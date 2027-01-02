@@ -54,6 +54,50 @@ function groupSavings(rows, goals, historicalGoals) {
   return [...groups.values()].sort((a,b) => Number(a.id === null) - Number(b.id === null));
 }
 
+// A closing balance already reflects the deposits. They reduce the goal's
+// outstanding commitment, never the available cash a second time.
+function remainingGoalPlan(state, options, owner, space, movements) {
+  const {month, closingGoals, goalTarget, goalSaved, allocate, distribute} = options;
+  if (!Number.isSafeInteger(space) || !allocate || !goalTarget || !goalSaved || !distribute) return null;
+  const byId = new Map(movements.map(row => [row.id, row]));
+  const available = state.spaardoelen?.[owner] || [];
+  const active = new Set(available.map(goal => goal.id));
+  const sources = closingGoals ?? available;
+  const targets = sources.filter(goal => active.has(goal.id) && (!goal.eigenaar || goal.eigenaar === owner) &&
+    (!goal.accountProfileId || goal.accountProfileId === options.accountProfileId) &&
+    (typeof goal.createdAt !== 'string' || goal.createdAt.slice(0,7) <= month));
+  if (!targets.length) return null;
+  const later = new Map();
+  if (!closingGoals) for (const entry of state.savingsGoalLedger || []) {
+    if (entry.month > month) later.set(entry.goalId,(later.get(entry.goalId) || 0) + cents(contributionAmount(entry)));
+  }
+  const rows = targets.map(goal => {
+    const paid = byId.get(goal.id)?.deposited ?? 0;
+    const saved = Math.max(0,cents(goalSaved(goal)) - (later.get(goal.id) || 0));
+    const capacity = Math.max(0,cents(goalTarget(goal)) - saved);
+    const fixed = Math.min(capacity,Math.max(0,cents(Number(goal.vasteInleg) || 0) - paid));
+    return {id:goal.id, name:byId.get(goal.id)?.name || goal.naam, paid, saved, capacity, fixed};
+  });
+  const short = total(rows.map(row => row.fixed)) > space;
+  if (short) {
+    const weights = rows.map((row,index) => ({index,weight:row.fixed}));
+    const {output} = distribute(space,weights,rows.map(row => row.fixed));
+    rows.forEach((row,index) => { row.next = output.get(index) ?? 0; });
+  } else {
+    const input = targets.map((goal,index) => ({
+      ...structuredClone(goal), algespaard:rows[index].saved/100, vasteInleg:rows[index].fixed/100,
+      subdoelen:(goal.subdoelen || []).map(child => ({...child,gespaard:0}))
+    }));
+    const plan = allocate(input,space/100,rows,targets);
+    rows.forEach((row,index) => {
+      row.next = Math.min(row.capacity,Math.max(0,cents(plan[index].werkelijkeInleg)));
+    });
+  }
+  const proposed = total(rows.map(row => row.next));
+  if (!Number.isSafeInteger(proposed) || proposed > space) return null;
+  return {rows, proposed, unassigned:space-proposed, short, reconstructed:!closingGoals};
+}
+
 export function selectMonthRecap(state, options) {
   const { month, now, accountProfileId, allocate, goalTarget, goalSaved, expectedDate, distribute, historicalGoals = [] } = options;
   if (!recapAvailable(month, now)) throw new Error('De maandrecap is nog niet beschikbaar.');
@@ -146,6 +190,8 @@ export function selectMonthRecap(state, options) {
     ...(balance.reasons || []).map(liquidityReasonMessage),
     ...view.reasons.map(liquidityReasonMessage)
   ])];
+  const remainingPlan = !current && savingActivity && options.primary
+    ? remainingGoalPlan(state,options,owner,(savingsEstimate ?? view).space,savingsByGoal) : null;
   const goalRows = current ? state.spaardoelen?.[owner] || [] : historicalGoals;
   const recorded = state.savingsGoalLedger || [];
   const goals = goalRows.map(goal => {
@@ -187,7 +233,7 @@ export function selectMonthRecap(state, options) {
   }
   return {
     month, owner, current, actual, averageIncome: average('income'), averageExpense: average('expense'),
-    comparisonCount: earlier.length, budgets, goals, savingActivity, savingsByGoal, savings: view, savingsEstimate, balanceStatus, messages,
+    comparisonCount: earlier.length, budgets, goals, remainingPlan, savingActivity, savingsByGoal, savings: view, savingsEstimate, balanceStatus, messages,
     balanceObservation: monthlyObservation, historicalSavings: frozen,
     syncedAt: current ? balance.fetchedAt || sync?.fetchedAt || null : null
   };
