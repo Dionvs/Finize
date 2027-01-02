@@ -35,6 +35,8 @@ De [technische documentatie voor automatische banksynchronisatie](docs/v118-auto
 
 ## Opslag
 
+De mobiele werklijst voor onverwerkte transacties selecteert de open bank- en CSV-regels per rekening over de hele historie. Bij een gedeeltelijke cloudhistorie vraagt de app pas bij het openen van deze lijst de volledige historie op. Als die ontbreekt, vermeldt de lijst dat alleen geladen maanden zichtbaar zijn.
+
 Bij nieuwe bank- en CSV-imports stelt `classifyOriginal` voor kaartuitgaven alleen een eerdere `processingDate` voor bij een maandgrens, maximaal zeven kalenderdagen vertraging en één herkenbaar veld Datum met geldig tijdstip en kaartkenmerk. Valutadatum en saldotekst zijn geen bewijs van een aankoopdatum. De administratieve lijst gebruikt voor openstaande bankregels de bankdatum en na controle de goedgekeurde verwerking. Bankbronnen, importidentiteit en bestaande goedkeuringen blijven behouden.
 
 De rekeningwissel binnen één account gebruikt de bestaande opslag per administratie. De app verbreekt de oude synchronisatieverbinding, opent de gekozen administratie en koppelt de importopslag opnieuw. Bij een gewijzigde huishoudkoppeling start de sessie opnieuw.

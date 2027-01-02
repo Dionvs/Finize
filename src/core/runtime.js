@@ -13,7 +13,7 @@ import { profileSync, profileStart, profileCount } from '../storage/performance.
 import { salaryPerson } from './salary-assignment.mjs';
 import { budgetAssignmentMatches, budgetNameKey, resolveBudgetAssignment } from './budget-assignment.mjs';
 import { budgetActual, bankText, unmatchedMonthlyRefundTotal, representedFixedRefund, projectTransaction, selectTransactionProjections, withRenderTransactionProjections, updateStandaloneExpenseProjection, selectDependencyProjections, selectActiveTransactions, sumTransactionEffects, categoryActuals, fixedOccurrenceActuals, actualIncomeForMonth, incomeProjectionForMonth, legacySalaryForecastOwners, getTransactionFinancialMonth, confirmInternalTransferPair, allowanceAmountPlan, financialForecastForMonth, forecastVariableExpense, categoryFinancialActuals, categoryProcessingDetails, coverageAllocationStatus, projectionLineReference, coverageMessage } from './transaction-engine.mjs';
-import { selectBankTransactions, administrativeBankTransactionPages, administrativeBankTransactionIndex, sourceRecordKey } from './bank-sources.mjs';
+import { needsBankReview, selectBankTransactions, administrativeBankTransactionPages, administrativeBankTransactionIndex, sourceRecordKey } from './bank-sources.mjs';
 import { createAccountBalanceUI } from '../ui/account-balances.mjs';
 import { createBankAccountsUI } from '../ui/bank-accounts.mjs';
 import { createLiquiditySelector, selectDailyLiquidity, liquidityRequiredMonths, monthEnd, budgetBeforeIncomeProposal, budgetProposalMonths } from './daily-liquidity.mjs';
@@ -37,7 +37,7 @@ import { findImportConflicts } from '../import/import-sync-protocol.mjs';
 import { cloneState as clone } from "./state.js";
 import { CURRENT_SCHEMA_VERSION, migrateStateData, detectSchemaVersion, ensureStableRowIds, stableId } from './data-normalization.mjs';
 import { householdControls, bindHouseholdControls } from '../ui/household.mjs';
-import { normalizeDataTransaction, assertOriginalBankDataUnchanged, getTransactionClassification, getTransactionFinancialDestination, getTransactionAccountContext, getTransactionSource, getTransactionProcessingStatus, getTransactionDate, INCOME_TRANSACTION_TYPES } from './transaction-model.mjs';
+import { normalizeDataTransaction, assertOriginalBankDataUnchanged, getTransactionClassification, getTransactionFinancialDestination, getTransactionAccountContext, getTransactionSource, getTransactionDate, INCOME_TRANSACTION_TYPES } from './transaction-model.mjs';
 import { describeMutationError } from './mutation-errors.mjs';
 import { plannedOccurrences, occurrenceDates } from './recurring-occurrences.mjs';
 import { synchronizeChangedSavings, assertFinancialMutationSafe, prepareManualFinancialTransaction, manualExpenseDependencies, upsertManualFinancialTransaction, setSavingsCoverageAllocation, removeSavingsCoverageAllocation, correctGoalBalance, localTransactionToday, assertManualCandidateSafe } from './transaction-processing.mjs';
@@ -1069,7 +1069,7 @@ function compactTransactionLabel(tx,imports=window.FinizeUpdate4?.importStore?.b
 function transactionRowView(tx,imports,source=state){
   return {id:tx.id,date:tx.date,category:tx.category,label:compactTransactionLabel(tx,imports),
     amount:transactionDisplayAmount(tx,source),source:getTransactionSource(tx),
-    pending:['csv','bank-api'].includes(getTransactionSource(tx))&&['nakijken','onbekend'].includes(getTransactionProcessingStatus(tx))};
+    pending:needsBankReview(tx)};
 }
 function renderOverviewTransactionRow(tx,owner){
   const {label,amount}=tx,separator=label.indexOf(' – ');
@@ -6719,13 +6719,18 @@ function ledgerMatches(row,filters,query){
   return [row.label,row.category,row.date,formatDateNL(row.date),eur(row.amount),String(row.amount).replace('.',',')]
     .some(value=>String(value||'').toLocaleLowerCase('nl-NL').includes(query));
 }
+function incompleteReviewHistory(){
+  return state.__finizePartialHistory&&!state.__finizePeriodContext?.explicitFullHistory;
+}
+
 function renderMobileLedger(el,owner,view,screen){
   const reviewMode=screen.review;
-  const filters=reviewMode?{...screen.filters,kind:'',account:'',budget:''}:screen.filters;
-  const rows=ledgerRows(owner,view,filters);
-  const reviewRows=!reviewMode&&(filters.kind||filters.account||filters.budget)?
-    ledgerRows(owner,view,{...filters,kind:'',account:'',budget:''}):rows;
-  const pending=reviewRows.some(row=>row.pending);
+  const filters=reviewMode?{...ledgerDefaults(),period:'all'}:screen.filters;
+  const rows=reviewMode?accountTransactionPages(owner,null).pendingRows().map(tx=>transactionRowView(tx)):
+    ledgerRows(owner,view,filters);
+  // A monthly preview cannot rule out open items in another month.
+  const pending=!reviewMode&&(dashboardPreview||incompleteReviewHistory()||
+    view.transactions.some(row=>row.pending)||accountTransactionPages(owner,null).hasPending());
   const title=reviewMode?'Onverwerkte transacties':'Transacties';
   const reviewHeader=`<header class="ledger-review-header"><button type="button" class="icon-button" data-ledger-review-back aria-label="Terug naar transacties">${iconSvg('previous')}</button><h1 tabindex="-1">${title}</h1></header>`;
   el.innerHTML=(reviewMode?reviewHeader:mobileHeader(title))+`<section class="ledger-list" aria-label="${title}"></section>`;
@@ -6756,13 +6761,16 @@ function renderMobileLedger(el,owner,view,screen){
   function draw(){
     const limitKey=reviewMode?'reviewLimit':'limit';
     const query=reviewMode?'':screen.query.trim().toLocaleLowerCase('nl-NL');
-    const matches=rows.filter(row=>(!reviewMode||row.pending)&&ledgerMatches(row,filters,query));
+    const matches=reviewMode?rows:rows.filter(row=>ledgerMatches(row,filters,query));
     if(filters.order==='oldest')matches.sort((a,b)=>a.date.localeCompare(b.date));
     const flat=['high','low'].includes(filters.order);
     if(flat)matches.sort((a,b)=>Number(a.amount>=0)-Number(b.amount>=0)||
       (filters.order==='high'?-1:1)*(Math.abs(a.amount)-Math.abs(b.amount)));
     ledgerObserver?.disconnect();
     list.innerHTML=matches.length?'':`<p class="hint" role="status">${reviewMode?'Geen onverwerkte transacties meer.':'Geen transacties gevonden.'}</p>`;
+    if(reviewMode&&incompleteReviewHistory()){
+      list.innerHTML='<p class="hint" role="status">Alleen geladen maanden zichtbaar. Open deze lijst opnieuw zodra je verbinding hebt om alle maanden te controleren.</p>';
+    }
     let lastDate='',start=0;
     function append(){
       const batch=matches.slice(start,screen[limitKey]);
@@ -6823,8 +6831,26 @@ function renderMobileLedger(el,owner,view,screen){
       };
     });
     const review=header.querySelector('[data-ledger-review]');
-    if(review)review.onclick=()=>{
+    if(review)review.onclick=async()=>{
+      const stillHere=()=>mobileLedger===screen&&activeTab===owner&&screen.month===getSelectedMonth()&&screen.scope===financialScope();
       screen.returnScroll=window.scrollY;
+      review.disabled=true;
+      try{
+        if(dashboardPreview)await ensureFinancialBook();
+        if(!stillHere())return;
+        if(incompleteReviewHistory()&&CloudAdapter.recordSession){
+          await CloudAdapter.recordSession.openFullHistory(screen.month,'Onverwerkte transacties in alle maanden controleren');
+        }
+      }catch(error){
+        if(!stillHere())return;
+        if(dashboardPreview||!incompleteReviewHistory()){
+          setFinancialViewStatus('Transacties laden mislukt. Probeer het opnieuw.');
+          return;
+        }
+      }finally{
+        review.disabled=false;
+      }
+      if(!stillHere())return;
       screen.reviewLimit=transactionPageSize;
       screen.review=true;
       renderActiveTab();

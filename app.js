@@ -2014,7 +2014,7 @@
     const rows = /* @__PURE__ */ new Map();
     for (const bankMonth of windows) for (const row of selectBankRows(state2, { month: bankMonth, account, imports })) {
       const source = row.source;
-      const pending = isBankSource(source) && ["onbekend", "nakijken"].includes(getTransactionProcessingStatus(source));
+      const pending = isBankSource(source) && needsBankReview(source);
       const processing = pending ? null : source.approvedProcessing || source.processing;
       const date2 = getTransactionDate({ transactionDate: row.date, processing, bankOriginal: source.bankOriginal, rawData: source.rawData });
       if (month && date2.slice(0, 7) !== month) continue;
@@ -2028,10 +2028,16 @@
   function selectAdministrativeBankTransactions(state2, options) {
     return selectAdministrativeBankRows(state2, options).map((row) => presentAdministrativeBankRow(state2, row));
   }
+  function needsBankReview(tx) {
+    return ["csv", "bank-api"].includes(getTransactionSource(tx)) && ["nakijken", "onbekend"].includes(getTransactionProcessingStatus(tx));
+  }
   function administrativePages(state2, rows) {
+    const pending = (entry) => needsBankReview(entry.row.source);
     return {
       length: rows.length,
       indexOf: (id) => rows.findIndex(({ row }) => row.source.id === id),
+      hasPending: () => rows.some(pending),
+      pendingRows: () => rows.filter(pending).map((entry) => presentAdministrativeBankRow(state2, entry)),
       slice: (start, end) => rows.slice(start, end).map((row) => presentAdministrativeBankRow(state2, row))
     };
   }
@@ -14980,7 +14986,7 @@
       label: compactTransactionLabel(tx, imports),
       amount: transactionDisplayAmount(tx, source),
       source: getTransactionSource(tx),
-      pending: ["csv", "bank-api"].includes(getTransactionSource(tx)) && ["nakijken", "onbekend"].includes(getTransactionProcessingStatus(tx))
+      pending: needsBankReview(tx)
     };
   }
   function renderOverviewTransactionRow(tx, owner) {
@@ -21201,13 +21207,16 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     if (!query) return true;
     return [row.label, row.category, row.date, formatDateNL(row.date), eur(row.amount), String(row.amount).replace(".", ",")].some((value) => String(value || "").toLocaleLowerCase("nl-NL").includes(query));
   }
+  function incompleteReviewHistory() {
+    var _a2;
+    return state.__finizePartialHistory && !((_a2 = state.__finizePeriodContext) == null ? void 0 : _a2.explicitFullHistory);
+  }
   function renderMobileLedger(el, owner, view, screen) {
     var _a2, _b2, _c2;
     const reviewMode = screen.review;
-    const filters = reviewMode ? { ...screen.filters, kind: "", account: "", budget: "" } : screen.filters;
-    const rows = ledgerRows(owner, view, filters);
-    const reviewRows = !reviewMode && (filters.kind || filters.account || filters.budget) ? ledgerRows(owner, view, { ...filters, kind: "", account: "", budget: "" }) : rows;
-    const pending = reviewRows.some((row) => row.pending);
+    const filters = reviewMode ? { ...ledgerDefaults(), period: "all" } : screen.filters;
+    const rows = reviewMode ? accountTransactionPages(owner, null).pendingRows().map((tx) => transactionRowView(tx)) : ledgerRows(owner, view, filters);
+    const pending = !reviewMode && (dashboardPreview || incompleteReviewHistory() || view.transactions.some((row) => row.pending) || accountTransactionPages(owner, null).hasPending());
     const title = reviewMode ? "Onverwerkte transacties" : "Transacties";
     const reviewHeader = `<header class="ledger-review-header"><button type="button" class="icon-button" data-ledger-review-back aria-label="Terug naar transacties">${iconSvg("previous")}</button><h1 tabindex="-1">${title}</h1></header>`;
     el.innerHTML = (reviewMode ? reviewHeader : mobileHeader(title)) + `<section class="ledger-list" aria-label="${title}"></section>`;
@@ -21237,12 +21246,15 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
     function draw() {
       const limitKey = reviewMode ? "reviewLimit" : "limit";
       const query = reviewMode ? "" : screen.query.trim().toLocaleLowerCase("nl-NL");
-      const matches = rows.filter((row) => (!reviewMode || row.pending) && ledgerMatches(row, filters, query));
+      const matches = reviewMode ? rows : rows.filter((row) => ledgerMatches(row, filters, query));
       if (filters.order === "oldest") matches.sort((a, b) => a.date.localeCompare(b.date));
       const flat = ["high", "low"].includes(filters.order);
       if (flat) matches.sort((a, b) => Number(a.amount >= 0) - Number(b.amount >= 0) || (filters.order === "high" ? -1 : 1) * (Math.abs(a.amount) - Math.abs(b.amount)));
       ledgerObserver == null ? void 0 : ledgerObserver.disconnect();
       list2.innerHTML = matches.length ? "" : `<p class="hint" role="status">${reviewMode ? "Geen onverwerkte transacties meer." : "Geen transacties gevonden."}</p>`;
+      if (reviewMode && incompleteReviewHistory()) {
+        list2.innerHTML = '<p class="hint" role="status">Alleen geladen maanden zichtbaar. Open deze lijst opnieuw zodra je verbinding hebt om alle maanden te controleren.</p>';
+      }
       let lastDate = "", start = 0;
       function append() {
         const batch = matches.slice(start, screen[limitKey]);
@@ -21313,9 +21325,27 @@ Deze ontvangst vervangt de salarisverwachting voor zakgeld én de liquiditeitspr
         };
       });
       const review = header.querySelector("[data-ledger-review]");
-      if (review) review.onclick = () => {
+      if (review) review.onclick = async () => {
         var _a3;
+        const stillHere = () => mobileLedger === screen && activeTab === owner && screen.month === getSelectedMonth() && screen.scope === financialScope();
         screen.returnScroll = window.scrollY;
+        review.disabled = true;
+        try {
+          if (dashboardPreview) await ensureFinancialBook();
+          if (!stillHere()) return;
+          if (incompleteReviewHistory() && CloudAdapter.recordSession) {
+            await CloudAdapter.recordSession.openFullHistory(screen.month, "Onverwerkte transacties in alle maanden controleren");
+          }
+        } catch (error2) {
+          if (!stillHere()) return;
+          if (dashboardPreview || !incompleteReviewHistory()) {
+            setFinancialViewStatus("Transacties laden mislukt. Probeer het opnieuw.");
+            return;
+          }
+        } finally {
+          review.disabled = false;
+        }
+        if (!stillHere()) return;
         screen.reviewLimit = transactionPageSize;
         screen.review = true;
         renderActiveTab();
